@@ -87,6 +87,21 @@ unsafe extern "C" {
         unsafe extern "C" fn(Ptr) -> instruction::Cursor;
 }
 
+/// # Safety
+/// Retain a live phi and supply one of its predecessor blocks.
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
+pub(crate) unsafe fn incoming_value<'a>(phi: Ptr, from: Ptr) -> Def<'a> {
+    let phi = Instr(NonNull::new(phi).expect("phi"), PhantomData);
+    // SAFETY: The incoming source stays linked until the clone is released.
+    unsafe {
+        let (_, source) = phi
+            .incoming()
+            .find(|(pred, _)| *pred == from)
+            .expect("phi predecessor");
+        Def::from_raw((*source).ssa).expect("incoming value")
+    }
+}
+
 impl Instr<'_> {
     /// # Safety
     /// Hold a valid dereference and keep its tag and operands unchanged.

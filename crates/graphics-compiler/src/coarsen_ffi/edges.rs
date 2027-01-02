@@ -18,9 +18,9 @@ use pectin_graphics_v3d::compiler::NirAlu;
 type Ptr = *mut c_void;
 
 #[repr(C)]
-pub(super) struct Control {
+pub(crate) struct Control {
     _links: [MaybeUninit<u64>; 2],
-    pub(super) kind: u32,
+    pub(crate) kind: u32,
     pub(super) parent: *mut Control,
 }
 
@@ -84,10 +84,21 @@ const _: () = {
 // parents. The native adapter checks prefixes, list heads and source offsets.
 unsafe extern "C" {
     pub(super) safe fn abort() -> !;
-    fn nir_instr_def<'a>(instr: Instr<'a>) -> Option<Def<'a>>;
+    pub(crate) fn nir_instr_def<'a>(instr: Ptr) -> Option<Def<'a>>;
     safe static pectin_sample_inline_src_is_if: unsafe extern "C" fn(*mut Operand) -> bool;
     safe static pectin_sample_inline_src_use_instr: unsafe extern "C" fn(*mut Operand) -> Ptr;
     safe static pectin_sample_inline_src_use_if: unsafe extern "C" fn(*mut Operand) -> Ptr;
+}
+
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
+impl Control {
+    /// # Safety
+    /// Supply a live conditional and retain the graph through the last use.
+    pub(crate) unsafe fn predicate<'a>(node: *mut Self) -> Def<'a> {
+        let flow = Flow(NonNull::new(node).expect("conditional").cast(), PhantomData);
+        // SAFETY: The caller holds the linked branch during this read.
+        unsafe { flow.condition() }
+    }
 }
 
 impl<'a> Flow<'a> {
@@ -127,7 +138,7 @@ impl<'a> Instr<'a> {
     /// Hold this instruction and its definition live for the graph read.
     pub(super) unsafe fn definition(self) -> Option<Def<'a>> {
         // SAFETY: Mesa permits a null result for a definition-free instruction.
-        unsafe { nir_instr_def(self.attached()) }
+        unsafe { nir_instr_def(self.attached().0.as_ptr()) }
     }
 }
 

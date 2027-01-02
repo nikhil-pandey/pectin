@@ -70,8 +70,9 @@ Its [independent planner and scheduler](src/compiler/parity/plans.rs) preserve t
 for all 6,336 plans and 284 scheduler runs, including failure timing and per-axis limits.
 
 The [partial-group workload](src/pipeline_test/partial_groups.rs) captures each lowered shader before V3D consumes it.
-It interprets each actual slice of the dispatch in lockstep before the offline submission. Mesa supplies the NIR
-control flow, SSA metadata and constant evaluator. Rust checks barrier participation in each set of 16 lanes
+The [interpreter](src/pipeline_test/partial_groups/mesa.rs) reads control flow, SSA indices and active ALU
+swizzles from the clone. Each dispatch slice advances in lockstep using Mesa's constant evaluator before
+the offline submission. Rust checks barrier participation in each set of 16 lanes
 and compares the contents and write counts of each output vector against the requested grid.
 
 Rust keeps the planned grid and boxes through submission. Each selected program lends its two timing fields

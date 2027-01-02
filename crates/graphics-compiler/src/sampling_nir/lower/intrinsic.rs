@@ -120,6 +120,11 @@ impl<'a> Inputs<'a> {
         unsafe { *self.source_address(source) }
     }
 
+    #[cfg(all(native_pipeline_test, feature = "comparison"))]
+    pub(crate) fn values(&self) -> impl Iterator<Item = Def<'a>> {
+        (0..u32::from(self.info.count)).map(|index| self.value(index))
+    }
+
     pub(crate) fn value(&self, source: u32) -> Def<'a> {
         Def(
             NonNull::new(self.source(source).value).expect("linked intrinsic operand"),

@@ -362,6 +362,7 @@ _Static_assert(sizeof(nir_alu_src) == 48 && _Alignof(nir_alu_src) == 8 &&
                sizeof(((nir_alu_src *)0)->swizzle) == 16, "NIR ALU source");
 _Static_assert(sizeof(nir_op_info) == 56 && _Alignof(nir_op_info) == 8 &&
                offsetof(nir_op_info, name) == 0 && offsetof(nir_op_info, num_inputs) == 8 &&
+               offsetof(nir_op_info, output_size) == 9 && NIR_ALU_TYPE_SIZE_MASK == 0x79 &&
                offsetof(nir_op_info, output_type) == 10 && offsetof(nir_op_info, input_types) == 27 &&
                sizeof(nir_alu_type) == 1 && NIR_ALU_MAX_INPUTS == 16 && nir_num_opcodes == 452 &&
                NIR_ALU_TYPE_BASE_TYPE_MASK == 0x86 && nir_type_float == 128, "NIR opcode metadata");

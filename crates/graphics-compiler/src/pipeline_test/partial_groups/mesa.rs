@@ -1,13 +1,26 @@
 //! The interpreter borrows one private Mesa 26.3.2 NIR tree per captured
-//! pipeline. See src/compiler/nir/{nir.h,nir_constant_expressions.h}.
+//! pipeline. Capture moved from native/compiler_abi.c at b4e4770e.
+//! See src/compiler/nir/{nir.h,nir_constant_expressions.h}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 
 use super::super::nir;
 use super::Dimensions;
-use core::ffi::{CStr, c_void};
+use crate::coarsen_ffi::{
+    Control, JumpInstruction, incoming_value, nir_instr_def, pectin_sample_inline_cf_node_next,
+    pectin_sample_inline_if_first_else_block, pectin_sample_inline_if_first_then_block,
+    pectin_sample_inline_intrinsic_base, pectin_sample_inline_intrinsic_execution_scope,
+    pectin_sample_inline_loop_first_block,
+};
+use crate::nir_ffi::{
+    ShaderPrefix, first_instruction, next_instruction, nir_shader_clone,
+    pectin_sample_inline_shader_get_entrypoint, start_block,
+};
+use crate::sampling_nir::{Def, instruction, lower::Inputs};
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
+use pectin_graphics_v3d::compiler::{NirAlu, NirOptimization};
 
 type Ptr = *mut c_void;
 
@@ -41,45 +54,31 @@ impl Number {
     }
 }
 
+#[repr(C, align(8))]
+struct Implementation {
+    _blocks_and_locals: [MaybeUninit<u64>; 15],
+    ssa_alloc: u32,
+}
+
 #[repr(C)]
-struct View {
-    data: Ptr,
-    kind: u32,
-    dst: u32,
-    count: u32,
-    argument: u32,
-    src: [u32; 3],
-    detail: u32,
+struct Constant {
+    _instruction_and_def: [MaybeUninit<u64>; 7],
+    values: [Number; 0],
 }
 
 const _: () = {
     assert!(size_of::<Number>() == 8 && align_of::<Number>() == 8);
-    assert!(size_of::<View>() == 40 && offset_of!(View, kind) == 8);
-    assert!(offset_of!(View, src) == 24 && offset_of!(View, detail) == 36);
+    assert!(offset_of!(Implementation, ssa_alloc) == 120);
+    assert!(offset_of!(Constant, values) == 56);
 };
 
-// SAFETY: compiler_abi.c verifies the NIR constants and view layout. It
-// lends raw node and instruction pointers belonging to the same clone.
-// nir_eval_const_opcode consumes arrays of nir_const_value synchronously.
+// SAFETY: compiler_abi.c verifies the record offsets, tags and packed enums.
+// Mesa numbers a private implementation and evaluates the supplied constant
+// vectors synchronously without retaining their addresses.
 unsafe extern "C" {
-    fn pectin_group_clone(shader: Ptr) -> Ptr;
-    fn pectin_group_entry(shader: Ptr, size: &mut [u16; 3], defs: &mut u32) -> Ptr;
-    fn pectin_group_node(
-        node: Ptr,
-        kind: &mut u32,
-        condition: &mut u32,
-        first: &mut Ptr,
-        second: &mut Ptr,
-    ) -> Ptr;
-    fn pectin_group_instr(instr: Ptr, view: *mut View) -> Ptr;
-    fn pectin_group_phi(phi: Ptr, from: Ptr) -> u32;
-    fn pectin_group_input(
-        alu: Ptr,
-        i: u32,
-        count: &mut u32,
-        bits: &mut u32,
-        swizzle: &mut [u8; 16],
-    ) -> u32;
+    fn nir_index_ssa_defs(implementation: Ptr);
+    safe static pectin_sample_inline_intrinsic_has_base: unsafe extern "C" fn(Ptr) -> bool;
+    safe static pectin_sample_inline_intrinsic_atomic_op: unsafe extern "C" fn(Ptr) -> u32;
     fn nir_eval_const_opcode(
         op: u32,
         dest: *mut Number,
@@ -103,19 +102,22 @@ impl Shader {
     /// # Safety
     /// Borrow a valid lowered compute shader before V3D takes ownership.
     pub(super) unsafe fn capture(shader: Ptr) -> Self {
-        let mut size = [0; 3];
-        let mut defs = 0;
-        // SAFETY: The private clone owns each expression through Drop.
-        // Index SSA after lowering and folding, before counting grid reads.
+        // SAFETY: Every transformation runs on the private clone. Index SSA
+        // after lowering and folding, before counting grid reads. The graph
+        // remains unchanged until Drop releases the clone.
         unsafe {
-            let root = pectin_group_clone(shader);
+            let root = nir_shader_clone(ptr::null_mut(), shader);
+            assert!(!root.is_null());
+            NirOptimization::LowerVariables.run(root);
+            NirOptimization::ConstantFolding.run(root);
+            let entry = pectin_sample_inline_shader_get_entrypoint(root);
+            nir_index_ssa_defs(entry);
             let limits = nir::grid_reads(root);
-            let entry = pectin_group_entry(root, &mut size, &mut defs);
             Self {
                 root,
-                size: size.map(u32::from),
-                defs: defs as usize,
-                body: nodes(entry),
+                size: (*root.cast::<ShaderPrefix>()).workgroup.map(u32::from),
+                defs: (*entry.cast::<Implementation>()).ssa_alloc as usize,
+                body: nodes(start_block(entry)),
                 limits,
             }
         }
@@ -143,7 +145,7 @@ pub(super) struct Phi {
 impl Phi {
     pub(super) fn source(&self, from: Ptr) -> usize {
         // SAFETY: Each active lane arrived along an edge of this phi's block.
-        unsafe { pectin_group_phi(self.phi, from) as usize }
+        unsafe { incoming_value(self.phi, from).index() }
     }
 }
 
@@ -189,31 +191,28 @@ pub(super) struct Alu {
 impl Alu {
     /// # Safety
     /// Supply a retained ALU instruction and its complete operand metadata.
-    unsafe fn read(view: &View) -> Self {
-        let mut bits = if view.detail == 0 { view.src[1] } else { 0 };
-        let mut inputs = Vec::new();
-        for i in 0..view.src[0] {
-            let (mut count, mut width) = (0, 0);
-            let mut swizzle = [0; 16];
-            // SAFETY: The opcode supplies this source. The copy covers at
-            // most NIR_MAX_VEC_COMPONENTS active swizzles.
-            let source =
-                unsafe { pectin_group_input(view.data, i, &mut count, &mut width, &mut swizzle) };
-            if bits == 0 {
-                bits = width;
+    unsafe fn read(raw: Ptr, dst: usize, components: usize) -> Self {
+        // SAFETY: Each selected source is live in the same indexed graph.
+        unsafe {
+            let alu = NirAlu::read(raw).expect("ALU instruction");
+            let (opcode, bits) = alu.evaluation();
+            let mut inputs = Vec::new();
+            for i in 0..u32::from(alu.input_count()) {
+                let (raw, swizzle, count) = alu.evaluation_input(i);
+                let source = Def::from_raw(raw).expect("ALU source").index();
+                inputs.push(Input {
+                    source,
+                    swizzle,
+                    count,
+                });
             }
-            inputs.push(Input {
-                source: source as usize,
-                swizzle,
-                count: count as usize,
-            });
-        }
-        Self {
-            opcode: view.argument,
-            dst: view.dst as usize,
-            components: view.count,
-            bits: if bits == 0 { 32 } else { bits },
-            inputs,
+            Self {
+                opcode,
+                dst,
+                components: components as u32,
+                bits,
+                inputs,
+            }
         }
     }
 
@@ -247,18 +246,21 @@ impl Alu {
 unsafe fn nodes(mut node: Ptr) -> Vec<Node> {
     let mut list = Vec::new();
     while !node.is_null() {
-        let current = node;
-        let (mut kind, mut condition) = (0, 0);
-        let (mut first, mut second) = (ptr::null_mut(), ptr::null_mut());
-        // SAFETY: A block lends its first instruction. Ifs and loops lend
-        // the first control-flow nodes of their child lists.
+        let current = node.cast::<Control>();
+        // SAFETY: Every linked node has a checked control header. Only a
+        // conditional or loop can supply its corresponding nested lists.
         unsafe {
-            node = pectin_group_node(current, &mut kind, &mut condition, &mut first, &mut second);
-            list.push(match kind {
-                0 => block(current, first),
-                1 => Node::If(condition as usize, nodes(first), nodes(second)),
-                2 => Node::Loop(nodes(first)),
-                _ => unreachable!(),
+            node = pectin_sample_inline_cf_node_next(current).cast();
+            let raw = current.cast();
+            list.push(match (*current).kind {
+                0 => block(raw),
+                1 => Node::If(
+                    Control::predicate(current).index(),
+                    nodes(pectin_sample_inline_if_first_then_block(raw)),
+                    nodes(pectin_sample_inline_if_first_else_block(raw)),
+                ),
+                2 => Node::Loop(nodes(pectin_sample_inline_loop_first_block(raw))),
+                _ => unreachable!("unexpected control node"),
             });
         }
     }
@@ -266,62 +268,82 @@ unsafe fn nodes(mut node: Ptr) -> Vec<Node> {
 }
 
 /// # Safety
-/// Retain the block and every operand through all phi and ALU queries.
-unsafe fn block(node: Ptr, mut instr: Ptr) -> Node {
+/// Retain the indexed intrinsic and every operand for the duration of this read.
+unsafe fn intrinsic(raw: Ptr, dst: usize, mut count: usize) -> Instruction {
+    // SAFETY: The opcode name and generated presence check select the
+    // valid indices. Only the first three operands enter the interpreter.
+    unsafe {
+        let inputs = Inputs::new(raw);
+        let name = inputs.name();
+        if name == b"barrier" {
+            return Instruction::Barrier(pectin_sample_inline_intrinsic_execution_scope(raw) >= 4);
+        }
+        let mut src = [0; 3];
+        for (slot, source) in src.iter_mut().zip(inputs.values()) {
+            *slot = source.index();
+        }
+        if name == b"store_ssbo" {
+            count = inputs.value(0).shape().0.into();
+        }
+        let base = if pectin_sample_inline_intrinsic_has_base(raw) {
+            pectin_sample_inline_intrinsic_base(raw) as u32
+        } else {
+            0
+        };
+        let iadd = name == b"shared_atomic" && pectin_sample_inline_intrinsic_atomic_op(raw) == 0;
+        Instruction::Intrinsic(Intrinsic {
+            name,
+            dst,
+            count,
+            src,
+            base,
+            iadd,
+        })
+    }
+}
+
+/// # Safety
+/// Retain the indexed block and all of its instructions until the shader
+/// drops. In particular, phi resolution may revisit the original lists.
+unsafe fn block(node: Ptr) -> Node {
     let mut phis = Vec::new();
     let mut code = Vec::new();
-    while !instr.is_null() {
-        let mut view = MaybeUninit::uninit();
-        // SAFETY: The adapter fills every field and advances within this block.
-        let view = unsafe {
-            instr = pectin_group_instr(instr, view.as_mut_ptr());
-            view.assume_init()
-        };
-        let dst = view.dst as usize;
-        let count = view.count as usize;
-        code.push(match view.kind {
-            0 => continue, // undef or deref
-            1 => {
-                phis.push(Phi {
-                    phi: view.data,
-                    dst,
-                });
-                continue;
+    // SAFETY: The immutable block owns its original instruction list.
+    // Tags and the generated result lookup determine each concrete layout.
+    unsafe {
+        let mut next = first_instruction(node);
+        while !next.is_null() {
+            let raw = next;
+            next = next_instruction(raw);
+            let tag = instruction::tag(raw);
+            if matches!(tag, 1 | 7) {
+                continue; // deref or undef
             }
-            2 => {
-                // SAFETY: A load_const owns exactly count consecutive values.
-                let values =
-                    unsafe { core::slice::from_raw_parts(view.data.cast::<Number>(), count) };
-                Instruction::Constant(dst, values.into())
-            }
-            // SAFETY: Only the ALU tag supplies this metadata.
-            3 => Instruction::Alu(unsafe { Alu::read(&view) }),
-            4 => Instruction::Jump(match view.argument {
-                1 => Jump::Break,
-                2 => Jump::Continue,
-                _ => Jump::Other,
-            }),
-            5 => {
-                // SAFETY: Mesa keeps intrinsic names in a static table.
-                let name = unsafe { CStr::from_ptr(view.data.cast()) }.to_bytes();
-                if name == b"barrier" {
-                    Instruction::Barrier(view.detail != 0)
-                } else {
-                    Instruction::Intrinsic(Intrinsic {
-                        name,
-                        dst,
-                        count,
-                        src: view.src.map(|s| s as usize),
-                        base: view.argument,
-                        iadd: view.detail != 0,
-                    })
+            let (dst, count) = nir_instr_def(raw)
+                .map(|def| (def.index(), usize::from(def.shape().0)))
+                .unwrap_or_default();
+            code.push(match tag {
+                0 => Instruction::Alu(Alu::read(raw, dst, count)),
+                instruction::INTRINSIC => intrinsic(raw, dst, count),
+                5 => {
+                    let values = (&raw const (*raw.cast::<Constant>()).values).cast::<Number>();
+                    Instruction::Constant(dst, core::slice::from_raw_parts(values, count).into())
                 }
-            }
-            _ => {
-                eprintln!("cannot run instruction type {}", view.argument);
-                std::process::exit(1);
-            }
-        });
+                6 => Instruction::Jump(match (*raw.cast::<JumpInstruction>()).kind {
+                    3 => Jump::Break,
+                    4 => Jump::Continue,
+                    _ => Jump::Other,
+                }),
+                8 => {
+                    phis.push(Phi { phi: raw, dst });
+                    continue;
+                }
+                _ => {
+                    eprintln!("cannot run instruction type {tag}");
+                    std::process::exit(1);
+                }
+            });
+        }
     }
     Node::Block(node, phis, code)
 }

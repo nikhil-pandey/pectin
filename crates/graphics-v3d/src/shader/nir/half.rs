@@ -32,7 +32,7 @@ struct Source {
 struct Opcode {
     name: *const c_char,
     inputs: u8,
-    _size: u8,
+    output_size: u8,
     output_type: u8,
     _sizes: [u8; 16],
     input_types: [u8; 16],
@@ -62,7 +62,7 @@ const _: () = {
     assert!(offset_of!(Source, def) == 24 && offset_of!(Source, swizzle) == 32);
     assert!(size_of::<Opcode>() == 56 && align_of::<Opcode>() == 8);
     assert!(offset_of!(Opcode, inputs) == 8 && offset_of!(Opcode, output_type) == 10);
-    assert!(offset_of!(Opcode, input_types) == 27);
+    assert!(offset_of!(Opcode, output_size) == 9 && offset_of!(Opcode, input_types) == 27);
     assert!(size_of::<Scalar>() == 16 && align_of::<Scalar>() == 8);
     assert!(offset_of!(Scalar, def) == 0 && offset_of!(Scalar, component) == 8);
     assert!(size_of::<HalfOps>() == 40 && align_of::<HalfOps>() == 8);
@@ -176,6 +176,48 @@ impl Alu<'_> {
             b"fabs" | b"fneg" | b"fsat" | b"mov" if depth < 3 => user.compared(depth + 1),
             _ => false,
         })
+    }
+}
+
+// Metadata used only by the partial-workgroup interpreter. A fixed-size
+// result or explicitly typed lane does not select the evaluator's bit size.
+#[cfg(feature = "compiler-test")]
+impl Alu<'_> {
+    pub fn evaluation(&self) -> (u32, u32) {
+        const SIZE_MASK: u8 = 0x79;
+        let info = self.info();
+        let mut bits = if info.output_size == 0 && info.output_type & SIZE_MASK == 0 {
+            self.definition().bits
+        } else {
+            0
+        };
+        for (source, ty) in self.sources().iter().zip(&info.input_types) {
+            if bits == 0 && ty & SIZE_MASK == 0 {
+                bits = source.bits();
+            }
+        }
+        // SAFETY: This checked ALU instruction retains its operation.
+        let opcode = unsafe { (*self.0).opcode };
+        (opcode, if bits == 0 { 32 } else { bits.into() })
+    }
+
+    /// Return the definition, active swizzles and source channel count.
+    /// Inputs can use more channels than the result, as in a dot product.
+    pub fn evaluation_input(&self, index: u32) -> (Raw, [u8; 16], usize) {
+        // SAFETY: Mesa nir.h declares this query for a live ALU source.
+        unsafe extern "C" {
+            fn nir_ssa_alu_instr_src_components(alu: *const Operation, index: u32) -> u32;
+        }
+        let source = &self.sources()[index as usize];
+        // SAFETY: The checked source belongs to this opcode. Mesa supplies
+        // its initialized prefix, which may differ from the output shape.
+        let count = unsafe { nir_ssa_alu_instr_src_components(self.0, index) as usize };
+        let mut swizzle = [0; 16];
+        for (lane, value) in swizzle[..count].iter_mut().zip(&source.swizzle) {
+            // SAFETY: Only the first count selectors are read.
+            *lane = unsafe { value.assume_init() };
+        }
+        (source.def.cast(), swizzle, count)
     }
 }
 

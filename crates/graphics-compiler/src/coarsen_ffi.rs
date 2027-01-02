@@ -14,6 +14,19 @@ mod locals;
 mod nodes;
 pub(crate) mod passes;
 mod ranges;
+
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
+pub(crate) use self::{
+    edges::{Control, nir_instr_def},
+    instructions::pectin_sample_inline_intrinsic_base,
+    locals::incoming_value,
+    nodes::{
+        Jump as JumpInstruction, pectin_sample_inline_cf_node_next,
+        pectin_sample_inline_if_first_else_block, pectin_sample_inline_if_first_then_block,
+        pectin_sample_inline_intrinsic_execution_scope, pectin_sample_inline_loop_first_block,
+    },
+};
+
 #[cfg(any(native_coarsen_test, native_variant_test))]
 mod reference;
 #[cfg(native_coarsen_test)]

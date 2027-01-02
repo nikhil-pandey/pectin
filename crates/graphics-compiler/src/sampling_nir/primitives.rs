@@ -9,13 +9,15 @@ use core::ptr::NonNull;
 
 #[repr(C, align(8))]
 struct Definition {
-    _opaque: [MaybeUninit<u8>; 20],
+    _opaque: [MaybeUninit<u8>; 16],
+    index: MaybeUninit<u32>,
     components: u8,
     bits: u8,
 }
 
 const _: () = {
     assert!(size_of::<Definition>() == 24 && align_of::<Definition>() == 8);
+    assert!(offset_of!(Definition, index) == 16);
     assert!(offset_of!(Definition, components) == 20 && offset_of!(Definition, bits) == 21);
 };
 
@@ -35,6 +37,14 @@ impl Def<'_> {
     pub(crate) unsafe fn instruction(self) -> Ptr {
         // SAFETY: Mesa knows the enclosing instruction for this definition.
         unsafe { nir_def_instr_noninline(self).cast_mut().cast() }
+    }
+
+    /// # Safety
+    /// Retain the definition in a graph indexed by nir_index_ssa_defs.
+    #[cfg(all(native_pipeline_test, feature = "comparison"))]
+    pub(crate) unsafe fn index(self) -> usize {
+        // SAFETY: The caller indexed the graph after its final edit.
+        unsafe { (*self.0.cast::<Definition>().as_ptr()).index.assume_init() as usize }
     }
 
     pub(crate) fn shape(self) -> (u8, u8) {

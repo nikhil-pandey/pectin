@@ -18,7 +18,8 @@ use pectin_graphics_v3d::compiler::{NirMetadata, NirPass};
 // SAFETY: compiler_abi.c exposes the pinned Mesa inline index readers.
 // Only shared-memory loads and stores have these indices.
 unsafe extern "C" {
-    safe static pectin_sample_inline_intrinsic_base: unsafe extern "C" fn(*mut c_void) -> i32;
+    pub(crate) safe static pectin_sample_inline_intrinsic_base:
+        unsafe extern "C" fn(*mut c_void) -> i32;
     safe static pectin_sample_inline_intrinsic_align_mul: unsafe extern "C" fn(*mut c_void) -> u32;
     safe static pectin_sample_inline_intrinsic_align_offset:
         unsafe extern "C" fn(*mut c_void) -> u32;

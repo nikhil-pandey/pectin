@@ -16,9 +16,9 @@ use core::ptr::NonNull;
 type Ptr = *mut c_void;
 
 #[repr(C)]
-pub(super) struct Jump {
+pub(crate) struct Jump {
     _instruction: [MaybeUninit<u64>; 4],
-    pub(super) kind: u32,
+    pub(crate) kind: u32,
     pub(super) condition: MaybeUninit<Operand>,
 }
 
@@ -38,13 +38,15 @@ const _: () = {
 // prefix and exports the addresses of Mesa's inline list operations.
 unsafe extern "C" {
     pub(super) fn nir_instr_move(cursor: instruction::Cursor, instr: Ptr) -> bool;
-    pub(super) safe static pectin_sample_inline_cf_node_next:
+    pub(crate) safe static pectin_sample_inline_cf_node_next:
         unsafe extern "C" fn(*mut Control) -> *mut Control;
-    pub(super) safe static pectin_sample_inline_if_first_then_block:
+    pub(crate) safe static pectin_sample_inline_if_first_then_block:
         unsafe extern "C" fn(Ptr) -> Ptr;
-    safe static pectin_sample_inline_if_first_else_block: unsafe extern "C" fn(Ptr) -> Ptr;
-    pub(super) safe static pectin_sample_inline_loop_first_block: unsafe extern "C" fn(Ptr) -> Ptr;
-    safe static pectin_sample_inline_intrinsic_execution_scope: unsafe extern "C" fn(Ptr) -> u32;
+    pub(crate) safe static pectin_sample_inline_if_first_else_block:
+        unsafe extern "C" fn(Ptr) -> Ptr;
+    pub(crate) safe static pectin_sample_inline_loop_first_block: unsafe extern "C" fn(Ptr) -> Ptr;
+    pub(crate) safe static pectin_sample_inline_intrinsic_execution_scope:
+        unsafe extern "C" fn(Ptr) -> u32;
 }
 
 impl Instr<'_> {
