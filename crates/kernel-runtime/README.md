@@ -7,8 +7,9 @@ in order, releases deferred SD devices on every retry and dispatches add-on call
 
 [Process identity](src/vmm_identity.rs) reads the process name, acquires the Bluetooth registration flag and
 checks the full name through its terminator. Processes outside this set get the firmware default.
-The [sysctl entry point](../../kernel/runtime/vmm_identity.cpp) supplies the request and three Darwin functions.
-The [Bluetooth driver](../../drivers/bluetooth/bluetooth_cyw43455.cpp) publishes the flag when registration starts.
+The [sysctl entry point](src/ffi.rs) takes XNU's four arguments and directly imports the three Darwin functions.
+The [linker](../../kernel/interfaces/build.py) retains this kernel-only entry even without a native caller.
+The startup path publishes the flag before [Bluetooth registration](../driver-bluetooth/src/ffi/register.rs).
 
 The [Rust workload](src/tests.rs) carries the portable cases from the
 [startup fixture](../../tests/drivers/startup_host_test.cpp) and `tests/drivers/identity_host_test.cpp`

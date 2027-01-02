@@ -1,6 +1,7 @@
 //! Process-specific kern.hv_vmm_present from kernel/runtime/vmm_identity.{hpp,cpp}.
 #![forbid(unsafe_code)]
 
+#[cfg(any(test, target_os = "none"))]
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -20,6 +21,7 @@ impl Identity {
         self.bluetooth.store(true, Ordering::Release);
     }
 
+    #[cfg(any(test, target_os = "none"))]
     pub fn present(
         &self,
         self_name: impl FnOnce(&mut [u8; 32]),
@@ -44,6 +46,7 @@ impl Identity {
 /// real displays in BGRA8, the format the HVS scans out. corebrightnessd
 /// leaves brightness to the host in a VM. bluetoothd opens the UART only
 /// on real hardware, once controller registration starts.
+#[cfg(any(test, target_os = "none"))]
 pub fn native(process: &[u8; 32], bluetooth: bool) -> bool {
     // Match the terminator too. Bytes after the process name are irrelevant.
     process.starts_with(b"WindowServer\0")

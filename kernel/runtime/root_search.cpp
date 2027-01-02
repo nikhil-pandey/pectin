@@ -2,7 +2,6 @@
 #include "addon_slot.h"
 #include "aes_accel.hpp"
 #include "keystore_identity.hpp"
-#include "../../crates/kernel-runtime/native/vmm_identity.hpp"
 #include "boot_device.hpp"
 #include "cam_rp1_csi.hpp"
 #include "display_bcm2712.hpp"

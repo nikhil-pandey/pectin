@@ -19,6 +19,8 @@ static_assert(static_cast<uint32_t>(display::ScanoutResult::kBusy) == 2);
 static_assert(static_cast<uint32_t>(display::ScanoutResult::kBadState) == 3);
 
 extern "C" {
+// One-time peripheral startup publishes this flag before allocating BLTH.
+void pectin_runtime_enable_bluetooth() noexcept;
 // The serial startup path lends its flag exclusively until this call returns.
 bool pectin_startup_take_discovery(bool *pending) noexcept;
 bool pectin_startup_board_enabled(bool present, int enabled) noexcept;

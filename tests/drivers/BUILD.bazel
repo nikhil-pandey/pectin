@@ -69,7 +69,6 @@ cc_library(
             "//crates/driver-power:native/led_policy.hpp",
             "//crates/platform-firmware:native/tree.hpp",
             "//crates/kernel-runtime:native/startup_policy.hpp",
-            "//crates/kernel-runtime:native/vmm_identity.hpp",
             "//drivers/gpu:completion.hpp",
             "//drivers/gpu:v3d71_hw.hpp",
             "//drivers/gpu:v3d_service.hpp",

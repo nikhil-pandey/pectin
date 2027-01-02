@@ -88,7 +88,6 @@ SOURCES = [
     "aes_accel.cpp",
     "sysinfo_pi5.cpp",
     "root_search.cpp",
-    "vmm_identity.cpp",
 ]
 
 NATIVE_WIFI_SOURCES = (
@@ -499,6 +498,11 @@ BLUETOOTH_IMPORTS = IOKIT_IMPORTS | frozenset({
     "kpi_vtable_OSMetaClass",
 })
 KERNEL_IMPORTS = {
+    "kernel-runtime": frozenset({
+        "kpi_PE_get_default",
+        "kpi_proc_selfname",
+        "kpi_sysctl_handle_int",
+    }),
     "driver-bluetooth": BLUETOOTH_IMPORTS,
     "driver-rtc": RTC_IMPORTS,
     "driver-nvram": NVRAM_IMPORTS,
@@ -527,6 +531,8 @@ def build_rust_objects(root: Path, build: Path, callers: list[Path], *, syntheti
         name for name in undefined.splitlines()
         if name.startswith("pectin_") or name in REGISTRATION_WRAPPERS
     }
+    # XNU enters this sysctl handler directly. It has no native driver caller.
+    imports.add("pectin_hv_vmm_present_hook")
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--symlink_prefix=build/kernel/bazel-",
