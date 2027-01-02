@@ -13,27 +13,16 @@ rust_library(
     srcs = REGISTER_SRCS,
     crate_name = "pectin_hevc_registers",
     edition = "2024",
-    visibility = ["//crates/driver-hevc:__pkg__"],
-    deps = ["//crates/hevc-layout"],
-)
-
-# Both the planner and the Rust command workload need the same layout types.
-rust_library(
-    name = "for_tests",
-    testonly = True,
-    srcs = REGISTER_SRCS,
-    crate_name = "pectin_hevc_registers",
-    edition = "2024",
     visibility = [
         "//crates/driver-hevc:__pkg__",
         "//crates/hevc-bitstream:__pkg__",
     ],
-    deps = ["//crates/hevc-layout:for_tests"],
+    deps = ["//crates/hevc-layout:driver"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":for_tests", ":hevc-registers"],
+    targets = [":hevc-registers"],
 )
 
 rustfmt_test(

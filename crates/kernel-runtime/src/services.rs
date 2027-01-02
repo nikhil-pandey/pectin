@@ -6,8 +6,11 @@
 
 use core::ffi::{c_char, c_void};
 
-use pectin_driver_power::{LedConfig, LedHardware, LedStartup};
-use pectin_driver_sensors::FanConfig;
+use pectin_driver_power::{LedHardware, LedStartup};
+use pectin_driver_storage::startup::{activity_led, charge, cooling, ports};
+pub(super) use pectin_driver_storage::startup::{
+    initialize as boot, publish_boot_uuid as uuid, root_resolved as resolved,
+};
 use pectin_kernel_iokit::Mapping;
 use pectin_platform_mailbox_channel::Channel;
 
@@ -17,12 +20,8 @@ pub(super) use pectin_kernel_iokit::log_words as log;
 // borrowed arguments called by kernel/runtime/root_search.cpp at 164adca9.
 // All providers are built without exceptions and keep boot-owned data live.
 unsafe extern "C" {
-    #[link_name = "_ZN6pectin7bootdev4initEv"]
-    pub(super) fn boot();
     #[link_name = "_ZN6pectin7uartlog6g_uartE"]
     static mut CONSOLE: pectin_driver_gpio::Console;
-    #[link_name = "_ZN6pectin7bootdev5portsEv"]
-    fn ports() -> &'static pectin_platform_rp1::Header;
     #[link_name = "_ZN6pectin3eth16prepare_boot_macEv"]
     pub(super) fn mac();
     #[link_name = "_ZN6pectin3aes16register_serviceEv"]
@@ -53,18 +52,8 @@ unsafe extern "C" {
     pub(super) fn audio();
     #[link_name = "_ZN6pectin3cam4initEv"]
     pub(super) fn camera() -> bool;
-    #[link_name = "_ZN6pectin7bootdev13root_resolvedEPKc"]
-    pub(super) fn resolved(path: *const c_char) -> u64;
-    #[link_name = "_ZN6pectin7bootdev17publish_boot_uuidEm"]
-    pub(super) fn uuid(id: u64);
-    #[link_name = "_ZN6pectin7bootdev12activity_ledEv"]
-    fn activity_led() -> &'static LedConfig;
     #[link_name = "_ZN6pectin3led8hardwareE"]
     static mut HARDWARE: LedHardware;
-    #[link_name = "_ZN6pectin7bootdev7coolingEv"]
-    fn cooling() -> &'static FanConfig;
-    #[link_name = "_ZN6pectin7bootdev21rtc_charge_microvoltsERj"]
-    fn charge(voltage: &mut u32) -> bool;
     #[link_name = "_ZN6pectin4mbox8is_readyEv"]
     fn ready() -> bool;
     #[link_name = "_ZN6pectin4mbox13board_channelEv"]
@@ -208,7 +197,7 @@ pub(super) unsafe fn led() {
     // operation has accessed the activity record yet. Logging borrows
     // only static formats and the one indicated unsigned GPIO number.
     unsafe {
-        let config = *activity_led();
+        let config = activity_led();
         let result =
             pectin_driver_power::start_led(config, &raw mut HARDWARE, 0x10_7d51_7c00, 16_384 - 1);
         if matches!(result, LedStartup::Input) {
@@ -233,9 +222,8 @@ pub(super) unsafe fn rtc() -> bool {
     // SAFETY: The board channel is permanent. The optional charge is
     // consumed synchronously and the linker checks the IORTC slots.
     unsafe {
-        let mut voltage = 0;
         let channel = if ready() { Some(channel()) } else { None };
-        let setting = (channel.is_some() && charge(&mut voltage)).then_some(&voltage);
+        let setting = channel.and_then(|_| charge());
         pectin_driver_rtc::register(channel, setting, &pectin_startup_rtc)
     }
 }

@@ -1,22 +1,31 @@
 //! Firmware tree access and shared BCM2712 policy.
 #![no_std]
-#![deny(unsafe_code)]
-#![deny(unsafe_op_in_unsafe_fn)]
-#![deny(clippy::undocumented_unsafe_blocks)]
+#![forbid(unsafe_code)]
 
 use core::ffi::CStr;
 
 mod fdt;
-mod ffi;
 pub mod radio;
 pub mod usb;
 pub use fdt::{FDT_MAX, property};
-pub use ffi::Tree;
+/// A bounded borrow of the immutable Stage 1 firmware copy.
+#[derive(Clone, Copy)]
+pub struct Tree<'tree>(&'tree [u8]);
+
+impl<'tree> Tree<'tree> {
+    pub fn from_bytes(bytes: &'tree [u8]) -> Option<Self> {
+        fdt::FDT_SIZE.contains(&bytes.len()).then_some(Self(bytes))
+    }
+
+    pub fn bytes(&self) -> &'tree [u8] {
+        self.0
+    }
+}
 
 impl Properties for Tree<'_> {
     #[inline(always)]
     fn get(&self, node: &CStr, key: &CStr) -> Option<&[u8]> {
-        property(self.bytes()?, node.to_bytes(), key.to_bytes())
+        property(self.bytes(), node.to_bytes(), key.to_bytes())
     }
 }
 

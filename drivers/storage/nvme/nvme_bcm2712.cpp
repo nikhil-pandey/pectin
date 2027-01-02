@@ -405,7 +405,7 @@ int64_t el2_spi_relay(uint32_t intid) noexcept {
 // NVMe driver uses MSI-X. The admin and I/O queues share it, one command at a time.
 bool setup_msix(NvmeDriver &d) noexcept {
     namespace msi = rp1::msi;
-    if (!bootdev::pcie1_msi()) return false;
+    if (!bootdev::pectin_boot_pcie1_msi()) return false;
     // MSI-X capability (ID 0x11) of the drive at 1:0.0.
     if (!(pcie1_cfg_rd32(d.rc, 1u, 0u, 0u, 0x04u) & (1u << 20))) return false;
     uint32_t cap = pcie1_cfg_rd32(d.rc, 1u, 0u, 0u, 0x34u) & 0xFCu, header = 0;
@@ -1324,7 +1324,7 @@ bool pcie1_bringup_link(MmioRegion &rc) noexcept {
 
     /* 5. Advertise L0s/L1, limit the link speed to DT max-link-speed (config.txt
      *    dtparam=pciex1_gen, Gen 2 by default) as Linux brcm_pcie_set_gen() does, RC bridge class. */
-    const uint32_t speed = bootdev::pcie1_link_speed();
+    const uint32_t speed = bootdev::pectin_boot_pcie1_speed();
     klog("[pectin:nvme] PCIe1 link speed limit Gen%u\n", speed);
     uint32_t lcap = rc.rd32(kPciePriv1LinkCap);
     lcap = (lcap & ~(0xC00u | 0xFu)) | (0x3u << 10) | speed;

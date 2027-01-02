@@ -88,8 +88,8 @@ is released before any sleep or load query.
 
 A dedicated IOKit thread runs the fixed 500 ms on and off periods or a pair of 70 ms heartbeat pulses.
 The heartbeat reads the one-minute load once per period. The Rust worker calls the XNU sysctl
-and sleep interfaces. [Boot discovery](../../drivers/storage/boot_device.cpp) and the native startup disk
-comparisons use the same [LED interface](native/led_policy.hpp).
+and sleep interfaces. [Boot discovery](../driver-storage/src/startup/tree.rs) calls the LED policy directly.
+SDHCI retains the [hardware activity record](native/led_policy.hpp).
 
 The [header runner](../../tests/drivers/run_header_tests.sh) supplies each local BCM2712 firmware tree
 and four modified copies to the [Rust workload](src/led/tests.rs). It checks pin 9 and SD activity by

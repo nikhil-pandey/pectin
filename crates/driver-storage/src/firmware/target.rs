@@ -7,7 +7,7 @@ use core::mem::MaybeUninit;
 
 pub type TargetList<'list> = Option<&'list mut Target<'list>>;
 
-/// Native nodes outlive the tree. Copy the name and keep no property pointers.
+/// Retained nodes outlive the tree. Copy the name and keep no property pointers.
 #[repr(C)]
 pub struct Target<'list> {
     pub next: TargetList<'list>,
@@ -17,6 +17,17 @@ pub struct Target<'list> {
     pub mode: u8,
     pub spi: bool,
 }
+
+// The GPIO consumer traverses these nodes using platform-rp1::Target.
+// References in the owned list use the null niche for the end marker.
+const _: () = {
+    use core::mem::offset_of;
+    type Node = Target<'static>;
+    assert!(size_of::<Node>() == 80 && align_of::<Node>() == 8);
+    assert!(offset_of!(Node, next) == 0 && offset_of!(Node, compatible) == 8);
+    assert!(offset_of!(Node, hz) == 72 && offset_of!(Node, address) == 76);
+    assert!(offset_of!(Node, mode) == 77 && offset_of!(Node, spi) == 78);
+};
 
 #[derive(Default)]
 pub(super) struct Declaration<'a> {

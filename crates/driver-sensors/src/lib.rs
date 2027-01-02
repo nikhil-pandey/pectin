@@ -14,5 +14,6 @@ mod ffi;
 mod smc;
 mod smc_ffi;
 
+pub use cooling::discover as discover_cooling;
 pub use fan::Config as FanConfig;
 pub use fan_driver::start_fan;

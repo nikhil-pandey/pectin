@@ -138,7 +138,7 @@ bool prepare() noexcept {
     const auto channel = pectin_audio_channel(&link_io);
     if (channel == UINT32_MAX) return false;
     uint32_t dma_request = 0;
-    g_controller_compatible = bootdev::hdmi_audio_route(g_boot.port, channel, dma_request);
+    g_controller_compatible = bootdev::pectin_boot_hdmi_audio(g_boot.port, channel, dma_request);
     if (!g_controller_compatible) {
         klog("[pectin:audio] HDMI%u DMA40 route unavailable in firmware device tree\n", g_boot.port);
         return false;

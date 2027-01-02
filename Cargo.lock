@@ -333,6 +333,12 @@ name = "pectin-driver-storage"
 version = "0.1.0"
 dependencies = [
  "pectin-driver-block",
+ "pectin-driver-hevc",
+ "pectin-driver-power",
+ "pectin-driver-sensors",
+ "pectin-kernel-iokit",
+ "pectin-platform-firmware",
+ "pectin-platform-rp1",
 ]
 
 [[package]]
@@ -460,6 +466,7 @@ dependencies = [
  "pectin-driver-rtc",
  "pectin-driver-sensors",
  "pectin-driver-serial",
+ "pectin-driver-storage",
  "pectin-kernel-iokit",
  "pectin-kernel-keystore",
  "pectin-platform-bcm2712",

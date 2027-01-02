@@ -231,7 +231,7 @@ fn text(bytes: &[u8]) -> Option<&[u8]> {
 }
 
 pub fn check(tree: &Tree<'_>, mut sibling: impl FnMut(&[u8])) -> Result<(), u32> {
-    let data = tree.bytes().ok_or(25u32)?;
+    let data = tree.bytes();
     if probe::observe(tree) != 4095
         || !tree.enabled(c"/soc@107c000000")
         || !tree.enabled(c"/soc@107c000000/firmware")

@@ -8,7 +8,7 @@ use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 use pectin_platform_firmware::{Tree, usb::Tuning};
 
-use crate::firmware::{self, BoardSettings};
+use crate::firmware;
 use crate::msi;
 use crate::pcie::{self, Registers};
 
@@ -62,48 +62,9 @@ pub unsafe extern "C" fn pectin_rp1_map_message_window(host: &Callbacks, mip: u6
     msi::map_nvme_message_window(host, mip)
 }
 
-const _: () = {
-    assert!(size_of::<BoardSettings>() == 12 && align_of::<BoardSettings>() == 4);
-    assert!(offset_of!(BoardSettings, pcie1_speed) == 0);
-    assert!(offset_of!(BoardSettings, have_rtc_charge) == 4);
-    assert!(offset_of!(BoardSettings, rtc_charge_uv) == 8);
-};
-
-/// # Safety
-/// Lend the initialized, immutable firmware copy for the entire call.
-// SAFETY: boot_device.cpp retains the copy and receives only scalar fields.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_board_settings(tree: Tree<'_>) -> BoardSettings {
-    firmware::board_settings(&tree)
-}
-
-/// # Safety
-/// Lend the initialized, immutable firmware copy for the entire call.
-// SAFETY: native/firmware.hpp creates a synchronous view of the native tree.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_pcie1_msi(tree: Tree<'_>) -> bool {
-    firmware::pcie1_msi(&tree)
-}
-
-/// # Safety
-/// Lend the initialized, immutable firmware copy for the entire call.
-// SAFETY: native/firmware.hpp creates a synchronous view of the native tree.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_eth_interrupt(tree: Tree<'_>) -> bool {
-    firmware::eth_interrupt(&tree)
-}
-
-/// # Safety
-/// Supply the immutable firmware copy and both initialized, disjoint output records.
-// SAFETY: boot_device.cpp owns both records for the synchronous lookup.
-// driver-usb/src/ffi.rs and native/usb.hpp check their shared layout.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_usb_interrupts(
-    tree: Tree<'_>,
-    tuning: &mut [Tuning; 2],
-) -> u32 {
-    let mask = firmware::usb_interrupts(&tree);
-    *tuning = firmware::USB_NODES.map(|node| Tuning::read(&tree, node));
+pub fn usb_interrupts(tree: &Tree<'_>, tuning: &mut [Tuning; 2]) -> u32 {
+    let mask = firmware::usb_interrupts(tree);
+    *tuning = firmware::USB_NODES.map(|node| Tuning::read(tree, node));
     mask
 }
 
@@ -139,14 +100,7 @@ const _: () = {
 /// Supply an immutable firmware view, an acyclic, null-terminated list of
 /// initialized targets (possibly empty), and an exclusive, zeroed output.
 /// The tree and list must stay valid and immutable through return.
-// SAFETY: boot_device.cpp owns the native list and header_config.hpp lends a
-// fresh output. Only the original head is returned, with no ownership transfer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_header_discover(
-    tree: Tree<'_>,
-    targets: *mut Target,
-    out: &mut Header,
-) {
+pub unsafe fn discover_header(tree: &Tree<'_>, targets: *mut Target, out: &mut Header) {
     // SAFETY: Each non-null link is aligned, initialized and read-only for
     // this call. Neither the iterator nor its references can escape.
     let first = unsafe { targets.as_ref() };
@@ -156,8 +110,8 @@ pub unsafe extern "C" fn pectin_rp1_header_discover(
     })
     .filter(|target| target.spi)
     .map(|target| (target.address, target.hz));
-    let console = crate::console::route(&tree) == crate::console::Route::Header;
-    out.config.discover(&tree, console, spi);
+    let console = crate::console::route(tree) == crate::console::Route::Header;
+    out.config.discover(tree, console, spi);
     if out.config.valid {
         out.targets = targets;
     }

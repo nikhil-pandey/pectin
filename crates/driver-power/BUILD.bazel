@@ -2,11 +2,6 @@ load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/led_policy.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 POWER_SRCS = [
     "src/button.rs",
     "src/button_ffi.rs",
@@ -32,7 +27,10 @@ rust_library(
     srcs = POWER_SRCS,
     crate_name = "pectin_driver_power",
     edition = "2024",
-    visibility = ["//crates/kernel-runtime:__pkg__"],
+    visibility = [
+        "//crates/driver-storage:__pkg__",
+        "//crates/kernel-runtime:__pkg__",
+    ],
     deps = POWER_DEPS + [
         "//crates/kernel-iokit:registration",
         "//crates/platform-bcm2712:startup",

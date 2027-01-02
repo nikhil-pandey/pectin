@@ -69,7 +69,6 @@ SOURCES = [
     "cam_uvc_bridge.cpp",
     "pwrbtn_bcm2712.cpp",
     "smc_pi5.cpp",
-    "boot_device.cpp",
     "apple_usb.cpp",
     "apple_usb_dma.cpp",
     "wifi_cyw43455.cpp",
@@ -731,6 +730,39 @@ SKYWALK_IMPORTS = frozenset({
     "kpi_SkywalkTxQueue_enqueuePackets",
 })
 KERNEL_IMPORTS = {
+    "driver-storage": frozenset({
+        "kpi_IOBSDNameMatching",
+        "kpi_IOBSDRegistryEntryForDeviceTree",
+        "kpi_IOCreateThread",
+        "kpi_IOExitThread",
+        "kpi_IOFreeData",
+        "kpi_IOLog",
+        "kpi_IOMallocData",
+        "kpi_IOMemoryDescriptor_map",
+        "kpi_IOMemoryDescriptor_withPhysicalAddress",
+        "kpi_IOMemoryMap_getVirtualAddress",
+        "kpi_IORegistryEntry_copyParentEntry",
+        "kpi_IORegistryEntry_copyProperty",
+        "kpi_IORegistryEntry_getRegistryEntryID",
+        "kpi_IORegistryEntry_setPropObj",
+        "kpi_IORegistryEntry_setPropStr",
+        "kpi_IORegistryEntry_setPropU64",
+        "kpi_IOService_getMatchingServices",
+        "kpi_IOService_getPlatform",
+        "kpi_IOService_serviceMatching",
+        "kpi_IOSleep",
+        "kpi_OSCollectionIterator_getNextObject",
+        "kpi_OSData_getBytesNoCopy",
+        "kpi_OSData_getLength",
+        "kpi_OSData_withBytes",
+        "kpi_OSMetaClassBase_metaCast",
+        "kpi_OSObject_release",
+        "kpi_OSObject_retain",
+        "kpi_OSString_getCStringNoCopy",
+        "kpi_PE_parse_boot_argn",
+        "kpi_gIOServicePlane",
+        "kpi_uuid_parse",
+    }),
     "driver-display": frozenset({
         "kpi_IOLog",
         "kpi_IOMallocData",
@@ -741,7 +773,6 @@ KERNEL_IMPORTS = {
         "kpi_ml_io_map",
     }),
     "kernel-keystore": IOKIT_IMPORTS | STORAGE_IMPORTS | frozenset({
-        "_ZN6pectin7bootdev15booted_from_usbEv",
         "kpi_IOCreateThread",
         "kpi_IOFreeData",
         "kpi_IOLockAlloc",
@@ -769,7 +800,10 @@ KERNEL_IMPORTS = {
         "kpi_nv_gMetaClass_AppleNVMeEAN",
         "kpi_vtable_IOService",
         "kpi_vtable_OSMetaClass",
-        "_ZN6pectin7bootdev24copy_root_media_matchingEPcm",
+        "kpi_IOService_serviceMatching",
+        "kpi_OSDictionary_setObject",
+        "kpi_OSDictionary_withCapacity",
+        "kpi_OSString_withCString",
         "kpi_IOBSDNameMatching",
         "kpi_IOBSDRegistryEntryForDeviceTree",
         "kpi_IORegistryEntry_getRegistryEntryID",
@@ -831,7 +865,7 @@ KERNEL_IMPORTS = {
 # their Rust APIs, while native callers can still select their other methods.
 STARTUP_OWNERS = (
     "driver-bluetooth", "driver-ethernet", "driver-gpio", "driver-nvram", "driver-power",
-    "driver-rtc", "driver-sensors", "driver-serial", "kernel-keystore", "platform-bcm2712", "platform-rp1",
+    "driver-rtc", "driver-sensors", "driver-serial", "driver-storage", "kernel-keystore", "platform-bcm2712", "platform-rp1",
 )
 
 
@@ -880,8 +914,8 @@ def build_rust_objects(
 ) -> list[Path]:
     """Link and inspect the Rust entry points used by this driver configuration."""
     crates = (
-        "driver-audio", "driver-camera", "driver-display", "driver-gpu", "driver-hevc",
-        "driver-nvme", "driver-sdhci", "driver-storage",
+        "driver-audio", "driver-camera", "driver-display", "driver-gpu",
+        "driver-nvme", "driver-sdhci",
         "driver-usb", "driver-wifi", "kernel-iokit", "kernel-runtime", "platform-mailbox",
     )
     # The native Wi-Fi and diagnostic builds use different subsets of the ABI.
@@ -1054,7 +1088,7 @@ def main() -> None:
     # Fit the drivers in the fixed image budget. Header and discovery code
     # use -Oz, the V3D queue and service use -Os, and block I/O keeps -O2.
     compact = {
-        "boot_device.cpp", "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
+        "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
         "vc_mailbox.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
         "pwrbtn_bcm2712.cpp", "smc_pi5.cpp",

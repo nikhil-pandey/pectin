@@ -2,14 +2,6 @@ load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    [
-        "native/firmware.hpp",
-        "native/registers.hpp",
-    ],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 RP1_SRCS = [
     "src/controller.rs",
     "src/console.rs",
@@ -41,6 +33,7 @@ rust_library(
     visibility = [
         "//crates/driver-gpio:__pkg__",
         "//crates/driver-serial:__pkg__",
+        "//crates/driver-storage:__pkg__",
         "//crates/kernel-runtime:__pkg__",
     ],
     deps = RP1_DRIVER_DEPS,

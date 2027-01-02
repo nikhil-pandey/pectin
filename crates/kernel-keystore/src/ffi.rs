@@ -10,8 +10,6 @@ use core::{ptr, slice};
 use crate::crc32::crc32;
 use crate::journal::{Fields, MetaEntry, MetaPage};
 
-#[cfg(not(target_os = "none"))]
-pub(crate) mod host_log;
 pub(crate) mod identity;
 pub(crate) mod store;
 

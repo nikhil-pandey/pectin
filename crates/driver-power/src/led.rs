@@ -41,7 +41,7 @@ pub struct Config {
     pub(crate) start: Start,
 }
 
-pub(crate) fn discover(tree: Tree<'_>) -> Config {
+pub fn discover(tree: Tree<'_>) -> Config {
     let Some(gpios) = tree.get(NODE, c"gpios") else {
         return Config::default();
     };

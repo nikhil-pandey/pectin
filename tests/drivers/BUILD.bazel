@@ -1,35 +1,4 @@
-load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-
-# The host workloads need the release's slot constants, never its kernel
-# addresses. Generate them from the checked-in profile without a kernel image.
-genrule(
-    name = "synthetic_kpi",
-    testonly = True,
-    srcs = [
-        "//:kernel/interfaces/26B131.json",
-        "//:kernel/interfaces/bindings.py",
-    ],
-    outs = [
-        "vma2_kpi_addrs.ld",
-        "vma2_kpi_slots.hpp",
-    ],
-    cmd = "python3 $(location //:kernel/interfaces/bindings.py) --synthetic --out-dir $(@D)",
-)
-
-_KPI_HEADERS = [
-    "vma2_kpi_slots.hpp",
-    "//:kernel/runtime/darwin_abi.hpp",
-    "//:kernel/runtime/vma2_kpi.hpp",
-    "//crates/kernel-iokit:native/pages.hpp",
-]
-
-_KPI_COPTS = [
-    "-std=c++20",
-    "-UNDEBUG",
-    "-I$(GENDIR)/tests/drivers",
-    "-Ikernel/runtime",
-]
 
 # The tests use ARM barriers, a Mach-O add-on slot and Darwin UUID functions.
 _APPLE_SILICON = [
@@ -79,40 +48,9 @@ sh_test(
 
 # Run these with run_bootdev_tests.sh --binary and local firmware. No
 # firmware tree or overlay enters the build graph or the shared cache.
-cc_binary(
+alias(
     name = "bootdev_host_rust",
     testonly = True,
-    srcs = [
-        "//:drivers/storage/boot_device.cpp",
-        "//:drivers/storage/boot_device.hpp",
-        "//:platform/bcm2712/cooling.hpp",
-        "//:platform/bcm2712/header_config.hpp",
-        "//:platform/bcm2712/pcie.hpp",
-        "//:platform/bcm2712/rp1_targets.hpp",
-        "//crates/driver-hevc:native/identity.hpp",
-        "//crates/driver-power:native/led_policy.hpp",
-        "//crates/driver-sensors:native/cooling_policy.hpp",
-        "//crates/driver-storage:native/boot.hpp",
-        "//crates/driver-storage:native/storage.hpp",
-        "//crates/driver-usb:native/usb.hpp",
-        "//crates/platform-firmware:native/tree.hpp",
-        "//crates/platform-rp1:native/firmware.hpp",
-        "//crates/platform-rp1:native/registers.hpp",
-    ] + _KPI_HEADERS,
-    copts = _KPI_COPTS + [
-        "-Idrivers/storage",
-        "-Idrivers/usb",
-        "-Iplatform/bcm2712",
-    ],
-    # Only firmware discovery is hosted. Unused LED and fan workers import XNU.
-    linkopts = ["-Wl,-dead_strip"],
+    actual = "//crates/driver-storage:bootdev_host",
     target_compatible_with = _APPLE_SILICON,
-    deps = [
-        "//crates/driver-hevc",
-        "//crates/driver-power",
-        "//crates/driver-sdhci:bootdev_host",
-        "//crates/driver-sensors",
-        "//crates/driver-storage",
-        "//crates/platform-rp1",
-    ],
 )

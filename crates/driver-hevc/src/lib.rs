@@ -17,3 +17,6 @@ mod interrupt;
 mod probe;
 mod session;
 mod submission;
+
+pub use identity::check as check_identity;
+pub use probe::observe;

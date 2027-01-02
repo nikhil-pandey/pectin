@@ -31,7 +31,8 @@ mod service;
 
 #[cfg(target_os = "none")]
 pub use controller::{acknowledge, prepare, route};
-pub use ffi::{Header, Target};
+pub use ffi::{Header, Target, discover_header, usb_interrupts};
 pub use firmware::header::{I2C_PINS, SPI_PINS, uart_pins};
+pub use firmware::{BoardSettings, board_settings, eth_interrupt, pcie1_msi};
 #[cfg(target_os = "none")]
 pub use service::{base, initialize, provider};

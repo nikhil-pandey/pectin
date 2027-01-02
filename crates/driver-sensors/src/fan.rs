@@ -11,7 +11,6 @@ pub(crate) mod rp1;
 #[cfg(test)]
 mod tests;
 
-// Shared with platform/bcm2712/cooling.hpp.
 #[repr(C)]
 #[cfg_attr(test, derive(Debug, Default, PartialEq, Eq))]
 pub(crate) struct Step {

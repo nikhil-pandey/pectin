@@ -4,9 +4,9 @@ The [endpoint probe](src/endpoint.rs) identifies RP1 through PCIe. The [interrup
 message window and MSI-X routes. [Firmware queries](src/firmware.rs) check the interrupt descriptions for USB,
 Ethernet and PCIe1. [Header discovery](src/firmware/header.rs) checks clocks, pin assignments and bus conflicts.
 
-The [startup driver](../../drivers/storage/boot_device.cpp) asks for the PCIe1 speed limit and RTC battery charge
+The [startup driver](../driver-storage/src/startup.rs) asks for the PCIe1 speed limit and RTC battery charge
 setting together. These reads moved from `boot_device.cpp` and `platform/bcm2712/firmware_tree.hpp` at `34b513bf`.
-Rust borrows the [firmware tree](../platform-firmware/native/tree.hpp) only for the call. An unsupported or absent
+Rust borrows the [firmware tree](../platform-firmware/src/lib.rs) only for the call. An unsupported or absent
 speed selects Gen 2. The charge setting requires a four-byte cell and the exact RTC compatible string.
 An explicit zero disables charging. A missing setting leaves it unchanged.
 

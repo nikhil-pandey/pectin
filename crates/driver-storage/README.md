@@ -12,8 +12,7 @@ before each request. A successful prepare always pairs with completion, includin
 I/O failure. Reads copy only fully returned chunks. Each descriptor covers at most 256 KiB and uses the
 same 4 KiB alignment as the original provider. The startup probe owns discovery and the first reads.
 The store lock serializes access after publication. The [keystore](../kernel-keystore/src/ffi/store/provider.rs)
-links this provider directly through the `apple_block` library. The separate native storage archive serves
-boot media and firmware callers. Only NVMe and SD still need native raw-sector methods.
+shares this Rust library with startup. NVMe and SD still supply native raw-sector methods.
 
 The [portable block cases](../driver-block/src/block/tests.rs) verify alignment and geometry directly.
 The [media fixture](../driver-nvme/src/ffi/media/tests.rs) also checks the installed IOBlockStorageDevice
@@ -24,13 +23,26 @@ walks whole, split and clipped descriptors through their own `getPhysicalSegment
 The [startup cases](src/firmware/tests.rs) cover the Stage 1 handover, firmware parsing, selector precedence,
 root-matching XML, partition selection and header targets. [Firmware](src/firmware.rs) calculates the mapping
 range and checks each HDMI DMA request against the live DMA channel mask. The
-[native caller](../../drivers/storage/boot_device.cpp) reads the uncached firmware pages one word at a time,
+[Rust startup driver](src/startup/tree.rs) reads the uncached firmware pages one word at a time,
 issues the load barrier and releases the temporary mapping. It retains the IOKit objects while
 [Rust](src/boot.rs) checks both existing root selectors and builds the NUL-terminated dictionary.
 The [local startup suite](../../tests/drivers/run_bootdev_tests.sh) supplies real firmware and invokes the
 [SDHCI inspector](../driver-sdhci/src/ffi/inspect.rs) through the [Rust disk probe](../driver-sdhci/src/bootdev_host/disk.rs).
-The original C++ startup
-parser and partition comparison are available at `1d1bf1e6`.
+The [Darwin workload](src/bootdev_host.rs) runs the same startup methods against a scripted registry.
+The original C++ startup parser and partition comparison are available at `1d1bf1e6`.
+
+## Root selection
+
+The installer records the GPT partition GUID in `cmdline.txt` as `root=PARTUUID=...`.
+[Startup](src/startup.rs) reads that value from the Stage 1 firmware tree before publishing disks. The
+[registry code](src/startup/root.rs) preserves an existing `root-matching` or `boot-uuid`. Otherwise it installs
+an IOMedia UUID match, which IOFindBSDRoot evaluates before `rd=`. The firmware boot mode determines when
+the built-in SD card may publish, even if its partitions duplicate the startup disk.
+
+After IOFindBSDRoot resolves the media, the worker looks for the first mounted volume group below that entry.
+It publishes the volume group UUID as `/chosen/boot-uuid` only then. Earlier publication would affect root
+selection. The same permanent record supplies the EAN match, RTC setting, GPIO plan, fan and ACT LED wiring.
+PCI probes that can precede startup take independent temporary firmware mappings.
 
 ## Inspecting SD startup media
 

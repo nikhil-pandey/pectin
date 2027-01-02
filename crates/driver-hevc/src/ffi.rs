@@ -1,4 +1,4 @@
-//! Native adapters in native/identity.hpp, native/engine.hpp and native/service.hpp.
+//! Native adapters in native/engine.hpp and native/service.hpp.
 #![allow(
     unsafe_code,
     reason = "C linkage, synchronous bus callbacks, and kernel-owned buffers"
@@ -7,13 +7,10 @@
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use pectin_hevc_layout::{Buffers, Sizes};
 use pectin_hevc_registers::{PHASE1_WRITES, PHASE2_WRITES, Write};
-use pectin_platform_firmware::Tree;
 
 use crate::address::{self, Layout, Mapping, Streams};
 use crate::engine::{self, Health};
-use crate::identity;
 use crate::interrupt::{self, Interrupt};
-use crate::probe;
 use crate::session::{Completion, Picture, Progress, Request};
 use crate::submission::{self, Decode, Job};
 
@@ -44,33 +41,6 @@ const _: () = {
     assert!(offset_of!(Job, log2_ctb) == 41 && offset_of!(Job, reserved) == 42);
     assert!(offset_of!(Job, ref_frame) == 44 && offset_of!(Job, ref_poc) == 60);
 };
-
-/// # Safety
-/// Lend the immutable firmware copy until return.
-// SAFETY: identity.hpp supplies the boot device's bounded copy.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_hevc_observe(tree: Tree<'_>) -> u32 {
-    probe::observe(&tree)
-}
-
-/// # Safety
-/// Lend the immutable firmware copy until return. A non-null sibling output
-/// must be disjoint from the tree and exclusively writable for 40 bytes.
-// SAFETY: The native caller supplies either null or its 40-byte stack buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_hevc_identity(
-    tree: Tree<'_>,
-    mut sibling: Option<&mut [MaybeUninit<u8>; 40]>,
-) -> u32 {
-    let result = identity::check(&tree, |name| {
-        if let Some(out) = sibling.as_mut() {
-            for (byte, value) in out.iter_mut().zip(name.iter().copied().take(39).chain([0])) {
-                byte.write(value);
-            }
-        }
-    });
-    result.err().unwrap_or(0)
-}
 
 // SAFETY: The mailbox adapter passes sampled values and receives a checked layout.
 #[unsafe(no_mangle)]
@@ -295,12 +265,4 @@ pub unsafe extern "C" fn pectin_hevc_finish(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_hevc_completion(progress: &Progress, serial: u64) -> Completion {
     progress.completion(serial)
-}
-
-#[cfg(target_os = "none")]
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    // SAFETY: The kernel cannot unwind. Trap again if resumed. The driver
-    // build rejects any reachable panic path in the optimized object.
-    unsafe { core::arch::asm!("2: brk #0", "b 2b", options(noreturn, nostack)) }
 }

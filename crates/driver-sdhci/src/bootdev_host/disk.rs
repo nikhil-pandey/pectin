@@ -53,7 +53,7 @@ impl Tuner for Card {
 #[repr(align(4))]
 struct Work([u8; PREFIX * SECTOR]);
 
-pub(super) fn inspect(kind: [u8; 16], id: [u8; 16], recorded: Option<&[u8; 16]>) -> Partitions {
+pub fn inspect(kind: [u8; 16], id: [u8; 16], recorded: Option<&[u8; 16]>) -> Partitions {
     let mut image = [0; PREFIX * SECTOR];
     let header = &mut image[SECTOR..];
     header[..8].copy_from_slice(b"EFI PART");

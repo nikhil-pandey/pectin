@@ -304,7 +304,7 @@ def build_tree(template, args, seed, dram_size, managed_mem, panic_pa, trust_siz
     dt.children[hdmi_intc_path] = []
 
     # Stage-1 stores the firmware FDT it received in x0 here: <u64 pa, u64 totalsize>, both 0 if
-    # x0 held no valid FDT. The kext (boot_device.cpp) reads the firmware's /chosen bootargs
+    # x0 held no valid FDT. The Rust storage driver reads the firmware's /chosen bootargs
     # (cmdline.txt of the boot partition) and /chosen/bootloader boot-mode from it to find the
     # startup drive.
     dt.put("/device-tree/chosen", "firmware-fdt", bytes(16))

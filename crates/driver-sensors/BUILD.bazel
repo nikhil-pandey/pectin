@@ -2,11 +2,6 @@ load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/cooling_policy.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 SENSOR_SRCS = [
     "src/cooling.rs",
     "src/fan.rs",
@@ -30,7 +25,10 @@ rust_library(
     srcs = SENSOR_SRCS,
     crate_name = "pectin_driver_sensors",
     edition = "2024",
-    visibility = ["//crates/kernel-runtime:__pkg__"],
+    visibility = [
+        "//crates/driver-storage:__pkg__",
+        "//crates/kernel-runtime:__pkg__",
+    ],
     deps = SENSOR_DEPS + ["//crates/kernel-iokit:registration"],
 )
 

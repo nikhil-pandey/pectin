@@ -1,5 +1,5 @@
 //! Startup disk cases from tests/drivers/run_bootdev_tests.sh and bootdev_host_test.cpp.
-//! Feed the firmware properties directly. The native suite supplies the real device trees.
+//! Feed the firmware properties directly. The Darwin suite supplies the real device trees.
 use super::{Firmware, Node};
 use crate::boot;
 use core::ffi::CStr;

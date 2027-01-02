@@ -30,8 +30,8 @@ gate the clock and clear the host controls before powering down.
 
 The [speed cases](src/bus/tests.rs) enter both the bus switch and the full Rust initializer. They preserve
 the 256 capability masks, control register writes, failed tuning and read checks, expired time budget and
-speed limits from `tests/drivers/sdhci_host_test.cpp`. The [startup workload](src/bootdev_host.rs) links the production
-[boot-device driver](../../drivers/storage/boot_device.cpp) on Apple Silicon. Its [registry fixture](src/bootdev_host/kpi.rs)
+speed limits from `tests/drivers/sdhci_host_test.cpp`. The [startup workload](../driver-storage/src/bootdev_host.rs) links the production
+[boot-device driver](../driver-storage/src/startup.rs) on Apple Silicon. Its [registry fixture](../driver-storage/src/bootdev_host/kpi.rs)
 lends a page-aligned firmware tree for the driver's temporary mapping. The [SD probe](src/bootdev_host/disk.rs)
 uses the same [inspector](src/ffi/inspect.rs), retry and PIO code as the driver. The [host reader](src/pio_fixture.rs)
 checks each requested sector through the probe's block callback. The workload rejects any repair or write.

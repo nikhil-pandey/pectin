@@ -3,7 +3,7 @@
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
 #include "../../crates/driver-hevc/native/engine.hpp"
-namespace pectin::hevc { extern uint32_t identity_valid; }
+extern "C" uint32_t pectin_boot_hevc_identity;
 
 // Start-up, ownership, IOMMU2 and interrupt rules were tested on the
 // Pi 5 C0. There is no reset sequence. The first thing that does
@@ -222,7 +222,7 @@ bool usable() noexcept {
     uint32_t on=1;
     (void)kpi_PE_parse_boot_argn("pi5_hevc_irq",&on,sizeof(on));
     return __atomic_load_n(&life,__ATOMIC_ACQUIRE)!=dead_state &&
-        __atomic_load_n(&pectin::hevc::identity_valid,__ATOMIC_ACQUIRE)!=0u &&
+        __atomic_load_n(&pectin_boot_hevc_identity,__ATOMIC_ACQUIRE)!=0u &&
         on!=0u;
 }
 bool suitable() noexcept {

@@ -17,6 +17,7 @@ pectin-driver-power = { path = "../driver-power", default-features = false }
 pectin-driver-rtc = { path = "../driver-rtc", default-features = false }
 pectin-driver-sensors = { path = "../driver-sensors", default-features = false }
 pectin-driver-serial = { path = "../driver-serial", default-features = false }
+pectin-driver-storage = { path = "../driver-storage" }
 pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-kernel-keystore = { path = "../kernel-keystore", default-features = false }
 pectin-platform-bcm2712 = { path = "../platform-bcm2712", default-features = false, features = ["board"] }

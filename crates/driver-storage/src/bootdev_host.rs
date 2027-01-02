@@ -1,13 +1,13 @@
 //! One firmware tree per invocation, then sd:<apfs 0|1>:<GUID or -> probes.
-//! This host archive replaces tests/drivers/bootdev_host_test.cpp.
+//! This Darwin fixture replaces tests/drivers/bootdev_host_test.cpp.
 #![allow(
     unsafe_code,
-    reason = "Darwin command line, UUIDs and the C++ startup driver"
+    reason = "Darwin command line, UUIDs and the scripted kernel interfaces"
 )]
 
-mod disk;
+use pectin_driver_sdhci::disk;
 mod driver;
-mod kpi;
+pub(crate) mod kpi;
 
 use core::ffi::{CStr, c_char, c_int};
 use core::ptr;
@@ -107,8 +107,8 @@ fn probe(probe: &CStr) -> Result<(), ()> {
             uuid_parse(guid.as_ptr(), &mut id);
         }
     }
-    let disk = disk::inspect(partition_type, id, driver::recorded().as_ref());
-    let verdict = if driver::early(disk) {
+    let disk = disk::inspect(partition_type, id, crate::startup::recorded());
+    let verdict = if crate::startup::early(disk.has_apfs, disk.has_root) {
         "EARLY"
     } else {
         "DEFERRED"

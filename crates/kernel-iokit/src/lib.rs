@@ -12,6 +12,10 @@ pub mod class;
 mod dma;
 #[cfg(feature = "native")]
 mod ffi;
+#[cfg(all(not(target_os = "none"), feature = "registration"))]
+mod host_log;
+#[cfg(all(not(target_os = "none"), feature = "registration"))]
+pub use host_log::log_words;
 mod lifetime_mutex;
 mod mmio;
 #[cfg(any(feature = "registration", all(feature = "native", target_os = "none")))]

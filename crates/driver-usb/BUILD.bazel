@@ -1,8 +1,6 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(["native/usb.hpp"], visibility = ["//tests/drivers:__pkg__"])
-
 USB_SRCS = [
     "src/bridge.rs",
     "src/cache.rs",

@@ -43,7 +43,7 @@ fn number(tree: &Tree<'_>, node: &CStr, property: &CStr) -> u32 {
 
 // Keep partial results on rejection. In particular a recognized connector with
 // an invalid thermal curve still needs the driver's full-cooling path.
-pub(crate) fn discover(tree: Tree<'_>, config: &mut Config) {
+pub fn discover(tree: Tree<'_>, config: &mut Config) {
     if tree.get(FAN, c"compatible").is_none() {
         return;
     }

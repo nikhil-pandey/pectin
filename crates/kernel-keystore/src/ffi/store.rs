@@ -29,11 +29,8 @@ mod recovery;
 mod registry;
 mod transaction;
 
-#[cfg(not(target_os = "none"))]
-use super::host_log::log;
 use crate::journal::{self, Fields, MAX_IMAGES, MetaPage, PAGE_SIZE, SLOT_PAGES};
 use io::{Descriptor, Io};
-#[cfg(target_os = "none")]
 use pectin_kernel_iokit::log_words as log;
 
 const MAGIC: &[u8; 8] = b"PECTNV01";

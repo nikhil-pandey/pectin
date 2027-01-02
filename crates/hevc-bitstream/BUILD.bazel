@@ -98,8 +98,8 @@ rust_test(
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = [
-        "//crates/hevc-layout:for_tests",
-        "//crates/hevc-registers:for_tests",
+        "//crates/hevc-layout:driver",
+        "//crates/hevc-registers",
     ],
 )
 

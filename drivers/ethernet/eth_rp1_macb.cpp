@@ -954,7 +954,7 @@ void eth_interrupt(OSObject *, void *, IOService *, int) noexcept {
 }
 
 bool route_interrupt(DriverState &d) noexcept {
-    if (!bootdev::ethernet_interrupt() || !rp1::msi::prepare(rp1::base())) return false;
+    if (!bootdev::pectin_boot_ethernet_interrupt() || !rp1::msi::prepare(rp1::base())) return false;
     if (!d.irq_lock) d.irq_lock = kpi_IOSimpleLockAlloc();
     auto *entry = kpi_IOBSDRegistryEntryForDeviceTree("/arm-io/rp1-msi");
     auto *nub = entry ? static_cast<IOService *>(kpi_OSMetaClassBase_metaCast(entry, "IOService")) : nullptr;
@@ -1134,7 +1134,7 @@ void prepare_boot_mac() noexcept {
 
     /* 2. Firmware FDT ethernet@100000 local-mac-address (patched by ALL Pi 5 / CM5 EEPROMs,
      * including 2024 CM5 firmware where mailbox tag 0x00010003 is unavailable). */
-    if (bootdev::ethernet_mac(mac) && cache_boot_mac(mac, "firmware FDT")) {
+    if (bootdev::pectin_boot_ethernet_mac(mac) && cache_boot_mac(mac, "firmware FDT")) {
         return;
     }
 

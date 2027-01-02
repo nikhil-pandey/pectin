@@ -7,11 +7,12 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
-#[cfg(native_bootdev_host)]
-mod bootdev_host;
 mod bus;
 mod card;
 mod command;
+#[cfg(native_bootdev_host)]
+#[path = "bootdev_host/disk.rs"]
+pub mod disk;
 mod engine;
 mod ffi;
 mod identity;

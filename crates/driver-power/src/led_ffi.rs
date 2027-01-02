@@ -10,21 +10,12 @@ use core::mem::{align_of, offset_of, size_of};
 use core::sync::atomic::Ordering;
 use pectin_kernel_io_pages::IoPages;
 use pectin_platform_bcm2712::aon::Activity;
-use pectin_platform_firmware::Tree;
 
 const _: () = {
     assert!(size_of::<Config>() == 5 && align_of::<Config>() == 1);
     assert!(offset_of!(Config, active_low) == 1 && offset_of!(Config, pin) == 2);
     assert!(offset_of!(Config, trigger) == 3 && offset_of!(Config, start) == 4);
 };
-
-/// # Safety
-/// Lend the initialized, immutable firmware copy throughout the call.
-// SAFETY: led_policy.hpp supplies the bounded firmware tree. No bytes escape.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_led_discover(tree: Tree<'_>) -> Config {
-    led::discover(tree)
-}
 
 #[repr(C)]
 pub struct Hardware {

@@ -20,16 +20,14 @@ rust_library(
         "//conditions:default": [],
     }),
     visibility = [
-        "//crates/driver-hevc:__pkg__",
-        "//crates/hevc-registers:__pkg__",
         "//crates/hevc-videotoolbox:__pkg__",
     ],
 )
 
-# The Rust test harness needs unwinding even in optimized macOS builds.
+# Startup discovery, driver tools and their test harnesses share these
+# layout types. Only the Metal/VideoToolbox library above forces abort.
 rust_library(
-    name = "for_tests",
-    testonly = True,
+    name = "driver",
     srcs = ["src/lib.rs"],
     crate_name = "pectin_hevc_layout",
     edition = "2024",
@@ -55,7 +53,7 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":for_tests", ":hevc-layout", ":unit"],
+    targets = [":driver", ":hevc-layout", ":unit"],
 )
 
 rustfmt_test(

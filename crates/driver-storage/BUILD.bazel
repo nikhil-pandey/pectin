@@ -1,69 +1,105 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
-load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    [
-        "native/boot.hpp",
-        "native/storage.hpp",
-    ],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
-STORAGE_SRCS = [
+STARTUP_SRCS = [
     "src/boot.rs",
     "src/fdt.rs",
     "src/ffi.rs",
     "src/firmware.rs",
     "src/firmware/target.rs",
     "src/lib.rs",
+    "src/startup.rs",
+    "src/startup/root.rs",
+    "src/startup/tree.rs",
+]
+
+STARTUP_DEPS = [
+    "//crates/driver-block",
+    "//crates/driver-hevc",
+    "//crates/driver-power:startup",
+    "//crates/driver-sensors:startup",
+    "//crates/platform-firmware",
+    "//crates/platform-rp1:startup",
 ]
 
 rust_library(
-    name = "apple_block",
-    srcs = [
+    name = "driver-storage",
+    srcs = STARTUP_SRCS + [
         "src/apple_block.rs",
-        "src/lib.rs",
+        "src/startup/sys.rs",
     ],
-    crate_features = ["apple-block"],
     crate_name = "pectin_driver_storage",
     edition = "2024",
-    visibility = ["//crates/kernel-keystore:__pkg__"],
-    deps = ["//crates/driver-block"],
+    visibility = [
+        "//crates/kernel-keystore:__pkg__",
+        "//crates/kernel-runtime:__pkg__",
+    ],
+    deps = STARTUP_DEPS + ["//crates/kernel-iokit:registration"],
 )
 
-rust_static_library(
-    name = "driver-storage",
-    srcs = STORAGE_SRCS,
-    crate_features = ["native"],
-    crate_name = "pectin_driver_storage",
+_APPLE_SILICON = [
+    "@platforms//cpu:aarch64",
+    "@platforms//os:macos",
+]
+
+rust_binary(
+    name = "bootdev_host",
+    testonly = True,
+    srcs = STARTUP_SRCS + [
+        "src/bootdev_host.rs",
+        "src/bootdev_host/driver.rs",
+        "src/bootdev_host/kpi.rs",
+    ],
+    crate_name = "pectin_bootdev_host",
+    crate_root = "src/lib.rs",
     edition = "2024",
+    rustc_flags = ["--cfg=native_bootdev_host"],
+    target_compatible_with = _APPLE_SILICON,
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/driver-block"],
+    deps = STARTUP_DEPS + ["//crates/driver-sdhci:bootdev_disk"],
+)
+
+rust_clippy_test(
+    name = "bootdev_clippy",
+    target_compatible_with = _APPLE_SILICON,
+    targets = [":bootdev_host"],
+)
+
+rustfmt_test(
+    name = "bootdev_rustfmt",
+    target_compatible_with = _APPLE_SILICON,
+    targets = [":bootdev_host"],
 )
 
 rust_test(
     name = "unit",
     size = "small",
-    srcs = STORAGE_SRCS + ["src/firmware/tests.rs"],
+    srcs = STARTUP_SRCS + [
+        "src/apple_block.rs",
+        "src/firmware/tests.rs",
+        "src/startup/sys.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/driver-block"],
+    deps = STARTUP_DEPS + ["//crates/kernel-iokit:registration"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":apple_block", ":driver-storage", ":unit"],
+    targets = [":driver-storage", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":apple_block", ":driver-storage", ":unit"],
+    targets = [":driver-storage", ":unit"],
 )
 
 test_suite(
     name = "tests",
     tests = [
+        ":bootdev_clippy",
+        ":bootdev_rustfmt",
         ":clippy",
         ":rustfmt",
         ":unit",

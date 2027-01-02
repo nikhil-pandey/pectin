@@ -1,17 +1,5 @@
-//! Firmware cooling discovery and freestanding panic trap.
-#![allow(unsafe_code, reason = "C linkage and the freestanding panic trap")]
-
-use crate::fan::Config;
-use pectin_platform_firmware::Tree;
-
-/// # Safety
-/// Lend a live firmware view and a separate, exclusively borrowed zeroed Config.
-/// Keep the initialized firmware copy immutable throughout the call.
-// SAFETY: cooling_policy.hpp passes the bounded firmware copy and a fresh local.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_fan_discover(tree: Tree<'_>, config: &mut Config) {
-    crate::cooling::discover(tree, config);
-}
+//! Freestanding panic trap.
+#![allow(unsafe_code, reason = "freestanding panic trap")]
 
 #[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]

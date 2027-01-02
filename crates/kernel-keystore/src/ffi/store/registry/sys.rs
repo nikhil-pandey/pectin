@@ -2,12 +2,10 @@
 use super::Object;
 use core::ffi::c_char;
 
-// SAFETY: Exact declarations from darwin_abi.hpp and boot_device.hpp.
+// SAFETY: Exact declarations from darwin_abi.hpp.
 // Copy operations return owned references. The OSString and iterator
 // methods lend objects only until the owner is released.
 unsafe extern "C" {
-    #[link_name = "_ZN6pectin7bootdev24copy_root_media_matchingEPcm"]
-    pub(super) fn root_matching(label: *mut c_char, length: usize) -> Object;
     #[link_name = "kpi_PE_parse_boot_argn"]
     pub(in crate::ffi::store) fn read_arg(name: *const c_char, out: Object, len: i32) -> i32;
     #[link_name = "kpi_IOBSDRegistryEntryForDeviceTree"]
@@ -62,3 +60,5 @@ pub(super) fn delay(ms: u32) {
     // SAFETY: Called only by the startup probe thread before the lock.
     unsafe { kpi_IOSleep(ms) };
 }
+
+pub(super) use pectin_driver_storage::startup::root_matching;

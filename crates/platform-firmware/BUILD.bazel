@@ -1,16 +1,10 @@
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
-exports_files(
-    ["native/tree.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 rust_library(
     name = "platform-firmware",
     srcs = [
         "src/fdt.rs",
-        "src/ffi.rs",
         "src/lib.rs",
         "src/radio.rs",
         "src/usb.rs",
@@ -22,6 +16,7 @@ rust_library(
         "//crates/driver-hevc:__pkg__",
         "//crates/driver-power:__pkg__",
         "//crates/driver-sensors:__pkg__",
+        "//crates/driver-storage:__pkg__",
         "//crates/driver-usb:__pkg__",
         "//crates/driver-wifi:__pkg__",
         "//crates/platform-mailbox:__pkg__",

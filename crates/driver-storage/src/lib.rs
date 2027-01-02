@@ -1,5 +1,6 @@
 //! Startup disk selection and shared SD, NVMe and Apple block storage policy.
 #![no_std]
+#![cfg_attr(native_bootdev_host, no_main)]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
@@ -7,13 +8,12 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
-#[cfg(feature = "apple-block")]
+#[cfg(not(native_bootdev_host))]
 pub mod apple_block;
-#[cfg(any(feature = "native", test))]
 mod boot;
-#[cfg(any(feature = "native", test))]
+#[cfg(native_bootdev_host)]
+mod bootdev_host;
 mod fdt;
-#[cfg(any(feature = "native", test))]
 mod ffi;
-#[cfg(any(feature = "native", test))]
 mod firmware;
+pub mod startup;

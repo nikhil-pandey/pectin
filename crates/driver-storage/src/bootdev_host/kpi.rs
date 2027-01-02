@@ -2,6 +2,11 @@
 //! The driver may publish /chosen matching, but starting a kernel thread
 //! or publishing platform properties would escape this fixture.
 
+#![allow(
+    non_snake_case,
+    non_upper_case_globals,
+    reason = "Match the XNU import names used in production"
+)]
 use super::Firmware;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::{null, null_mut};
@@ -27,48 +32,36 @@ fn object(tag: &'static u8) -> Object {
     core::ptr::from_ref(tag).cast_mut().cast()
 }
 
-// SAFETY: The following exports implement the corresponding declarations
-// from darwin_abi.hpp only in the standalone host executable. No live XNU
-// service or firmware producer participates in this process.
-#[unsafe(no_mangle)]
-static mut kpi_gIOServicePlane: Borrow = null();
+// Match the production signatures, with direct calls in the host fixture.
+pub(crate) static mut kpi_gIOServicePlane: Borrow = null();
 
-#[unsafe(no_mangle)]
-extern "C" fn kpi_PE_parse_boot_argn(_: Text, _: Object, _: c_int) -> c_int {
+pub(crate) unsafe fn kpi_PE_parse_boot_argn(_: Text, _: Object, _: c_int) -> c_int {
     0
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOService_getPlatform() -> Object {
+pub(crate) unsafe fn kpi_IOService_getPlatform() -> Object {
     null_mut()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IORegistryEntry_setPropStr(_: Object, _: Text, _: Text) -> bool {
+pub(crate) unsafe fn kpi_IORegistryEntry_setPropStr(_: Object, _: Text, _: Text) -> bool {
     abort()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IORegistryEntry_setPropU64(_: Object, _: Text, _: u64, _: u32) -> bool {
+pub(crate) unsafe fn kpi_IORegistryEntry_setPropU64(_: Object, _: Text, _: u64, _: u32) -> bool {
     abort()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IORegistryEntry_copyParentEntry(_: Borrow, _: Borrow) -> Object {
+pub(crate) unsafe fn kpi_IORegistryEntry_copyParentEntry(_: Borrow, _: Borrow) -> Object {
     abort()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOCreateThread(_: unsafe extern "C" fn(Object), _: Object) -> Object {
+pub(crate) unsafe fn kpi_IOCreateThread(_: unsafe extern "C" fn(Object), _: Object) -> Object {
     abort()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOExitThread() {
+pub(crate) unsafe fn kpi_IOExitThread() {
     abort()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOSleep(_: u32) {
+pub(crate) unsafe fn kpi_IOSleep(_: u32) {
     abort()
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kpi_IOBSDRegistryEntryForDeviceTree(path: Text) -> Object {
-    // SAFETY: boot_device.cpp lends a terminated path for this lookup.
+pub(crate) unsafe fn kpi_IOBSDRegistryEntryForDeviceTree(path: Text) -> Object {
+    // SAFETY: Startup lends a terminated path for this lookup.
     if unsafe { CStr::from_ptr(path) } == c"/chosen" {
         object(&CHOSEN)
     } else {
@@ -76,8 +69,7 @@ unsafe extern "C" fn kpi_IOBSDRegistryEntryForDeviceTree(path: Text) -> Object {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kpi_IORegistryEntry_copyProperty(entry: Borrow, key: Text) -> Object {
+pub(crate) unsafe fn kpi_IORegistryEntry_copyProperty(entry: Borrow, key: Text) -> Object {
     if entry != object(&CHOSEN) {
         return null_mut();
     }
@@ -90,8 +82,7 @@ unsafe extern "C" fn kpi_IORegistryEntry_copyProperty(entry: Borrow, key: Text) 
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kpi_OSMetaClassBase_metaCast(value: Borrow, name: Text) -> Object {
+pub(crate) unsafe fn kpi_OSMetaClassBase_metaCast(value: Borrow, name: Text) -> Object {
     // SAFETY: The driver requests a class using a NUL-terminated name.
     let tag = match unsafe { CStr::from_ptr(name) }.to_bytes() {
         b"IORegistryEntry" => &CHOSEN,
@@ -107,27 +98,26 @@ unsafe extern "C" fn kpi_OSMetaClassBase_metaCast(value: Borrow, name: Text) -> 
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn kpi_OSData_getBytesNoCopy(_: Borrow) -> Borrow {
+pub(crate) unsafe fn kpi_OSData_getBytesNoCopy(_: Borrow) -> Borrow {
     FIRMWARE.get().unwrap().range.as_ptr().cast()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_OSData_getLength(_: Borrow) -> u32 {
+pub(crate) unsafe fn kpi_OSData_getLength(_: Borrow) -> u32 {
     if env::var_os("BAD_RANGE_LEN").is_some() {
         12
     } else {
         16
     }
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_OSObject_release(_: Borrow) {}
-#[unsafe(no_mangle)]
-extern "C" fn kpi_OSObject_retain(_: Borrow) {}
+pub(crate) unsafe fn kpi_OSObject_release(_: Borrow) {}
+pub(crate) unsafe fn kpi_OSObject_retain(_: Borrow) {}
 
 // The firmware pages have a 1:1 physical mapping. Never let an oversized
 // recorded length expose unrelated host memory through the volatile copy.
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOMemoryDescriptor_withPhysicalAddress(base: u64, length: u64, _: u32) -> Object {
+pub(crate) unsafe fn kpi_IOMemoryDescriptor_withPhysicalAddress(
+    base: u64,
+    length: u64,
+    _: u32,
+) -> Object {
     let Some(tree) = FIRMWARE.get() else {
         return null_mut();
     };
@@ -136,33 +126,28 @@ extern "C" fn kpi_IOMemoryDescriptor_withPhysicalAddress(base: u64, length: u64,
     }
     tree.pages.as_ptr().cast_mut().cast()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOMemoryDescriptor_map(memory: Object, _: u32) -> Object {
+pub(crate) unsafe fn kpi_IOMemoryDescriptor_map(memory: Object, _: u32) -> Object {
     memory
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOMemoryMap_getVirtualAddress(mapping: Object) -> usize {
+pub(crate) unsafe fn kpi_IOMemoryMap_getVirtualAddress(mapping: Object) -> usize {
     mapping.expose_provenance()
 }
 
-// SAFETY: Darwin stdlib.h. The native driver releases its temporary copy
+// SAFETY: Darwin stdlib.h. The Rust driver releases its temporary copy
 // with IOFreeData and owns the linked targets for the life of the process.
 unsafe extern "C" {
     fn calloc(count: usize, size: usize) -> Object;
     fn free(ptr: Object);
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOMallocData(n: usize) -> Object {
+pub(crate) unsafe fn kpi_IOMallocData(n: usize) -> Object {
     // SAFETY: calloc returns zeroed, suitably aligned storage or null.
     unsafe { calloc(1, n) }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kpi_IOFreeData(data: Object, _: usize) {
+pub(crate) unsafe fn kpi_IOFreeData(data: Object, _: usize) {
     // SAFETY: The driver is returning the allocation from IOMallocData once.
     unsafe { free(data) }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kpi_uuid_parse(text: Text, out: *mut [u8; 16]) -> c_int {
+pub(crate) unsafe fn kpi_uuid_parse(text: Text, out: *mut [u8; 16]) -> c_int {
     // SAFETY: The driver passes a terminated input and a disjoint UUID buffer.
     unsafe { super::uuid_parse(text, out) }
 }
@@ -174,8 +159,7 @@ fn capture<const N: usize>(buffer: &'static OnceLock<[u8; N]>, source: &[u8]) ->
     CStr::from_bytes_until_nul(buffer.get_or_init(|| data)).unwrap()
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kpi_OSData_withBytes(data: Borrow, len: u32) -> Object {
+pub(crate) unsafe fn kpi_OSData_withBytes(data: Borrow, len: u32) -> Object {
     // SAFETY: The serialized identifier is readable for the declared byte count.
     let bytes = unsafe { core::slice::from_raw_parts(data.cast(), len as usize) };
     if capture(&ROOT, bytes).to_bytes_with_nul().len() != bytes.len() {
@@ -184,8 +168,7 @@ unsafe extern "C" fn kpi_OSData_withBytes(data: Borrow, len: u32) -> Object {
     object(&DATA)
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kpi_IORegistryEntry_setPropObj(entry: Object, key: Text, _: Object) -> bool {
+pub(crate) unsafe fn kpi_IORegistryEntry_setPropObj(entry: Object, key: Text, _: Object) -> bool {
     // SAFETY: The driver lends a terminated property key.
     if entry == object(&CHOSEN) && unsafe { CStr::from_ptr(key) } == c"root-matching" {
         let root = CStr::from_bytes_until_nul(ROOT.get().unwrap()).unwrap();
@@ -197,25 +180,21 @@ unsafe extern "C" fn kpi_IORegistryEntry_setPropObj(entry: Object, key: Text, _:
     true
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kpi_IOService_serviceMatching(name: Text, _: Object) -> Object {
+pub(crate) unsafe fn kpi_IOService_serviceMatching(name: Text, _: Object) -> Object {
     // SAFETY: The service name is a C string literal.
     let name = unsafe { CStr::from_ptr(name) };
     std::println!("[harness] serviceMatching({})", name.to_string_lossy());
     object(&DICT)
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_OSDictionary_withCapacity(_: u32) -> Object {
+pub(crate) unsafe fn kpi_OSDictionary_withCapacity(_: u32) -> Object {
     object(&DICT)
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kpi_OSString_withCString(text: Text) -> Object {
+pub(crate) unsafe fn kpi_OSString_withCString(text: Text) -> Object {
     // SAFETY: The driver lends its formatted, terminated UUID.
     capture(&UUID, unsafe { CStr::from_ptr(text) }.to_bytes());
     object(&STRING)
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn kpi_OSDictionary_setObject(_: Object, key: Text, value: Borrow) -> bool {
+pub(crate) unsafe fn kpi_OSDictionary_setObject(_: Object, key: Text, value: Borrow) -> bool {
     if value == object(&STRING) {
         // SAFETY: The native dictionary key is a terminated literal.
         let key = unsafe { CStr::from_ptr(key) };
@@ -230,40 +209,26 @@ unsafe extern "C" fn kpi_OSDictionary_setObject(_: Object, key: Text, value: Bor
 }
 
 // No IOMedia on the host. The Pi exercises root_resolved.
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOBSDNameMatching(_: Text) -> Object {
+pub(crate) unsafe fn kpi_IOBSDNameMatching(_: Text) -> Object {
     null_mut()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOService_getMatchingServices(_: Object) -> Object {
+pub(crate) unsafe fn kpi_IOService_getMatchingServices(_: Object) -> Object {
     null_mut()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_OSCollectionIterator_getNextObject(_: Object) -> Object {
+pub(crate) unsafe fn kpi_OSCollectionIterator_getNextObject(_: Object) -> Object {
     null_mut()
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IORegistryEntry_getRegistryEntryID(_: Object) -> u64 {
+pub(crate) unsafe fn kpi_IORegistryEntry_getRegistryEntryID(_: Object) -> u64 {
     0
 }
-#[unsafe(no_mangle)]
-extern "C" fn kpi_OSString_getCStringNoCopy(_: Borrow) -> Text {
+pub(crate) unsafe fn kpi_OSString_getCStringNoCopy(_: Borrow) -> Text {
     c"".as_ptr()
 }
 
-// SAFETY: The kernel log trampoline passes a C format string and scalar
-// argument words. Its %s arguments remain live through this synchronous call.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_darwin_iolog_tramp(fmt: Text, args: *const u64, count: usize) {
+// SAFETY: Format arguments are live for the synchronous log call.
+pub(crate) unsafe fn log(fmt: &CStr, words: &[u64]) {
     use std::io::Write;
-    // SAFETY: The driver supplies the literal and exactly count words.
-    let fmt = unsafe { CStr::from_ptr(fmt) }.to_bytes();
-    let words = if count == 0 {
-        &[]
-    } else {
-        // SAFETY: A non-empty argument array lives on the calling stack.
-        unsafe { core::slice::from_raw_parts(args, count) }
-    };
+    let fmt = fmt.to_bytes();
     let mut words = words.iter().copied();
     let mut output = std::io::stdout().lock();
     let mut bytes = fmt.iter().copied();

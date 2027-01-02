@@ -1,36 +1,23 @@
 #!/bin/sh
-# Host tests for boot_device.cpp (startup drive selection). The firmware FDTs are the real
+# Host tests for Rust startup drive selection. The firmware FDTs are the real
 # Raspberry Pi 5 bcm2712-rpi-5-b.dtb plus the /chosen bootargs and /chosen/bootloader nodes the
 # Pi firmware adds at boot (documented properties), compiled with dtc.
-#   sh tests/drivers/run_bootdev_tests.sh <kext build dir> <bcm2712-rpi-5-b.dtb>
+#   sh tests/drivers/run_bootdev_tests.sh <bcm2712-rpi-5-b.dtb>
 #   sh tests/drivers/run_bootdev_tests.sh --binary <bootdev_host_rust> <bcm2712-rpi-5-b.dtb>
-# Needs Apple clang++ (host), Bazelisk and dtc. Firmware stays local.
+# Needs an Apple silicon host, Bazelisk and dtc. Firmware stays local.
 set -u
 H=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 if test "${1:-}" != --binary; then
     set -e
-    OBJ=${1:?usage: run_bootdev_tests.sh <kext build dir> <bcm2712-rpi-5-b.dtb>}
-    DTB=${2:?usage: run_bootdev_tests.sh <kext build dir> <bcm2712-rpi-5-b.dtb>}
+    DTB=${1:?usage: run_bootdev_tests.sh <bcm2712-rpi-5-b.dtb>}
     root="$H/../.."
     (
         cd "$root"
         bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
-            --symlink_prefix="$W/bazel-" -c opt //crates/driver-storage //crates/driver-hevc \
-            //crates/driver-power //crates/driver-sdhci:bootdev_host //crates/driver-sensors //crates/platform-rp1
+            --symlink_prefix="$W/bazel-" -c opt //crates/driver-storage:bootdev_host
     )
-    run_bootdev() {
-        /usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w -Wl,-dead_strip \
-            -I "$root/kernel/runtime" -I "$root/platform/bcm2712" -I "$root/drivers/storage" \
-            -I "$root/drivers/usb" \
-            -I "$OBJ" "$root/drivers/storage/boot_device.cpp" "$@" -o "$W/bdtest"
-        sh "$H/run_bootdev_tests.sh" --binary "$W/bdtest" "$DTB"
-    }
-    crates="$W/bazel-bin/crates"
-    run_bootdev \
-        "$crates/driver-storage/libpectin_driver_storage.a" "$crates/driver-hevc/libpectin_driver_hevc.a" \
-        "$crates/driver-power/libpectin_driver_power.a" "$crates/driver-sdhci/libpectin_bootdev_host.a" \
-        "$crates/driver-sensors/libpectin_driver_sensors.a" "$crates/platform-rp1/libpectin_platform_rp1.a"
+    sh "$H/run_bootdev_tests.sh" --binary "$W/bazel-bin/crates/driver-storage/bootdev_host" "$DTB"
     exit 0
 fi
 cp "$2" "$W/bdtest" || exit 1

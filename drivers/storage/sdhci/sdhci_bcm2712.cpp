@@ -1419,7 +1419,7 @@ bool register_service() noexcept {
     const bool requested = kpi_PE_parse_boot_argn("pectin_gpt_repair", &repair_arg, sizeof repair_arg) &&
                            repair_arg == 1;
     card::Repair result;
-    const auto root = bootdev::recorded_gpt_uuid();
+    const auto root = bootdev::pectin_boot_gpt_uuid();
     const auto disk = card::pectin_sdhci_inspect(&kCard, g_ctl.capacity.blocks(), g_ctl.block_count,
                                                  requested, &result, root, card::copy_header);
     if (requested) klog("[pectin:sd] partition header repair %s\n",
@@ -1432,7 +1432,7 @@ bool register_service() noexcept {
      * firmware booted from the SD card. Any other card (including one with macOS on it while the
      * Pi booted from USB) is a data card published after root, so it never takes the startup
      * disk's BSD unit. */
-    if (!bootdev::publish_sd_before_root(disk.hasApfs, disk.hasRoot)) {
+    if (!bootdev::pectin_boot_publish_sd(disk.hasApfs, disk.hasRoot)) {
         g_ctl.is_root_card = false;
         g_ctl.publish_deferred = true;
         klog("[pectin:sd] card is not the startup disk -> publishing it after the root device is "

@@ -1,12 +1,14 @@
 //! Hosted Darwin diagnostics shared with the simulated kernel log.
 
+#![allow(unsafe_code, reason = "Darwin diagnostic string pointers")]
 use core::ffi::{CStr, c_char};
 use core::fmt::Write;
 use std::string::String;
 
 // The service uses strings, unsigned and signed integers, and padded hex.
-// SAFETY: All %s arguments must address live NUL-terminated strings.
-pub(crate) unsafe fn log(format: &CStr, arguments: &[u64]) {
+/// # Safety
+/// All %s arguments must address live NUL-terminated strings.
+pub unsafe fn log_words(format: &CStr, arguments: &[u64]) {
     let mut output = String::new();
     let mut args = arguments.iter().copied();
     let mut bytes = format.to_bytes().iter().copied();

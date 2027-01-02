@@ -163,7 +163,7 @@ rust_test(
     edition = "2024",
     deps = [
         "//crates/hevc-bitstream:for_tests",
-        "//crates/hevc-layout:for_tests",
+        "//crates/hevc-layout:driver",
     ],
 )
 

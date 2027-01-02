@@ -1,4 +1,4 @@
-//! Native XNU and boot-media entry points used by the EAN service. The hosted workload
+//! Native XNU entry points used by the EAN service. The hosted workload
 //! uses Rust methods on its own objects instead.
 use super::Object;
 use core::ffi::{c_char, c_void};
@@ -24,8 +24,6 @@ unsafe extern "C" {
     pub(super) fn to_absolute(ns: u64, ticks: *mut u64);
     #[link_name = "kpi_IOCreateThread"]
     pub(super) fn create_thread(callback: unsafe extern "C" fn(Object), arg: Object) -> Object;
-    #[link_name = "_ZN6pectin7bootdev15booted_from_usbEv"]
-    pub(super) fn usb() -> bool;
     #[link_name = "kpi_IOMallocData"]
     pub(super) fn allocate(bytes: usize) -> Object;
     #[link_name = "kpi_IOFreeData"]
@@ -70,3 +68,5 @@ unsafe extern "C" {
 }
 
 pub(super) use pectin_kernel_iokit::with_module;
+
+pub(super) use pectin_driver_storage::startup::usb;

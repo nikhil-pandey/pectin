@@ -52,6 +52,9 @@ struct Preparation {
     collocated_frame: u8,
 }
 
+// Keep the 44-byte Sizes result in the caller, as in hevc-layout. A
+// freestanding memcpy from an intermediate record can clobber XNU’s x18.
+#[cfg_attr(target_os = "none", inline(always))]
 pub fn open(
     version: u32,
     frames: u32,

@@ -28,5 +28,5 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     unsafe { core::arch::asm!("2: brk #0", "b 2b", options(noreturn, nostack)) }
 }
 
-pub use led::Config as LedConfig;
+pub use led::{Config as LedConfig, discover as discover_led};
 pub use led_ffi::{Hardware as LedHardware, Startup as LedStartup, start_led};

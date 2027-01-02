@@ -18,7 +18,7 @@ pub(crate) enum Route {
 }
 
 fn destination<'a>(tree: &'a Tree<'_>) -> Option<&'a [u8]> {
-    let bytes = tree.bytes()?;
+    let bytes = tree.bytes();
     let alias = |name: &[u8]| property(bytes, b"/aliases", name);
     if let Some(console) = alias(b"console") {
         return Some(console);

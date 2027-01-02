@@ -8,7 +8,6 @@ KEYSTORE_SRCS = [
     "src/crc32.rs",
     "src/erase.rs",
     "src/ffi.rs",
-    "src/ffi/host_log.rs",
     "src/ffi/identity.rs",
     "src/ffi/store.rs",
     "src/ffi/store/api.rs",
@@ -30,7 +29,7 @@ KEYSTORE_SRCS = [
 ]
 
 KEYSTORE_DEPS = [
-    "//crates/driver-storage:apple_block",
+    "//crates/driver-storage",
     "//crates/kernel-iokit:registration",
     "//crates/platform-mailbox-channel",
 ]

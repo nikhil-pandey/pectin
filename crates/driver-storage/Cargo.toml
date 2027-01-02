@@ -5,13 +5,14 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[lib]
-crate-type = ["rlib", "staticlib"]
-
-[features]
-default = ["native"]
-native = []
-apple-block = []
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_bootdev_host)'] }
 
 [dependencies]
 pectin-driver-block = { path = "../driver-block" }
+pectin-driver-hevc = { path = "../driver-hevc" }
+pectin-driver-power = { path = "../driver-power", default-features = false }
+pectin-driver-sensors = { path = "../driver-sensors", default-features = false }
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
+pectin-platform-firmware = { path = "../platform-firmware" }
+pectin-platform-rp1 = { path = "../platform-rp1", default-features = false }

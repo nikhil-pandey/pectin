@@ -38,7 +38,7 @@ constinit ActiveHost hosts[kFunctions]{};
 
 bool bring_up() {
     xhci::host::Tuning tuning[kFunctions]{};
-    const auto mask = bootdev::usb_interrupts(tuning);
+    const auto mask = bootdev::pectin_boot_usb_interrupts(tuning);
     if (!mask) return false;
     const auto base = pectin_rp1_acquire_base();
     if (!base || !rp1::msi::prepare(base)) return false;

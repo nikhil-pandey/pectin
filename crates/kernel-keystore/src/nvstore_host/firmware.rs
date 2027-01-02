@@ -1,8 +1,8 @@
 //! Only the synthetic firmware responses enter the host identity cache.
 use super::{env, sscanf};
-use crate::ffi::host_log::log;
 use crate::identity::{BOARD_OTP, BoardKeys};
 use core::ffi::{c_char, c_int};
+use pectin_kernel_iokit::log_words as log;
 use pectin_platform_mailbox_channel::Simulated;
 
 // SAFETY: Darwin stdlib.h declares the serial parser with an optional end pointer.
