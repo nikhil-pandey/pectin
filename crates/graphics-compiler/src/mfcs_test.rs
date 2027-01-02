@@ -127,8 +127,7 @@ fn path<const N: usize>(directory: &CStr, suffix: &[u8]) -> CString {
 // for the invocation and report their combined totals once.
 unsafe extern "C" {
     fn test_ws_storm(directory: *const c_char);
-    fn pectin_mfcs_render_cases(directory: *const c_char);
-    fn pectin_mfcs_captures(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
+    fn pectin_mfcs_render_cases(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
 }
 
 fn main(args: &[&CStr]) -> c_int {
@@ -176,12 +175,10 @@ fn main(args: &[&CStr]) -> c_int {
     blit::copy(&mut run);
     tile::run(&mut run, directory);
     constants::run(&mut run, directory);
-    // SAFETY: The directory and initialized fixture outlive this group.
-    unsafe { pectin_mfcs_render_cases(directory.as_ptr()) };
-    threadgroup::run(&mut run, directory);
     let (mut passed, mut failed) = (0, 0);
     // SAFETY: Both totals are disjoint and all directory bytes stay live.
-    unsafe { pectin_mfcs_captures(directory.as_ptr(), &mut passed, &mut failed) };
+    unsafe { pectin_mfcs_render_cases(directory.as_ptr(), &mut passed, &mut failed) };
+    threadgroup::run(&mut run, directory);
     geometry::run(&mut run, directory);
     depth::run(&mut run, directory);
     linked::functions(&mut run, directory);

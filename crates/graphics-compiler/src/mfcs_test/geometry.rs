@@ -9,6 +9,7 @@ use core::ffi::CStr;
 mod barrier;
 mod depth;
 mod layers;
+mod multisample;
 mod vertex;
 
 #[derive(Default)]
@@ -142,6 +143,7 @@ fn tolerance(format: u32, reference: f64) -> f64 {
 
 pub(super) fn run(run: &mut Run, directory: &CStr) {
     let section = |folder| Section { directory, folder };
+    multisample::run(run, section("ms"));
     layers::run(run, section("lay"), true);
     layers::run(run, section("pt"), false);
     depth::run(run, section("dep"));

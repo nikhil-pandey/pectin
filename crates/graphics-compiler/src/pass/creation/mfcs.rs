@@ -32,6 +32,18 @@ impl Descriptor {
         };
     }
 
+    pub(crate) fn samples(&mut self, count: u32) {
+        self.samples = count;
+    }
+
+    pub(crate) fn resolve(&mut self, (handle, va): (u32, u32), pitch: u32) {
+        let target = &mut self.color[0];
+        target.resolve = 1;
+        target.resolve_handle = handle;
+        target.resolve_va = va;
+        target.resolve_pitch = pitch;
+    }
+
     pub(crate) fn layers(&mut self, count: u32, stride: u32) {
         self.layers = count;
         self.color[0].layer_stride = stride;

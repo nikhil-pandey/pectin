@@ -1015,6 +1015,12 @@ impl PipelineState {
     }
 
     #[cfg(native_mfcs_test)]
+    pub(crate) fn multisample(&mut self, count: u32, coverage: u8) {
+        self.sample_count = count;
+        self.alpha_to_coverage = coverage;
+    }
+
+    #[cfg(native_mfcs_test)]
     pub(crate) fn depth_stencil(&mut self, depth: u32, stencil: u32) {
         self.depth_format = depth;
         self.stencil_format = stencil;

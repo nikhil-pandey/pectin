@@ -212,6 +212,8 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/graphics-compiler/src/mfcs_test/geometry/barrier.rs",
     "crates/graphics-compiler/src/mfcs_test/geometry/depth.rs",
     "crates/graphics-compiler/src/mfcs_test/geometry/layers.rs",
+    "crates/graphics-compiler/src/mfcs_test/geometry/multisample.rs",
+    "crates/graphics-compiler/src/mfcs_test/geometry/multisample/compare.rs",
     "crates/graphics-compiler/src/mfcs_test/geometry/vertex.rs",
     "crates/graphics-compiler/src/mfcs_test/kernels.rs",
     "crates/graphics-compiler/src/mfcs_test/kernels/backdrop.rs",

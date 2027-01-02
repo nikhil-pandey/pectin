@@ -201,6 +201,8 @@ COMPARISON_BACKENDS = {
             "src/mfcs_test/geometry/barrier.rs",
             "src/mfcs_test/geometry/depth.rs",
             "src/mfcs_test/geometry/layers.rs",
+            "src/mfcs_test/geometry/multisample.rs",
+            "src/mfcs_test/geometry/multisample/compare.rs",
             "src/mfcs_test/geometry/vertex.rs",
             "src/mfcs_test/kernels.rs",
             "src/mfcs_test/kernels/backdrop.rs",

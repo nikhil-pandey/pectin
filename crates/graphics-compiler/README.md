@@ -157,6 +157,10 @@ packets offline, including the count and limits of bounded draws.
 The [geometry captures](src/mfcs_test/geometry.rs) read the emitted vertex stride and the number of jobs
 ended by barriers, including a barrier with no intervening draw. The private-array and non-finite cases
 compare RGBA32Float pixels bit for bit. The depth-state comparison retains the one-row slope exception.
+The [multisample captures](src/mfcs_test/geometry/multisample.rs) check each stored sample, the hardware
+resolve and a fragment shader's weighted sum. Their [comparison](src/mfcs_test/geometry/multisample/compare.rs)
+allows 0.25% of samples or pixels at triangle edges and 8% variation in alpha-to-coverage counts. Five
+invalid configurations must produce the expected diagnostics.
 The [layered and point cases](src/mfcs_test/geometry/layers.rs) check the viewport and every array slice.
 Pixels outside the active layers must remain byte-identical. Within the pass the comparison accounts for
 vertex snapping at triangle edges and one-pixel rasterization differences for lines and points.
