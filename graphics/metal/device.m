@@ -1199,7 +1199,6 @@ _Static_assert(sizeof(struct rv_used_set) == 24 && _Alignof(struct rv_used_set) 
 @end
 
 #include "encoder/textures.h"
-#include "encoder/inline_data.h"
 #include "../../crates/graphics-metal/native/projection.h"
 
 struct rv_mirror_set;

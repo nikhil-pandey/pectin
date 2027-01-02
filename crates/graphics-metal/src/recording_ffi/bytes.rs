@@ -1,6 +1,7 @@
 //! Fragment configuration and setBytes: storage. The device owns the slots and frees them
 //! after the last draw or dispatch. The caller's bytes never escape a setter.
 
+use super::inline::InlineData;
 use super::{free, malloc, realloc};
 use crate::encoder::{self, InlineCopy};
 use crate::recording::{Buffer, render};
@@ -80,36 +81,47 @@ impl Storage<'_> {
 }
 
 /// # Safety
-/// Lend the distinct fields of one WindowServer slot, initially zeroed
-/// or populated by this setter. A copyable source must be disjoint and
-/// readable for length bytes. Keep the allocation until reuse or teardown.
-// SAFETY: The inline_data.h adapter checks the local array's exact size.
+/// The slot must belong to a live encoder. Read at most the active length
+/// and finish before the next update or teardown.
+// SAFETY: native/encoder.h checks the ivar layout on both architectures.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_inline_copy(
-    mut storage: Storage<'_>,
-    active: &mut usize,
-    local: &mut [MaybeUninit<u8>; 512],
-    source: *const u8,
-    length: usize,
-) {
-    *active = 0;
+unsafe extern "C" fn pectin_inline_bytes(slot: &InlineData) -> *const u8 {
+    match slot.length {
+        0 => ptr::null(),
+        length if length <= slot.local.len() => slot.local.as_ptr().cast(),
+        _ => slot.large,
+    }
+}
+
+/// # Safety
+/// Lend one exclusive WindowServer slot, initially zeroed or populated by
+/// this setter. The source must be disjoint and readable for length bytes.
+/// Keep the allocation until reuse or teardown.
+// SAFETY: native/encoder.h checks the slot layout and local array's exact size.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_inline_copy(slot: &mut InlineData, source: *const u8, length: usize) {
+    slot.length = 0;
     if source.is_null() {
         return;
     }
-    match encoder::inline_copy(length, local.len()) {
+    match encoder::inline_copy(length, slot.local.len()) {
         InlineCopy::Empty => return,
         InlineCopy::Local => {
             // SAFETY: The length fits this disjoint local array.
-            unsafe { ptr::copy_nonoverlapping(source, local.as_mut_ptr().cast(), length) };
+            unsafe { ptr::copy_nonoverlapping(source, slot.local.as_mut_ptr().cast(), length) };
         }
         InlineCopy::Large => {
+            let mut storage = Storage {
+                bytes: &mut slot.large,
+                capacity: &mut slot.capacity,
+            };
             // SAFETY: The slot retains its private allocation even for local copies.
             if !unsafe { storage.store(source, length, Growth::Resize) } {
                 return;
             }
         }
     }
-    *active = length;
+    slot.length = length;
 }
 
 /// # Safety

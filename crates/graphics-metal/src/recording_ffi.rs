@@ -8,6 +8,7 @@
 mod bytes;
 mod commands;
 mod events;
+mod inline;
 mod queue;
 mod resources;
 

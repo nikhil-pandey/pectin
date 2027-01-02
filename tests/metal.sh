@@ -23,8 +23,21 @@ if [[ "$exports" != "_OBJC_CLASS_\$_$principal" ]]; then
     exit 1
 fi
 mkdir -p "$WORK/caps"
+(
+    cd "$ROOT"
+    flags=("--symlink_prefix=${WORK#"$ROOT"/}/bazel-")
+    if [[ "$ARCH" == x86_64 ]]; then
+        flags+=(--platforms=@rules_rs//rs/platforms:x86_64-apple-darwin)
+    fi
+    bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
+        --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
+        "${flags[@]}" //crates/graphics-metal:encoder_test
+)
 cd "$WORK"
-for t in bundle_host_test texture_bindings inline_data ahead_host_test client_memory layer_caps_test ycc2p_ivars deferred_test ws_fn_test mip_host_test cs_honest_test fill_host_test copy_host_test tile_host_test ws_air_host_test swz_host_test tt_host_test caps_host_test ms_host_test lay_host_test stitch_refl_test blitall_host_test smp_host_test vst_host_test par_host_test bar_host_test p3_host_test p4_host_test reflection_host_test argument_encoder_host_test; do
+xcrun clang -arch "$ARCH" -fobjc-arc -g -framework Foundation -framework Metal \
+    "$ROOT/tests/metal/inline_data.m" bazel-bin/crates/graphics-metal/libpectin_graphics_metal_encoder_test.a \
+    -o inline_data
+for t in bundle_host_test texture_bindings ahead_host_test client_memory layer_caps_test ycc2p_ivars deferred_test ws_fn_test mip_host_test cs_honest_test fill_host_test copy_host_test tile_host_test ws_air_host_test swz_host_test tt_host_test caps_host_test ms_host_test lay_host_test stitch_refl_test blitall_host_test smp_host_test vst_host_test par_host_test bar_host_test p3_host_test p4_host_test reflection_host_test argument_encoder_host_test; do
   xcrun clang -arch "$ARCH" "-DPECTIN_DEVICE_CLASS=\"$principal\"" -I"$ROOT/graphics/compiler" -I"$ROOT/graphics/v3d" -fobjc-arc -g -framework Foundation -framework Metal -framework IOSurface -framework CoreVideo -framework QuartzCore "$ROOT/tests/metal/$t.m" -o "$t"
 done
 mkdir -p client

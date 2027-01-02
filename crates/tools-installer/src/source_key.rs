@@ -420,6 +420,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/graphics-metal/src/diagnostics/tests.rs",
     "crates/graphics-metal/src/draw_ffi/tests.rs",
     "crates/graphics-metal/src/encoder_ffi/tests.rs",
+    "crates/graphics-metal/src/encoder_test.rs",
     "crates/graphics-metal/src/fixed_test.rs",
     "crates/graphics-metal/src/fixed_test/display.rs",
     "crates/graphics-metal/src/fixed_test/draw.rs",

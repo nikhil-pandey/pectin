@@ -76,6 +76,7 @@ DEVICE_SRCS = [
     "src/recording_ffi/bytes.rs",
     "src/recording_ffi/commands.rs",
     "src/recording_ffi/events.rs",
+    "src/recording_ffi/inline.rs",
     "src/recording_ffi/queue.rs",
     "src/recording_ffi/resources.rs",
     "src/recording_ffi/resources/mirrors.rs",
@@ -118,6 +119,19 @@ rust_static_library(
     edition = "2024",
     rustc_flags = DEVICE_FLAGS,
     deps = ["//crates/graphics-layout"],
+)
+
+# Independent ivar checks linked only to the ARC fixture that loads the signed bundle.
+rust_static_library(
+    name = "encoder_test",
+    testonly = True,
+    srcs = [
+        "src/encoder_test.rs",
+        "src/recording_ffi/inline.rs",
+    ],
+    crate_name = "pectin_graphics_metal_encoder_test",
+    crate_root = "src/encoder_test.rs",
+    edition = "2024",
 )
 
 # Live IOKit connection and BGRA output, isolated from the host mocks.
@@ -232,6 +246,7 @@ rust_clippy_test(
     targets = [
         ":device",
         ":device_unit",
+        ":encoder_test",
         ":fixed_scene",
         ":fixed_test",
         ":graphics-metal",
@@ -246,6 +261,7 @@ rustfmt_test(
     targets = [
         ":device",
         ":device_unit",
+        ":encoder_test",
         ":fixed_scene",
         ":fixed_test",
         ":graphics-metal",

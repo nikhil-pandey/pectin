@@ -597,7 +597,7 @@ Each encoder lends exclusive, initially zeroed pointer and capacity fields. The 
 disjoint from the encoder's storage and readable through the copy. A slot keeps its allocation until growth
 or native teardown. Render and compute keep the full byte count until constructing the compiler binding.
 
-- [WindowServer](../../graphics/metal/encoder/inline_data.h) clears the active length before copying, keeps
+- [WindowServer](src/recording_ffi/bytes.rs) clears the active length before copying, keeps
   up to 512 bytes in the slot and rejects lengths beyond `UINT32_MAX`. A failed growth leaves the slot inactive.
 - Application render clears the old binding before resizing. It keeps the new bytes through draw upload.
 - Compute first updates the built-in slots for lengths through 256, including zero. A missing source leaves
@@ -610,6 +610,11 @@ They cover 65,152 unaligned and aligned word writes, 65,536 texture publications
 including counter wrap, and 364 line vertices plus point and surface layouts. Temporary host traces matched
 77,824 sampler IDs and decoded states, including all half-precision bit patterns and the values on either side
 of each LOD rounding threshold.
+
+The [inline fixture](src/encoder_test.rs) reads the encoder ivars independently of the production getter.
+It shares just the [slot layout](src/recording_ffi/inline.rs) and sends Metal messages through the
+[ARC host](../../tests/metal/inline_data.m). The test archive links into the host separately for each
+architecture, keeping the plug-in's export list unchanged.
 
 Before the byte and resource changes, the original and Rust-linked bundles passed all 34
 [Metal host checks](../../tests/metal.sh). The

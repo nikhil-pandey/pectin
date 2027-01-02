@@ -16,6 +16,19 @@ typedef struct {
     size_t *capacity;
 } PectinMetalStorage;
 
+// A WindowServer slot reuses its allocation across draws. Only length
+// identifies a live copy. The encoder frees the allocation at teardown.
+typedef struct {
+    size_t length, capacity;
+    uint8_t *large;
+    uint8_t local[512];
+} PectinInlineData;
+
+_Static_assert(sizeof(PectinInlineData) == 536 && _Alignof(PectinInlineData) == 8 &&
+               offsetof(PectinInlineData, length) == 0 && offsetof(PectinInlineData, capacity) == 8 &&
+               offsetof(PectinInlineData, large) == 16 && offsetof(PectinInlineData, local) == 24 &&
+               sizeof(((PectinInlineData *)0)->local) == 512, "Metal inline storage");
+
 // The generic QuartzCore vertex function pulls records from slot 1.
 // Configuration byte 2 selects the layout. Vertex constant fc_base_color
 // (index 1) selects normalized bytes instead of half precision.
@@ -84,7 +97,8 @@ void pectin_retire_texture(PectinTextureTable *table, uint64_t id, const void *o
 size_t pectin_metal_texture_count(size_t first, size_t count, size_t limit);
 // The source must be disjoint from the encoder's private slots. The
 // optional compute slot and length are supplied together for slots 0..11.
-void pectin_metal_inline_copy(PectinMetalStorage, size_t *active, uint8_t local[512], const void *bytes, size_t length);
+void pectin_inline_copy(PectinInlineData *slot, const void *bytes, size_t length);
+const uint8_t *pectin_inline_bytes(const PectinInlineData *slot);
 bool pectin_metal_compute_bytes(PectinMetalStorage, size_t *active, uint8_t local[256], size_t *local_length,
                                 const void *bytes, size_t length, bool window_server);
 struct mfcs_buffer;
