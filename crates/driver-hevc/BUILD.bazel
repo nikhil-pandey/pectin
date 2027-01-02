@@ -14,6 +14,7 @@ exports_files(
 
 HEVC_SRCS = [
     "src/address.rs",
+    "src/bus.rs",
     "src/engine.rs",
     "src/ffi.rs",
     "src/identity.rs",
@@ -38,6 +39,7 @@ rust_static_library(
     deps = [
         "//crates/hevc-layout",
         "//crates/hevc-registers",
+        "//crates/kernel-io-pages",
         "//crates/platform-firmware",
     ],
 )
@@ -51,6 +53,7 @@ rust_test(
     deps = [
         "//crates/hevc-layout:for_tests",
         "//crates/hevc-registers:for_tests",
+        "//crates/kernel-io-pages",
         "//crates/platform-firmware",
     ],
 )

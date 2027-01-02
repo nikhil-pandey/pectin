@@ -1,5 +1,5 @@
 #include "hevc_engine.hpp"
-#include "hevc_bus.hpp"
+#include "../../crates/driver-hevc/native/bus.hpp"
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
 #include "../../crates/driver-hevc/native/engine.hpp"
@@ -12,8 +12,8 @@ namespace pectin::hevc::engine {
 namespace {
 using namespace pectin;
 using hw::bus::Reg;
-using hw::bus::read;
-using hw::bus::write;
+using hw::bus::pectin_hevc_read;
+using hw::bus::pectin_hevc_write;
 constexpr uint32_t operating=(1u<<26)|(1u<<19)|(1u<<16)|(1u<<11)|3u;
 constexpr uint32_t clear_tlb=4u, clearing=128u, shared_busy=4u;
 constexpr uint32_t c0_disabled=0x80000000u, c0_enabled=0x80000001u;
@@ -31,8 +31,8 @@ bool die(uint32_t line) noexcept {
     klog("[pectin:hevc] decoder stopped until reboot, line %u\n",line);
     if (auto *pe=kpi_IOService_getPlatform()) {
         // Reads only, so that a fault can be explained afterwards.
-        kpi_IORegistryEntry_setPropU64(pe,"Pi5HEVCDeadControl",read(Reg::control),32u);
-        kpi_IORegistryEntry_setPropU64(pe,"Pi5HEVCDeadAddress",read(Reg::violation),32u);
+        kpi_IORegistryEntry_setPropU64(pe,"Pi5HEVCDeadControl",pectin_hevc_read(Reg::control),32u);
+        kpi_IORegistryEntry_setPropU64(pe,"Pi5HEVCDeadAddress",pectin_hevc_read(Reg::violation),32u);
         kpi_IORegistryEntry_setPropU64(pe,"Pi5HEVCDead",line,32u);
     }
     return false;
@@ -50,7 +50,7 @@ bool peaceful() noexcept {
     // The last four bits are the minor revision: 0 on the 8 GB Pi 5, 1 on the Pi 500+.
     if (!isp.valid() || (isp.rd32(0)&~15u)!=0x02252700u) return false;
     for (unsigned i=0;i<2;++i) if (isp.rd32(0x14) || isp.rd32(0x10)) return false;
-    return !read(Reg::control4) && !read(Reg::control5);
+    return !pectin_hevc_read(Reg::control4) && !pectin_hevc_read(Reg::control5);
 }
 bool table(uint32_t *&cpu,uint32_t &page) noexcept {
     // One contiguous host page, no mapper, kept for this boot.
@@ -63,7 +63,7 @@ bool table(uint32_t *&cpu,uint32_t &page) noexcept {
         cpu=static_cast<uint32_t *>(kpi_IOBufferMemoryDescriptor_getBytesNoCopy(d));
         if (pa && !(pa%host_page) && n>=host_page && pa<=ram_end-host_page && cpu) {
             mem_zero(cpu,host_page);
-            hw::bus::publish(cpu,host_page);
+            cpu_cache_clean_inv(cpu,host_page);
             page=uint32_t(pa/leaf);
             return true;
         }
@@ -74,20 +74,20 @@ bool table(uint32_t *&cpu,uint32_t &page) noexcept {
     return false;
 }
 bool programmed() noexcept {
-    return read(Reg::debug)==debug_c0 && read(Reg::misc)==(misc_c0&~single) && !read(Reg::shoot) &&
-        read(Reg::root)==root_page && read(Reg::illegal)==(single|illegal_page) &&
-        read(Reg::cap)==cap && !read(Reg::start) && !read(Reg::end);
+    return pectin_hevc_read(Reg::debug)==debug_c0 && pectin_hevc_read(Reg::misc)==(misc_c0&~single) && !pectin_hevc_read(Reg::shoot) &&
+        pectin_hevc_read(Reg::root)==root_page && pectin_hevc_read(Reg::illegal)==(single|illegal_page) &&
+        pectin_hevc_read(Reg::cap)==cap && !pectin_hevc_read(Reg::start) && !pectin_hevc_read(Reg::end);
 }
 bool translating() noexcept {
-    return read(Reg::control)==operating && read(Reg::shared)==c0_enabled && programmed();
+    return pectin_hevc_read(Reg::control)==operating && pectin_hevc_read(Reg::shared)==c0_enabled && programmed();
 }
 // Requests a flush and waits at most 50 us for it. Done is done: being
 // descheduled meanwhile must not look like a fault, so the clock only counts
 // while the unit still reports busy.
 bool flush(Reg reg,uint32_t value,uint32_t request,uint32_t busy,uint32_t expected) noexcept {
-    write(reg,value);
-    hw::bus::barrier();
-    return pectin_hevc_flush(reg,request,busy,expected,hw::bus::read,hw::bus::usec);
+    // The bus issues the write and the extra completion barrier before
+    // polling that same register under the existing engine ownership.
+    return hw::bus::pectin_hevc_flush(reg,value,request,busy,expected,now_usec);
 }
 // Shared cache first, then IOMMU2, which this also enables the first time.
 bool translate() noexcept {
@@ -97,21 +97,21 @@ bool translate() noexcept {
 // The firmware is asked at most once a second while jobs run.
 uint64_t asked=0;
 bool fit() noexcept {
-    const auto now=hw::bus::usec();
+    const auto now=now_usec();
     if (asked && now-asked<1000000u) return true;
     if (!healthy()) return false;
     asked=now;
     return true;
 }
 bool clean() noexcept {     // no abandoned access was redirected to the fault page
-    hw::bus::acquire(fault,host_page);
+    hw::bus::pectin_hevc_acquire(fault,host_page);
     for (unsigned i=0;i<host_page/4;++i) if (fault[i]) return false;
     return true;
 }
 void publish_root(const Space *s) noexcept {
     for (uint32_t i=0;i<table_count;++i) root[i]=s && i<s->count ? s->l1[i] : 0u;
-    hw::bus::publish(root,host_page);
-    hw::bus::barrier();
+    cpu_cache_clean_inv(root,host_page);
+    platform::dsb_sy();
 }
 bool select(Space &s) noexcept {
     if (current==&s) return true;
@@ -241,27 +241,27 @@ bool start() noexcept {
     // Up to here a refusal can be repeated later. No decoder access yet.
     if (!healthy()) return false;
     if ((!root && !table(root,root_page)) || (!fault && !table(fault,illegal_page)) ||
-        (!isp.valid() && !isp.map(0x1000880000ull,0x18u)) || !hw::bus::map_once()) return false;
+        (!isp.valid() && !isp.map(0x1000880000ull,0x18u)) || !hw::bus::pectin_hevc_map(kpi_ml_io_map)) return false;
     // Both clocks are requested once per boot. From here every failure is final.
     uint32_t version=0;
     MUST(mbox::hevc_clocks_hold(version,apb));
     MUST(version==0x202u && apb);
     MUST(mbox::hevc_clocks_live() && peaceful());
     // The exact disabled C0 state, so nobody else has ever set up IOMMU2.
-    MUST(read(Reg::debug)==debug_c0 && read(Reg::misc)==misc_c0 && !read(Reg::control) && !read(Reg::shoot));
-    MUST(!read(Reg::root) && !read(Reg::illegal) && !read(Reg::start));
-    MUST(read(Reg::cap)==0xfffu && read(Reg::end)==0xfffu && read(Reg::shared)==c0_disabled);
+    MUST(pectin_hevc_read(Reg::debug)==debug_c0 && pectin_hevc_read(Reg::misc)==misc_c0 && !pectin_hevc_read(Reg::control) && !pectin_hevc_read(Reg::shoot));
+    MUST(!pectin_hevc_read(Reg::root) && !pectin_hevc_read(Reg::illegal) && !pectin_hevc_read(Reg::start));
+    MUST(pectin_hevc_read(Reg::cap)==0xfffu && pectin_hevc_read(Reg::end)==0xfffu && pectin_hevc_read(Reg::shared)==c0_disabled);
     MUST(read_apb(60)==0x202u);
     MUST(bind());
     // Enable translation with an empty root table: nothing is reachable.
-    write(Reg::misc,misc_c0&~single);
-    write(Reg::cap,cap);
-    write(Reg::root,root_page);
-    write(Reg::start,0);
-    write(Reg::end,0);
-    write(Reg::illegal,single|illegal_page);
-    hw::bus::barrier();
-    MUST(programmed() && !read(Reg::control) && read(Reg::shared)==c0_disabled);
+    pectin_hevc_write(Reg::misc,misc_c0&~single);
+    pectin_hevc_write(Reg::cap,cap);
+    pectin_hevc_write(Reg::root,root_page);
+    pectin_hevc_write(Reg::start,0);
+    pectin_hevc_write(Reg::end,0);
+    pectin_hevc_write(Reg::illegal,single|illegal_page);
+    platform::dsb_sy();
+    MUST(programmed() && !pectin_hevc_read(Reg::control) && pectin_hevc_read(Reg::shared)==c0_disabled);
     MUST(translate());
     __atomic_store_n(&life,running,__ATOMIC_RELEASE);
     klog("[pectin:hevc] service ready\n");

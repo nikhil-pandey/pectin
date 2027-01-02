@@ -1,6 +1,6 @@
 #include "hevc_service.hpp"
 #include "hevc_engine.hpp"
-#include "hevc_bus.hpp"
+#include "../../crates/driver-hevc/native/bus.hpp"
 #include "v3d71_hw.hpp"
 #include "hevc_uapi.h"
 #include "../../crates/driver-hevc/native/service.hpp"
@@ -93,7 +93,7 @@ bool allocate(Memory &m,size_t bytes) noexcept {
     m.cpu=static_cast<uint8_t *>(kpi_IOBufferMemoryDescriptor_getBytesNoCopy(d));
     if (!m.cpu) return false;
     mem_zero(m.cpu,bytes);
-    hw::bus::publish(m.cpu,bytes);
+    cpu_cache_clean_inv(m.cpu,bytes);
     return true;
 }
 void release(Memory &m) noexcept {
@@ -216,10 +216,10 @@ IOReturn open_session(uintptr_t owner,const mh_open &in,uint64_t &id) noexcept {
         return fail(kIOReturnNoMemory);
     if (!layout(*s,z)) return fail(kIOReturnNoResources);
     if (!tables(*s) || !layout(*s,z)) return fail(kIOReturnNoMemory);
-    hw::bus::publish(s->tables.cpu,s->tables.bytes);
+    cpu_cache_clean_inv(s->tables.cpu,s->tables.bytes);
     // Frames were zeroed when they were made. A client that mapped one may have
     // written since, so nothing dirty may be left over.
-    for (uint32_t i=0;i<s->frames;++i) if (*s->frame[i].pin.mapped) hw::bus::publish(s->frame[i].pin.cpu,s->frame[i].pin.bytes);
+    for (uint32_t i=0;i<s->frames;++i) if (*s->frame[i].pin.mapped) cpu_cache_clean_inv(s->frame[i].pin.cpu,s->frame[i].pin.bytes);
     if (!g.worker && !(g.worker=kpi_IOCreateThread(worker,nullptr)!=nullptr)) return fail(kIOReturnNoResources);
     // The worker is idle here only if no other session runs. The first start
     // happens before any session exists, later ones do not touch hardware.
@@ -277,13 +277,13 @@ void worker(void *) noexcept {
 
         // Nothing dirty may be written back over the new picture, and the
         // decoder must see what the client and we wrote.
-        if (*f.pin.mapped) hw::bus::publish(f.pin.cpu,f.pin.bytes);
-        hw::bus::publish(b.pin.cpu,up(b.used,64));
-        hw::bus::publish(s.commands.cpu+e.slot*fifo_bytes,b.commands*8ull);
+        if (*f.pin.mapped) cpu_cache_clean_inv(f.pin.cpu,f.pin.bytes);
+        cpu_cache_clean_inv(b.pin.cpu,up(b.used,64));
+        cpu_cache_clean_inv(s.commands.cpu+e.slot*fifo_bytes,b.commands*8ull);
         Took t;
         const auto r=engine::run(s.space,b.one,b.two,b.commands,t);
         // Lines read ahead while the decoder was writing are stale.
-        if (r==Ran::done && *f.pin.mapped) hw::bus::acquire(f.pin.cpu,f.pin.bytes);
+        if (r==Ran::done && *f.pin.mapped) hw::bus::pectin_hevc_acquire(f.pin.cpu,f.pin.bytes);
 
         kpi_IOLockLock(g.lock);
         g.running=false;

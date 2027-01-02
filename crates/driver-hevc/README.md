@@ -23,6 +23,17 @@ reference and motion availability again. A late failure changes accepted state o
 still the newest writer. Completion and cancellation update the same 16-entry ring. Waiters recheck
 the session after each wake and receive a copy of the last matching nonzero serial.
 
+The [ARM64 bus](src/bus.rs) keeps one 16 KiB mapping at `0x1000004000` for the entire boot.
+The native engine supplies the kernel mapper and clock. Register accesses use 32-bit volatile
+loads and stores with the barriers from `drivers/video/hevc_bus.cpp` at `260ac618`. Only MMU2
+configuration registers and the shared IOMMUC control accept writes. The engine samples only
+the control register on each of IOMMU4 and IOMMU5. A flush samples time before each read and
+applies the 50 microsecond deadline only while the unit is busy.
+
+The engine cleans CPU data before handing it to the decoder. After device writes complete,
+Rust invalidates the exclusive whole pages in 64-byte lines between two system barriers.
+Cleaning stale CPU data during this step could overwrite the decoder's output.
+
 The [interrupt code](src/interrupt.rs) checks the startup mask and arms, acknowledges and completes each decoder
 phase. It uses the register sequence from `drivers/video/hevc_engine.cpp` and `hevc_irq_bus.cpp` at `a53dcd85`.
 The [native engine](../../drivers/video/hevc_engine.cpp) retains the controller mapping, ordered APB access, EL2

@@ -78,30 +78,6 @@ pub extern "C" fn pectin_hevc_telemetry(revision: u32, temperature: u32, throttl
     engine::telemetry(revision, temperature, throttled)
 }
 
-/// # Safety
-/// The engine owns the IOMMU mapping for this call. The non-throwing reader
-/// must accept the supplied register and the timer must return microseconds.
-// SAFETY: engine.hpp passes a native Reg (u32) and the corresponding bus functions.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_hevc_flush(
-    reg: u32,
-    request: u32,
-    busy: u32,
-    expected: u32,
-    read: unsafe extern "C" fn(u32) -> u32,
-    usec: unsafe extern "C" fn() -> u64,
-) -> bool {
-    engine::flush(
-        request,
-        busy,
-        expected,
-        // SAFETY: Only the original register is read, synchronously under engine ownership.
-        || unsafe { read(reg) },
-        // SAFETY: The native monotonic timer stays callable until the poll completes.
-        || unsafe { usec() },
-    )
-}
-
 #[repr(C)]
 pub struct InterruptBus {
     read: unsafe extern "C" fn() -> u32,

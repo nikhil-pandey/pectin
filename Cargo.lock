@@ -214,6 +214,7 @@ version = "0.1.0"
 dependencies = [
  "pectin-hevc-layout",
  "pectin-hevc-registers",
+ "pectin-kernel-io-pages",
  "pectin-platform-firmware",
 ]
 

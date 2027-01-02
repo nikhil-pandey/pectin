@@ -15,8 +15,9 @@ pub fn telemetry(revision: u32, millicelsius: u32, throttled: u32) -> Health {
     }
 }
 
-// The native bus has already issued the request and the barrier. A delayed
+// The bus has already issued the request and the barrier. A delayed
 // wake-up is harmless if the hardware completed. Sample time before each read.
+#[cfg(target_arch = "aarch64")]
 pub fn flush(
     request: u32,
     busy: u32,

@@ -8,6 +8,8 @@
 extern crate std;
 
 mod address;
+#[cfg(target_arch = "aarch64")]
+mod bus;
 mod engine;
 mod ffi;
 mod identity;
