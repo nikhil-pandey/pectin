@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `80058580` all 58 roots, 22 fixed inputs and 281 exclusions resolve. The added AIR reference code,
+V3D workloads and comparison-only compiler configuration paths are excluded. The shared GPIO bank and
+NVMe reporting changes remain inputs to the runtime fingerprint.
+
 At `b86840be` all 58 roots, 22 fixed inputs and 264 exclusions resolve. Keep both fixed-scene executables,
 camera and Ethernet fixture code, tint checks and standalone compiler and AIR workloads out of the runtime
 fingerprint. Changes to the live pin, camera, transfer and tint paths remain visible.

@@ -22,4 +22,4 @@ module after specialization and compare valid output. Track [operand bundles](..
 
 - [`specialize.rs`](../../../crates/graphics-air/src/air2nir/specialize.rs)
 - [`specialize.rs`](../../../crates/graphics-air/src/llvm/ir/specialize.rs)
-- [`specialize_parity.inc`](../../../tests/graphics/reflect/specialize_parity.inc)
+- [`specialize_parity.inc`](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/reflect/specialize_parity.inc)

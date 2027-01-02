@@ -19,4 +19,4 @@ float conversions stop before builder emission.
 ## Code and checks
 
 - [`simd.rs`](../../../crates/graphics-air/src/air2nir/simd.rs)
-- [`simd_parity.inc`](../../../tests/graphics/reflect/simd_parity.inc)
+- [`simd_parity.inc`](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/reflect/simd_parity.inc)

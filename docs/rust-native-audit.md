@@ -30,6 +30,25 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Compiler and preparation workloads
+
+The [AIR references](../crates/graphics-air/src/nir/reflection.rs) compare nine imageblock modes, including
+the unstructured shader, and keep separate arithmetic and SIMD expectations. Specialization, flow and
+pointer comparisons use LLVM directly. The arithmetic reference checks the order and identity of operands,
+including shared stores. The [clip workload](../crates/graphics-compiler/src/pipeline_test/clip.rs) also
+takes the existing compiler lock before releasing two idle passes, as required by the Rust owner.
+
+The [V3D workloads](../crates/graphics-v3d/README.md#native-consumers) include 64 trials with 128 temporaries
+and a sparse graph beyond 8,192 nodes, 28 packed dot cases and three scheduled signedness modes. The
+prepared-cache workload counts six preparation calls across uncached runs, reuse, damage and compute.
+The [Mesa fixture](../tests/graphics/device_mesa.c) exposes inline or file-local operations in separate
+test builds. Keep the same `NDEBUG` setting as the linked Mesa library for shader validation.
+
+All three ARM64 Linux profiles linked the V3D workloads against Mesa with ASan and UBSan native adapters.
+The compiler and AIR comparison links used LLVM and Mesa with host substitutes for platform services.
+The ARM64 and Intel Darwin graphics cross-links allow external imports by dynamic lookup. No unresolved
+Pectin imports remained. These link checks do not exercise disk repair, command submission or rendering.
+
 ## Fixed scene and module fixtures
 
 At `698d70e2` the [packet and texture checks](../crates/graphics-metal/src/fixed_test/encoders.rs) use the
@@ -1053,7 +1072,7 @@ These changes follow `9c4c52b`. The counts above stay tied to the original audit
   through up to three absolute value, negate, saturate or move operations to find a comparison. The
   [Mesa adapter](../crates/graphics-v3d/native/mfv3d_shader_abi.c) exposes one ALU use at a time through
   `pectin_half_next_use`. It retains opcode names, use lists and exact flag updates. The
-  [prepared shader](../tests/graphics/test_prepared.c), [compositor](../tests/graphics/test_mfws.c)
+  [prepared shader](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/test_prepared.c), [compositor](../tests/graphics/test_mfws.c)
   and offline diagnostic runs reached no qualifying traversal. A separate trace of 1,920 graphs matched
   [the retained C implementation](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/graphics/v3d/mfv3d_shader.c) on serialized NIR and 8,320 ordered visits
   across 1,280 qualifying traversals. Check live rounding and cache reuse in the final Pi pass.
@@ -1061,7 +1080,7 @@ These changes follow `9c4c52b`. The counts above stay tied to the original audit
   [`free_cache`](../crates/graphics-v3d/src/shader/sys.rs) directly in Rust. After GPU use and compilation end,
   teardown drains the cache queue and frees the cache before destroying the compiler. The production ABI dropped
   `mf_shader_cache_free`. The [host stub](../tests/graphics/device_mesa.c) still checks this ordering.
-- **V3D cache tests.** Only [the prepared shader workload](../tests/graphics/test_prepared.c) needs
+- **V3D cache tests.** Only [the prepared shader workload](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/test_prepared.c) needs
   `pectin_prepare_render`, `pectin_prepare_kernel`, `pectin_prepare_stored` and `pectin_shader_is_entry`.
   [Its test adapter](../crates/graphics-v3d/src/shader/nir/prepared_test.rs) now builds in
   [`//crates/graphics-v3d:prepared_test`](../crates/graphics-v3d/BUILD.bazel). Swapping only the V3D archive

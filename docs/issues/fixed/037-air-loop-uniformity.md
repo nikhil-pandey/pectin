@@ -20,5 +20,5 @@ uniformity decision for the same branch and verify that a uniform control remain
 ## Code and checks
 
 - [`flow.rs`](../../../crates/graphics-air/src/air2nir/flow.rs)
-- [`flow_reference.inc`](../../../tests/graphics/reflect/flow_reference.inc)
+- [`flow_reference.inc`](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/reflect/flow_reference.inc)
 - [`fixtures.c`](../../../tests/graphics/reflect/fixtures.c)

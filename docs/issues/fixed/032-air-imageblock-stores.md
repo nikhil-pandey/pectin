@@ -19,4 +19,4 @@ accepted stores with the native lowering fixture.
 ## Code and checks
 
 - [`imageblock.rs`](../../../crates/graphics-air/src/air2nir/imageblock.rs)
-- [`imageblock_parity.inc`](../../../tests/graphics/reflect/imageblock_parity.inc)
+- [`imageblock_parity.inc`](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/reflect/imageblock_parity.inc)

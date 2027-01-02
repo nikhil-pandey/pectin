@@ -46,6 +46,23 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Shared bank and storage reports
+
+At `4835dde0` the [always-on bank](../crates/platform-bcm2712/src/aon.rs) replaced `aon_gpio.cpp`.
+The power and SD drivers link the same Rust implementation and share a single native lock slot.
+Disassembly retains the 32-bit reads and writes with `dmb ld`, `dmb st` and `dsb sy`, separate updates
+for data and direction, the `0x18` rail mask and both 25,000 µs delays. The ACT mapping path calls Rust
+page planning before entering the native mapping function. The Rust bank library exports no C symbols.
+
+At `1b6cf4f9` the [NVMe report path](../crates/driver-nvme/src/ffi/reports.rs) moved identify and health
+sampling to the Rust admin queue. The two identify transfers still use 4,096 bytes each and SMART uses 512.
+The driver now imports 18 Rust entries. The two diagnostic configurations retain the same selected names.
+
+At `f399247a` both synthetic configurations linked 46 native driver units. RX occupied 534,948 and 535,108
+bytes, RO occupied 74,024 and 74,040 and RW occupied 24,849 and 24,857. The eight ARM64 Darwin links covered
+boot device, platform, Ethernet, GPU, GPU service, NVMe, startup and add-on startup. All used synthetic
+bindings where required. Hardware verification and the private kernelcache build are pending.
+
 ## Ethernet ownership and camera transfers
 
 At `d1d7cff2` the [DMA operations](../crates/driver-ethernet/src/ffi/descriptor.rs) use individual volatile

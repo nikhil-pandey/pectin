@@ -5,6 +5,18 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Shared GPIO and compiler workloads](rust-migration.md#shared-gpio-and-compiler-workloads).**
+At `f399247a` all 26 hosted and kernel archives agreed on 497 names. Both synthetic links selected 451
+functions and one data symbol with 642 branch sites. Static tracing from 46 callback roots found no
+literal reentry. Four storage associations remain in [keystore metadata](#driver-callback-tables).
+The SD driver gained `pectin_sdhci_power_off`. NVMe replaced four report entries with `pectin_nvme_identify`
+and `pectin_nvme_sample`. The shared bank has no C exports.
+
+The configuration workload dropped seven compiler entries and both AIR cache exports. The prepared shader
+workload now passes Rust closures to `Nir::stored`. It no longer exports `pectin_prepare_render`,
+`pectin_prepare_kernel`, `pectin_prepare_stored` or `pectin_shader_is_entry`. The SIMD comparison also
+dropped its script callback interface. Stored function pointers still require separate review.
+
 **January 2, 2027 · [Driver transfers and graphics workloads](rust-migration.md#driver-transfers-and-graphics-workloads).**
 At `d9e3ec39` each Linux ARM64 and Intel Darwin LLVM scan covered 149 units. ARM64 Darwin covered 150.
 All six scans covered 55 packages and found zero direct Rust calls through C exports. The indirect candidate
@@ -982,8 +994,8 @@ functions. The native V3D fragment compiler still reports input slots to `pectin
 At `326ed9a`, [variant selection](../crates/graphics-compiler/src/render_ffi/variants.rs) brought
 production exports to 133 and comparison exports to 217. The compiler object imports 105 `pectin_*`
 names with diagnostics off and 108 with them on. Polls borrow only the lookup operations. The
-[clip](../tests/graphics/test_clip.c), [argument buffer](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_argument_buffer.c)
-and [configuration](../tests/graphics/test_config.c) probes select the comparison archive.
+[clip](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/test_clip.c), [argument buffer](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_argument_buffer.c)
+and [configuration](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/test_config.c) probes select the comparison archive.
 
 The compiler scan at `326e738` found 27 roots and 273 possible pairs, up from 251 pairs as more
 callers share operation tables. Of these, 84 end in `pectin_*`. Counting each final native caller
@@ -1383,7 +1395,7 @@ Mesa definitions, Rust internal symbols, standalone tools and calls through poin
 
 The baseline V3D archive defined 112 names beginning with `mf_` or `pectin_`. Native bundle inputs requested
 84 of those plus `mfcs_perf_add_sync` and `mfcs_perf_scanout`, giving the 86 above. The other 28 need a
-consumer check. For example, [the shader preparation test](../tests/graphics/test_prepared.c) calls
+consumer check. For example, [the shader preparation test](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/test_prepared.c) calls
 `pectin_prepare_{render,kernel,stored}` and `pectin_shader_is_entry`.
 The [GPU diagnostic](../crates/tools-gpu-test/native/gpu_test_abi.c) uses `mf_device_finish`, which calls
 `mf_shader_cache_free` inside Rust. Moving the four preparation helpers

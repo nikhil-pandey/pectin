@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `b86840be`](rust-migration.md#driver-transfers-and-graphics-workloads).**
+**January 2, 2027 · [through `80058580`](rust-migration.md#shared-gpio-and-compiler-workloads).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,11 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+Between `2380d8a4` and `80058580`, [Rust took over](rust-migration.md#shared-gpio-and-compiler-workloads)
+`aon_gpio.cpp` and the clip, configuration, byte-dot, register interval and prepared-cache tests. The AIR
+comparisons retired ten reference and comparison fragments and `air_math.h`. Keep the XNU lock shared
+between the two drivers. The Mesa graph, inline builders and QPU unpacker still need native access.
 
 Through `b86840be` the Ethernet and camera C++ comparisons, standalone tint, fixed scene and 11 other C
 workloads have moved since `f0c38987`. The [ledger](rust-migration.md#driver-transfers-and-graphics-workloads)
@@ -511,7 +516,7 @@ retained 520 names, including 27 used only by host workloads.
 | [Display policy](../crates/driver-display/src/scanout/tests.rs) | Removed seven exports. Three [unconfirmed uses](rust-ffi.md#unconfirmed-uses) covered vertical timing, rectangle bounds and premultiplication. Four test exports covered channel blending, compositing, cursor spans and tint updates. | Direct Rust and native workloads retain the calculations. Five more exports are now host-only, covering HDR and SDR pointer conversion and three scanout helpers. |
 | [Wi-Fi information elements](../crates/driver-wifi/src/station.rs) | Removed the unused `pectin_wifi_valid_ies` export and [scan wrapper](../crates/driver-wifi/native/station_scan.hpp). All 35 native objects matched byte for byte. The full and synthetic driver builds retained their 81 and 46 Wi-Fi imports respectively. | Rust station parsing and [Apple network records](../crates/driver-wifi/src/apple.rs) still call `valid_ies`. The 16 release tests retained the same 75 names at 384 direct branch sites. |
 | [EDID timing assembly](../crates/driver-display/src/modes/edid.rs) | Rust now merges ordered timings, applies VIC and preference rules and calculates reduced blanking and high rates. The host comparison matched 6,000 simulated mode lists across the two ports, 20 merge cases and 64 CVT reduced-blanking timings. | [The mailbox](../platform/bcm2712/vc_mailbox.cpp) still reads and validates blocks, walks descriptors and calls six [timing exports](../crates/driver-display/native/edid_modes.hpp). Check actual lists on both ports. |
-| [V3D shader preparation](../crates/graphics-v3d/src/shader/nir/prepared_test.rs) | Four private cache and preparation exports moved out of the signed slices into `graphics-v3d:prepared_test`. | [The cache workload](../tests/graphics/test_prepared.c) links the test archive with the same native adapters. Keep [cache and signature checks](rust-native-audit.md#current-comparison-consumers). |
+| [V3D shader preparation](../crates/graphics-v3d/src/shader/nir/prepared_test.rs) | Four private cache and preparation exports moved out of the signed slices into `graphics-v3d:prepared_test`. | [The cache workload](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/test_prepared.c) links the test archive with the same native adapters. Keep [cache and signature checks](rust-native-audit.md#current-comparison-consumers). |
 | [V3D shutdown](../crates/graphics-v3d/src/device_ffi.rs) | Device teardown now calls the [Rust cache owner](../crates/graphics-v3d/src/shader/sys.rs) directly. Together with the four test helpers this reduced the ARM64 archive’s `mf_*` and `pectin_*` definitions from 112 to 107. | [The Mesa stand-in](../tests/graphics/device_mesa.c) still provides `mf_shader_cache_free` for the test configuration without the shader module. Verify the final drain before compiler destruction. |
 | [GPU diagnostic](../crates/tools-gpu-test/README.md) | [Direct V3D calls](../crates/graphics-v3d/src/diagnostic.rs) replaced six C imports for buffer lifetime, surface layout and texture transfer, plus the `pectin_gpu_map` and `pectin_gpu_submit_tfu` bridges. Both launchers matched before and after the change, including 11 CLIF files without AIR and 12 with it. All 13 checks passed in each profile. | [The build](../crates/tools-gpu-test/native/build.sh) links one Rust archive and four native V3D adapters. The [native probe](../crates/tools-gpu-test/native/gpu_test_abi.c) still uses `mf_bo_create` and `mf_bo_destroy`. Verify live submission, readback, counters and the watchdog on the Pi. |
 | [Metal slice fixture](../crates/graphics-metal/src/slice/tests.rs) | A direct Rust test replaced three test exports. The [C++ bridge](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/metal/slice_rust.hpp) is dormant. Host-only test wiring has no Pi dependency. | [The SDK comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/metal/test_slice.cpp) still checks 11 shared words against native bitfields. The packaged bundle has its own Pi workload. |
