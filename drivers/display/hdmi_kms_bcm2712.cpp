@@ -168,7 +168,7 @@ bool disable_port(uint32_t port, bool *began) noexcept {
 
 bool set_mode(uint32_t port, const mbox::EdidTiming &timing, uint64_t address,
               uint32_t stride, uint32_t slot, bool hdmi, bool scdc, ModeSetResult &out,
-              void (*before_program)() noexcept) noexcept {
+              Notification (*before_program)() noexcept) noexcept {
     using namespace native;
     hdmi_access::Guard lock;
     const auto* mailbox = mbox::board_channel();
@@ -179,14 +179,14 @@ bool set_mode(uint32_t port, const mbox::EdidTiming &timing, uint64_t address,
                                              mailbox, port, &draft, nullptr);
     if (!plan.first) return false;
 
-    // Rust has released the caller's timing. Notification may reuse it and
-    // performs the audio and framebuffer calls before the first shutdown.
-    if (before_program) before_program();
+    // Rust has released the caller's timing. The callback may reuse it
+    // while lending the selected audio sink and framebuffer to the driver.
+    const auto change = before_program ? before_program() : Notification{};
     MmioRegion ddc{};
     const bool ready = port < 2 && engine.ready[port];
     const auto io = ready ? port_io(port, ddc) : display_link::Phy{};
     display_link::Output output{ready ? &io : nullptr, &target, &values, &out};
-    return pectin_display_drive(&engine, port, mailbox, plan, &output, nullptr);
+    return pectin_display_drive(&engine, port, mailbox, plan, &output, nullptr, &change);
 }
 
 bool set_boot_pair(uint32_t primary, const BootTarget (&targets)[2],
@@ -210,7 +210,7 @@ bool set_boot_pair(uint32_t primary, const BootTarget (&targets)[2],
     const auto second_io = port_io(primary ^ 1u, ddc[1]);
     display_link::Output first{&first_io, &stable[0], &values[0], &results[0]};
     display_link::Output second{&second_io, &stable[1], &values[1], &results[1]};
-    return pectin_display_drive(&engine, primary, mailbox, plan, &first, &second);
+    return pectin_display_drive(&engine, primary, mailbox, plan, &first, &second, nullptr);
 }
 
 } // namespace pectin::hdmi_kms

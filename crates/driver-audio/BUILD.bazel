@@ -1,12 +1,25 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-SRCS = [
+GENERATION_SRCS = [
+    "src/generation.rs",
+    "src/lib.rs",
+]
+
+rust_library(
+    name = "generation",
+    srcs = GENERATION_SRCS,
+    crate_name = "pectin_driver_audio",
+    edition = "2024",
+    visibility = ["//crates/driver-display:__pkg__"],
+)
+
+SRCS = GENERATION_SRCS + [
     "src/ffi.rs",
     "src/ffi/callback.rs",
     "src/ffi/link.rs",
     "src/format.rs",
-    "src/lib.rs",
     "src/link.rs",
     "src/link/diagnostics.rs",
     "src/link/dma.rs",
@@ -23,6 +36,7 @@ SRCS = [
 rust_static_library(
     name = "driver-audio",
     srcs = SRCS,
+    crate_features = ["native"],
     crate_name = "pectin_driver_audio",
     edition = "2024",
     # Splitting the format and link helpers from their callers pulls in a
@@ -47,6 +61,7 @@ rust_test(
         "src/loan/tests.rs",
         "src/volume/tests.rs",
     ],
+    crate_features = ["native"],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = ["//crates/kernel-iokit:dma"],
@@ -54,12 +69,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-audio", ":unit"],
+    targets = [":driver-audio", ":generation", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-audio", ":unit"],
+    targets = [":driver-audio", ":generation", ":unit"],
 )
 
 test_suite(

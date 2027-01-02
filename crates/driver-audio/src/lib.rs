@@ -7,11 +7,21 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+pub mod generation;
+
+#[cfg(feature = "native")]
 mod ffi;
+#[cfg(feature = "native")]
 mod format;
+#[cfg(feature = "native")]
 mod link;
+#[cfg(feature = "native")]
 mod loan;
+#[cfg(feature = "native")]
 mod sink;
+#[cfg(feature = "native")]
 mod stream;
+#[cfg(feature = "native")]
 mod transport;
+#[cfg(feature = "native")]
 mod volume;

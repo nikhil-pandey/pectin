@@ -3,16 +3,13 @@
 #![allow(unsafe_code, reason = "Darwin IOKit calls and mapped DMA addresses")]
 
 use crate::dma::{Device, Uncached};
-use crate::storage::Buffers;
-#[cfg(feature = "native")]
-use crate::storage::Storage;
+use crate::storage::{Buffers, Storage};
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 use core::ptr::NonNull;
 
 type Descriptor = NonNull<c_void>;
-#[cfg(feature = "native")]
-type ScanoutStorage = Storage<Descriptor>;
+pub type ScanoutStorage = Storage<Descriptor>;
 pub type UncachedDmaRegion = Uncached<Descriptor>;
 pub type DeviceDmaRegion = Device<Descriptor>;
 
@@ -28,7 +25,6 @@ pub struct Operations {
     release: unsafe extern "C" fn(*const c_void),
 }
 
-#[cfg(feature = "native")]
 const _: () = {
     assert!(size_of::<ScanoutStorage>() == 32 && align_of::<ScanoutStorage>() == 8);
     assert!(
@@ -138,19 +134,14 @@ pub extern "C" fn pectin_scanout_fits(storage: ScanoutStorage, bytes: usize) -> 
     storage.fits(bytes)
 }
 
-#[cfg(feature = "native")]
-/// # Safety
-/// Supply the immutable record and synchronous, non-throwing operations.
-/// Keep any live mapping writable for its recorded capacity without CPU
-/// access from other threads. The display controller may still read it.
-// SAFETY: Mode changes serialize use of the reserved framebuffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_clear(
-    storage: &ScanoutStorage,
-    ops: &Operations,
-    bytes: usize,
-) {
-    storage.clear(&mut Native(ops), bytes);
+impl ScanoutStorage {
+    /// # Safety
+    /// Supply synchronous, non-throwing operations and a live mapping writable
+    /// for the recorded capacity. Exclude concurrent CPU access to the cleared
+    /// bytes. The display controller may still read the previous frame.
+    pub unsafe fn clear_frame(&self, ops: &Operations, bytes: usize) {
+        self.clear(&mut Native(ops), bytes);
+    }
 }
 
 #[cfg(feature = "native")]

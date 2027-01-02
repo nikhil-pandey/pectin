@@ -33,6 +33,6 @@ pub use registration::log_words;
 #[cfg(any(feature = "registration", all(feature = "native", target_os = "none")))]
 pub use registration::{log_word, with_module};
 pub use segment::physical_segment;
-pub use storage_ffi::{DeviceDmaRegion, Operations, UncachedDmaRegion};
+pub use storage_ffi::{DeviceDmaRegion, Operations, ScanoutStorage, UncachedDmaRegion};
 pub use table::duplicate as clone_vtable;
 pub use timer::delay_us;

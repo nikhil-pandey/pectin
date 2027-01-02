@@ -39,8 +39,11 @@ Updating only changed bytes of the initialized EDID array avoids a freestanding 
 reserved x18. The native layout header retains the format and transport credits.
 
 The [sink transitions](src/link/notifications.rs) follow `drivers/audio/hdmi_audio_bcm2712.cpp`
-at `50e0de94`. Invalidation sets the flag with release ordering. A matching EDID on a ready link
-leaves the generation alone. Following the driver at `bf65fdaf`, a changed, supported EDID invalidates
+at `50e0de94`. Audio and the display driver share [invalidation](src/generation.rs) through
+`//crates/driver-audio:generation`. The Rust library sets the flag with release ordering. Only the first
+invalidation of a ready link reads its port and logs to IOLog and then the UART. The standalone
+`native` build supplies the audio C interface. A matching EDID on a ready link leaves the generation alone.
+Following the driver at `bf65fdaf`, a changed, supported EDID invalidates
 the link before Rust replaces the rates, bytes and length. The port, revision and name stay available
 to other readers throughout this change. Only a successful compare-exchange publishes the new
 generation and allows native callback delivery. The parser fills the caller's nine-byte rate record

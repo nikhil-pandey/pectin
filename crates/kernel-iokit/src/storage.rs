@@ -51,7 +51,6 @@ pub trait Buffers {
 
 // The descriptor owns the CPU mapping. A mode change may blank the same
 // buffer while it is still being scanned, but must stop scanout before release.
-#[cfg(feature = "native")]
 #[repr(C)]
 pub struct Storage<D> {
     pub descriptor: Option<D>,
@@ -112,7 +111,9 @@ impl<D: Copy> Storage<D> {
             *self = Self::EMPTY;
         }
     }
+}
 
+impl<D: Copy> Storage<D> {
     fn valid(&self) -> bool {
         self.descriptor.is_some() && self.physical != 0 && self.pixels != 0 && self.size != 0
     }

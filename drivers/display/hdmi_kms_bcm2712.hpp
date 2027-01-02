@@ -4,10 +4,27 @@
  * PixelValve0/1, HVS6 COB/channel/dlist, CSC, and AVI InfoFrame directly
  * from EDID/CVT-RB timings without VideoCore legacy 1080p mailbox limits. */
 
+#include <stddef.h>
 #include <stdint.h>
 #include "vc_mailbox.hpp"
 
+namespace pectin::hdmi_audio { struct Invalidation; }
+namespace pectin::display { struct ScanoutStorage; }
+namespace pectin::platform { struct StorageOps; }
+
 namespace pectin::hdmi_kms {
+
+// Borrow the selected output only after the mode request has been accepted.
+// The native owners keep these records alive through the locked change.
+struct Notification {
+    const hdmi_audio::Invalidation *audio;
+    const display::ScanoutStorage *storage;
+    const platform::StorageOps *operations;
+    const uint32_t *clear_bytes;
+};
+static_assert(sizeof(Notification) == 32 && alignof(Notification) == 8);
+static_assert(offsetof(Notification, audio) == 0 && offsetof(Notification, storage) == 8);
+static_assert(offsetof(Notification, operations) == 16 && offsetof(Notification, clear_bytes) == 24);
 
 // A checked bit records a sampled wait, an expired bit records no match.
 // Neither indicates whether a physical transition occurred.
@@ -53,7 +70,7 @@ bool disable_port(uint32_t port, bool *began = nullptr) noexcept;
 bool set_mode(uint32_t port, const mbox::EdidTiming &timing,
               uint64_t fb_pa, uint32_t fb_stride,
               uint32_t dlist_slot, bool is_hdmi, bool scdc_supported,
-              ModeSetResult &out, void (*before_program)() noexcept) noexcept;
+              ModeSetResult &out, Notification (*before_program)() noexcept) noexcept;
 
 // Only during serialized boot with two confirmed firmware scanouts.
 // Index 0 is the primary caller, independent of physical routing.

@@ -2,14 +2,16 @@
 //! HDMI audio sink transitions from drivers/audio/hdmi_audio_bcm2712.cpp at 50e0de94.
 #![forbid(unsafe_code)]
 
+pub use super::diagnostics::invalidate;
 use super::{Registers, diagnostics};
+#[cfg(test)]
+pub(super) use crate::generation::mark_invalid;
+pub use crate::generation::ready;
+use crate::generation::{FLAGS, READY};
 use crate::sink::{self, LpcmRates};
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 pub const EDID_BYTES: usize = 512;
-const READY: u32 = 1;
-const INVALIDATED: u32 = 2;
-const FLAGS: u32 = READY | INVALIDATED;
 
 // Reconnect can invalidate a sink after the reader's final generation
 // check. Keep the three-by-three native byte layout. The generation word
@@ -107,20 +109,6 @@ pub fn replace(
     rates.store(&incoming);
     save_edid(edid, bytes);
     *length = bytes.len();
-}
-
-pub const fn ready(state: u32) -> bool {
-    state & FLAGS == READY
-}
-
-pub(super) fn mark_invalid(state: &AtomicU32) -> bool {
-    ready(state.fetch_or(INVALIDATED, Ordering::Release))
-}
-
-pub fn invalidate(io: &impl Registers, state: &AtomicU32) {
-    if mark_invalid(state) {
-        diagnostics::invalidated(io);
-    }
 }
 
 pub(super) fn publish(state: &AtomicU32, previous: u32) -> bool {

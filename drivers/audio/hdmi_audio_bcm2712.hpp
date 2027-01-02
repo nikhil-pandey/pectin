@@ -18,6 +18,17 @@ const char *controller_compatible() noexcept;
 const char *sink_name() noexcept;
 // What the monitor lists and the video mode leaves room for. Fails without an active link.
 bool offered_rates(LpcmRates &out) noexcept;
+// The mode setter invalidates the same generation before clearing scanout.
+// The boot port is immutable after publication. Read it only for a ready sink.
+struct Invalidation {
+    uint32_t *state;
+    const uint32_t *port;
+    void (*log)(bool uart, const char *format, uint32_t port) noexcept;
+};
+static_assert(sizeof(Invalidation) == 24 && alignof(Invalidation) == 8);
+static_assert(offsetof(Invalidation, state) == 0 && offsetof(Invalidation, port) == 8);
+static_assert(offsetof(Invalidation, log) == 16);
+extern const Invalidation invalidation;
 void invalidate_link() noexcept;
 void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept;
 void register_device() noexcept;

@@ -201,7 +201,9 @@ dependencies = [
 name = "pectin-driver-display"
 version = "0.1.0"
 dependencies = [
+ "pectin-driver-audio",
  "pectin-kernel-io-pages",
+ "pectin-kernel-iokit",
  "pectin-platform-mailbox-channel",
 ]
 

@@ -5,7 +5,7 @@
 
 namespace pectin {
 struct IoPages;
-namespace hdmi_kms { struct ModeSetResult; struct BootTarget; }
+namespace hdmi_kms { struct ModeSetResult; struct BootTarget; struct Notification; }
 namespace mbox { struct EdidTiming; }
 namespace mbox::property { struct Channel; }
 
@@ -167,6 +167,7 @@ display_link::Rates pectin_display_prepare(display_link::Engine*, const display_
 bool pectin_display_acquire(display_link::Engine*, const display_link::Apertures*, const uint32_t *port) noexcept;
 bool pectin_display_stop(display_link::Engine*, const display_link::Phy*, uint32_t port) noexcept;
 bool pectin_display_drive(display_link::Engine*, uint32_t primary, const mbox::property::Channel*,
-                          display_link::Rates, display_link::Output*, display_link::Output*) noexcept;
+                          display_link::Rates, display_link::Output*, display_link::Output*,
+                          const hdmi_kms::Notification*) noexcept;
 }
 } // namespace pectin

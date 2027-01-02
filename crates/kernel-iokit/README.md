@@ -23,7 +23,7 @@ Both release the old allocation before checking the next request.
 
 The [NVMe host buffer](../driver-nvme/src/ffi/host_memory.rs) links `//crates/kernel-iokit:dma` directly.
 The Rust library shares descriptor operations without exporting native symbols. The default `native` feature
-adds the C entry points, scanout storage and kernel registration to the standalone IOKit build.
+adds the C entry points, scanout allocation and kernel registration to the standalone IOKit build.
 
 * NVMe queues, the SDIO bus, camera capture, HDMI audio and the display cursor use write-combined
   storage. The 36 MiB limit applies before rounding to 4 KiB. A missing or short physical segment
@@ -34,7 +34,10 @@ adds the C entry points, scanout storage and kernel registration to the standalo
 
 [Scanout](native/storage.hpp) uses the same callbacks. It retains the 16 KiB rounding, alignment check
 and refusal to replace a live descriptor from `crates/driver-display/src/storage.rs` at `50c65be9`.
-The system barrier precedes publication of the framebuffer address and size.
+The system barrier precedes publication of the framebuffer address and size. The display driver
+calls [clear_frame](src/storage_ffi.rs) directly through `:dma` under the HDMI lock. As in
+`drivers/display/display_bcm2712.cpp` at `8f19ba29`, it clears only a valid, nonempty prefix and
+completes the store barrier before shutting down the previous scanout.
 
 Build or run `//crates/kernel-iokit:unit` for the [six DMA outcomes](src/dma/tests.rs) and existing
 [scanout cases](src/storage/tests.rs). The [mapping fixture](src/mmio/tests.rs) covers empty and overflowing

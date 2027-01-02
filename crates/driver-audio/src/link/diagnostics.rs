@@ -215,11 +215,19 @@ pub fn finish(io: &impl Registers, result: &Finish) {
     }
 }
 
-pub fn invalidated(io: &impl Registers) {
-    send(
-        io,
-        c"[pectin:audio] display hot-plug invalidated the HDMI%u link\n",
-        Arguments::Word(&[io.port()]),
+pub fn invalidate(io: &impl Registers, state: &core::sync::atomic::AtomicU32) {
+    crate::generation::invalidate(
+        state,
+        || io.port(),
+        |uart, format, port| {
+            io.log(
+                uart,
+                Message {
+                    format,
+                    arguments: Arguments::Word(&[port]),
+                },
+            );
+        },
     );
 }
 

@@ -67,7 +67,9 @@ rust_static_library(
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
     deps = [
+        "//crates/driver-audio:generation",
         "//crates/kernel-io-pages",
+        "//crates/kernel-iokit:dma",
         "//crates/platform-mailbox-channel",
     ],
 )
@@ -95,7 +97,9 @@ rust_test(
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = [
+        "//crates/driver-audio:generation",
         "//crates/kernel-io-pages",
+        "//crates/kernel-iokit:dma",
         "//crates/platform-mailbox-channel",
     ],
 )

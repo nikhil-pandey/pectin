@@ -6,7 +6,11 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+default = ["native"]
+native = ["dep:pectin-kernel-iokit"]
 
 [dependencies]
-pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false }
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, optional = true }

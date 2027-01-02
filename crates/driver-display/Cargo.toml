@@ -10,8 +10,15 @@ crate-type = ["rlib", "staticlib"]
 
 [features]
 default = ["native"]
-native = ["dep:pectin-kernel-io-pages", "dep:pectin-platform-mailbox-channel"]
+native = [
+    "dep:pectin-driver-audio",
+    "dep:pectin-kernel-io-pages",
+    "dep:pectin-kernel-iokit",
+    "dep:pectin-platform-mailbox-channel",
+]
 
 [dependencies]
+pectin-driver-audio = { path = "../driver-audio", optional = true, default-features = false }
 pectin-kernel-io-pages = { path = "../kernel-io-pages", optional = true }
+pectin-kernel-iokit = { path = "../kernel-iokit", optional = true, default-features = false }
 pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel", optional = true }

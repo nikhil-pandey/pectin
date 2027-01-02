@@ -102,10 +102,11 @@ struct Trace {
     Registers bus{};
 } trace;
 
-void before_program() noexcept {
+hdmi_kms::Notification before_program() noexcept {
     assert(engine.held && trace.accept && trace.notify);
     assert(mapped.size() == 10 && trace.accesses == 0 && trace.callbacks == 0);
     ++trace.callbacks;
+    return {};
 }
 
 // Only the chip ID read belongs to validation. Even the initial PixelValve
@@ -342,9 +343,10 @@ int main(int argc, char **argv) {
     // A caller may reuse its request during the callback. Program the validated snapshot.
     static auto caller = mode;
     const auto mutate = []() noexcept {
-        before_program();
+        auto change = before_program();
         caller.width = 640;
         caller.height = 480;
+        return change;
     };
     hdmi_kms::ModeSetResult snapshot;
     trace = {.accept = true, .notify = true};

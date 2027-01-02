@@ -89,6 +89,13 @@ void capture_boot_sink(uint32_t port, const uint8_t *edid, size_t length, uint32
 const char *sink_name() noexcept { return g_boot.name[0] ? g_boot.name : "HDMI"; }
 const char *controller_compatible() noexcept { return g_controller_compatible; }
 
+constinit const Invalidation invalidation{
+    &g_sink_state, &g_boot.port,
+    [](bool uart, const char *format, uint32_t port) noexcept {
+        log_message(uart, format, LogShape::word, &port, nullptr);
+    },
+};
+
 void invalidate_link() noexcept {
     pectin_audio_invalidate(&link_io);
 }

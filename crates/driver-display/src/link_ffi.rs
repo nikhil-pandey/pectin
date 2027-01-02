@@ -2,8 +2,9 @@
 //! Synchronous link synthesis ABI declared by native/link_policy.hpp.
 #![allow(unsafe_code, reason = "C linkage and borrowed native images")]
 
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
+use core::sync::atomic::AtomicU32;
 
 use crate::ddc;
 use crate::link::apertures::Mapper;
@@ -16,7 +17,70 @@ use crate::link::{self, AviImage, Channel, Plan, Plane, Raster, Rates};
 use crate::link::{phy, pipeline};
 use crate::modes::Timing;
 use pectin_kernel_io_pages::IoPages;
+use pectin_kernel_iokit::{Operations, ScanoutStorage};
 use pectin_platform_mailbox_channel::Channel as Mailbox;
+
+// The callback lends the same boot-owned words and register-independent
+// log sink as drivers/audio/hdmi_audio_bcm2712.cpp. Never borrow the entire
+// boot sink, which can be updated independently during reconnection.
+#[repr(C)]
+struct Invalidation {
+    state: *mut u32,
+    port: *const u32,
+    log: unsafe extern "C" fn(bool, *const c_char, u32),
+}
+
+#[repr(C)]
+pub struct Notification {
+    audio: *const Invalidation,
+    storage: *const ScanoutStorage,
+    operations: *const Operations,
+    clear_bytes: *const u32,
+}
+
+const _: () = {
+    assert!(size_of::<Invalidation>() == 24 && align_of::<Invalidation>() == 8);
+    assert!(offset_of!(Invalidation, state) == 0 && offset_of!(Invalidation, port) == 8);
+    assert!(offset_of!(Invalidation, log) == 16);
+    assert!(size_of::<Notification>() == 32 && align_of::<Notification>() == 8);
+    assert!(offset_of!(Notification, audio) == 0 && offset_of!(Notification, storage) == 8);
+    assert!(
+        offset_of!(Notification, operations) == 16 && offset_of!(Notification, clear_bytes) == 24
+    );
+};
+
+impl Notification {
+    // SAFETY: The accepted native request keeps all non-null fields live
+    // and holds the HDMI lock. The per-display owner excludes changes to
+    // the storage record and byte count until the mode change returns.
+    unsafe fn apply(&self) {
+        // SAFETY: The primary lends a boot-lifetime record. The secondary
+        // and boot modes supply null and do not change the audio generation.
+        if let Some(audio) = unsafe { self.audio.as_ref() } {
+            // SAFETY: The audio generation has aligned, atomic access only.
+            let state = unsafe { AtomicU32::from_ptr(audio.state) };
+            pectin_driver_audio::generation::invalidate(
+                state,
+                // SAFETY: Audio publishes this immutable port before readiness.
+                || unsafe { audio.port.read() },
+                // SAFETY: Both log sinks accept this static, NUL-terminated
+                // format and exactly one 32-bit port. Neither retains it.
+                |uart, format, port| unsafe { (audio.log)(uart, format.as_ptr(), port) },
+            );
+        }
+        // The original notification reads the clear count after audio logging.
+        // SAFETY: The mode owner supplies its own stable count or no operation.
+        let Some(&bytes) = (unsafe { self.clear_bytes.as_ref() }) else {
+            return;
+        };
+        if bytes != 0 {
+            // SAFETY: A nonzero count has a pinned framebuffer and live IOKit
+            // operations. The mode owner excludes other CPU writes. As before,
+            // the previous display list may still read this storage.
+            unsafe { (*self.storage).clear_frame(&*self.operations, bytes as usize) };
+        }
+    }
+}
 
 #[repr(C)]
 pub struct Window {
@@ -397,6 +461,8 @@ pub unsafe extern "C" fn pectin_display_stop(engine: &mut Engine, io: &Phy, port
 /// exclusively and each prepared image and target immutably. The two lists
 /// must be inactive and disjoint from each other and any live display list.
 /// Supply the validated clocks, port mappings and unlocked mailbox channel.
+/// The optional notification lends its boot audio record and the mode
+/// owner's scanout record under the contract of Notification::apply.
 /// All callbacks must be synchronous, non-reentrant and non-unwinding.
 // SAFETY: The native session retains each stack image through this call.
 // A null second port selects an already admitted single-port request.
@@ -408,7 +474,12 @@ pub unsafe extern "C" fn pectin_display_drive(
     plan: Rates,
     first: &mut Output<'_, Phy>,
     second: Option<&mut Output<'_, Phy>>,
+    change: Option<&Notification>,
 ) -> bool {
+    if let Some(change) = change {
+        // SAFETY: The adapter invokes this only for accepted mode requests.
+        unsafe { change.apply() };
+    }
     engine.drive(primary, mailbox, plan, first, second)
 }
 

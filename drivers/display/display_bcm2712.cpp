@@ -984,12 +984,11 @@ enum class ModeChange { Runtime, Boot, AdoptStage1, Hotplug };
 
 // These run once the request is accepted, right before the old output stops.
 // The old picture has another row length and would show as noise at the new size.
-void before_primary_mode() noexcept {
-    hdmi_audio::invalidate_link();
-    if (g_primary.clear_bytes) g_kms_fb0.clear(g_primary.clear_bytes);
+hdmi_kms::Notification before_primary_mode() noexcept {
+    return {&hdmi_audio::invalidation, &g_kms_fb0, &kStorageOps, &g_primary.clear_bytes};
 }
-void before_secondary_mode() noexcept {
-    if (g_secondary.clear_bytes) g_kms_fb1.clear(g_secondary.clear_bytes);
+hdmi_kms::Notification before_secondary_mode() noexcept {
+    return {nullptr, &g_kms_fb1, &kStorageOps, &g_secondary.clear_bytes};
 }
 
 /* Native BCM2712 HDMI0/HDMI1 KMS mode switch: allocates/reuses a contiguous XNU DRAM
