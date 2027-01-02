@@ -67,7 +67,6 @@ SOURCES = [
     "eth_rp1_macb.cpp",
     "cam_rp1_csi.cpp",
     "cam_uvc_bridge.cpp",
-    "pwrbtn_bcm2712.cpp",
     "smc_pi5.cpp",
     "aes_accel.cpp",
 ]
@@ -217,7 +216,7 @@ def gen_aes_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
         "}  // namespace pectin::kpi\n")
 
 
-def gen_pwrbtn_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
+def gen_pwrbtn_kpi(build: Path, kc_ref: Path, synthetic: bool) -> dict[str, int]:
     """Supply the existing symbol and vtable readers to the host generator."""
     command = [build_host_tool("tools-kernel-pack"), "power-button"]
     if synthetic:
@@ -250,11 +249,19 @@ def gen_pwrbtn_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
         print(progress.decode())
     (build / "pwrbtn_kpi_addrs.ld").write_bytes(addresses)
     (build / "pwrbtn_kpi_slots.hpp").write_bytes(header)
+    # SMC still consumes this header. Both services use the same five
+    # overrides checked against AppleVirtualPlatformButtons.
+    return {key: int(slot) for key, slot in re.findall(r"inline constexpr uint32_t (\w+) = (\d+)u;", header.decode())}
 
 
 # Preserve the method order consumed by each startup owner. Use exactly
 # the profile checked by bindings.py for both synthetic and device links.
 STARTUP_TABLES = {
+    "button": (
+        "kVtableSlotsIOHIDEventService", "kSlotDtorD1", "kSlotDtorD0", "kSlotGetMetaClass",
+        "kSlotPwrGetWorkLoop", "kSlotPwrHandleStart", "kSlotPwrGetPrimaryUsagePage",
+        "kSlotPwrGetPrimaryUsage", "kSlotPwrCopyEvent",
+    ),
     "ean": (
         "kVtableSlotsIOService", "kSlotDtorD1", "kSlotDtorD0", "kSlotFree", "kSlotGetMetaClass",
     ),
@@ -287,14 +294,14 @@ STARTUP_TABLES = {
 }
 
 
-def startup_tables() -> str:
-    values = bindings.constants(bindings.PROFILE["tables"])
+def startup_tables(button_slots: dict[str, int]) -> str:
+    values = bindings.constants(bindings.PROFILE["tables"]) | button_slots
     if values["kSlotMetaClassAlloc"] != 21 or values["kVtableSlotsOSMetaClass"] != 30:
         raise ValueError("Unexpected startup OSMetaClass layout")
     if values["kSlotMdGetLength"] != 62 or values["kSlotMdGetPhysicalSegment"] != 43:
         raise ValueError("Unexpected USB descriptor method slots")
     lines = [". = ALIGN(4);"]
-    lengths = {"ean": 5, "pci": 6, "rtc": 9, "nvram": 7, "serial": 16, "header": 4, "header_client": 6}
+    lengths = {"button": 9, "ean": 5, "pci": 6, "rtc": 9, "nvram": 7, "serial": 16, "header": 4, "header_client": 6}
     for name, fields in STARTUP_TABLES.items():
         slots = [values[field] for field in fields]
         if len(slots) != lengths[name] or any(index >= slots[0] for index in slots[1:]):
@@ -391,6 +398,45 @@ GPU_IMPORTS = frozenset({
     "kpi_IOUserClient_initWithTask4",
     "kpi_OSMetaClass_instanceConstructed",
     "kpi_OSObject_release",
+})
+BUTTON_IMPORTS = IOKIT_IMPORTS | frozenset({
+    "kpi_IOBSDRegistryEntryForDeviceTree",
+    "kpi_IOMallocData",
+    "kpi_IORegistryEntry_setName",
+    "kpi_IORegistryEntry_setPropBool",
+    "kpi_IORegistryEntry_setPropStr",
+    "kpi_IORegistryEntry_setPropU64",
+    "kpi_IOService_attach",
+    "kpi_IOService_enableInterrupt",
+    "kpi_IOService_getResourceService",
+    "kpi_IOService_registerInterrupt",
+    "kpi_IOService_unregisterInterrupt",
+    "kpi_IOTimerEventSource_create",
+    "kpi_IOTimerEventSource_setTimeoutMS",
+    "kpi_IOWorkLoop_addEventSource",
+    "kpi_OSKextLoadKextWithIdentifier",
+    "kpi_OSMetaClassBase_metaCast",
+    "kpi_OSMetaClass_ctor",
+    "kpi_OSMetaClass_getClassSize",
+    "kpi_OSMetaClass_instanceConstructed",
+    "kpi_OSObject_release",
+    "kpi_PE_parse_boot_argn",
+    "kpi_absolutetime_to_nanoseconds",
+    "kpi_clock_get_uptime",
+    "kpi_mach_absolute_time",
+    "kpi_ml_io_map",
+    "kpi_nanoseconds_to_absolutetime",
+    "kpi_pwrbtn_IOHIDEventService_ctor",
+    "kpi_pwrbtn_IOHIDEventService_dispatchEvent",
+    "kpi_pwrbtn_IOHIDEventService_handleStart",
+    "kpi_pwrbtn_IOHIDEventService_init",
+    "kpi_pwrbtn_IOHIDEventService_start",
+    "kpi_pwrbtn_IOHIDEvent_getIntegerValue",
+    "kpi_pwrbtn_IOHIDEvent_keyboardEvent",
+    "kpi_pwrbtn_IOWorkLoop_workLoop",
+    "kpi_pwrbtn_gMetaClass_IOHIDEventService",
+    "kpi_pwrbtn_vtable_IOHIDEventService",
+    "kpi_vtable_OSMetaClass",
 })
 # ACT worker, power rail publication and the CPU clock service from cpu_report.cpp.
 POWER_IMPORTS = frozenset({
@@ -980,7 +1026,7 @@ KERNEL_IMPORTS = {
     }),
     "platform-rp1": RP1_IMPORTS,
     "driver-gpu": GPU_IMPORTS,
-    "driver-power": MAILBOX_IO_IMPORTS | POWER_IMPORTS,
+    "driver-power": MAILBOX_IO_IMPORTS | POWER_IMPORTS | BUTTON_IMPORTS,
 }
 
 
@@ -1171,7 +1217,7 @@ def main() -> None:
     )
 
     gen_aes_kpi(build, args.kc_ref, args.synthetic_kpi)
-    gen_pwrbtn_kpi(build, args.kc_ref, args.synthetic_kpi)
+    button_slots = gen_pwrbtn_kpi(build, args.kc_ref, args.synthetic_kpi)
     if native_wifi:
         subprocess.run(["python3", str(here / "gen_wifi_native_boot.py"),
                         "--kc", str(args.kc_ref), "--out-dir", str(build),
@@ -1226,7 +1272,7 @@ def main() -> None:
         "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
         "vc_mailbox.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
-        "pwrbtn_bcm2712.cpp", "smc_pi5.cpp",
+        "smc_pi5.cpp",
     }
     size_opt_sources = {
         "v3d_service.cpp", "v3d71_hw.cpp",
@@ -1267,7 +1313,7 @@ SECTIONS {{
   .rodata : ALIGN(16) {{
     KEEP(*(.rodata.apple_usb_msi_frame))
     *(.rodata*)
-    {startup_tables()}
+    {startup_tables(button_slots)}
   }}
   _ro_end = .;
 

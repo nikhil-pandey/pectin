@@ -43,8 +43,6 @@ unsafe extern "C" {
     pub(super) fn ethernet() -> bool;
     #[link_name = "_ZN6pectin8platform11kStorageOpsE"]
     static WIFI_STORAGE: pectin_kernel_iokit::Operations;
-    #[link_name = "_ZN6pectin6pwrbtn5startEv"]
-    pub(super) fn button() -> bool;
     #[link_name = "_ZN6pectin3smc5startEv"]
     pub(super) fn smc() -> bool;
     #[link_name = "_ZN6pectin5sdhci20root_device_resolvedEv"]
@@ -79,6 +77,7 @@ unsafe extern "C" {
     // method list in .rodata from the release-specific binding profile.
     static mut pectin_kept_sites: *mut u64;
     static pectin_startup_pci: [u32; 6];
+    static pectin_startup_button: [u32; 9];
     static pectin_startup_rtc: [u32; 9];
     static pectin_startup_ean: [u32; 5];
     static pectin_startup_nvram: [u32; 7];
@@ -175,6 +174,12 @@ pub(super) unsafe fn store() {
     unsafe {
         pectin_kernel_keystore::initialize_store(&pectin_startup_ean);
     }
+}
+
+pub(super) unsafe fn button() -> bool {
+    // SAFETY: The startup thread owns registration. The linker supplies
+    // the five verified HID overrides and four common table fields.
+    unsafe { pectin_driver_power::start_button(channel(), &pectin_startup_button) }
 }
 
 pub(super) unsafe fn board() {

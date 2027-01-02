@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-const PWR_GPIO_BIT: u32 = 1 << 20;
+pub(crate) const PWR_GPIO_BIT: u32 = 1 << 20;
 
 #[repr(C)]
 pub struct PinFields {
@@ -52,8 +52,8 @@ pub fn line(data: u32, iodir: u32) -> Line {
 
 // AppleVirtualPlatformButtons in 26B131 reports Consumer/Power keyboard events.
 const KEYBOARD: u32 = 3;
-const CONSUMER: u32 = 0x0c;
-const POWER: u32 = 0x30;
+pub(crate) const CONSUMER: u32 = 0x0c;
+pub(crate) const POWER: u32 = 0x30;
 
 #[repr(C)]
 pub struct HidKeyEvent {
@@ -84,6 +84,7 @@ fn power_key_event(down: bool, send: bool) -> HidKeyEvent {
 }
 
 #[repr(u32)]
+#[derive(Clone, Copy)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub enum Mode {
     Off = 0,
@@ -136,7 +137,7 @@ pub struct Poll {
 }
 
 // Only the work loop updates this history. The HID service can query the
-// reported level at any time, so the native caller supplies an atomic snapshot.
+// reported level at any time, so the timer callback supplies an atomic snapshot.
 #[repr(C)]
 #[derive(Default)]
 pub struct Samples {
@@ -224,7 +225,7 @@ impl Samples {
 }
 
 #[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Default)]
 pub struct PressStats {
     pub presses: u32,
     pub press_start_us: u64,

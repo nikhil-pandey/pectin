@@ -1,5 +1,5 @@
 //! The 12 power button cases from tests/drivers/pwrbtn_host_test.cpp at 0d3b850a.
-//! The native register offsets and IOHID field IDs are checked in button_policy.hpp.
+//! The driver checks register offsets and IOHID field IDs in button_service.rs.
 
 use super::{
     Edge, KEYBOARD, Mode, PWR_GPIO_BIT, PinFields, PressStats, Samples, copy_event, line,

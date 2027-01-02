@@ -59,22 +59,22 @@ The Pi 5 firmware trees `bcm2712-rpi-5-b.dtb` and `bcm2712d0-rpi-5-b.dtb` descri
 button level on that line and handles a long hold for hard power-off. The bootloader handles wake
 from halt. The driver leaves the pin function and pull configuration intact.
 
-The [HID service](../../drivers/power/pwrbtn_bcm2712.cpp) reads the boot mode before touching hardware.
+The [HID service](src/button_service.rs) reads the boot mode before touching hardware.
 It supplies the debounce and polling arguments together, then checks the sampled GPIO level and direction.
-The [native interface](native/button_policy.hpp) verifies bank zero and pin 20 at compile time. This permits
-direct register offsets even in the interrupt handler. Native diagnostics select the C0 or D0 pinctrl range
-before either register is read.
+The [26B131 bindings](src/button_service/sys.rs) use the same checked method slots as the SMC service.
+The driver selects the C0 or D0 pinctrl range before either register is read. It preserves all six firmware
+queries made before pin selection. D0 maps 32 bytes and never reads the C0 pull register at offset 32.
 
-The work loop lends the sample history and press counters exclusively for one [poll](src/button_ffi.rs).
+The work loop lends the sample history and press counters exclusively for one [poll](src/button.rs).
 Rust waits for the first stable release, timestamps an edge at its first stable sample, updates the counters and
 returns the HID event, the arming transition and whether another sample is pending. Observe mode records edges
-without dispatching an event. The native timer continues when interrupts are unavailable. Native code publishes
+without dispatching an event. The timer continues when interrupts are unavailable. The service publishes
 the reported state with a relaxed atomic store before updating the registry or calling IOKit. A concurrent
 `copyEvent` passes an atomic snapshot with its query and never borrows the work-loop state.
 
 The [12 button cases](src/button/tests.rs) exercise the production policy directly. They preserve the
 original contact histories, polling phases and hold times around loginwindow’s 0.35 s and 1.5 s thresholds.
-The native interface checks the GPIO register layout and the 26B131 AppleVirtualPlatformButtons field IDs
+The Rust service checks the GPIO register layout and the 26B131 AppleVirtualPlatformButtons field IDs
 at compile time. Run just the button cases with [run_pwrbtn_tests.sh](../../tests/drivers/run_pwrbtn_tests.sh).
 Live interrupt and HID behavior still need verification on the Pi.
 

@@ -4,7 +4,8 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 
 POWER_SRCS = [
     "src/button.rs",
-    "src/button_ffi.rs",
+    "src/button_service.rs",
+    "src/button_service/sys.rs",
     "src/cpu_report.rs",
     "src/dvfs.rs",
     "src/dvfs/reporting.rs",

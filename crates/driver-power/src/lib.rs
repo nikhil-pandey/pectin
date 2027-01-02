@@ -7,8 +7,12 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+#[cfg(any(test, target_os = "none"))]
 mod button;
-mod button_ffi;
+#[cfg(target_os = "none")]
+mod button_service;
+#[cfg(target_os = "none")]
+pub use button_service::start_button;
 mod cpu_report;
 mod dvfs;
 mod dvfs_ffi;
