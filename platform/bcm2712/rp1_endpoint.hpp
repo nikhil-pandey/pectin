@@ -1,10 +1,6 @@
 #pragma once
 #include "pcie.hpp"
 
-namespace pectin {
-struct IOLock;
-}
-
 namespace pectin::rp1 {
 
 struct Endpoint {
@@ -13,7 +9,6 @@ struct Endpoint {
     uint16_t link;
 };
 
-IOLock *configuration_lock() noexcept;
 Endpoint acquire() noexcept;
 
 extern "C" Endpoint pectin_rp1_discover(const Registers *) noexcept;

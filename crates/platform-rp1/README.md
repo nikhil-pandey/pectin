@@ -10,6 +10,12 @@ Rust borrows the [firmware tree](../platform-firmware/native/tree.hpp) only for 
 speed selects Gen 2. The charge setting requires a four-byte cell and the exact RTC compatible string.
 An explicit zero disables charging. A missing setting leaves it unchanged.
 
+The [native endpoint](../../platform/bcm2712/rp1.cpp) holds the configuration lock across each MSI transaction.
+[Rust](src/msi.rs) handles setup and routing from `platform/bcm2712/rp1_msi.cpp` at `80058580`. It reuses a
+configured window only for the same base. A route claims its vector after every event ring is ready. If
+programming fails, Rust requests that EL2 disable the relay and leaves the vector unclaimed. Interrupts can
+still acknowledge the bridge through the native register mapping without taking the configuration lock.
+
 RP1 requires an unused BAR7. If programming BAR7 fails on PCIe1, [NVMe](../../drivers/storage/nvme/nvme_bcm2712.cpp)
 can reuse the firmware window. The driver checks the MIP1 page in the low remap word and reads that word again
 for the enable bit only when the page matches.

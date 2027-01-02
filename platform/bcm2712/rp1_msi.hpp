@@ -38,12 +38,4 @@ namespace mip0 {
 constexpr unsigned hostConfig = 0x20, hostMask = 0x40, vpuMask = 0x60;
 } // namespace mip0
 
-// Each controller shares one GIC vector across its event rings. Enable
-// RP1 sources only after every MSI-X entry has accepted the new route.
-template <class IO>
-bool program(IO &table, IO &bridge, IO &mip, unsigned entries, unsigned line, unsigned vector,
-             Trigger trigger, unsigned lines = 1) {
-    const auto routes = registers(table), source = registers(bridge), controller = registers(mip);
-    return pectin_rp1_program(&routes, &source, &controller, entries, line, vector, trigger == Trigger::level, lines);
-}
 } // namespace pectin::rp1::msi

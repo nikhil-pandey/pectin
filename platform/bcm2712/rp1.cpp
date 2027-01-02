@@ -1,5 +1,7 @@
 #include "rp1.hpp"
 #include "rp1_endpoint.hpp"
+#include "rp1_msi.hpp"
+#include "header_config.hpp"
 #include "platform.hpp"
 #include "vma2_kpi.hpp"
 
@@ -82,7 +84,6 @@ bool publish(const Endpoint &ep) {
     kpi_IOService_registerService(dev,0);
     return true;
 }
-} // namespace
 
 IOLock *configuration_lock() noexcept {
     static IOLock *lock;
@@ -95,6 +96,7 @@ IOLock *configuration_lock() noexcept {
     kpi_IOLockFree(allocated);
     return current;
 }
+} // namespace
 
 // Either AppleUSBXHCIPCI or BSD root discovery can arrive first. Configure
 // the shared PCIe2 DMA windows once, before publishing any RP1 clients.
@@ -111,6 +113,49 @@ Endpoint acquire() noexcept {
     }
     return endpoint;
 }
+
+namespace msi {
+namespace {
+constinit MmioRegion bridge, table, mip;
+constinit MsiState routing{};
+
+MsiBanks banks() noexcept { return {registers(table), registers(bridge), registers(mip)}; }
+
+bool relay(unsigned vector, bool enabled) noexcept {
+    constexpr uint64_t spiRelaySet = 0x77770008;
+    register uint64_t call __asm__("x0") = spiRelaySet;
+    register uint64_t id __asm__("x1") = intid(vector);
+    register uint64_t on __asm__("x2") = enabled;
+    __asm__ volatile("hvc #0" : "+r"(call) : "r"(id), "r"(on) : "memory");
+    return call == 0;
+}
+} // namespace
+
+bool prepare(uint64_t base) {
+    auto *lock = configuration_lock();
+    if (!base || !lock) return false;
+    platform::ScopedIoLock held(lock);
+    MmioRegion host;
+    const auto rc = registers(host);
+    const auto regions = banks();
+    return pectin_rp1_prepare(&routing, &rc, &regions, platform::kPcie2RcBase, base,
+                              header::source(5), kHostPageSize - 1,
+                              [](void *context, const IoPages *pages, size_t bytes) noexcept {
+                                  return static_cast<MmioRegion *>(context)->map_pages(*pages, bytes);
+                              });
+}
+
+bool route(unsigned line, unsigned vector, Trigger trigger, unsigned lines) {
+    auto *lock = configuration_lock();
+    if (!lock) return false;
+    platform::ScopedIoLock held(lock);
+    const auto regions = banks();
+    return pectin_rp1_route(&routing, &regions, line, vector, trigger == Trigger::level, lines, relay);
+}
+
+// Interrupts acknowledge directly without taking the configuration lock.
+void acknowledge(unsigned line) { bridge.wr32(apbs::set + apbs::config(line), apbs::iack); }
+} // namespace msi
 
 void initialize() noexcept {
     if (state) return;

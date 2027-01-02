@@ -16,7 +16,7 @@ pub const MIP1_BASE: u64 = 0x10_0013_1000;
 pub const MIP_SIZE: u32 = 0xc0;
 pub const VECTOR_COUNT: u32 = 64;
 
-const BANK_SIZE: u32 = 0x1000;
+const BANK_SIZE: usize = 0x1000;
 const MASKED: u32 = 1;
 const ENABLE: u32 = 1;
 const IACK_ENABLE: u32 = 8;
@@ -76,63 +76,146 @@ pub fn map_nvme_message_window(host: &impl Registers, mip: u64) -> bool {
     host.read(remap) & !0xfff == MIP1_BASE as u32 && host.read(remap) & 1 != 0
 }
 
-pub fn prepare(
-    host: &impl Registers,
-    table: &impl Registers,
-    bridge: &impl Registers,
-    base: u64,
-    last_source: u32,
-    page_mask: u64,
-    map: impl FnOnce(&IoPages, &IoPages, &IoPages, u32, u32) -> bool,
-) -> Option<u32> {
-    let endpoint = Access::for_msi(host)?;
-    let (cap, entries) = endpoint.msix(last_source, VECTOR_COUNT)?;
-    let bank = |offset| IoPages::covering(base.wrapping_add(offset), BANK_SIZE as usize, page_mask);
-    // The native mapper rejects an empty range only when it reaches that bank.
-    if !map(
-        &bank(u64::from(TABLE_OFFSET)),
-        &bank(0x108000),
-        &IoPages::covering(MIP_BASE, MIP_SIZE as usize, page_mask),
-        BANK_SIZE,
-        MIP_SIZE,
-    ) {
-        return None;
-    }
-    for line in 0..entries {
-        if bridge.read(config(line)) & ENABLE != 0 {
+// The native endpoint owns this zero-initialized storage. Only setup and
+// routing borrow it, both under the same PCIe configuration lock.
+#[repr(C)]
+pub struct State {
+    active: u64,
+    window: u64,
+    count: u32,
+}
+
+const _: () = {
+    use core::mem::{align_of, offset_of, size_of};
+    assert!(size_of::<State>() == 24 && align_of::<State>() == 8);
+    assert!(offset_of!(State, active) == 0 && offset_of!(State, window) == 8);
+    assert!(offset_of!(State, count) == 16);
+};
+
+#[repr(C)]
+pub struct Banks<R> {
+    pub table: R,
+    pub bridge: R,
+    pub mip: R,
+}
+
+pub struct Setup {
+    pub host_base: u64,
+    pub base: u64,
+    pub last_source: u32,
+    pub page_mask: u64,
+}
+
+impl Setup {
+    fn initialize<R: Registers>(
+        &self,
+        host: &R,
+        banks: &Banks<R>,
+        mut map: impl FnMut(&R, &IoPages, usize) -> bool,
+    ) -> Option<u32> {
+        let mut map_region = |region, address, size| {
+            map(
+                region,
+                &IoPages::covering(address, size, self.page_mask),
+                size,
+            )
+        };
+        if !map_region(host, self.host_base, 0x10000) {
             return None;
         }
+        let endpoint = Access::for_msi(host)?;
+        let (cap, entries) = endpoint.msix(self.last_source, VECTOR_COUNT)?;
+        let table = self.base.wrapping_add(u64::from(TABLE_OFFSET));
+        let bridge = self.base.wrapping_add(0x108000);
+        // Keep earlier mappings if a later bank fails. The native mapper
+        // rejects an empty range only when it reaches that bank.
+        if !map_region(&banks.table, table, BANK_SIZE)
+            || !map_region(&banks.bridge, bridge, BANK_SIZE)
+            || !map_region(&banks.mip, MIP_BASE, MIP_SIZE as usize)
+        {
+            return None;
+        }
+        for line in 0..entries {
+            if banks.bridge.read(config(line)) & ENABLE != 0 {
+                return None;
+            }
+        }
+        if !map_message_window(host, MIP_BASE) {
+            return None;
+        }
+        for line in 0..entries {
+            banks.table.write(control(line), MASKED);
+        }
+        if banks.table.read(control(0)) & MASKED == 0 || !endpoint.enable_msix(cap) {
+            return None;
+        }
+        Some(entries)
     }
-    if !map_message_window(host, MIP_BASE) {
-        return None;
-    }
-    for line in 0..entries {
-        table.write(control(line), MASKED);
-    }
-    if table.read(control(0)) & MASKED == 0 || !endpoint.enable_msix(cap) {
-        return None;
-    }
-    Some(entries)
 }
 
-// The native caller commits this mask only after the relay and route succeed.
-pub fn claim(active: u64, count: u32, line: u32, vector: u32) -> u64 {
-    if line >= count || vector >= VECTOR_COUNT || active & (1 << vector) != 0 {
-        return 0;
+impl State {
+    pub fn prepare<R: Registers>(
+        &mut self,
+        host: &R,
+        banks: &Banks<R>,
+        setup: Setup,
+        map: impl FnMut(&R, &IoPages, usize) -> bool,
+    ) -> bool {
+        if self.count != 0 {
+            return self.window == setup.base;
+        }
+        let Some(entries) = setup.initialize(host, banks, map) else {
+            return false;
+        };
+        // The endpoint selectors have been restored before publishing the window.
+        self.window = setup.base;
+        self.count = entries;
+        true
     }
-    active | (1 << vector)
+
+    pub fn route<R: Registers>(
+        &mut self,
+        banks: &Banks<R>,
+        line: u32,
+        vector: u32,
+        level: bool,
+        lines: u32,
+        mut relay: impl FnMut(u32, bool) -> bool,
+    ) -> bool {
+        if line >= self.count || vector >= VECTOR_COUNT || self.active & (1 << vector) != 0 {
+            return false;
+        }
+        if !relay(vector, true) {
+            return false;
+        }
+        // Only the first line is checked before enabling the relay. If any
+        // ring fails, disable the relay and leave the vector unclaimed.
+        let route = Route {
+            entries: self.count,
+            line,
+            vector,
+            level,
+            lines,
+        };
+        if !route.program(&banks.table, &banks.bridge, &banks.mip) {
+            relay(vector, false);
+            return false;
+        }
+        self.active |= 1 << vector;
+        true
+    }
 }
 
-pub struct Route {
-    pub entries: u32,
-    pub line: u32,
-    pub vector: u32,
-    pub lines: u32,
-    pub level: bool,
+struct Route {
+    entries: u32,
+    line: u32,
+    vector: u32,
+    lines: u32,
+    level: bool,
 }
 
 impl Route {
-    pub fn program(
+    fn program(
         &self,
         table: &impl Registers,
         bridge: &impl Registers,
