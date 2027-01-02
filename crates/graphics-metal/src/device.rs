@@ -37,6 +37,9 @@ mod copy_ffi;
 mod descriptor;
 mod desktop;
 mod desktop_ffi;
+mod diagnostics;
+#[cfg(not(test))]
+mod diagnostics_ffi;
 mod display;
 mod display_ffi;
 mod draw;

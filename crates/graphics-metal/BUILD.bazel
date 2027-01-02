@@ -24,6 +24,8 @@ DEVICE_SRCS = [
     "src/desktop/pass.rs",
     "src/desktop_ffi.rs",
     "src/device.rs",
+    "src/diagnostics.rs",
+    "src/diagnostics_ffi.rs",
     "src/display.rs",
     "src/display_ffi.rs",
     "src/draw.rs",
@@ -178,6 +180,7 @@ rust_test(
     srcs = DEVICE_SRCS + [
         "src/bitmap_ffi/tests.rs",
         "src/desktop_ffi/tests.rs",
+        "src/diagnostics/tests.rs",
         "src/draw_ffi/tests.rs",
         "src/encoder_ffi/tests.rs",
         "src/heap/tests.rs",

@@ -7,6 +7,7 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
+| Desktop diagnostics and stub reports | [Process and trace selection, frame sizing, log limits and truncation](src/diagnostics.rs) | Format variadic draw arguments lazily and flush the frame at present |
 | `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors, own texture objects, heaps and IOKit mappings |
 | `newTextureWithDescriptor:iosurface:plane:`, `rv_x420_layout` and `rv_ycc_describe` | [x420 bounds, plane layout, crop, chroma and alpha geometry, Y′CbCr order, range and matrix](src/texture/iosurface.rs) | Retain and lock the IOSurface, read plane metadata and descriptors, publish CPU pointers, log unknown matrices |
 | `rv_texel`, `composite_texture`, `fill_texture` and diagnostic rows | [Pixel formats and conversion](src/pixels.rs), [CPU composition](src/bitmap.rs) | Own the mappings and diagnostic file |

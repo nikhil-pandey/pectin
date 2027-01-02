@@ -11,7 +11,7 @@ metal_headers=(
     -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding"
     -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle"
 )
-for name in packets diagnostics bc67 pvrtc; do
+for name in packets bc67 pvrtc; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
@@ -52,7 +52,6 @@ xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_st
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address "$root/tests/graphics/test_texture_access.c" \
     -Wl,-dead_strip "$compiler_comparison" -o texture_access
 ./texture_access
-./diagnostics disabled
 ROOT="$root/graphics"
 OUT="$out"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"

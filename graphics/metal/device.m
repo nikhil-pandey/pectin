@@ -40,11 +40,6 @@ extern uintptr_t vm_page_size;
 extern const char *getprogname(void);
 extern char *getenv(const char *name);
 extern int strcmp(const char *a, const char *b);
-static inline int pectin_has_prefix(const char *s, const char *p) {
-    if (!s || !p) return 0;
-    while (*p) { if (*s++ != *p++) return 0; }
-    return 1;
-}
 extern void *malloc(size_t n);
 extern void *calloc(size_t n, size_t sz);
 extern void free(void *p);
@@ -165,7 +160,32 @@ extern int dladdr(const void *addr, PectinDlInfo *info);
  * instruction would loop indefinitely. Keep the host's own dispositions. */
 
 static int gIsWindowServer = 0;
-#include "diagnostics.h"
+#include "../../crates/graphics-metal/native/diagnostics.h"
+
+// The device owns the frame until present. Format variadic arguments only
+// after the Rust filters accept a record.
+enum { PECTIN_LOG_REPLACE = 0x601 };
+static struct {
+    char text[49152];
+    size_t length;
+} frame_log;
+
+#define PECTIN_SHELL_LOG(...) do { \
+    if (pectin_metal_shell_trace()) { \
+        char message_[224]; \
+        snprintf(message_, sizeof message_, __VA_ARGS__); \
+        pectin_metal_record(PectinShellLog, message_); \
+    } \
+} while (0)
+
+#define PECTIN_FRAME_APPEND(...) do { \
+    const size_t remaining_ = sizeof frame_log.text - frame_log.length; \
+    if (pectin_metal_frame_trace(gIsWindowServer, remaining_)) { \
+        int count_ = snprintf(frame_log.text + frame_log.length, remaining_, __VA_ARGS__); \
+        frame_log.length += pectin_metal_frame_written(remaining_, count_); \
+    } \
+} while (0)
+
 #include "../../crates/graphics-metal/native/heap.h"
 
 static void pectin_public_log(const char *msg) {
@@ -177,7 +197,7 @@ static void pectin_public_log(const char *msg) {
         const char *str;
     } buf = { 0x02, 0x01, 0x22, 0x08, msg };
     _os_log_impl(&__dso_handle, &_os_log_default_sym, 0x00, "[pectin:metal] %{public}s", (uint8_t *)&buf, sizeof(buf));
-    if (gIsWindowServer) pectin_record(&compositor_log, msg);
+    if (gIsWindowServer) pectin_metal_record(PectinCompositorLog, msg);
 }
 
 static int gPectinTraceCount = 0;
@@ -314,7 +334,7 @@ static id pectin_stub_signature(SEL sel) {
         snprintf(tmp, sizeof(tmp), "STUB -[%s %s]", \
                  object_getClassName(self), s ? sel_getName(s) : "?"); \
         pectin_public_log(tmp); \
-        pectin_record(&stub_log, tmp); \
+        pectin_metal_record(PectinStubLog, tmp); \
     } \
 }
 
@@ -365,7 +385,7 @@ static void pectin_ws_stub_forward(id self, id inv) {
         char tmp[192];
         snprintf(tmp, sizeof(tmp), "STUB -[%s %s]", object_getClassName(self), s ? sel_getName(s) : "?");
         pectin_public_log(tmp);
-        pectin_record(&stub_log, tmp);
+        pectin_metal_record(PectinStubLog, tmp);
     }
 }
 /* the message for an application's unimplemented selector (returns zeros); 0: nothing to report */
@@ -3433,8 +3453,9 @@ static int rv_trace_on(void) {
         if (fd >= 0) {
             char mode[7];
             long length = read(fd, mode, sizeof(mode));
-            traceBlur = pectin_blur_request(mode, length);
-            traceShapes = pectin_shape_request(mode, length);
+            const uint32_t request = pectin_metal_trace_request(mode, length);
+            traceBlur = request == PectinBlurTrace;
+            traceShapes = request == PectinShapeTrace;
             close(fd);
         }
         if (wasBlur != traceBlur) lastBlurTarget = 0;
@@ -7523,7 +7544,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     }
 
     if (traceBlur && R.fs != RV_FS_VBLUR &&
-        pectin_blur_consumer(lastBlurTarget, R.hasT0 && tex0 ? rv_tex_root(tex0)->_resId : 0,
+        pectin_metal_blur_consumer(lastBlurTarget, R.hasT0 && tex0 ? rv_tex_root(tex0)->_resId : 0,
                              R.hasT1 && tex1 ? rv_tex_root(tex1)->_resId : 0)) {
         RV_LOG("blur sample=%llu ff=%.32s dst=%dx%d clip=[%d,%d..%d,%d)",
                (unsigned long long)lastBlurTarget, pso->_fragName ? [pso->_fragName UTF8String] : "-",
@@ -10281,7 +10302,7 @@ static int gPectinCommitLog = 0;
     if (gPectinStubLogCount < 96) {
         ++gPectinStubLogCount;
         pectin_public_log("STUB -[PectinV3DCommandBuffer parallelRenderCommandEncoderWithDescriptor:]");
-        pectin_record(&stub_log, "STUB -[PectinV3DCommandBuffer parallelRenderCommandEncoderWithDescriptor:]");
+        pectin_metal_record(PectinStubLog, "STUB -[PectinV3DCommandBuffer parallelRenderCommandEncoderWithDescriptor:]");
     }
     return nil;
 }
@@ -10326,7 +10347,7 @@ static int gPectinCommitLog = 0;
                 tex = e->_colorTex = image;
             }
             const int presentRank = pectin_present_rank(tex);
-            if (pectin_frame_trace() && tex && tex->_iosurface) {
+            if (pectin_metal_frame_trace(gIsWindowServer, sizeof frame_log.text) && tex && tex->_iosurface) {
                 NSUInteger la0 = start->load;
                 PECTIN_FRAME_APPEND("RT %lux%lu pf=%lu sid=%u load=%lu rank=%d\n",
                                    (unsigned long)tex->_width, (unsigned long)tex->_height,
@@ -11430,7 +11451,7 @@ static int pectin_present_timing_fd(void) {
                                   fitX, fitY, fitW, fitH, (unsigned long)pNz, gDisplay.mode.width, gDisplay.mode.height);
             }
         }
-        if (pectin_frame_trace() && frame_log.length) {
+        if (pectin_metal_frame_trace(gIsWindowServer, sizeof frame_log.text) && frame_log.length) {
             int fd = open("/private/tmp/pectin_ws_desk.log", PECTIN_LOG_REPLACE, 0644);
             if (fd >= 0) {
                 (void)write(fd, frame_log.text, frame_log.length);
@@ -12409,7 +12430,7 @@ static BOOL rv_x420_layout(uintptr_t root, uintptr_t base, size_t alloc, size_t 
         }
     }
     texture_resource_id(tex);
-    if (gIsWindowServer && compositor_log.remaining) {
+    if (gIsWindowServer && pectin_metal_compositor_logging()) {
         PECTIN_TRACE("newTexIO sid=%u %lux%lu pf=%lu p=%lu ro=%u",
                     sid, (unsigned long)sw, (unsigned long)sh, (unsigned long)tex->_pixelFormat,
                     (unsigned long)tex->_pitch, lockOpts);
