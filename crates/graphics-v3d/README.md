@@ -129,8 +129,9 @@ writer still reports the original page fault. The test needs no GPU or IOKit fra
 The [reporter](src/shader/mesa/report.rs) follows the Pectin
 [shader adapter](native/mfv3d_shader_abi.c) at `1d9bf3dc`. It prints the instruction hash before upload
 and the shader log after the upload attempt. The native diagnostic setting still selects the extra
-`QSTATS` line and flush. Mesa supplies the program's stage fields and unpacks the instruction union.
-Rust tracks the original word index across batches, totals the instruction classes, records first use
+`QSTATS` line and flush. The [QPU interface](src/qpu.rs) calls Mesa's unpacker with a checked
+92-byte instruction record. The native adapter projects only the active arm of its union.
+Rust keeps the original word index, totals the instruction classes, records first use
 and prints the uniforms. Each disassembly string goes back to Mesa's allocator after printing.
 The compiler lends its optional log to Mesa's synchronous debug callback.
 
@@ -168,7 +169,8 @@ It checks [packet order and buffer residency](src/decoder/lists.rs) and walks
 [QPU instructions, uniforms and texture state](src/decoder/shader.rs) independently of the encoder.
 The [Mesa interface](src/decoder/mesa.rs) registers the job buffers and writes CLIF using the seven
 initialized command and tile fields. The [native adapter](native/decoder_abi.c) checks the external
-layouts and exposes Mesa's generated packet unpackers and QPU union fields.
+layouts and exposes Mesa's generated packet unpackers. The decoder and byte-dot workload share
+the QPU interface with the reporter and apply their own checks to each instruction.
 The offline TFU records the submission. Mesa tiles
 the pixels before any draw reads them, as in the C workload at `80058580`.
 

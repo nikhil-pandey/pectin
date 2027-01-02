@@ -87,6 +87,7 @@ BACKEND_SRCS = DEVICE_SRCS + [
 V3D_SRCS = BACKEND_SRCS + COMPUTE_SRCS + IOKIT_SRCS + [
     "src/compositor.rs",
     "src/compositor/target.rs",
+    "src/qpu.rs",
     "src/shader/cache.rs",
     "src/shader/ffi.rs",
     "src/shader/files.rs",

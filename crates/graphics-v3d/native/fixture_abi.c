@@ -154,7 +154,6 @@ ENTRY(fadd_imm);
 
 void pectin_prepared_validate(nir_shader *shader) { nir_validate_shader(shader, "prepared"); }
 #elif defined(PECTIN_BYTE_DOT_TEST)
-#include "broadcom/qpu/qpu_instr.h"
 #include "pectin_packed_dot.h"
 
 ENTRY(load_subgroup_invocation);
@@ -169,10 +168,6 @@ ENTRY(sudot_4x8_iadd);
 const uint32_t pectin_dot_unsigned = nir_op_udot_4x8_uadd;
 const uint32_t pectin_dot_signed = nir_op_sdot_4x8_iadd;
 const uint32_t pectin_dot_mixed = nir_op_sudot_4x8_iadd;
-const uint32_t pectin_dot_uu = V3D_QPU_A_SETNNMODE_UU;
-const uint32_t pectin_dot_ss = V3D_QPU_A_SETNNMODE_SS;
-const uint32_t pectin_dot_su = V3D_QPU_A_SETNNMODE_SU;
-const uint32_t pectin_dot_v8 = V3D_QPU_M_V8DOT;
 
 bool pectin_dot_fold(nir_shader *s)
 {
@@ -198,16 +193,6 @@ void pectin_dot_store(nir_builder *b, nir_def *value, nir_def *slot, nir_def *of
     nir_store_ssbo(b, value, slot, offset, .write_mask = 15, .align_mul = 16);
 }
 
-bool pectin_dot_unpack(const struct v3d_device_info *dev, uint64_t word, uint32_t *add, uint32_t *mul)
-{
-    struct v3d_qpu_instr op;
-    if (!v3d_qpu_instr_unpack(dev, word, &op)) return false;
-    if (op.type == V3D_QPU_INSTR_TYPE_ALU) {
-        *add = op.alu.add.op;
-        *mul = op.alu.mul.op;
-    }
-    return true;
-}
 #elif defined(PECTIN_GPU_TEST)
 #include "util/blob.h"
 _Static_assert(sizeof(struct blob_reader) == 32 && _Alignof(struct blob_reader) == 8, "NIR reader");

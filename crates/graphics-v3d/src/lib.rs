@@ -99,6 +99,8 @@ mod mesa_packets;
 mod nir_builder;
 mod offline;
 mod offline_ffi;
+#[cfg(not(test))]
+mod qpu;
 #[cfg(native_device_test)]
 #[path = "device_test/commands.rs"]
 mod reference_commands;

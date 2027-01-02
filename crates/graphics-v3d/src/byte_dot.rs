@@ -7,7 +7,7 @@
 use crate::abi::{Device, DeviceInfo};
 use crate::nir_builder::{Builder, Stage};
 use crate::shader::{ComputePipeline, Shader, ffi};
-use crate::{device_ffi, offline_ffi};
+use crate::{device_ffi, offline_ffi, qpu};
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
@@ -31,7 +31,6 @@ unsafe extern "C" {
     fn pectin_dot_sources(user: Raw, opcode: u32, left: &mut Raw, right: &mut Raw) -> bool;
     fn pectin_dot_load(b: &mut Builder, slot: Raw, offset: Raw) -> Raw;
     fn pectin_dot_store(b: &mut Builder, value: Raw, slot: Raw, offset: Raw);
-    fn pectin_dot_unpack(info: *const DeviceInfo, word: u64, add: &mut u32, mul: &mut u32) -> bool;
     safe static pectin_fixture_load_local_invocation_index:
         unsafe extern "C" fn(&mut Builder) -> Raw;
     safe static pectin_fixture_load_subgroup_invocation: unsafe extern "C" fn(&mut Builder) -> Raw;
@@ -52,10 +51,6 @@ unsafe extern "C" {
     safe static pectin_dot_unsigned: u32;
     safe static pectin_dot_signed: u32;
     safe static pectin_dot_mixed: u32;
-    safe static pectin_dot_uu: u32;
-    safe static pectin_dot_ss: u32;
-    safe static pectin_dot_su: u32;
-    safe static pectin_dot_v8: u32;
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -182,29 +177,26 @@ unsafe fn instructions(info: *const DeviceInfo, shader: &Shader) -> bool {
     }
     let (mut mode, mut modes, mut dots) = (0, 0, 0);
     for index in 0..count {
-        let (mut add, mut mul) = (u32::MAX, u32::MAX);
         // SAFETY: Each full instruction lies in the checked code range.
-        // Unpacking writes both opcode slots only for ALU instructions.
-        unsafe {
+        // The device owns immutable Mesa info throughout the pipeline.
+        let decoded = unsafe {
             let word = buffer
                 .map
                 .cast::<u8>()
                 .add(offset + index * 8)
                 .cast::<u64>()
                 .read_unaligned();
-            if !pectin_dot_unpack(info, word, &mut add, &mut mul) {
-                return false;
-            }
-        }
+            qpu::unpack(&*info, word)
+        };
+        let Some(op) = decoded else { return false };
         // A mode change applies even to a dot in the same instruction.
-        if add == pectin_dot_uu {
-            mode = 1;
-        } else if add == pectin_dot_ss {
-            mode = 2;
-        } else if add == pectin_dot_su {
-            mode = 4;
+        match op.add {
+            qpu::SETNNMODE_UU => mode = 1,
+            qpu::SETNNMODE_SS => mode = 2,
+            qpu::SETNNMODE_SU => mode = 4,
+            _ => {}
         }
-        if mul == pectin_dot_v8 {
+        if op.mul == qpu::V8DOT {
             modes |= mode;
             dots += 1;
         }

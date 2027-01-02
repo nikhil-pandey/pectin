@@ -363,37 +363,40 @@ pectin_shader_fields(const struct v3d_prog_data *pd, bool fragment, struct pecti
    };
 }
 
-struct pectin_qpu_signals {
-   uint8_t thread_switch, tile_read, dot, mul24, ballot, mode;
+/* src/qpu.rs calls Mesa's unpacker directly. Keep the union tag and bitfields
+ * in C so no caller needs to assume a bitfield allocation order. */
+_Static_assert(sizeof(struct v3d_qpu_instr) == 92 && _Alignof(struct v3d_qpu_instr) == 4,
+               "unpacked QPU instruction");
+_Static_assert(V3D_QPU_A_BALLOT == 96 && V3D_QPU_A_SETNNMODE_UU == 103 &&
+               V3D_QPU_A_SETNNMODE_SU == 104 && V3D_QPU_A_SETNNMODE_US == 105 &&
+               V3D_QPU_A_SETNNMODE_SS == 106 && V3D_QPU_M_UMUL24_RTOP0 == 3 &&
+               V3D_QPU_M_V8DOT == 21, "QPU opcodes");
+
+struct pectin_qpu_fields {
+   uint32_t add, mul;
+   bool thrsw, ldtlb, ldtlbu, ldunif, ldunifrf, wrtmuc;
+   bool add_magic;
+   uint8_t add_address;
+   bool mul_magic;
+   uint8_t mul_address;
+   bool branch_uniform;
 };
-_Static_assert(sizeof(struct pectin_qpu_signals) == 6, "instruction signals");
+_Static_assert(sizeof(struct pectin_qpu_fields) == 20 && _Alignof(struct pectin_qpu_fields) == 4 &&
+               offsetof(struct pectin_qpu_fields, thrsw) == 8 &&
+               offsetof(struct pectin_qpu_fields, add_magic) == 14 &&
+               offsetof(struct pectin_qpu_fields, branch_uniform) == 18, "QPU instruction fields");
 
 void
-pectin_qpu_signals(const struct v3d_device_info *info, const uint8_t *bytes, uint32_t count,
-                   struct pectin_qpu_signals *out)
+pectin_qpu_fields(const struct v3d_qpu_instr *op, struct pectin_qpu_fields *out)
 {
-   for (uint32_t i = 0; i < count; i++) {
-      struct v3d_qpu_instr op;
-      uint64_t word;
-      memcpy(&word, bytes + i * sizeof(word), sizeof(word));
-      out[i] = (struct pectin_qpu_signals){0};
-      /* Mesa's branch decoder never initializes the ALU signals. */
-      if (!v3d_qpu_instr_unpack(info, word, &op) || op.type != V3D_QPU_INSTR_TYPE_ALU)
-         continue;
-      out[i].thread_switch = op.sig.thrsw;
-      out[i].tile_read = op.sig.ldtlb || op.sig.ldtlbu;
-#if PECTIN_GRAPHICS_DIAGNOSTICS
-      out[i].dot = op.alu.mul.op == V3D_QPU_M_V8DOT;
-      out[i].mul24 = op.alu.mul.op == V3D_QPU_M_UMUL24_RTOP0;
-      out[i].ballot = op.alu.add.op == V3D_QPU_A_BALLOT;
-      switch (op.alu.add.op) {
-      case V3D_QPU_A_SETNNMODE_UU: out[i].mode = 1; break;
-      case V3D_QPU_A_SETNNMODE_SS: out[i].mode = 2; break;
-      case V3D_QPU_A_SETNNMODE_SU: out[i].mode = 4; break;
-      case V3D_QPU_A_SETNNMODE_US: out[i].mode = 8; break;
-      default: break;
-      }
-#endif
+   if (op->type == V3D_QPU_INSTR_TYPE_ALU) {
+      *out = (struct pectin_qpu_fields){
+         op->alu.add.op, op->alu.mul.op,
+         op->sig.thrsw, op->sig.ldtlb, op->sig.ldtlbu, op->sig.ldunif, op->sig.ldunifrf, op->sig.wrtmuc,
+         op->alu.add.magic_write, op->alu.add.waddr, op->alu.mul.magic_write, op->alu.mul.waddr, false,
+      };
+   } else {
+      *out = (struct pectin_qpu_fields){.add = UINT32_MAX, .mul = UINT32_MAX, .branch_uniform = op->branch.ub};
    }
 }
 

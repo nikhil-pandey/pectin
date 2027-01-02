@@ -84,28 +84,6 @@ _Static_assert(V3D_QPU_WADDR_TMUA == 12 && V3D_QPU_WADDR_TMUAU == 13 && V3D_QPU_
                V3D_QPU_WADDR_TMUSCM == 40 && V3D_QPU_WADDR_TMUSF == 41 && V3D_QPU_WADDR_TMUSLOD == 42,
                "TMU writes");
 
-/* Project the active union arm and its bitfields without interpreting the instruction. */
-bool
-pectin_decoder_instruction(const struct v3d_device_info *dev, uint64_t word, uint8_t fields[9])
-{
-   struct v3d_qpu_instr instr;
-   if (!v3d_qpu_instr_unpack(dev, word, &instr))
-      return false;
-   if (instr.type == V3D_QPU_INSTR_TYPE_ALU) {
-      fields[0] = instr.sig.thrsw;
-      fields[1] = instr.sig.ldunif;
-      fields[2] = instr.sig.ldunifrf;
-      fields[3] = instr.sig.wrtmuc;
-      fields[4] = instr.alu.add.magic_write;
-      fields[5] = instr.alu.add.waddr;
-      fields[6] = instr.alu.mul.magic_write;
-      fields[7] = instr.alu.mul.waddr;
-   } else {
-      fields[8] = instr.branch.ub;
-   }
-   return true;
-}
-
 #define UNPACK(type, v) struct V3D71_##type v; V3D71_##type##_unpack(p, &v)
 
 /* Use Mesa's generated records and preserve every float bit in the return words. */

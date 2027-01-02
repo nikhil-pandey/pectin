@@ -107,20 +107,7 @@ impl Validator<'_> {
             if word == 0 {
                 break;
             }
-            let Some(
-                [
-                    thrsw,
-                    ldunif,
-                    ldunifrf,
-                    wrtmuc,
-                    add_magic,
-                    add,
-                    mul_magic,
-                    mul,
-                    branch,
-                ],
-            ) = self.mesa.instruction(word)
-            else {
+            let Some(op) = self.mesa.instruction(word) else {
                 error!(
                     self,
                     "{what} instruction {i} (0x{word:016x}) does not decode"
@@ -128,8 +115,8 @@ impl Validator<'_> {
                 return;
             };
             instructions += 1;
-            switches += u32::from(thrsw);
-            if ldunif != 0 || ldunifrf != 0 || branch != 0 || wrtmuc != 0 {
+            switches += u32::from(op.thrsw);
+            if op.ldunif || op.ldunifrf || op.branch_uniform || op.wrtmuc {
                 let Some(value) = self.mesa.uniform(uniforms.wrapping_add(reads * 4)) else {
                     error!(
                         self,
@@ -137,7 +124,7 @@ impl Validator<'_> {
                     );
                     return;
                 };
-                if wrtmuc != 0 {
+                if op.wrtmuc {
                     self.config(what, parameter, value);
                     parameter += 1;
                 }
@@ -145,8 +132,11 @@ impl Validator<'_> {
             }
             // TMUA, TMUAU, TMUS, TMUSCM, TMUSF, TMUSLOD reset the
             // parameter index after any uniform read by this instruction.
-            for (magic, target) in [(add_magic, add), (mul_magic, mul)] {
-                if magic != 0 && matches!(target, 12 | 13 | 33 | 40..=42) {
+            for (magic, target) in [
+                (op.add_magic, op.add_address),
+                (op.mul_magic, op.mul_address),
+            ] {
+                if magic && matches!(target, 12 | 13 | 33 | 40..=42) {
                     parameter = 0;
                 }
             }

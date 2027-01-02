@@ -3,6 +3,8 @@
 use super::{Compiler, Log, Program, Stage, fprintf};
 #[cfg(any(feature = "diagnostic", native_command_list))]
 use super::{Shader, Uniforms, ralloc_free};
+use crate::abi::DeviceInfo;
+use crate::qpu;
 use core::ffi::{c_char, c_void};
 use core::mem::{offset_of, size_of};
 
@@ -19,27 +21,12 @@ struct Fields {
     fills: u32,
 }
 
-#[derive(Clone, Copy, Default)]
-#[repr(C)]
-struct Signals {
-    thread_switch: u8,
-    tile_read: u8,
-    dot: u8,
-    mul24: u8,
-    ballot: u8,
-    mode: u8,
-}
-
-const _: () = {
-    assert!(size_of::<Fields>() == 32 && offset_of!(Fields, statistics) == 16);
-    assert!(size_of::<Signals>() == 6);
-};
+const _: () = assert!(size_of::<Fields>() == 32 && offset_of!(Fields, statistics) == 16);
 
 // SAFETY: mfv3d_shader_abi.c checks the output layouts. Mesa's qpu_disasm.h
 // returns an ralloc string. Darwin stdio.h maps stdout to __stdoutp.
 unsafe extern "C" {
     fn pectin_shader_fields(data: *const c_void, fragment: bool, fields: *mut Fields);
-    fn pectin_qpu_signals(info: *const c_void, bytes: *const u8, count: u32, out: *mut Signals);
     #[cfg(any(feature = "diagnostic", native_command_list))]
     fn v3d_qpu_disasm(info: *const c_void, word: u64) -> *const c_char;
     fn printf(format: *const c_char, ...) -> i32;
@@ -61,7 +48,7 @@ pub(super) unsafe extern "C" fn debug_output(message: *const c_char, log: *mut c
 }
 
 pub(super) struct Report<'a> {
-    info: &'a [u8],
+    info: &'a DeviceInfo,
     stage: Stage,
     fields: Fields,
 }
@@ -80,32 +67,18 @@ impl<'a> Report<'a> {
             )
         };
         Self {
-            info: compiler.info(),
+            // SAFETY: The compiler keeps the immutable device info alive for this report.
+            info: unsafe { &*(*compiler.device()).devinfo },
             stage,
             fields,
         }
     }
 
-    fn visit(&self, code: &[u8], mut inspect: impl FnMut(u32, Signals)) {
-        // Project one small batch of complete instructions at a time. Keep
-        // the word index across batches, including branches and invalid words.
-        let mut signals = [Signals::default(); 64];
-        let mut index = 0;
-        for bytes in code.chunks(8 * signals.len()) {
-            let count = bytes.len() / 8;
-            // SAFETY: Mesa reads the live device info and count complete words
-            // by byte copy. The output has room for all count records.
-            unsafe {
-                pectin_qpu_signals(
-                    self.info.as_ptr().cast(),
-                    bytes.as_ptr(),
-                    count as u32,
-                    signals.as_mut_ptr(),
-                )
-            };
-            for &signal in &signals[..count] {
-                inspect(index, signal);
-                index += 1;
+    fn visit(&self, code: &[u8], mut inspect: impl FnMut(u32, qpu::Instruction)) {
+        // Index complete words before decoding, including invalid words and branches.
+        for (index, bytes) in code.as_chunks::<8>().0.iter().enumerate() {
+            if let Some(op) = qpu::unpack(self.info, u64::from_ne_bytes(*bytes)) {
+                inspect(index as u32, op);
             }
         }
     }
@@ -133,10 +106,16 @@ impl<'a> Report<'a> {
         }
         let (mut dots, mut modes, mut ballots, mut mul24) = (0u32, 0u32, 0u32, 0u32);
         self.visit(code, |_, op| {
-            dots += u32::from(op.dot);
-            modes |= u32::from(op.mode);
-            ballots += u32::from(op.ballot);
-            mul24 += u32::from(op.mul24);
+            dots += u32::from(op.mul == qpu::V8DOT);
+            modes |= match op.add {
+                qpu::SETNNMODE_UU => 1,
+                qpu::SETNNMODE_SS => 2,
+                qpu::SETNNMODE_SU => 4,
+                qpu::SETNNMODE_US => 8,
+                _ => 0,
+            };
+            ballots += u32::from(op.add == qpu::BALLOT);
+            mul24 += u32::from(op.mul == qpu::UMUL24_RTOP0);
         });
         // SAFETY: The name is static. All counters are unsigned int except
         // the hash and microseconds, which are unsigned long long.
@@ -171,13 +150,13 @@ impl<'a> Report<'a> {
         let mut first_switch = -1;
         let mut first_read = -1;
         self.visit(code, |index, op| {
-            if op.thread_switch != 0 {
+            if op.thrsw {
                 if switches == 0 {
                     first_switch = index as i32;
                 }
                 switches += 1;
             }
-            if op.tile_read != 0 && first_read == -1 {
+            if (op.ldtlb || op.ldtlbu) && first_read == -1 {
                 first_read = index as i32;
             }
         });

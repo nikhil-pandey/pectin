@@ -2,6 +2,7 @@
 //! unpackers and native union projections need the C adapter.
 use super::{Buffer, Device, SubmitCl};
 use crate::abi::DeviceInfo;
+use crate::qpu;
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{from_mut, null_mut};
@@ -51,8 +52,6 @@ unsafe extern "C" {
     fn clif_dump_destroy(clif: Handle);
     #[cfg(any(native_command_list, native_capture, feature = "diagnostic"))]
     fn clif_dump(clif: Handle, submit: *const Submission);
-    fn pectin_decoder_instruction(info: *const DeviceInfo, word: u64, fields: &mut [u8; 9])
-    -> bool;
     fn pectin_decoder_packet(data: *const u8, opcode: u8, words: &mut [u32; 4]);
     fn pectin_decoder_geometry(data: *const u8, words: &mut [u32; 8]);
     fn pectin_decoder_shaders(data: *const u8, words: &mut [u32; 6]);
@@ -385,11 +384,9 @@ impl Context<'_> {
         Some(words)
     }
 
-    pub fn instruction(&self, word: u64) -> Option<[u8; 9]> {
-        let mut fields = [0; 9];
-        // SAFETY: The device owns live QPU information. Only fields for
-        // the active instruction kind are written.
-        unsafe { pectin_decoder_instruction(self.info, word, &mut fields) }.then_some(fields)
+    pub fn instruction(&self, word: u64) -> Option<qpu::Instruction> {
+        // SAFETY: The device lends its immutable Mesa information for the job.
+        qpu::unpack(unsafe { &*self.info }, word)
     }
 
     pub fn code(&self, at: u32) -> Option<u64> {
