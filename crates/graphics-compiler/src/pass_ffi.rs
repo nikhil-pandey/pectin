@@ -24,6 +24,7 @@ mod open_passes;
 pub(crate) mod parity;
 pub(crate) mod pending;
 mod record;
+pub(crate) use record::Record;
 mod start;
 #[cfg(any(native_mfcs_test, all(native_pipeline_test, feature = "comparison")))]
 pub(crate) use start::abort_pass;
@@ -449,7 +450,6 @@ unsafe extern "C" fn mfrp_metal_error(
 
 use crate::pass::targets::{self, Color, Surface};
 use core::ffi::c_int;
-use record::Record;
 
 /// # Safety
 /// The encoder exclusively owns the live pass and keeps the preparation

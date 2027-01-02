@@ -3,7 +3,7 @@
 //! No table or entry borrow spans a device operation.
 
 use crate::pass::{COUNTERS, MAX_COUNTERS, Texture};
-use crate::pass_ffi::wrappers::Wrappers;
+use crate::pass_ffi::{Record, wrappers::Wrappers};
 use crate::shadow::cache::{self, Entry, Release};
 use crate::shadow::{self, BufferPool, CAPACITY, Key, MipStore, POOL_CAPACITY, Removals, Slot};
 use core::ffi::{CStr, c_void};
@@ -340,47 +340,39 @@ impl<'a> Cache<'a> {
     }
 }
 
-/// # Safety
-/// Lend the locked tables described by Cache::locked.
-// SAFETY: Sole native invalidation entry in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cache_invalidate(ops: &Ops, handle: u32, sid: u32) {
-    // SAFETY: The caller retains the tables and device under the lock.
-    unsafe { Cache::locked(ops) }.invalidate(handle, sid);
+pub(crate) fn invalidate_buffer(handle: u32) {
+    if handle == 0 {
+        return;
+    }
+    // SAFETY: External buffer owners enter unlocked and keep the allocation
+    // live until the compiler has discarded its matching shadow entries.
+    unsafe {
+        crate::compiler_ffi::startup::locked(|state| {
+            crate::pass_ffi::pending::Pending::locked(state.pending)
+                .cache()
+                .invalidate(handle, 0)
+        });
+    }
 }
 
-#[repr(C)]
-struct Buffers {
-    scratch: [Buffer; 2],
-    arena: *const Buffer,
-    count: u32,
-    job: *mut c_void,
-    visibility: *const [Buffer; MAX_COUNTERS / COUNTERS],
-    modes: *mut c_void,
-    pool: *mut c_void,
-    wrappers: *mut c_void,
+// SAFETY: Metal supplies a BO handle as declared in mfcs.h.
+#[unsafe(no_mangle)]
+extern "C" fn mfcs_invalidate_bo(handle: u32) {
+    invalidate_buffer(handle);
 }
 
 #[repr(C)]
 pub(crate) struct PassOps {
     cache: &'static Ops,
-    start: unsafe extern "C" fn(*mut c_void) -> Buffers,
-    pub(crate) shadows: unsafe extern "C" fn(*mut c_void) -> super::Shadows,
     pub(crate) pools: *mut [*mut c_void; 16],
     pub(crate) busy: *mut [bool; 16],
 }
 
 const _: () = {
-    assert!(size_of::<Buffers>() == 72 && align_of::<Buffers>() == 8);
-    assert!(offset_of!(Buffers, scratch) == 0 && MAX_COUNTERS / COUNTERS == 32);
-    assert!(offset_of!(Buffers, arena) == 16 && offset_of!(Buffers, count) == 24);
-    assert!(offset_of!(Buffers, job) == 32 && offset_of!(Buffers, visibility) == 40);
-    assert!(offset_of!(Buffers, modes) == 48 && offset_of!(Buffers, pool) == 56);
-    assert!(offset_of!(Buffers, wrappers) == 64);
-    assert!(size_of::<PassOps>() == 40 && align_of::<PassOps>() == 8);
-    assert!(offset_of!(PassOps, cache) == 0 && offset_of!(PassOps, start) == 8);
-    assert!(offset_of!(PassOps, shadows) == 16 && offset_of!(PassOps, pools) == 24);
-    assert!(offset_of!(PassOps, busy) == 32);
+    assert!(MAX_COUNTERS / COUNTERS == 32);
+    assert!(size_of::<PassOps>() == 24 && align_of::<PassOps>() == 8);
+    assert!(offset_of!(PassOps, cache) == 0 && offset_of!(PassOps, pools) == 8);
+    assert!(offset_of!(PassOps, busy) == 16);
 };
 
 impl PassOps {
@@ -395,7 +387,7 @@ impl PassOps {
     /// Retain the locked pass with its exclusive prefix of acquired shadows.
     pub(crate) unsafe fn release_shadows(&self, pass: *mut c_void) {
         // SAFETY: The lock and pass protect the prefix up to reset.
-        unsafe { (self.shadows)(pass).release(self.cache()) };
+        unsafe { super::Shadows::of(pass.cast()).release(self.cache()) };
     }
 
     /// # Safety
@@ -403,44 +395,46 @@ impl PassOps {
     /// No callbacks may retain pass storage or pending work. A failed
     /// setup leaves unused slots zeroed and every owned allocation live.
     pub(crate) unsafe fn release(&self, pass: *mut c_void) {
-        // SAFETY: The release projection only lends fields of the locked pass.
-        let (cache, buffers) = unsafe { (self.cache(), (self.start)(pass)) };
-        // SAFETY: The pass exclusively owns its retired job and all non-null
-        // visibility buffers. Each release sees the original device.
-        unsafe {
-            v3d::destroy_job(buffers.job);
-            for index in 0..MAX_COUNTERS / COUNTERS {
-                let buffer = (*buffers.visibility)[index];
+        let record = pass.cast::<Record>();
+        // SAFETY: No compositor or device accesses the retired job or its
+        // visibility buffers. Keep the pass storage live through all releases.
+        let cache = unsafe {
+            v3d::destroy_job((&raw mut (*record).job).cast());
+            for buffer in (*record).vis_bo {
                 if !buffer.is_null() {
-                    v3d::destroy_buffer(self.cache.device, buffer);
+                    v3d::destroy_buffer(self.cache.device, buffer.cast());
                 }
             }
-            (self.cache.free)(buffers.modes);
-        }
-        for buffer in buffers.scratch {
-            // SAFETY: Each non-null scratch BO belongs to this pass.
-            unsafe { cache.give(buffer) };
-        }
-        // SAFETY: The pass still owns its shadow prefix and its pool slot.
-        unsafe { self.release_shadows(pass) };
-        if !buffers.pool.is_null() {
+            (self.cache.free)((*record).vis_mode.cast());
+            self.cache()
+        };
+        // SAFETY: The scratch pair and pool slot remain stationary. Each
+        // non-null scratch BO transfers to the cache before shadow reset.
+        let reserved = unsafe {
+            for buffer in (*record).zs_scratch {
+                cache.give(buffer.cast());
+            }
+            self.release_shadows(pass);
+            (*record).pool
+        };
+        if !reserved.is_null() {
             // SAFETY: The two disjoint tables are locked. A released pool
             // retains its backing allocations until another reservation.
             unsafe {
                 for (i, &pool) in (&*self.pools).iter().enumerate() {
-                    if pool == buffers.pool {
+                    if pool == reserved {
                         (*self.busy)[i] = false;
                     }
                 }
             }
         }
-        for index in 0..buffers.count as usize {
-            // SAFETY: The pass retains its initialized upload arena prefix.
-            unsafe { cache.give(*buffers.arena.add(index)) };
-        }
-        // SAFETY: Only wrappers and the pass itself still need freeing.
+        // SAFETY: Recycle only the initialized prefix of the arena. Once
+        // those buffers have been returned, free the wrappers and pass last.
         unsafe {
-            Wrappers::release(buffers.wrappers, self.cache.free);
+            for index in 0..(*record).narena as usize {
+                cache.give((*record).arena[index].cast());
+            }
+            Wrappers::release((*record).wraps, self.cache.free);
             (self.cache.free)(pass);
         }
     }

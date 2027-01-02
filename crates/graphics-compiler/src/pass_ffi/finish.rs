@@ -218,7 +218,7 @@ impl Completion {
         // SAFETY: The caller lends the current copied cursor exclusively.
         // Only older passes can retire while this pass's slots are pinned.
         unsafe {
-            let shadows = (startup::state().pending.storage.shadows)(self.record.cast());
+            let shadows = crate::shadow_ffi::Shadows::of(self.record);
             shadows.copy(
                 !(*self.record).ticket.is_null(),
                 self.pending,

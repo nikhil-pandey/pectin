@@ -8,7 +8,7 @@ use super::{
     mfrp_pipeline_create,
 };
 use crate::pass_ffi::{
-    FixtureInput, fixture_complete, fixture_draw,
+    FixtureInput, Record, fixture_complete, fixture_draw,
     pending::{
         self,
         tickets::{self, Ticket},
@@ -24,7 +24,6 @@ use pectin_graphics_compositor::compiler::{
 };
 use pectin_graphics_v3d::compiler::shared as queue;
 
-type Ptr = *mut c_void;
 const W: u32 = 1280;
 const H: u32 = 720;
 
@@ -34,23 +33,18 @@ static TICKET: Ticket = Ticket {
     fault: AtomicU32::new(0),
 };
 
-#[repr(C)]
 struct Fields {
     shadows: Shadows,
-    writes_memory: *mut bool,
     receipt: *const AtomicU64,
 }
 
 const _: () = {
     assert!(size_of::<Ticket>() == 12 && align_of::<Ticket>() == 4);
-    assert!(size_of::<Fields>() == 40 && align_of::<Fields>() == 8);
 };
 
-// SAFETY: The private view is checked in compiler_abi.c. mfcs.h uses the
-// process-lifetime ticket through atomic accesses. The program name is static.
+// SAFETY: Darwin retains the static program name through this workload.
 unsafe extern "C" {
     fn setprogname(name: *const c_char);
-    fn pectin_shared_fields(pass: Ptr) -> Fields;
 }
 
 pub(super) fn open() -> Option<Fixture> {
@@ -106,12 +100,18 @@ struct OpenPass<'a> {
 impl OpenPass<'_> {
     fn fields(&self) -> Fields {
         // SAFETY: The pass owns the private slots through end.
-        unsafe { pectin_shared_fields(self.raw.as_ptr()) }
+        unsafe {
+            let pass = self.raw.as_ptr().cast::<Record>();
+            Fields {
+                shadows: Shadows::of(pass),
+                receipt: (&raw const (*pass).receipt).cast(),
+            }
+        }
     }
 
     fn writes_memory(&self) {
         // SAFETY: This client exclusively owns the recording until end.
-        unsafe { self.fields().writes_memory.write(true) };
+        unsafe { (*self.raw.as_ptr().cast::<Record>()).writes_memory = true };
     }
 
     fn end(self) {

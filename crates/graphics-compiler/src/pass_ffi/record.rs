@@ -14,8 +14,8 @@ use pectin_graphics_v3d::compiler::RenderCommands;
 use pectin_graphics_v3d::compositor::JobStorage;
 
 #[repr(C)]
-pub(super) struct Record {
-    pub output: Output,
+pub(crate) struct Record {
+    pub(super) output: Output,
     pub writes_memory: bool,
     pub ticket: *const super::pending::tickets::Ticket,
     pub submitted: RenderCommands,
@@ -60,7 +60,7 @@ pub(super) struct Record {
     pub barriers: u32,
     pub prepare_split: Option<unsafe extern "C" fn(*mut c_void)>,
     pub prepare_ctx: *mut c_void,
-    pub qc: [Draw; 64],
+    pub(super) qc: [Draw; 64],
     pub gpu_us: u64,
 }
 

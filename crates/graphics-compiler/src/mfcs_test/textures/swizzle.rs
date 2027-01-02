@@ -222,11 +222,6 @@ impl Case {
 }
 
 fn shadow_frames(run: &mut Run, pipeline: &render::Pipeline) {
-    // SAFETY: The compiler locks the shadow cache and drops references
-    // to the named allocation before the caller frees it.
-    unsafe extern "C" {
-        fn mfcs_invalidate_bo(handle: u32);
-    }
     const N: usize = 32;
     let sources: [Buffer; N] = core::array::from_fn(|i| {
         let mut buffer = run
@@ -280,8 +275,7 @@ fn shadow_frames(run: &mut Run, pipeline: &render::Pipeline) {
         run.passed += 1;
     }
     for source in sources {
-        // SAFETY: Every draw has completed and this source is still live.
-        unsafe { mfcs_invalidate_bo(source.address().0) };
+        crate::shadow_ffi::storage::invalidate_buffer(source.address().0);
     }
 }
 

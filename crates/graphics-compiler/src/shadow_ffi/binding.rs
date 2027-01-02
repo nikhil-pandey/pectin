@@ -4,7 +4,7 @@
 use super::storage::{Cache, Hold};
 use super::transfer;
 use crate::pass::Texture;
-use crate::pass_ffi::pending::Pending;
+use crate::pass_ffi::{Record, pending::Pending};
 use crate::resources::{Access, retirement};
 use crate::shadow::cache::Entry;
 use crate::shadow::{CopyState, JobView, Key};
@@ -203,18 +203,28 @@ impl Output {
 }
 
 /// The pass owns these slots from publication through its last reader.
-#[repr(C)]
 pub(crate) struct Shadows {
     slots: *mut Render,
     count: *mut u32,
     copied: *mut u32,
 }
 
-const _: () = {
-    assert!(size_of::<Shadows>() == 24 && align_of::<Shadows>() == 8);
-    assert!(offset_of!(Shadows, slots) == 0 && offset_of!(Shadows, count) == 8);
-    assert!(offset_of!(Shadows, copied) == 16);
-};
+impl Shadows {
+    /// # Safety
+    /// Keep the recording and all published shadows stationary through
+    /// each operation. The locked owner has exclusive access to both
+    /// cursors until all readers have finished.
+    pub(crate) unsafe fn of(pass: *mut Record) -> Self {
+        // SAFETY: The pass embeds a full table and separate live cursors.
+        unsafe {
+            Self {
+                slots: (&raw mut (*pass).shadow).cast(),
+                count: &raw mut (*pass).nshadow,
+                copied: &raw mut (*pass).nshadow_copied,
+            }
+        }
+    }
+}
 
 #[cfg(native_shared_jobs)]
 impl Shadows {

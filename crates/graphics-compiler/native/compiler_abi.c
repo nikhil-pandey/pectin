@@ -3078,22 +3078,6 @@ static const struct pectin_cache_ops rp_cache_ops = {
    .device = &g_dev, .free = free,
 };
 
-static void
-shadow_cache_invalidate_locked(uint32_t handle, uint32_t sid)
-{
-   pectin_cache_invalidate(&rp_cache_ops, handle, sid);
-}
-
-void
-mfcs_invalidate_bo(uint32_t handle)
-{
-   if (!handle)
-      return;
-   pthread_mutex_lock(&g_lock);
-   shadow_cache_invalidate_locked(handle, 0);
-   pthread_mutex_unlock(&g_lock);
-}
-
 /* The V3D recorder also owns the counter layout and frame reporting policy.
  * Keep file descriptors, thread identities and image lookup in this adapter. */
 struct perf_times {
@@ -3194,26 +3178,10 @@ mfcs_perf_take(struct mfcs_perf_frame *out)
    pectin_perf_take(out, MFCS_FRAME_IO);
 }
 
-static struct pectin_pass_buffers
-rp_release_start(void *data)
-{
-   struct mfrp_pass *ps = data;
-   _Static_assert(ARRAY_SIZE(ps->vis_bo) == 32 && RP_MAX_POOLS == 16, "Rust pass release tables");
-   return (struct pectin_pass_buffers){
-      .scratch = {ps->zs_scratch[0], ps->zs_scratch[1]}, .arena = ps->arena, .count = ps->narena,
-      .job = &ps->job, .visibility = ps->vis_bo, .modes = ps->vis_mode, .pool = ps->pool, .wrappers = ps->wraps,
-   };
-}
-
-static struct pectin_pass_shadows
-rp_pass_shadows(void *data)
-{
-   struct mfrp_pass *ps = data;
-   return (struct pectin_pass_shadows){ps->shadow, &ps->nshadow, &ps->nshadow_copied};
-}
-
+_Static_assert(ARRAY_SIZE(((struct mfrp_pass *)0)->vis_bo) == 32 && RP_MAX_POOLS == 16,
+               "Rust pass release tables");
 static const struct pectin_pass_storage rp_storage_ops = {
-   .cache = &rp_cache_ops, .start = rp_release_start, .shadows = rp_pass_shadows,
+   .cache = &rp_cache_ops,
    .pools = g_rp_pools, .busy = g_rp_pool_busy,
 };
 
@@ -3790,22 +3758,6 @@ pectin_depth_unpack(const uint8_t *bytes, bool store)
    V3D71_LOAD_TILE_BUFFER_GENERAL_unpack(bytes, &op);
    return (struct pectin_depth_transfer){op.buffer_to_load, op.input_image_format, op.address,
                                          op.memory_format, op.height_in_ub_or_stride, op.decimate_mode};
-}
-#endif
-
-#ifdef PECTIN_SHARED_JOBS_TEST
-struct pectin_shared_fields {
-   struct pectin_pass_shadows shadows;
-   bool *writes_memory;
-   const uint64_t *receipt;
-};
-_Static_assert(sizeof(struct pectin_shared_fields) == 40 && offsetof(struct pectin_shared_fields, receipt) == 32,
-               "shared pass fields");
-
-struct pectin_shared_fields
-pectin_shared_fields(struct mfrp_pass *ps)
-{
-   return (struct pectin_shared_fields){rp_pass_shadows(ps), &ps->writes_memory, &ps->receipt};
 }
 #endif
 

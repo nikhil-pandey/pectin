@@ -415,7 +415,7 @@ impl Pass<'_> {
     pub(super) fn copies(&self) -> bool {
         // SAFETY: The locked recording or retiring pass retains every
         // completed copy through receipt checks and cache invalidations.
-        unsafe { (self.pending.0.storage.shadows)(self.context).finish(self.pending) }
+        unsafe { crate::shadow_ffi::Shadows::of(self.context.cast()).finish(self.pending) }
     }
 
     pub(super) fn mark(&self, ok: bool) {

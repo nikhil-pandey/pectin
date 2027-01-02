@@ -11,7 +11,7 @@ use core::ptr;
 use pectin_graphics_layout::transfer::Buffer as Bo;
 
 #[repr(C)]
-pub(super) struct Chunk {
+pub(crate) struct Chunk {
     pub(super) next: *mut Chunk,
     used: u32,
     capacity: u32,
@@ -50,13 +50,13 @@ impl Wrappers {
     /// # Safety
     /// Own the unshared list after the last GPU reference has retired.
     /// Each link is null or a distinct chunk allocated for this pass.
-    pub(crate) unsafe fn release(mut head: *mut c_void, free: unsafe extern "C" fn(*mut c_void)) {
+    pub(crate) unsafe fn release(mut head: *mut Chunk, free: unsafe extern "C" fn(*mut c_void)) {
         while !head.is_null() {
             // SAFETY: Save the live header's successor before releasing it.
             unsafe {
-                let next = (*head.cast::<Chunk>()).next;
-                free(head);
-                head = next.cast();
+                let next = (*head).next;
+                free(head.cast());
+                head = next;
             }
         }
     }

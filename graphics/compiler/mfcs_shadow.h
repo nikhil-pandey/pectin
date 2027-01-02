@@ -18,16 +18,6 @@ struct pectin_render_queue;
 struct shadow_cache_ent;
 struct rp_shadow;
 
-/* The compiler lock pins every published slot and both cursors through
- * release. A copy owns a distinct array of receipts indexed by mip level. */
-struct pectin_pass_shadows {
-   struct rp_shadow *slots;
-   uint32_t *count, *copied;
-};
-_Static_assert(sizeof(struct pectin_pass_shadows) == 24 && _Alignof(struct pectin_pass_shadows) == 8 &&
-               offsetof(struct pectin_pass_shadows, slots) == 0 && offsetof(struct pectin_pass_shadows, count) == 8 &&
-               offsetof(struct pectin_pass_shadows, copied) == 16, "pectin_pass_shadows");
-
 struct pectin_shadow_key {
    uint64_t gen;
    uint32_t handle, width, height, format, levels;
@@ -56,38 +46,14 @@ _Static_assert(sizeof(struct pectin_cache_ops) == 64 && _Alignof(struct pectin_c
                offsetof(struct pectin_cache_ops, pooled) == 32 && offsetof(struct pectin_cache_ops, ready) == 40 &&
                offsetof(struct pectin_cache_ops, device) == 48 && offsetof(struct pectin_cache_ops, free) == 56,
                "pectin_cache_ops");
-void pectin_cache_invalidate(const struct pectin_cache_ops *ops, uint32_t handle, uint32_t sid);
-
-/* Pass release consumes an unqueued job under the same lock. Start lends
- * stationary fields until Rust releases the pass. Each shadow owns one pin
- * or uncached BO through reset. Unused pointer slots are null. */
-struct pectin_pass_buffers {
-   struct mf_bo *scratch[2];
-   struct mf_bo *const *arena;
-   uint32_t count;
-   struct mf_job *job;
-   struct mf_bo *const *visibility;
-   void *modes;
-   struct mf_job_pool *pool;
-   void *wrappers;
-};
 struct pectin_pass_storage {
    const struct pectin_cache_ops *cache;
-   struct pectin_pass_buffers (*start)(void *);
-   struct pectin_pass_shadows (*shadows)(void *);
    struct mf_job_pool **pools;
    bool *busy;
 };
-_Static_assert(sizeof(struct pectin_pass_buffers) == 72 && _Alignof(struct pectin_pass_buffers) == 8 &&
-               offsetof(struct pectin_pass_buffers, scratch) == 0 && offsetof(struct pectin_pass_buffers, arena) == 16 &&
-               offsetof(struct pectin_pass_buffers, count) == 24 && offsetof(struct pectin_pass_buffers, job) == 32 &&
-               offsetof(struct pectin_pass_buffers, visibility) == 40 && offsetof(struct pectin_pass_buffers, modes) == 48 &&
-               offsetof(struct pectin_pass_buffers, pool) == 56 && offsetof(struct pectin_pass_buffers, wrappers) == 64,
-               "pectin_pass_buffers");
-_Static_assert(sizeof(struct pectin_pass_storage) == 40 && _Alignof(struct pectin_pass_storage) == 8 &&
-               offsetof(struct pectin_pass_storage, cache) == 0 && offsetof(struct pectin_pass_storage, start) == 8 &&
-               offsetof(struct pectin_pass_storage, shadows) == 16 && offsetof(struct pectin_pass_storage, pools) == 24 &&
-               offsetof(struct pectin_pass_storage, busy) == 32, "pectin_pass_storage");
+_Static_assert(sizeof(struct pectin_pass_storage) == 24 && _Alignof(struct pectin_pass_storage) == 8 &&
+               offsetof(struct pectin_pass_storage, cache) == 0 && offsetof(struct pectin_pass_storage, pools) == 8 &&
+               offsetof(struct pectin_pass_storage, busy) == 16, "pectin_pass_storage");
 
 /* Hold g_lock throughout selection, transfer and publication. Compute
  * lends one writable slot per request. Render lends the entire 32-slot
