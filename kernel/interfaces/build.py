@@ -76,7 +76,6 @@ SOURCES = [
     "apple_usb_dma.cpp",
     "wifi_cyw43455.cpp",
     "cyw43455_firmware.cpp",
-    "cyw43455_link.cpp",
     "cyw43455_debug.cpp",
     "aes_accel.cpp",
 ]

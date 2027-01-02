@@ -19,19 +19,13 @@ struct Session {
 
 struct Handles {
     Session *owner;
-    ControlLink *link;
     StationBss *selected;
     LinkWorker worker;
 };
 
-static_assert(sizeof(Handles) == 40 && alignof(Handles) == 8);
-static_assert(offsetof(Handles, owner) == 0 && offsetof(Handles, link) == 8 &&
-              offsetof(Handles, selected) == 16);
-static_assert(offsetof(Handles, worker) == 24);
-using Target = ControlLink::JoinTarget;
-static_assert(sizeof(Target) == 40 && alignof(Target) == 8);
-static_assert(offsetof(Target, channels) == 0 && offsetof(Target, channel_count) == 8 &&
-              offsetof(Target, rank) == 16 && offsetof(Target, report) == 24 && offsetof(Target, context) == 32);
+static_assert(sizeof(Handles) == 32 && alignof(Handles) == 8);
+static_assert(offsetof(Handles, owner) == 0 && offsetof(Handles, selected) == 8);
+static_assert(offsetof(Handles, worker) == 16);
 static_assert(sizeof(ByteView) == 16 && alignof(ByteView) == 8 &&
               offsetof(ByteView, bytes) == 0 && offsetof(ByteView, count) == 8);
 static_assert(sizeof(ScanBss) == 56 && alignof(ScanBss) == 8 &&
@@ -49,7 +43,7 @@ static_assert(kEscanV2Bytes == 80 && kEscanEvent == 69 && kSetSsidEvent == 0 &&
 
 extern "C" Handles pectin_link_open() noexcept {
     auto *session = new Session;
-    return {session, &session->link, &session->selected, session->link.worker()};
+    return {session, &session->selected, session->link.worker()};
 }
 extern "C" void pectin_link_close(Session *session) noexcept { delete session; }
 

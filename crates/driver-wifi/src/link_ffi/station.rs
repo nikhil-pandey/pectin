@@ -8,6 +8,7 @@ use core::mem::{MaybeUninit, offset_of};
 #[cfg(target_os = "none")]
 mod association;
 mod events;
+pub(super) mod join;
 mod keys;
 mod metrics;
 #[cfg(target_os = "none")]
@@ -66,10 +67,15 @@ pub(crate) struct Events {
     sae_logs: u32,
     pub(super) scan: Scan,
     association: Association,
+    rsn: [u8; 257],
+    rsn_len: usize,
+    failure: u32,
 }
 
 const _: () = {
-    assert!(size_of::<Events>() == 152 && align_of::<Events>() == 8);
+    assert!(size_of::<Events>() == 432 && align_of::<Events>() == 8);
+    assert!(offset_of!(Events, rsn) == 152 && offset_of!(Events, rsn_len) == 416);
+    assert!(offset_of!(Events, failure) == 424);
     assert!(offset_of!(Events, input) == 0 && offset_of!(Events, auth) == 8);
     assert!(offset_of!(Events, roam) == 16 && offset_of!(Events, service) == 24);
     assert!(offset_of!(Events, context) == 32 && offset_of!(Events, phase) == 40);
@@ -151,7 +157,7 @@ impl Worker {
         #[cfg(target_os = "none")] roam: Option<Roam>,
         context: Context,
     ) -> bool {
-        let mut active = Active(self);
+        let mut active = Active::new(self);
         if !active.configure() {
             return false;
         }

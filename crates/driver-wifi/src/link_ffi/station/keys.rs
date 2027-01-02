@@ -1,7 +1,7 @@
 //! Existing connection setup and teardown commands from cyw43455_link.cpp at 6384fd56.
+use super::Active;
 #[cfg(target_os = "none")]
-use super::Events;
-use super::{Active, Worker};
+use super::{Events, Worker};
 #[cfg(native_wifi_cpp)]
 use crate::link_host::reference as profile;
 #[cfg(not(native_wifi_cpp))]
@@ -103,14 +103,14 @@ unsafe extern "C" fn pectin_wifi_link_set_ccmp_key(
     key: Option<&[u8; 16]>,
     rsc: Option<&[u8; 6]>,
 ) -> bool {
-    Active(&worker).install_key(pairwise, index, key, rsc)
+    Active::new(&worker).install_key(pairwise, index, key, rsc)
 }
 
 // SAFETY: Called synchronously with the active station on its worker.
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_clear_keys(worker: Worker) -> bool {
-    Active(&worker).clear_keys()
+    Active::new(&worker).clear_keys()
 }
 
 // SAFETY: Only the worker can update the current station phase. The
@@ -132,9 +132,10 @@ extern "C" fn pectin_wifi_link_authorize(events: &mut Events) -> bool {
 
 // SAFETY: The caller owns the controller and its active callback context
 // through disassociation and the final clear command, including on failure.
+#[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_disconnect(worker: Worker) -> bool {
-    Active(&worker).disconnect()
+    Active::new(&worker).disconnect()
 }
 
 // SAFETY: The diagnostic worker lends its initialized station, current BSS
@@ -146,7 +147,7 @@ unsafe extern "C" fn pectin_wifi_link_send_sae(
     frame: ByteView,
     bss: &StationBss,
 ) -> bool {
-    let mut active = Active(&worker);
+    let mut active = Active::new(&worker);
     let events = active.events();
     if !events.association.sae_started || events.phase != 1 || !(6..=512).contains(&frame.count) {
         return false;
@@ -188,5 +189,5 @@ unsafe extern "C" fn pectin_wifi_link_send_sae(
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_finish_sae(worker: Worker, id: Option<&[u8; 16]>) -> bool {
-    Active(&worker).finish_sae(id)
+    Active::new(&worker).finish_sae(id)
 }

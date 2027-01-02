@@ -139,8 +139,11 @@ impl Active<'_> {
             scan.strongest_chanspec = bss.chanspec;
         }
         scan.reports = scan.reports.wrapping_add(1);
-        if let Some(report) = scan.report {
-            let context = scan.context;
+        let report = scan.report;
+        let context = scan.context;
+        if let Some(selection) = &mut self.selection {
+            selection.consider(bss);
+        } else if let Some(report) = report {
             // SAFETY: The scanner keeps its native report context alive
             // until it clears this callback. Both views borrow this event.
             unsafe { report(context, bss) }

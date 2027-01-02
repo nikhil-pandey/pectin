@@ -1,10 +1,14 @@
 //! Synchronous BCDC transactions from cyw43455_link.cpp at e696f017.
 
-use super::{Active, Port, TX, Transport, Worker};
+#[cfg(target_os = "none")]
+use super::Worker;
+use super::{Active, Port, TX, Transport};
 use crate::control::Header;
 use crate::link_command::Command;
 use crate::station_ffi::ByteView;
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
+#[cfg(target_os = "none")]
+use core::ffi::c_char;
 use core::mem::MaybeUninit;
 use core::slice;
 #[cfg(target_os = "none")]
@@ -161,48 +165,38 @@ impl Active<'_> {
     }
 }
 
-// SAFETY: ControlLink::exchange lends its initialized worker exclusively.
-// Each set owns a readable payload. A get supplies a writable destination,
-// an optional initialized selector and an optional disjoint length word.
-// The class and command inputs stay live across synchronous dispatch.
+// SAFETY: The firmware loader lends the worker and a terminated iovar
+// name. Set commands supply initialized payload bytes. Get commands lend
+// a writable destination with the indicated capacity.
+#[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_exchange(
+unsafe extern "C" fn pectin_wifi_link_iovar(
     worker: Worker,
     code: u32,
-    set: bool,
     name: *const c_char,
     data: *mut u8,
     bytes: u32,
     allow_short: bool,
-    selector: ByteView,
-    read_bytes: *mut u32,
 ) -> bool {
-    let name = if name.is_null() {
-        None
-    } else {
-        // SAFETY: Every named command provides a NUL-terminated iovar.
-        Some(unsafe { CStr::from_ptr(name) })
-    };
+    // SAFETY: Firmware commands supply static NUL-terminated names.
+    let name = unsafe { CStr::from_ptr(name) };
+    let set = code == 263;
     let command = Command {
         code,
-        name,
+        name: Some(name),
         set,
         bytes: bytes as usize,
         allow_short,
     };
-    if !command.fits(selector.count) || (bytes != 0 && data.is_null()) {
+    if !command.fits(0) || (bytes != 0 && data.is_null()) {
         return false;
     }
     let buffers = Buffers {
-        input: if set {
-            ByteView::new(data, bytes as usize)
-        } else {
-            selector
-        },
+        input: ByteView::new(data, if set { bytes as usize } else { 0 }),
         output: data.cast(),
-        read_bytes,
+        read_bytes: core::ptr::null_mut(),
     };
-    Active(&worker).exchange(&command, &buffers)
+    Active::new(&worker).exchange(&command, &buffers)
 }
 
 impl Active<'_> {

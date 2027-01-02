@@ -149,6 +149,13 @@ pub fn pack_escan<'a>(
     Some(size as u32)
 }
 
+#[cfg_attr(
+    any(native_wifi_cpp, not(any(target_os = "none", native_wifi_link, test))),
+    expect(
+        dead_code,
+        reason = "Only the WCL beacon writer and Rust scan parser consume every firmware field"
+    )
+)]
 pub struct ScanBss<'a> {
     pub bssid: &'a [u8; 6],
     pub chanspec: u16,
@@ -243,6 +250,7 @@ pub fn mac_number(mac: &[u8; 6]) -> u64 {
     u64::from_be_bytes([0, 0, a, b, c, d, e, f])
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn pack_sae_events(request: &mut [u8; 29], legacy: &[u8; 16]) {
     request[..4].copy_from_slice(&[1, 3, 25, 0]); // EVENTMSGS_VER, SET_MASK, length
     write_field(&mut request[4..20], legacy);
@@ -321,6 +329,7 @@ pub fn dhcp_frame(frame: &[u8]) -> bool {
     offset >= 20 && udp.len() >= 8 && matches!(udp, [0, 67, 0, 68, ..] | [0, 68, 0, 67, ..])
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 fn after_suite_list(data: &[u8], suite: u8) -> Option<&[u8]> {
     let (count, rest) = data.split_first_chunk::<2>()?;
     let (suites, remaining) = rest.split_at_checked(4 * usize::from(u16::from_le_bytes(*count)))?;
@@ -331,6 +340,7 @@ fn after_suite_list(data: &[u8], suite: u8) -> Option<&[u8]> {
         .then_some(remaining)
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn rsn_personal(element: &[u8], sae: bool) -> bool {
     let [48, length, 1, 0, 0, 0x0f, 0xac, 4, suites @ ..] = element else {
         return false;
@@ -360,6 +370,7 @@ pub fn rsn_personal(element: &[u8], sae: bool) -> bool {
     matches!(pmkids.get(end..), Some([] | [0, 0x0f, 0xac, 6]))
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn matches_personal_network(
     bss: &ScanBss<'_>,
     ssid: &[u8],
@@ -376,12 +387,14 @@ pub fn matches_personal_network(
     })
 }
 
+#[cfg(any(target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn hidden_ssid(ssid: &[u8]) -> bool {
     ssid.iter().all(|&byte| byte == 0)
 }
 
 // The station honors a reported control channel. Unlike WCL channel validation,
 // derivation here accepts any band and any primary in the range 1..=196.
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 fn control_channel(chanspec: u16, channel: u8) -> u8 {
     let width = (chanspec >> 11) & 7;
     if channel != 0 || !(2..=5).contains(&width) {
@@ -411,6 +424,7 @@ pub struct StationBss {
     pub rsn: [u8; 257],
 }
 
+#[cfg(any(target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 impl StationBss {
     pub fn copy_personal(&mut self, bss: &ScanBss<'_>, rsn: &[u8]) {
         // Each IE contains a two-byte header and at most 255 payload bytes.
@@ -455,6 +469,7 @@ impl StationBss {
     }
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn station_join_chanspec(chanspec: u16, channel: u8) -> u16 {
     if (chanspec >> 11) & 7 == 2 {
         return chanspec; // Already 20 MHz.
@@ -469,11 +484,13 @@ pub fn station_join_chanspec(chanspec: u16, channel: u8) -> u16 {
 
 // All fixed-size commands arrive zeroed by the adapter. Like the original,
 // write the reported SSID length and copy at most 32 bytes.
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 fn write_name(field: &mut [u8; 36], ssid: &[u8]) {
     field[..4].copy_from_slice(&(ssid.len() as u32).to_le_bytes());
     write_field(&mut field[4..], ssid);
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn pack_station_join<'a>(
     output: &'a mut MaybeUninit<[u8; 70]>,
     ssid: &[u8],

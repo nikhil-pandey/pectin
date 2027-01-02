@@ -203,17 +203,6 @@ pub unsafe extern "C" fn pectin_wifi_matches_bssid(wanted: &[u8; 6], reported: &
 }
 
 /// # Safety
-/// Lend 29 writable bytes exclusively and a separate readable 16-byte mask.
-// SAFETY: pack_sae_events checks both array lengths in its C++ signature.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_pack_sae_events(
-    request: &mut MaybeUninit<[u8; 29]>,
-    legacy: &[u8; 16],
-) {
-    station::pack_sae_events(request.write([0; 29]), legacy)
-}
-
-/// # Safety
 /// Lend one readable six-byte address.
 // SAFETY: The worker passes its own address or the six-byte firmware peer.
 #[unsafe(no_mangle)]
@@ -253,84 +242,4 @@ pub unsafe extern "C" fn pectin_wifi_router_country(
 pub unsafe extern "C" fn pectin_wifi_dhcp_frame(frame: ByteView) -> bool {
     // SAFETY: The caller lends the live Ethernet packet.
     unsafe { frame.as_slice() }.is_some_and(station::dhcp_frame)
-}
-
-/// # Safety
-/// Lend a readable RSN information element for this call.
-// SAFETY: The input is part of the caller's association request or scan result.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_rsn_personal(element: ByteView, sae: bool) -> bool {
-    // SAFETY: The caller keeps the element live during suite validation.
-    unsafe { element.as_slice() }.is_some_and(|bytes| station::rsn_personal(bytes, sae))
-}
-
-/// # Safety
-/// Supply a fully initialized scan record, its two views, the requested SSID
-/// and six-byte addresses immutably.
-// SAFETY: The worker holds the request and received record during selection.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_matches_personal_network(
-    bss: &ScanBss,
-    ssid: ByteView,
-    peer: &[u8; 6],
-) -> bool {
-    // SAFETY: All embedded views borrow the scan or association request.
-    let (Some(record), Some(ssid)) = (unsafe { bss.as_bss() }, unsafe { ssid.as_slice() }) else {
-        return false;
-    };
-    station::matches_personal_network(&record, ssid, peer, None)
-}
-
-/// # Safety
-/// Lend an initialized SSID for this call.
-// SAFETY: The worker holds the scan record while checking for a hidden SSID.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_hidden_ssid(ssid: ByteView) -> bool {
-    // SAFETY: The caller holds the scan record during this borrow.
-    unsafe { ssid.as_slice() }.is_some_and(station::hidden_ssid)
-}
-
-/// # Safety
-/// Lend the scan record and its views immutably. Exclusively lend a separate
-/// constructed StationBss. Its extension bytes may be uninitialized.
-// SAFETY: The scan worker owns both records between the native callbacks.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_select_personal_bss(
-    bss: &ScanBss,
-    rank: u32,
-    found: bool,
-    selected_rank: u32,
-    open: bool,
-    sae: bool,
-    selected: &mut StationBss,
-) -> bool {
-    // Borrow in place. Moving this record pulls in memcpy, which uses XNU's x18.
-    // SAFETY: The worker retains the scan buffer throughout selection.
-    let Some(ref record) = (unsafe { bss.as_bss() }) else {
-        return false;
-    };
-    selected.select_personal(record, rank, found.then_some(selected_rank), open, sae)
-}
-
-// SAFETY: The native adapter passes both station fields by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_station_join_chanspec(chanspec: u16, channel: u8) -> u16 {
-    station::station_join_chanspec(chanspec, channel)
-}
-
-/// # Safety
-/// Lend a private 70-byte output, a separate readable SSID and six-byte BSSID.
-// SAFETY: pack_station_join passes a fixed-size request and individual BSS fields.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_pack_station_join(
-    join: &mut MaybeUninit<[u8; 70]>,
-    ssid: ByteView,
-    bssid: &[u8; 6],
-    chanspec: u16,
-    channel: u8,
-) {
-    // SAFETY: The SSID belongs to the live join request.
-    if let Some(name) = unsafe { ssid.as_slice() } {
-        station::pack_station_join(join, name, bssid, chanspec, channel);
-    }
 }

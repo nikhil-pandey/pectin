@@ -16,21 +16,14 @@ static_assert(offsetof(StationBss, rsnxe_bytes) == 14 && offsetof(StationBss, rs
 static_assert(offsetof(StationBss, rsn) == 32);
 
 // The worker lends initialized input bytes and separate command storage for
-// each call. A StationBss destination may have uninitialized rsnxe bytes.
+// each call.
 extern "C" {
 bool pectin_wifi_matches_bssid(const uint8_t *, const uint8_t *) noexcept;
-void pectin_wifi_pack_sae_events(uint8_t *, const uint8_t *) noexcept;
 uint64_t pectin_wifi_mac_number(const uint8_t *) noexcept;
 bool pectin_wifi_eapol_frame(ByteView) noexcept;
 bool pectin_wifi_router_country(ByteView, char *) noexcept;
 bool pectin_wifi_dhcp_frame(ByteView) noexcept;
-bool pectin_wifi_rsn_personal(ByteView, bool) noexcept;
-bool pectin_wifi_matches_personal_network(const ScanBss *, ByteView, const uint8_t *) noexcept;
-bool pectin_wifi_hidden_ssid(ByteView) noexcept;
-bool pectin_wifi_select_personal_bss(const ScanBss *, uint32_t rank, bool found, uint32_t selected_rank,
-                                     bool open, bool sae, StationBss *) noexcept;
-uint16_t pectin_wifi_station_join_chanspec(uint16_t, uint8_t) noexcept;
-void pectin_wifi_pack_station_join(uint8_t *, ByteView, const uint8_t *, uint16_t, uint8_t) noexcept;
+
 }
 
 inline bool unicast_bssid(const uint8_t *bssid) noexcept {
@@ -39,10 +32,6 @@ inline bool unicast_bssid(const uint8_t *bssid) noexcept {
 
 inline bool matches_bssid(const uint8_t *wanted, const uint8_t *reported) noexcept {
     return pectin_wifi_matches_bssid(wanted, reported);
-}
-
-inline void pack_sae_events(uint8_t (&request)[4 + kExtendedEventBytes], const uint8_t (&legacy)[16]) noexcept {
-    pectin_wifi_pack_sae_events(request, legacy);
 }
 
 inline uint64_t mac_number(const uint8_t *mac) noexcept {
@@ -59,26 +48,6 @@ inline bool router_country(ByteView ies, char (&code)[3]) noexcept {
 
 inline bool dhcp_frame(ByteView frame) noexcept {
     return pectin_wifi_dhcp_frame(frame);
-}
-
-inline bool rsn_personal(ByteView element, bool sae) noexcept {
-    return pectin_wifi_rsn_personal(element, sae);
-}
-
-inline bool matches_personal_network(const ScanBss &bss, ByteView ssid, const uint8_t *peer) noexcept {
-    return pectin_wifi_matches_personal_network(&bss, ssid, peer);
-}
-
-inline bool hidden_ssid(ByteView ssid) noexcept {
-    return pectin_wifi_hidden_ssid(ssid);
-}
-
-inline uint16_t station_join_chanspec(const StationBss &bss) noexcept {
-    return pectin_wifi_station_join_chanspec(bss.chanspec, bss.channel);
-}
-
-inline void pack_station_join(uint8_t (&join)[70], ByteView ssid, const StationBss &bss) noexcept {
-    pectin_wifi_pack_station_join(join, ssid, bss.bssid, bss.chanspec, bss.channel);
 }
 
 } // namespace pectin::wifi

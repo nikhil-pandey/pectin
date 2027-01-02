@@ -4,6 +4,8 @@
 
 use core::mem::MaybeUninit;
 
+pub(crate) mod join;
+
 pub(crate) fn pack_sae_result<'a>(
     command: &'a mut MaybeUninit<[u8; 60]>,
     ssid: &[u8],

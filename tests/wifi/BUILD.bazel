@@ -37,7 +37,6 @@ _STATION_ADAPTERS = [
             "test_wifi_link.cpp",
             "//:drivers/wifi/cyw43455_firmware.hpp",
             "//crates/driver-wifi:native/firmware.hpp",
-            "//:drivers/wifi/cyw43455_link.cpp",
             "//:drivers/wifi/cyw43455_link.hpp",
             "//:drivers/wifi/sdio_bcm2712_dat1.hpp",
         ] + (

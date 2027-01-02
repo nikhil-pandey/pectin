@@ -7,14 +7,13 @@ simulated registers, including voltage switching and restart. Both ports follow 
 in `drivers/wifi/sdio_bcm2712.cpp` and `tests/wifi/test_wifi_sdio_link.cpp` at `6a2d43a1`. The bus cases
 keep the previous output after a failed discovery.
 
-The [hosted link cases](src/link_host.rs) drive the production [ControlLink](../../drivers/wifi/cyw43455_link.cpp)
+The [hosted link cases](src/link_host.rs) drive the production [station worker](src/link_ffi.rs)
 against one [timed firmware model](src/link_host/firmware.rs). Both profiles exercise the same joins, hidden networks,
 scan timing, DAT1 registration, packet flow and halt reporting. The C++ profile uses its original SDPCM
 parsers and packers. The Rust profile calls [control](src/control.rs) directly.
 The [native fixture](../../tests/wifi/test_wifi_link.cpp) constructs the controller objects in dependency
 order and retains the class references. The [virtual clock, interrupt and FIFO](src/link_host/radio.rs) are
-entirely in Rust. The [host bindings](src/link_host/native.rs) call the remaining out-of-line driver methods
-through the Darwin and Linux C++ ABI.
+entirely in Rust. The [host worker](src/link_host/native.rs) calls the Rust driver directly.
 
 The [SDPCM link](src/link.rs) waits up to one second for version 4, acknowledges mailbox and frame indications,
 and remembers a firmware halt even if an ordinary command sees it first. Its [transport](src/link_ffi.rs) uses
@@ -47,6 +46,11 @@ Each [scan](src/link_ffi/scan.rs) renews the card deadline, retains the six-seco
 report context only through completion. The worker waits for DAT1 when available and polls every 2 ms otherwise.
 A blocked transmit gets another attempt after 1 ms. The interrupt latch and registration remain separate. The
 hosted fixture uses its original registration limit and advances the virtual clock to the next frame or deadline.
+
+[Join selection](src/link_ffi/station/join.rs) tries a supplied channel list twice before a full scan.
+The worker ranks WCL candidates and builds the beacon while the firmware record is live. A selected AP
+survives a later scan failure. The [host reference](src/link_host/reference/join.rs) retains the original
+security element checks, primary channel calculation and join layout independently.
 
 [Association](src/link_ffi/station/association.rs) checks the reported request length before copying the
 negotiated RSN elements. A WPA2 roam must match the indicated peer, the firmware BSS and the current SSID.

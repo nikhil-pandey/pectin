@@ -57,7 +57,7 @@ struct LinkWorker;
 class ControlLink {
 public:
     explicit ControlLink(Backplane &bus) noexcept : transport{&bus.host_.state_, &bus.card_} {}
-    ~ControlLink();
+    ~ControlLink() { pectin_wifi_link_close(&transport); }
     ControlLink(const ControlLink &) = delete;
     ControlLink &operator=(const ControlLink &) = delete;
 
@@ -72,20 +72,6 @@ public:
     using RoamStarted = void (*)(void *);
     // Called on the radio worker. ScanBss views borrow the receive buffer until callback return.
     using ScanReport = void (*)(void *, const ScanBss &);
-#if PECTIN_WIFI_NATIVE_RUNTIME
-    using JoinTarget = native::WclJoinPlan;
-#else
-    // The diagnostic station joins without a target. The hosted link
-    // model supplies synthetic channels and independent ranking hooks.
-    using CandidateRank = uint32_t (*)(void *, const ScanBss &) noexcept;
-    struct JoinTarget {
-        const uint16_t *channels;
-        unsigned channel_count;
-        CandidateRank rank = nullptr;
-        ScanReport report = nullptr;
-        void *context = nullptr;
-    };
-#endif
     struct ScanCompletion {
         bool received;
         uint32_t firmware_status;
@@ -125,39 +111,25 @@ public:
         unsigned sae_logs{};
         ScanState scan{};
         Association association;
+        uint8_t rsn[kRsnIeMax]{};
+        size_t rsn_len{};
+        uint32_t failure{};
     };
     Events state{};
     void send_during_scans(ServiceTxRing service) noexcept { state.service = service; }
-    bool join_personal(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae) noexcept;
-    bool join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae,
-                     bool open, const uint8_t *pmk, unsigned pmk_len, bool pmk_passphrase,
-                     JoinTarget *target = nullptr) noexcept;
     const uint8_t *eapol_peer() const noexcept {
         return state.phase == Station::Roaming ? state.association.roam_peer : state.association.bssid;
     }
     const uint8_t *bssid() const noexcept { return state.association.bssid; }
     unsigned association_generation() const noexcept { return state.association.generation; }
     bool fw_supplicant() const noexcept { return state.association.fw_supplicant; }
-    ByteView last_assoc_rsn() const noexcept { return {assoc_rsn_, assoc_rsn_len_}; }
-    uint32_t last_join_fail_step() const noexcept { return last_join_fail_step_; }
+    ByteView last_assoc_rsn() const noexcept { return {state.rsn, state.rsn_len}; }
+    uint32_t last_join_fail_step() const noexcept { return state.failure; }
     uint16_t last_disconnect_reason() const noexcept { return state.association.reason; }
     bool last_disconnect_deauth() const noexcept { return state.association.deauth; }
     LinkWorker worker() noexcept;
     bool has_rx_pending() const noexcept { return transport.mailbox.drain; }
     Station station() const noexcept { return state.phase; }
-    bool iovar(uint32_t command, const char *name, uint8_t *data, uint32_t bytes, bool allow_short = false) noexcept {
-        return exchange(command, command == kSetIovar, name, data, bytes, allow_short);
-    }
-
-private:
-    bool exchange(uint32_t command, bool set, const char *name, uint8_t *data,
-                  uint32_t bytes, bool allow_short, ByteView selector = {}, uint32_t *read_bytes = nullptr) noexcept;
-    bool enable_sae_events() noexcept;
-    void log_sae_configuration() noexcept;
-    bool station_iovar(const char *name, uint32_t value) noexcept;
-    uint8_t assoc_rsn_[kRsnIeMax]{};
-    size_t assoc_rsn_len_ = 0;
-    uint32_t last_join_fail_step_ = 0;
 };
 
 struct LinkWorker {
@@ -169,7 +141,9 @@ inline LinkWorker ControlLink::worker() noexcept { return {&transport, &state}; 
 
 static_assert(sizeof(LinkWorker) == 16 && alignof(LinkWorker) == 8);
 static_assert(offsetof(LinkWorker, transport) == 0 && offsetof(LinkWorker, events) == 8);
-static_assert(sizeof(ControlLink::Events) == 152 && alignof(ControlLink::Events) == 8);
+static_assert(sizeof(ControlLink::Events) == 432 && alignof(ControlLink::Events) == 8);
+static_assert(offsetof(ControlLink::Events, rsn) == 152 && offsetof(ControlLink::Events, rsn_len) == 416);
+static_assert(offsetof(ControlLink::Events, failure) == 424);
 static_assert(offsetof(ControlLink::Events, input) == 0 && offsetof(ControlLink::Events, auth) == 8);
 static_assert(offsetof(ControlLink::Events, roam) == 16 && offsetof(ControlLink::Events, service) == 24);
 static_assert(offsetof(ControlLink::Events, context) == 32 && offsetof(ControlLink::Events, phase) == 40);
@@ -202,6 +176,10 @@ static_assert(offsetof(ControlLink::ScanCompletion, received) == 0);
 static_assert(offsetof(ControlLink::ScanCompletion, firmware_status) == 4);
 extern "C" bool pectin_wifi_link_scan(LinkWorker, sdio::Dat1View, ControlLink::ScanReport, void *,
                                       ControlLink::ScanCompletion *, const EscanTarget *) noexcept;
+extern "C" bool pectin_wifi_link_join(LinkWorker, ByteView ssid, ByteView rsn, const uint8_t *bssid,
+                                      StationBss *, bool sae, bool open, bool has_pmk, native::WclJoinPlan *) noexcept;
+extern "C" bool pectin_wifi_link_iovar(LinkWorker, uint32_t, const char *, uint8_t *, uint32_t,
+                                       bool allow_short = false) noexcept;
 extern "C" bool pectin_wifi_link_service(LinkWorker) noexcept;
 extern "C" bool pectin_wifi_link_set_ccmp_key(LinkWorker, bool pairwise, unsigned index,
                                               const uint8_t *key, const uint8_t *rsc) noexcept;

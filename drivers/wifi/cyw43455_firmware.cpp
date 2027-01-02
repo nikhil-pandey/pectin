@@ -36,9 +36,9 @@ namespace {
         store_le32(buffer + 8, 0); // Handler v1 does not require a CRC field.
         pectin_radio_copy_bytes(&firmware.mapping(), descriptor.binary_bytes + descriptor.nvram_bytes + position,
                                 buffer + header_bytes, size);
-        if (!link.iovar(kSetIovar, "clmload", buffer, size + header_bytes)) {
+        if (!pectin_wifi_link_iovar(link.worker(), kSetIovar, "clmload", buffer, size + header_bytes)) {
             uint8_t status[4]{};
-            if (link.iovar(kGetIovar, "clmload_status", status, sizeof(status)))
+            if (pectin_wifi_link_iovar(link.worker(), kGetIovar, "clmload_status", status, sizeof(status)))
                 klog("[pectin:wifi] CLM firmware status=%u\n", load_le32(status));
             return false;
         }
@@ -51,8 +51,8 @@ namespace {
     uint8_t version[128];
     version[sizeof(version) - 1] = 0;
     uint8_t address[6]{};
-    if (!link.iovar(kGetIovar, "ver", version, sizeof(version) - 1u, true) ||
-        !link.iovar(kGetIovar, "cur_etheraddr", address, sizeof(address))) return false;
+    if (!pectin_wifi_link_iovar(link.worker(), kGetIovar, "ver", version, sizeof(version) - 1u, true) ||
+        !pectin_wifi_link_iovar(link.worker(), kGetIovar, "cur_etheraddr", address, sizeof(address))) return false;
     constexpr char expected[] = "7.45.265";
     bool matched = false;
     for (unsigned i = 0; i < sizeof(version) && version[i]; ++i) {

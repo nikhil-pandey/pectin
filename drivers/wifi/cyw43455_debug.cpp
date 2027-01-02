@@ -349,8 +349,9 @@ errno_t process(DebugStation &station, wifi_debug_request &request, bool admin_u
         station.dhcp_rx = station.dhcp_tx = 0;
         mem_zero(&station.bss, sizeof(station.bss));
         publish(station, WIFI_DEBUG_JOINING);
-        if (!station.link.join_personal({request.ssid, request.ssid_bytes}, {request.data, request.data_bytes},
-                                        request.bssid, station.bss, station.sae)) {
+        if (!pectin_wifi_link_join(station.link.worker(), {request.ssid, request.ssid_bytes},
+                                   {request.data, request.data_bytes}, request.bssid, &station.bss,
+                                   station.sae, false, false, nullptr)) {
             disconnect(station);
             publish(station, WIFI_DEBUG_FAILED);
             return 5;

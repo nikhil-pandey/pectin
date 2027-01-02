@@ -1,5 +1,5 @@
 //! Hosted ControlLink scenarios from tests/wifi/test_wifi_link.cpp.
-//! Both profiles exercise the native class against the same timed radio.
+//! Both profiles drive the station worker against the same timed radio.
 
 mod firmware;
 #[cfg(native_wifi_cpp)]

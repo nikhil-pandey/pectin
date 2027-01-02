@@ -26,7 +26,7 @@ impl Worker {
     /// The station worker lends its live controller exclusively through
     /// any events received during the synchronous query.
     pub(crate) unsafe fn read_rssi(&self) -> Option<i16> {
-        let mut active = Active(self);
+        let mut active = Active::new(self);
         if !active.associated() {
             return None;
         }
@@ -37,7 +37,7 @@ impl Worker {
     /// # Safety
     /// As for read_rssi, including a query before association.
     pub(crate) unsafe fn read_noise(&self) -> Option<i16> {
-        Active(self).signal(135, &mut [0; 4])
+        Active::new(self).signal(135, &mut [0; 4])
     }
 }
 
@@ -78,7 +78,7 @@ unsafe extern "C" fn pectin_wifi_link_read_rate(
     worker: Worker,
     out: &mut MaybeUninit<u32>,
 ) -> bool {
-    let mut active = Active(&worker);
+    let mut active = Active::new(&worker);
     let mut raw = [0; 4];
     if !active.associated() || active.query(12, None, &mut raw, true, &[]).is_none() {
         return false;
@@ -99,7 +99,7 @@ unsafe extern "C" fn pectin_wifi_link_read_nrate(
     worker: Worker,
     out: &mut MaybeUninit<u32>,
 ) -> bool {
-    let mut active = Active(&worker);
+    let mut active = Active::new(&worker);
     if active.events().phase != 3 || active.transport().nrate_refused {
         return false;
     }
@@ -120,7 +120,7 @@ unsafe extern "C" fn pectin_wifi_link_read_chanspec(
     worker: Worker,
     out: &mut MaybeUninit<u16>,
 ) -> bool {
-    let mut active = Active(&worker);
+    let mut active = Active::new(&worker);
     let mut raw = [0; 4];
     if active.events().phase != 3 || !active.get(c"chanspec", &mut raw) {
         return false;
@@ -134,7 +134,7 @@ unsafe extern "C" fn pectin_wifi_link_read_chanspec(
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_confirms_peer(worker: Worker) -> bool {
-    let mut active = Active(&worker);
+    let mut active = Active::new(&worker);
     let mut current = [0; 6];
     active.events().phase == 3
         && active.read_bssid(&mut current)
@@ -146,7 +146,7 @@ unsafe extern "C" fn pectin_wifi_link_confirms_peer(worker: Worker) -> bool {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_log_current_peer(worker: Worker) {
     use crate::station::mac_number;
-    let mut active = Active(&worker);
+    let mut active = Active::new(&worker);
     let mut current = [0; 6];
     let mut roam = [0; 4];
     let valid = active.read_bssid(&mut current);

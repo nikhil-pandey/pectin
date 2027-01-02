@@ -22,6 +22,8 @@ mod receive;
 mod scan;
 mod station;
 pub(crate) use station::Events;
+#[cfg(native_wifi_link)]
+pub(crate) use station::join::Join;
 
 const RX: usize = 2112;
 const TX: usize = 2560;
@@ -249,19 +251,31 @@ const _: () = {
 
 /// The worker has exclusive use of its controller except while dispatching
 /// a callback. Each mutable transport borrow ends before entering C++.
-struct Active<'a>(&'a Worker);
+struct Active<'a> {
+    worker: &'a Worker,
+    selection: Option<station::join::Selection<'a>>,
+}
+
+impl<'a> Active<'a> {
+    fn new(worker: &'a Worker) -> Self {
+        Self {
+            worker,
+            selection: None,
+        }
+    }
+}
 
 impl Active<'_> {
     fn transport(&mut self) -> &mut Transport {
         // SAFETY: All native entry points require a live, exclusive worker
         // for the operation. The result borrows self to prevent dispatch.
-        unsafe { &mut *self.0.transport }
+        unsafe { &mut *self.worker.transport }
     }
 
     fn events(&mut self) -> &mut Events {
         // SAFETY: Worker borrows its class's initialized callback state
         // exclusively. This reference cannot span a synchronous dispatch.
-        unsafe { &mut *self.0.events }
+        unsafe { &mut *self.worker.events }
     }
 
     fn poll(&mut self) -> Option<u32> {
@@ -292,7 +306,7 @@ impl Worker {
     /// Its callbacks must return synchronously without replacing the link
     /// or either receive buffer.
     pub(crate) unsafe fn service(&self) -> bool {
-        Active(self).service()
+        Active::new(self).service()
     }
 }
 

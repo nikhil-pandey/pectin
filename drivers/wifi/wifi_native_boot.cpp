@@ -391,7 +391,6 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
     uint8_t request[kWclAssociateBytes];
     uint8_t pmk[64];
     unsigned pmk_len = 0;
-    bool pmk_pass = false;
     uint8_t old_bssid[6];
     bool was_up = false;
     bool pending = false;
@@ -404,7 +403,6 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
         is_retry = source == JoinSource::Retry;
         mem_copy(request, is_retry ? station.last_join_request : endpoint.join_request, sizeof(request));
         pmk_len = endpoint.cached_pmk_len;
-        pmk_pass = endpoint.cached_pmk_passphrase;
         if (pmk_len) mem_copy(pmk, endpoint.cached_pmk, pmk_len);
         if (!is_retry) {
             was_up = source == JoinSource::Replace;
@@ -437,8 +435,8 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
     StationBss selected{};
     WclJoinPlan plan;
     const bool submitted = pectin_wifi_prepare_wcl_join({request, sizeof(request)}, &plan) &&
-        station.radio.join_native(plan.ssid, plan.rsn, kAnyBssid, selected, plan.sae, plan.open,
-                                  pmk_len ? pmk : nullptr, pmk_len, pmk_pass, &plan);
+        pectin_wifi_link_join(station.radio.worker(), plan.ssid, plan.rsn, kAnyBssid, &selected,
+                              plan.sae, plan.open, pmk_len != 0, &plan);
     if (submitted && station.radio.fw_supplicant() && pmk_len == 32u) {
         uint8_t active_mac[6];
         kpi_IOLockLock(endpoint.lock);

@@ -1,72 +1,66 @@
-//! Direct bindings to the real ControlLink and its synchronous callbacks.
+//! Hosted station lifetime and direct worker calls.
 #![allow(
     unsafe_code,
-    reason = "C++ link lifetime, class methods and borrowed scan results"
+    reason = "C++ session ownership and borrowed worker state"
 )]
 
 use super::{BSSID, CHANNEL_100, SSID, radio};
 use crate::link_ffi::Events;
 use crate::station::StationBss;
-use crate::station_ffi::{ByteView, ScanBss};
+#[cfg(native_wifi_cpp)]
+use crate::station_ffi::ByteView;
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::offset_of;
-use core::ptr::{null, null_mut};
+use core::ptr::null_mut;
 use std::boxed::Box;
 use std::vec::Vec;
 
 type Ptr = *mut c_void;
-type Rank = extern "C" fn(Ptr, &ScanBss) -> u32;
-type Report = unsafe extern "C" fn(Ptr, &ScanBss);
-
 #[repr(C)]
 struct Handles {
     owner: Ptr,
-    link: Ptr,
     selected: *mut StationBss,
     worker: crate::link_ffi::Worker,
 }
 
-#[repr(C)]
-struct Target {
-    channels: *const u16,
-    count: u32,
-    rank: Option<Rank>,
-    report: Option<Report>,
-    context: Ptr,
+pub(crate) struct Target<'a> {
+    channels: &'a [u16],
+    pub(crate) preferred: Option<bool>,
+    reported: Option<&'a mut Vec<u8>>,
+}
+
+impl Target<'_> {
+    pub(crate) fn channels(&self) -> &[u16] {
+        self.channels
+    }
+
+    pub(crate) fn rank(&self, bssid: &[u8; 6]) -> u32 {
+        match self.preferred {
+            None => 0,
+            Some(true) if *bssid == BSSID => 0,
+            _ => u32::MAX,
+        }
+    }
+
+    pub(crate) fn report(&mut self, name: &[u8]) {
+        if let Some(reported) = &mut self.reported {
+            reported.clear();
+            reported.extend_from_slice(name);
+        }
+    }
 }
 
 const _: () = {
-    assert!(size_of::<Handles>() == 40 && align_of::<Handles>() == 8);
-    assert!(offset_of!(Handles, owner) == 0 && offset_of!(Handles, link) == 8);
-    assert!(offset_of!(Handles, selected) == 16);
-    assert!(offset_of!(Handles, worker) == 24);
-    assert!(size_of::<Target>() == 40 && align_of::<Target>() == 8);
-    assert!(offset_of!(Target, channels) == 0 && offset_of!(Target, count) == 8);
-    assert!(offset_of!(Target, rank) == 16 && offset_of!(Target, report) == 24);
-    assert!(offset_of!(Target, context) == 32);
+    assert!(size_of::<Handles>() == 32 && align_of::<Handles>() == 8);
+    assert!(offset_of!(Handles, owner) == 0 && offset_of!(Handles, selected) == 8);
+    assert!(offset_of!(Handles, worker) == 16);
 };
 
-// SAFETY: tests/wifi/test_wifi_link.cpp checks the records and enum values.
-// The native driver uses the Itanium ABI on both hosts. Non-virtual methods
-// receive this as the first argument and pass references as pointers.
+// SAFETY: tests/wifi/test_wifi_link.cpp checks the session handle layout.
 unsafe extern "C" {
     fn pectin_link_open() -> Handles;
     fn pectin_link_close(session: Ptr);
-    #[link_name = "_ZN6pectin4wifi11ControlLink11join_nativeENS0_8ByteViewES2_PKhRNS0_10StationBssEbbS4_jbPNS1_10JoinTargetE"]
-    fn join_native(
-        link: Ptr,
-        ssid: ByteView,
-        rsn: ByteView,
-        bssid: *const u8,
-        selected: *mut StationBss,
-        sae: bool,
-        open: bool,
-        pmk: *const u8,
-        len: u32,
-        passphrase: bool,
-        target: *mut Target,
-    ) -> bool;
     #[cfg(native_wifi_cpp)]
     static pectin_link_eapol: unsafe extern "C" fn(ByteView) -> bool;
     #[cfg(native_wifi_cpp)]
@@ -161,27 +155,6 @@ pub(crate) unsafe fn send_queued(context: Ptr) -> u8 {
     0 // Idle
 }
 
-extern "C" fn chosen(_: Ptr, bss: &ScanBss) -> u32 {
-    if bss.bssid == BSSID { 0 } else { u32::MAX }
-}
-
-extern "C" fn other(_: Ptr, _: &ScanBss) -> u32 {
-    u32::MAX
-}
-
-unsafe extern "C" fn report(context: Ptr, bss: &ScanBss) {
-    // SAFETY: join_native borrows the output only for this synchronous
-    // report. SSID bytes reside in the current receive buffer until return.
-    let (reported, name) = unsafe {
-        (
-            &mut *context.cast::<Vec<u8>>(),
-            bss.ssid.as_slice().unwrap(),
-        )
-    };
-    reported.clear();
-    reported.extend_from_slice(name);
-}
-
 pub(super) struct Link {
     handles: Handles,
     irq: radio::Interrupt,
@@ -211,57 +184,41 @@ impl Link {
         }
     }
 
-    fn join(&self, target: Option<&mut Target>) -> bool {
+    fn join(&self, target: Option<Target<'_>>) -> bool {
         let open = target.is_none();
-        let pmk = [0; 32];
-        let bssid = [0; 6];
-        // SAFETY: The host owns all input bytes through this synchronous
-        // call. The native session constructed selected before the call.
+        // SAFETY: The session owns a live controller and independent
+        // selected BSS through the synchronous scan and join.
         unsafe {
-            join_native(
-                self.handles.link,
-                SSID.as_slice().into(),
-                ByteView::new(null(), 0),
-                bssid.as_ptr(),
-                self.handles.selected,
-                false,
+            self.handles.worker.join(crate::link_ffi::Join {
+                ssid: &SSID,
+                rsn: Some(&[]),
+                wanted: &[0; 6],
+                selected: self.handles.selected,
+                sae: false,
                 open,
-                if open { null() } else { pmk.as_ptr() },
-                if open { 0 } else { 32 },
-                false,
-                target.map_or(null_mut(), core::ptr::from_mut),
-            )
+                has_pmk: !open,
+                target,
+            })
         }
     }
 
     pub fn candidates(&self, channels: &[u16]) -> bool {
-        let joined = self.join(Some(&mut Target {
-            channels: channels.as_ptr(),
-            count: channels.len() as u32,
-            rank: None,
-            report: None,
-            context: null_mut(),
+        let joined = self.join(Some(Target {
+            channels,
+            preferred: None,
+            reported: None,
         }));
-        // SAFETY: A successful join initialized the selected BSSID and the
-        // session outlives this read. The remaining fields need not be read.
+        // SAFETY: The selected BSSID is initialized for this session.
         assert!(!joined || unsafe { (*self.handles.selected).bssid } == BSSID);
         joined
     }
 
     pub fn hidden(&self, preferred: Option<bool>) -> bool {
-        let mut reported = Vec::<u8>::new();
-        let joined = self.join(Some(&mut Target {
-            channels: &CHANNEL_100,
-            count: 1,
-            rank: preferred.map(|prefer| {
-                if prefer {
-                    chosen as Rank
-                } else {
-                    other as Rank
-                }
-            }),
-            report: Some(report),
-            context: (&raw mut reported).cast(),
+        let mut reported = Vec::new();
+        let joined = self.join(Some(Target {
+            channels: &[CHANNEL_100],
+            preferred,
+            reported: Some(&mut reported),
         }));
         assert!(!joined || reported == SSID);
         joined

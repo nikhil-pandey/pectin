@@ -162,6 +162,60 @@ impl Active<'_> {
         }
     }
 
+    pub(super) fn scan_for_join(&mut self, selection: super::station::join::Selection<'_>) -> bool {
+        // WCL holds at most ten channels in the same plan that receives
+        // the selected beacon. Keep an independent copy while scanning so
+        // a synchronous report may update the plan. The host uses a
+        // separate, immutable channel list for the entire join.
+        let channels = selection.channels();
+        #[cfg(target_os = "none")]
+        let mut storage = [0u16; 10];
+        #[cfg(target_os = "none")]
+        let channels = {
+            let Some(slots) = storage.get_mut(..channels.len()) else {
+                return false;
+            };
+            for (slot, channel) in slots.iter_mut().zip(channels) {
+                *slot = *channel;
+            }
+            slots
+        };
+        let targeted = EscanTarget {
+            channels: channels.as_ptr(),
+            channel_count: channels.len() as u32,
+            ..PASSIVE
+        };
+        let mut scanner = Active {
+            worker: self.worker,
+            selection: Some(selection),
+        };
+        let attempts = if targeted.channel_count == 0 { 0 } else { 2 };
+        for attempt in 0..=attempts {
+            let target = if attempt == attempts {
+                &PASSIVE
+            } else {
+                &targeted
+            };
+            // The original worker keeps an accepted candidate even on a
+            // failed scan. Only a miss warrants another targeted or full scan.
+            scanner.scan(&mut Request {
+                interrupt: None,
+                report: None,
+                context: ptr::null_mut(),
+                completion: None,
+                target,
+            });
+            if scanner
+                .selection
+                .as_ref()
+                .is_some_and(|current| current.found())
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     fn scan(&mut self, request: &mut Request<'_>) -> bool {
         // Each scan can consume most of a probe deadline. Renew even if
         // another scan already ran on this worker pass.
@@ -318,7 +372,7 @@ impl Worker {
     /// The caller owns the active station for the entire scan, including
     /// its registered interrupt and all synchronous traffic callbacks.
     pub(crate) unsafe fn passive_scan(&self, host: &radio::Interrupt) -> bool {
-        Active(self).scan(&mut Request {
+        Active::new(self).scan(&mut Request {
             interrupt: Some(Interrupt { host }),
             report: None,
             context: ptr::null_mut(),
@@ -353,7 +407,7 @@ unsafe extern "C" fn pectin_wifi_link_scan(
         assert!(dat1.filter.is_null() && dat1.registration.is_null());
         None
     };
-    Active(&worker).scan(&mut Request {
+    Active::new(&worker).scan(&mut Request {
         interrupt,
         report,
         context,

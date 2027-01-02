@@ -34,7 +34,6 @@ exports_files(
     [
         "drivers/wifi/cyw43455_control.hpp",
         "drivers/wifi/cyw43455_firmware.hpp",
-        "drivers/wifi/cyw43455_link.cpp",
         "drivers/wifi/cyw43455_link.hpp",
         "drivers/wifi/cyw43455_scan.hpp",
         "drivers/wifi/cyw43455_station.hpp",

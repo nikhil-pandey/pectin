@@ -47,7 +47,7 @@ unsafe extern "C" fn pectin_wifi_link_association_rsn(
     rsnxe_bytes: *mut u32,
 ) -> u32 {
     let mut ies = [0; 512];
-    let Some((rsn, extension)) = Active(&worker).association(&mut ies) else {
+    let Some((rsn, extension)) = Active::new(&worker).association(&mut ies) else {
         return 0;
     };
     // SAFETY: A complete IE is at most 257 bytes. The extension was bounded
@@ -70,7 +70,7 @@ unsafe extern "C" fn pectin_wifi_link_confirm_roam(
     out: *mut [MaybeUninit<u8>; 257],
     length: *mut u32,
 ) -> bool {
-    let mut active = Active(&worker);
+    let mut active = Active::new(&worker);
     if active.events().phase != 4 || active.events().sae {
         return false;
     }

@@ -3,9 +3,9 @@
 
 use core::mem::MaybeUninit;
 
-use crate::station::{
-    MAX_CHANNELS, MAX_SSIDS, ScanBss, copy_field, matches_bssid, unicast_bssid, valid_ies,
-};
+#[cfg(any(test, target_os = "none"))]
+use crate::station::copy_field;
+use crate::station::{MAX_CHANNELS, MAX_SSIDS, ScanBss, matches_bssid, unicast_bssid, valid_ies};
 
 const MHZ20: u16 = 0x02;
 const MHZ40: u16 = 0x04;
@@ -385,6 +385,7 @@ pub fn matches_scan(wanted: &[u8; 6], ssids: &[u8], channels: &[u16], bss: &Scan
         })
 }
 
+#[cfg(any(test, target_os = "none"))]
 pub fn write_beacon(bss: &ScanBss<'_>, out: &mut [MaybeUninit<u8>]) -> usize {
     let channel = primary_channel(bss.chanspec);
     if channel == 0
@@ -507,6 +508,7 @@ pub fn candidate_channels(records: &[u8], channels: &mut [u16; 10]) -> u32 {
     count as u32
 }
 
+#[cfg(any(target_os = "none", test))]
 pub fn candidate_rank(records: &[u8], count: u32, bssid: &[u8; 6], chanspec: u16) -> u32 {
     let primary = primary_channel(chanspec);
     if primary == 0 {

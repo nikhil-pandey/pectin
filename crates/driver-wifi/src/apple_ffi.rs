@@ -12,7 +12,9 @@ use crate::apple::{
     SUPPORTED_BYTES,
 };
 use crate::skywalk::{self, Cursor};
-use crate::station::{self, MAX_SSIDS, StationBss, copy_field};
+#[cfg(target_os = "none")]
+use crate::station::StationBss;
+use crate::station::{self, MAX_SSIDS, copy_field};
 use crate::station_ffi::{ByteView, EscanTarget, ScanBss};
 use crate::worker::{self, FailedJoin, Failure, JoinSource, WorkerSchedule};
 
@@ -291,15 +293,23 @@ pub unsafe extern "C" fn pectin_wifi_prepare_wcl_join(wire: ByteView, plan: &mut
     true
 }
 
+#[cfg(target_os = "none")]
+impl JoinPlan {
+    pub(crate) fn channels(&self) -> &[u16] {
+        self.channels
+            .get(..self.channel_count as usize)
+            .unwrap_or_default()
+    }
+}
+
 /// # Safety
 /// Retain the prepared plan's borrowed request and the firmware record.
 /// Exclusively lend separate station and plan outputs during selection.
-// SAFETY: The worker never retains scan views beyond this synchronous step.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_select_wcl_join(
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn select_wcl_join(
     plan: &mut JoinPlan,
     bss: &ScanBss,
-    previous: u32,
+    previous: Option<u32>,
     selected: &mut StationBss,
 ) -> u32 {
     // SAFETY: Both views refer to the original association request, and
@@ -324,13 +334,7 @@ pub unsafe extern "C" fn pectin_wifi_select_wcl_join(
         record.bssid,
         record.chanspec,
     );
-    if !selected.select_personal(
-        record,
-        rank,
-        (previous != u32::MAX).then_some(previous),
-        plan.open,
-        plan.sae,
-    ) {
+    if !selected.select_personal(record, rank, previous, plan.open, plan.sae) {
         return u32::MAX;
     }
     plan.beacon_len = apple::write_beacon(record, &mut plan.beacon);
