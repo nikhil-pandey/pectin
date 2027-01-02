@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `4f584496`](rust-migration.md#interrupts-scanout-and-rendering-workloads).**
+**January 2, 2027 · [through `48ec8343`](rust-migration.md#display-updates-and-shared-graphics-jobs).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,11 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+Through `48ec8343` the [display and graphics ports](rust-migration.md#display-updates-and-shared-graphics-jobs)
+removed seven C comparison programs, six independent reference fragments,
+and the AIR block decoder header. The shared job client now exercises the same Rust submission code as the
+renderer. Display counters and cursor upload still need live checks. The framebuffer comparison remains open.
 
 Through `4f584496` the [next ports](rust-migration.md#interrupts-scanout-and-rendering-workloads)
 removed `rp1_msi.cpp`, the HEVC interrupt bus, scanout storage, text console and their redundant test
@@ -607,7 +612,7 @@ test input. Changing the original file alone cannot update it.
 | `graphics/compiler/air_stitch.c` | Removed · `graphics-air` | [Metadata and replies](../crates/graphics-air/src/stitch/ffi/tests.rs) use independent words and offsets. The [Apple capture reader](../crates/graphics-air/src/test_air_stitch.rs) is Rust. Keep the LLVM mock and Objective-C capture tool. | Run linked and specialized functions. |
 | `graphics/compiler/air2nir.c` | Removed · `graphics-air` | The [translator](../crates/graphics-air/src/air2nir.rs) owns both paths. The [entry adapter](../crates/graphics-air/native/air_entry_abi.c) still handles LLVM and Mesa records. | Compile real pipelines and compare scene output. |
 | `graphics/compiler/mfcs_zstd_stubs.c` | Removed · `graphics-air` | [Direct checks](../crates/graphics-air/src/zstd_stubs/tests.rs) cover failure returns, unmodified data and wraparound. Static LLVM imports all eight native names. | Check shader compilation and cache reload. |
-| `graphics/compiler/mfcs.c` | Removed · `graphics-compiler` | [Compiler adapter](../crates/graphics-compiler/native/compiler_abi.c) builds into `libair2nir.a`. Retain private includes such as [TMU](../tests/graphics/test_tmu_nir.c) and separate parity fragments. Review locks, callbacks, upload lifetimes and failure receipts. | Exercise concurrent draws, compute and retries. |
+| `graphics/compiler/mfcs.c` | Removed · `graphics-compiler` | [Compiler adapter](../crates/graphics-compiler/native/compiler_abi.c) builds into `libair2nir.a`. Retain private includes such as [TMU](https://github.com/nikhil-pandey/pectin/blob/4f584496719239d68bc6c4fa3ec7067112b216d2/tests/graphics/test_tmu_nir.c) and separate parity fragments. Review locks, callbacks, upload lifetimes and failure receipts. | Exercise concurrent draws, compute and retries. |
 | `graphics/compositor/stream.c` | Removed · `graphics-compositor` | [Producer workload](../crates/graphics-compositor/src/stream_ffi/tests.rs) runs with native locks and platform scheduling. Keep nightly TSan and ASan checks. | Check worker priority, wakes, shutdown and WindowServer responsiveness. |
 | `graphics/compositor/mfws.c` | Removed · `graphics-compositor` | Color and failure workloads call Rust directly. The [adapter](../crates/graphics-compositor/native/compositor_abi.c) still supplies Mesa primitives. | Exercise scaling, damage, multiple displays and recovery. |
 | `tools/graphics/gpu_test/gpu_test.c` | Removed · `tools-gpu-test` | Compare the independent [Rust reference](../crates/tools-gpu-test/src/reference.rs) with the production logs and CLIF dumps. The [tool build](../crates/tools-gpu-test/native/build.sh) needs [command_decoder.c](../tests/graphics/command_decoder.c), native signal recovery and Mesa records. | Run without `--offline` and check readback, counters and watchdog. |

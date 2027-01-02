@@ -30,6 +30,27 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Texture operations and the shared queue
+
+The `:texture_nir` archive dispatches on the existing executable names. Rust independently builds the
+texel, sampling, TMU and imageblock references. The TMU comparison covers 2,245 shader pairs, both
+rejection cases and 4,352 access configurations. The attribute workload compares 808 graphs, including
+point size, stencil and XR. The mip cache comparison retains the 28 ASTC and ten ETC2 and EAC formats,
+queued retirement, TFU addresses and copy deferral while a reader holds a pin. Mesa still supplies
+private inline operations, serialization and validation.
+
+The [shared-job scenarios](../crates/graphics-compiler/src/pipeline_test/shared/cases.rs) retain the two
+clients on one simulated connection. The queue rechecks pending command lists on completion, detects
+duplicate handles, and records render and texture copy order. It checks nine repeated pictures, 60 small
+jobs, 40 shared passes, display copies, rejected submissions and recovery. The dedicated compiler archive
+selects `:renderer_shared` in both renderer dependencies. Only that archive substitutes IOKit operations.
+
+Linux ARM64 links used Mesa, LLVM, native sanitizer instrumentation and substitutes for platform calls.
+The shared job archive linked in each profile and cross-linked on ARM64 and Intel Darwin with external
+platform lookup. Attribute and mip workloads also cross-linked. Texture workloads built Darwin release
+archives and instrumented adapters. The attribute runner selection added at `73cda322` gained its matching
+Bazel target and adapter at `cedec7d2`. No shader comparison ran.
+
 ## Rendering workloads and shared jobs
 
 At `74bc40ed` the final AIR reflection texture checks moved into Rust. LLVM layout checks moved to the

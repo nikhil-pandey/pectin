@@ -46,6 +46,22 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Cursor, tint and presentation
+
+At `2b661174` the [tint wait](../crates/driver-display/src/scanout.rs) retained pending swap suppression,
+the 10 ms grace period and four-millisecond abortable waits. No shared state borrow crosses a sleep.
+At `0016faa2` Rust took over pitched cursor reads, the private shadow, volatile uploads and the exact
+wire lengths and reply rules for Night Shift, contrast and filter input. Reading individual coefficients
+avoided a compiler-generated copy that used the kernel's reserved register `x18`. Both diagnostic builds
+retained the same display-list commit sequence, including 32-bit cursor stores and `DSB SY`.
+
+At `098e3756` the two synthetic links used 536,388 and 536,548 executable bytes, 74,152 and 74,168
+read-only bytes and 24,849 and 24,857 writable bytes. Both selected 459 Rust names. At `bffb5666`
+[display history](../crates/driver-display/src/scanout/stats.rs) separated the relaxed counters from
+damage flags owned by the presentation lock. The comparison covers seven copy outcomes, 200 untouched
+redraws, latch counts and timing. Both display links selected 109 imports and the KMS objects were
+unchanged. Code shrank by 564 bytes. No display behavior was exercised.
+
 ## Interrupt routing and scanout
 
 At `a53dcd85` the [RP1 router](../crates/platform-rp1/src/msi.rs) restores the selection registers before

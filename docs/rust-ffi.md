@@ -5,6 +5,20 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Display updates and shared graphics jobs](rust-migration.md#display-updates-and-shared-graphics-jobs).**
+At `098e3756` all 26 hosted and kernel archives agreed on 504 names. Both synthetic driver links selected
+458 functions and one data symbol with 662 branch sites. No literal reentry appeared from 49 callback roots.
+Four optimized storage metadata associations remain. Default and all-feature LLVM scans covered 55 packages
+in 166 Linux ARM64, 166 Intel Darwin and 167 ARM64 Darwin units per scan, including the mip, texture and
+shared-job workloads. No direct pairs appeared. The only indirect match was `mock::YES`, a data symbol.
+All four Darwin sets linked 74 executables each with no undefined symbols. Dynamic callbacks remain open.
+
+The shared-job comparison removed `mfws_submit_others`, `mfws_submit_before` and `pectin_test_copy_shadows`.
+Both pass workloads call Rust completion code on the same native storage. Four simulated IOKit functions
+are internal Rust calls. The compositor dropped its `compiler-test` feature. Only the standalone client
+requires the backend installation export. The texture ports removed the AIR block decoder and eight TMU
+comparison exports. The attribute and flush ports subsequently retired their isolated native query entries.
+
 **January 2, 2027 · [Interrupts, scanout and rendering workloads](rust-migration.md#interrupts-scanout-and-rendering-workloads).**
 At `c908691f` all 26 hosted and kernel archives agreed on 504 names. Each synthetic link selected 458
 functions and one data symbol, with 664 branches and 47 callback roots. Static tracing found no literal
@@ -971,7 +985,7 @@ names, the comparison build defines 218 and `mfcs.o` imports 155 `pectin_*` name
 At `938a480`, [render state](../crates/graphics-compiler/src/pass_ffi/draw/state.rs) dropped another
 eight exports. The compiler no longer needs `pectin_fixed_layout` or `pectin_render_texture_log`.
 Only comparisons use the partial clip, depth and stencil, raster, stencil face, color target and viewport
-entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includes the private clip
+entry points. The [mip cache fixture](https://github.com/nikhil-pandey/pectin/blob/4f584496719239d68bc6c4fa3ec7067112b216d2/tests/graphics/test_mip_cache.c) includes the private clip
 helper and now selects that archive. The production and comparison totals are 180 and 216. The native
 object imports 147 `pectin_*` names.
 

@@ -20,4 +20,4 @@ renderers. The host comparison already covers the native function type.
 
 - [`device.m`](../../../graphics/metal/device.m)
 - [`mfws.h`](../../../graphics/compositor/mfws.h)
-- [`test_shared_jobs.c`](../../../tests/graphics/test_shared_jobs.c)
+- [`test_shared_jobs.c`](https://github.com/nikhil-pandey/pectin/blob/4f584496719239d68bc6c4fa3ec7067112b216d2/tests/graphics/test_shared_jobs.c)

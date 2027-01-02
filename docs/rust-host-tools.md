@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `48ec8343` all 58 roots, 22 fixed inputs and 328 exclusions resolve. Exclude the shader references,
+queue simulations, shared-job client and display comparison sources. Include presentation statistics,
+color input handling and cursor upload in the driver sources.
+
 At `4f584496` all 58 roots, 22 fixed inputs and 298 exclusions resolve. Exclude the new comparison programs
 and fixture data. Keep the production interrupt, display and shared renderer sources in the key.
 

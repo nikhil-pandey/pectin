@@ -9,7 +9,7 @@
 After the compiler and compositor began sharing one Rust V3D backend, the Linux ARM64 release build
 passed. The default and native sanitizer builds failed to link seven standalone compiler fixtures. The
 linker pulled unused Mesa, IOKit and compositor operations from the same unoptimized objects as the
-fixture code. The [mip cache fixture](../../../tests/graphics/test_mip_cache.c) also needed
+fixture code. The [mip cache fixture](https://github.com/nikhil-pandey/pectin/blob/4f584496719239d68bc6c4fa3ec7067112b216d2/tests/graphics/test_mip_cache.c) also needed
 `mf_miptree_layout`, which the combined comparison archive did not define.
 
 The [fixture link settings](../../../tests/graphics/BUILD.bazel) discard unused sections on Linux and

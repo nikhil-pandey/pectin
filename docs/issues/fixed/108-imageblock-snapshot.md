@@ -17,5 +17,5 @@ order. [Lowering](../../../crates/graphics-compiler/src/compiler/prepare.rs) con
 on both success and early return. Mesa owns the instructions. Allocation failure follows the Rust allocator's
 failure policy. The retained C comparison still uses the original allocation.
 
-Both compiler architectures built and the [existing flush fixture](../../../tests/graphics/test_imageblock_flush_nir.c)
+Both compiler architectures built and the [existing flush fixture](https://github.com/nikhil-pandey/pectin/blob/4f584496719239d68bc6c4fa3ec7067112b216d2/tests/graphics/test_imageblock_flush_nir.c)
 linked on Linux ARM64. No fixture or allocation failure was exercised.

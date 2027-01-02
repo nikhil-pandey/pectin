@@ -19,4 +19,4 @@ paths preserve the original channels.
 
 - [`mfcs_tmu.h`](../../../graphics/compiler/mfcs_tmu.h)
 - [`tmu.rs`](../../../crates/graphics-compiler/src/texture/tmu.rs)
-- [`test_tmu_nir.c`](../../../tests/graphics/test_tmu_nir.c)
+- [`test_tmu_nir.c`](https://github.com/nikhil-pandey/pectin/blob/4f584496719239d68bc6c4fa3ec7067112b216d2/tests/graphics/test_tmu_nir.c)

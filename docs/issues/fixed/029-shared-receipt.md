@@ -20,4 +20,4 @@ the receipt during the early completion checks and retirement still observes the
 
 - [`mfcs.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c)
 - [`retirement.rs`](../../../crates/graphics-compiler/src/resources/retirement.rs)
-- [`test_shared_jobs.c`](../../../tests/graphics/test_shared_jobs.c)
+- [`test_shared_jobs.c`](https://github.com/nikhil-pandey/pectin/blob/4f584496719239d68bc6c4fa3ec7067112b216d2/tests/graphics/test_shared_jobs.c)
