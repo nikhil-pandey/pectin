@@ -4,7 +4,7 @@
 //! of pipeline::request and Variant::prepare.
 use super::{
     CleanupPass, Edit, Entry, Node, Request, ShaderPrefix, VariantKey, cleanup_shader, now_ns,
-    pectin_variant_explicit, pipeline, record_setup, snprintf, startup,
+    pipeline, record_setup, snprintf, startup,
 };
 use crate::coarsen_ffi::{analysis, passes};
 use crate::compiler::{image_end, place};
@@ -228,7 +228,8 @@ impl Request {
             if fields.buffers != 0 {
                 let layout = place(*fields.shared, &key.lengths);
                 *fields.shared = layout.total;
-                pectin_variant_explicit(fields.shader);
+                (*fields.shader.cast::<ShaderPrefix>()).workgroup_flags |=
+                    ShaderPrefix::EXPLICIT_LAYOUT;
                 if !Edit::Place(&layout).reference(context) {
                     snprintf(
                         self.error,

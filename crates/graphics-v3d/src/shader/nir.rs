@@ -12,15 +12,57 @@ use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{NonNull, null_mut};
 use intrinsics::Pass;
 
-// Mesa 26.3.2 compiler/nir/nir.h and compiler/shader_info.h. Only read
-// the checked fields. Mesa owns every list, flag and bitfield in between.
+// Adapted from Mesa 26.3.2 src/compiler/nir/nir.h, Copyright © 2014 Connor Abbott,
+// and src/compiler/shader_info.h, Copyright © 2016 Intel Corporation.
+// SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
+/// Live prefix of Mesa's shader record. Project only the fields appropriate
+/// to the current stage. Keep graph borrows out of calls that edit the shader.
 #[repr(C)]
-struct ShaderPrefix {
+pub struct ShaderPrefix {
     _variables: [MaybeUninit<u64>; 5],
     options: *const c_void,
-    _info: [MaybeUninit<u64>; 12],
-    outputs_written: u64,
+    _labels: [MaybeUninit<u64>; 2],
+    internal: bool,
+    _source: [MaybeUninit<u8>; 47],
+    pub stage: i8,
+    _adjacent_stages: [MaybeUninit<u8>; 3],
+    pub textures: u8,
+    _resource_counts: [MaybeUninit<u8>; 3],
+    pub images: u8,
+    _binding_masks: [MaybeUninit<u8>; 23],
+    pub outputs_written: u64,
+    _usage: [MaybeUninit<u8>; 212],
+    pub shared: u32,
+    _flags: [MaybeUninit<u8>; 8],
+    pub workgroup: [u16; 3],
+    _subgroups: [MaybeUninit<u8>; 18],
+    pub inline_and_clip: u8,
+    _flags_and_sizes: [MaybeUninit<u8>; 3],
+    io: u8,
+    pub memory: u8,
+    pub workgroup_flags: u8,
+    _remaining_flags: [MaybeUninit<u8>; 9],
+    pub fragment_flags: u8,
 }
+
+impl ShaderPrefix {
+    const SEPARATE: u8 = 1 << 1;
+    pub const EXPLICIT_LAYOUT: u8 = 1;
+    pub const VARIABLE_SIZE: u8 = 1 << 2;
+}
+
+const _: () = {
+    assert!(size_of::<ShaderPrefix>() == 424 && align_of::<ShaderPrefix>() == 8);
+    assert!(offset_of!(ShaderPrefix, options) == 40 && offset_of!(ShaderPrefix, internal) == 64);
+    assert!(offset_of!(ShaderPrefix, stage) == 112);
+    assert!(offset_of!(ShaderPrefix, textures) == 116 && offset_of!(ShaderPrefix, images) == 120);
+    assert!(offset_of!(ShaderPrefix, outputs_written) == 144);
+    assert!(offset_of!(ShaderPrefix, shared) == 364 && offset_of!(ShaderPrefix, workgroup) == 376);
+    assert!(offset_of!(ShaderPrefix, inline_and_clip) == 400);
+    assert!(offset_of!(ShaderPrefix, io) == 404 && offset_of!(ShaderPrefix, memory) == 405);
+    assert!(offset_of!(ShaderPrefix, workgroup_flags) == 406);
+    assert!(offset_of!(ShaderPrefix, fragment_flags) == 416);
+};
 
 /// # Safety
 /// Retain a live Mesa shader while reading its static compiler options.
@@ -28,13 +70,6 @@ pub unsafe fn shader_options(shader: *const c_void) -> *const c_void {
     // SAFETY: Only the checked options slot of the live shader is read.
     unsafe { (*shader.cast::<ShaderPrefix>()).options }
 }
-
-const _: () = {
-    assert!(size_of::<ShaderPrefix>() == 152 && align_of::<ShaderPrefix>() == 8);
-    assert!(
-        offset_of!(ShaderPrefix, options) == 40 && offset_of!(ShaderPrefix, outputs_written) == 144
-    );
-};
 
 #[derive(Clone, Copy)]
 struct Input {
@@ -128,10 +163,8 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn nir_shader_clone(parent: *mut c_void, nir: *mut c_void) -> *mut c_void;
     fn v3d_optimize_nir(compiler: *mut c_void, nir: *mut c_void);
-    fn pectin_nir_debug(nir: *mut c_void, dump: bool) -> u32;
-    fn pectin_nir_stage(nir: *mut c_void) -> i32;
+    fn pectin_nir_debug(dump: bool) -> u32;
     fn nir_shader_replace(destination: *mut c_void, source: *mut c_void);
-    fn pectin_nir_separate(nir: *mut c_void);
     fn pectin_nir_varyings(nir: *mut c_void);
     fn pectin_nir_initializers(nir: *mut c_void);
     fn pectin_nir_temporaries(nir: *mut c_void);
@@ -139,14 +172,13 @@ unsafe extern "C" {
     fn pectin_nir_lower_copies(nir: *mut c_void);
     fn pectin_nir_system(nir: *mut c_void);
     fn pectin_nir_elements(nir: *mut c_void);
-    fn pectin_nir_locations(nir: *mut c_void);
+    fn nir_assign_io_var_locations(shader: Raw, mode: u32);
     fn pectin_nir_lower_io(nir: *mut c_void);
     fn pectin_nir_scalar(nir: *mut c_void);
-    fn pectin_nir_gather(nir: *mut c_void);
-    fn pectin_nir_explicit(nir: *mut c_void) -> bool;
+    safe static pectin_pass_nir_shader_get_entrypoint: unsafe extern "C" fn(Raw) -> Raw;
+    fn nir_shader_gather_info(shader: Raw, entry: Raw);
     fn pectin_nir_shared_types(nir: *mut c_void);
     fn pectin_nir_shared_io(nir: *mut c_void);
-    fn pectin_nir_shared(nir: *mut c_void, variable: *mut bool, sizes: *mut u32) -> u32;
     fn pectin_nir_zero_shared(nir: *mut c_void, size: u32);
     fn pectin_nir_compute_values(nir: *mut c_void);
 }
@@ -202,7 +234,7 @@ impl Nir {
 
     pub fn stage(&self) -> i32 {
         // SAFETY: The shader info is initialized by the original builder.
-        unsafe { pectin_nir_stage(self.raw()) }
+        unsafe { i32::from((*self.raw().cast::<ShaderPrefix>()).stage) }
     }
 
     fn outputs(&self) -> u64 {
@@ -215,8 +247,36 @@ impl Nir {
     }
 
     pub fn debug(&mut self, dump: bool) -> u32 {
-        // SAFETY: The exclusive shader is valid for the optional flag update.
-        unsafe { pectin_nir_debug(self.raw(), dump) }
+        // SAFETY: Only the private shader's flag changes before Mesa reads
+        // the device debug configuration and reports its current mask.
+        unsafe {
+            if dump {
+                (*self.raw().cast::<ShaderPrefix>()).internal = false;
+            }
+            pectin_nir_debug(dump)
+        }
+    }
+
+    fn separate(&mut self) {
+        // SAFETY: The exclusive shader owns its packed IO flags.
+        unsafe { (*self.raw().cast::<ShaderPrefix>()).io |= ShaderPrefix::SEPARATE }
+    }
+
+    fn assign_locations(&mut self) {
+        // SAFETY: Both variable lists belong to this live root. Assign input
+        // locations before outputs, as expected by the V3D lowering passes.
+        unsafe {
+            nir_assign_io_var_locations(self.raw(), 1 << 2);
+            nir_assign_io_var_locations(self.raw(), 1 << 3);
+        }
+    }
+
+    fn gather(&mut self) {
+        // SAFETY: Resolve the entry again after each sequence of passes.
+        unsafe {
+            let s = self.raw();
+            nir_shader_gather_info(s, pectin_pass_nir_shader_get_entrypoint(s));
+        }
     }
 
     pub fn serialize(&self) -> Option<Bytes> {
@@ -260,7 +320,7 @@ impl Nir {
         // SAFETY: The active render shader and its entrypoint remain owned
         // across these synchronous NIR passes. No internal references escape.
         unsafe {
-            pectin_nir_separate(s);
+            self.separate();
             pectin_nir_varyings(s);
             pectin_nir_initializers(s);
             if self.stage() == Stage::Vertex.mesa_stage() {
@@ -275,11 +335,11 @@ impl Nir {
             pectin_nir_elements(s);
             if self.stage() == Stage::Fragment.mesa_stage() {
                 NirOptimization::RemoveDeadOutputs.run(s);
-                pectin_nir_locations(s);
+                self.assign_locations();
                 pectin_nir_lower_io(s);
             } else {
                 // v3d_compile lowers vertex IO itself.
-                pectin_nir_locations(s);
+                self.assign_locations();
             }
         }
         self.optimize();
@@ -293,27 +353,29 @@ impl Nir {
             pectin_nir_scalar(s);
             half::lower(s);
             v3d_optimize_nir(null_mut(), s);
-            pectin_nir_gather(s);
+            self.gather();
         }
     }
 
     pub fn compute(&mut self, compiler: &Compiler<'_>) {
         let s = self.raw();
-        let mut variable = false;
-        let mut sizes = [0; 3];
-        // SAFETY: Caller supplies a compute entrypoint. The workgroup accessor
-        // writes exactly three sizes. Builder macros retain no array pointers.
+        let info = s.cast::<ShaderPrefix>();
+        // SAFETY: The compute root remains at this address through lowering.
+        // Read the final shared byte count and workgroup shape after both
+        // layout passes, before inserting the zero-initialization stores.
         unsafe {
-            pectin_nir_separate(s);
-            if !pectin_nir_explicit(s) {
+            self.separate();
+            if (*info).workgroup_flags & ShaderPrefix::EXPLICIT_LAYOUT == 0 {
                 pectin_nir_shared_types(s);
             }
             pectin_nir_shared_io(s);
-            let shared = pectin_nir_shared(s, &mut variable, sizes.as_mut_ptr());
-            if shared != 0 && !variable && !sizes.contains(&0) {
-                // The GPU clears each workgroup in 16-byte stores. The CPU
-                // does not map the shared BO or synchronize a memset.
-                pectin_nir_zero_shared(s, shared.wrapping_add(15) & !15);
+            let shared = (*info).shared;
+            let fixed = (*info).workgroup_flags & ShaderPrefix::VARIABLE_SIZE == 0;
+            if shared != 0 && fixed && !(*info).workgroup.contains(&0) {
+                // The GPU clears each workgroup in 16-byte stores.
+                let size = shared.wrapping_add(15) & !15;
+                (*info).shared = size;
+                pectin_nir_zero_shared(s, size);
             }
             pectin_nir_compute_values(s);
             self.lower(Pass::GroupBase);

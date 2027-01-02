@@ -480,16 +480,6 @@ const uint32_t pectin_store_shared_op = nir_intrinsic_store_shared;
 const uint32_t pectin_texture_load_workgroup_size = nir_intrinsic_load_workgroup_size;
 const uint32_t pectin_texture_image_store = nir_intrinsic_image_store;
 
-_Static_assert(sizeof(nir_shader) >= 424 && _Alignof(nir_shader) == 8 && offsetof(nir_shader, info.fs) == 416 &&
-               offsetof(nir_shader, info.num_textures) == 116 && sizeof(((nir_shader *)0)->info.num_textures) == 1 &&
-               offsetof(nir_shader, info.num_images) == 120 && sizeof(((nir_shader *)0)->info.num_images) == 1 &&
-               offsetof(nir_shader, info.inlinable_uniform_dw_offsets) == 392 &&
-               sizeof(((nir_shader *)0)->info.inlinable_uniform_dw_offsets) == 8 &&
-               offsetof(nir_shader, info.outputs_written) == 144 && sizeof(((nir_shader *)0)->info.outputs_written) == 8 &&
-               offsetof(nir_shader, info.bit_sizes_float) == 402 && offsetof(nir_shader, info.bit_sizes_int) == 403 &&
-               offsetof(nir_shader, info.shared_size) == 364 && sizeof(((nir_shader *)0)->info.shared_size) == 4 &&
-               offsetof(nir_shader, info.workgroup_size) == 376 && sizeof(((nir_shader *)0)->info.workgroup_size) == 6,
-               "compute and render metadata");
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 _Static_assert(sizeof(nir_metadata) == 4 && nir_metadata_none == 0, "fixture progress");
 _Static_assert(GLSL_SAMPLER_DIM_MS == 8 && nir_type_float16 == 144 && nir_texop_texture_samples == 12,
@@ -638,23 +628,6 @@ const uint32_t pectin_fixture_slice_formats[] = {
 };
 _Static_assert(sizeof(pectin_fixture_slice_formats) == 17 * sizeof(uint32_t), "imageblock fixture formats");
 #endif
-
-/* Mesa declares the explicit-layout flag as a bitfield. */
-void
-pectin_variant_explicit(nir_shader *s)
-{
-   s->info.shared_memory_explicit_layout = true;
-}
-
-/* Mesa packs resource counts and workgroup flags into shader_info. */
-void
-pectin_cs_validate_variant(nir_shader *s, uint32_t units)
-{
-   s->info.num_textures = units;
-   s->info.num_images = 0;
-   s->info.workgroup_size_variable = false;
-   nir_validate_shader(s, "mfcs");
-}
 
 #if defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 _Static_assert(V3D_MAX_WG == 256, "workgroup fixture size");

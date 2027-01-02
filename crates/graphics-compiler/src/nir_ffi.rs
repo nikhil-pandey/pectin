@@ -13,44 +13,13 @@
 
 use crate::sampling_nir::Alu;
 use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of};
 use pectin_graphics_v3d::compiler::NirPass;
+pub(crate) use pectin_graphics_v3d::compiler::ShaderPrefix;
 pub(crate) use pectin_graphics_v3d::compiler::traversal::{
     create_builder, first_instruction, functions, instructions, next_instruction, start_block,
 };
 
 type Ptr = *mut c_void;
-
-#[repr(C, align(8))]
-pub(crate) struct ShaderPrefix {
-    _header: [MaybeUninit<u8>; 116],
-    textures: u8,
-    _resource_counts: [MaybeUninit<u8>; 3],
-    images: u8,
-    _binding_masks: [MaybeUninit<u8>; 23],
-    pub(crate) outputs_written: u64,
-    _usage: [MaybeUninit<u8>; 212],
-    pub(crate) shared: u32,
-    _flags: [MaybeUninit<u8>; 8],
-    pub(crate) workgroup: [u16; 3],
-    _subgroups: [MaybeUninit<u8>; 18],
-    inline_and_clip: u8,
-    _flags_and_sizes: [MaybeUninit<u8>; 4],
-    memory: u8,
-    _remaining_flags: [MaybeUninit<u8>; 10],
-    pub(crate) fragment_flags: u8,
-}
-
-const _: () = {
-    assert!(size_of::<ShaderPrefix>() == 424 && align_of::<ShaderPrefix>() == 8);
-    assert!(offset_of!(ShaderPrefix, textures) == 116 && offset_of!(ShaderPrefix, images) == 120);
-    assert!(offset_of!(ShaderPrefix, outputs_written) == 144);
-    assert!(offset_of!(ShaderPrefix, inline_and_clip) == 400);
-    assert!(offset_of!(ShaderPrefix, memory) == 405);
-    assert!(offset_of!(ShaderPrefix, fragment_flags) == 416);
-    assert!(offset_of!(ShaderPrefix, shared) == 364);
-    assert!(offset_of!(ShaderPrefix, workgroup) == 376);
-};
 
 // SAFETY: compiler_abi.c exports the inline GLSL accessors. The shader
 // owns the interned type object through all uses of its layout.

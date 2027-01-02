@@ -40,12 +40,6 @@ pub(super) struct Cursor {
     pub(super) mode: Mode,
 }
 
-// SAFETY: The production Mesa validator borrows the private variant only
-// for this synchronous validation.
-unsafe extern "C" {
-    fn pectin_cs_validate_variant(shader: Context, units: u32);
-}
-
 // Only borrow the first link and the address of the end sentinel.
 #[repr(C)]
 struct Entry {
@@ -208,7 +202,11 @@ pub(crate) unsafe fn scan(shader: Context, buffers: u32) -> Usage {
 pub(crate) unsafe fn uneven(shader: Context, units: u32, template: Context) -> bool {
     // SAFETY: Validate the finished variant before cloning its template.
     unsafe {
-        pectin_cs_validate_variant(shader, units);
+        let info = shader.cast::<nir_ffi::ShaderPrefix>();
+        (*info).textures = units as u8;
+        (*info).images = 0;
+        (*info).workgroup_flags &= !nir_ffi::ShaderPrefix::VARIABLE_SIZE;
+        nir_ffi::validate(shader, c"mfcs");
         divergence(template)
     }
 }

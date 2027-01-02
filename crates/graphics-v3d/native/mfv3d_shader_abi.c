@@ -128,25 +128,38 @@ _Static_assert(sizeof(struct blob) == 32 && _Alignof(struct blob) == 8 &&
                offsetof(struct blob, size) == 16 && offsetof(struct blob, fixed_allocation) == 24 &&
                offsetof(struct blob, out_of_memory) == 25, "NIR storage");
 _Static_assert(sizeof(struct blob_reader) == 32 && _Alignof(struct blob_reader) == 8, "NIR reader");
-_Static_assert(sizeof(nir_shader) >= 152 && _Alignof(nir_shader) == 8 &&
-               offsetof(nir_shader, options) == 40 && sizeof(((nir_shader *)0)->options) == 8 &&
-               offsetof(nir_shader, info.outputs_written) == 144 &&
-               sizeof(((nir_shader *)0)->info.outputs_written) == 8, "NIR shader prefix");
+/* Pinned LP64 shader_info prefix shared by V3D and the Metal compiler.
+ * Clang packs stage in the signed byte after spec and the shared-layout
+ * flags in the byte immediately preceding use_legacy_math_rules. */
+_Static_assert(offsetof(nir_shader, options) == 40 && sizeof(((nir_shader *)0)->options) == 8 &&
+               offsetof(nir_shader, info.internal) == 64 && sizeof(((nir_shader *)0)->info.internal) == 1 &&
+               offsetof(nir_shader, info.spec) == 104 && sizeof(((nir_shader *)0)->info.spec) == 8 &&
+               MESA_SHADER_NONE == -1 && offsetof(nir_shader, info.prev_stage_has_xfb) == 115 &&
+               offsetof(nir_shader, info.use_legacy_math_rules) == 407, "NIR shader flags");
+_Static_assert(sizeof(nir_shader) >= 424 && _Alignof(nir_shader) == 8 && offsetof(nir_shader, info.fs) == 416 &&
+               offsetof(nir_shader, info.num_textures) == 116 && sizeof(((nir_shader *)0)->info.num_textures) == 1 &&
+               offsetof(nir_shader, info.num_images) == 120 && sizeof(((nir_shader *)0)->info.num_images) == 1 &&
+               offsetof(nir_shader, info.inlinable_uniform_dw_offsets) == 392 &&
+               sizeof(((nir_shader *)0)->info.inlinable_uniform_dw_offsets) == 8 &&
+               offsetof(nir_shader, info.outputs_written) == 144 && sizeof(((nir_shader *)0)->info.outputs_written) == 8 &&
+               offsetof(nir_shader, info.bit_sizes_float) == 402 && offsetof(nir_shader, info.bit_sizes_int) == 403 &&
+               offsetof(nir_shader, info.shared_size) == 364 && sizeof(((nir_shader *)0)->info.shared_size) == 4 &&
+               offsetof(nir_shader, info.workgroup_size) == 376 && sizeof(((nir_shader *)0)->info.workgroup_size) == 6,
+               "compute and render metadata");
+_Static_assert(offsetof(nir_shader, info.gs.output_primitive) == 416 &&
+               offsetof(nir_shader, info.gs.input_primitive) == 417 && sizeof(enum mesa_prim) == 1 &&
+               offsetof(nir_shader, info.gs.vertices_out) == 418 && sizeof(((nir_shader *)0)->info.gs.vertices_out) == 2 &&
+               offsetof(nir_shader, info.gs.invocations) == 420 && sizeof(((nir_shader *)0)->info.gs.invocations) == 1 &&
+               sizeof(((nir_shader *)0)->info.gs) == 6, "NIR geometry primitive and stream fields");
 
+/* Keep the existing V3D process-wide debug setting on Mesa's side of
+ * the boundary. The shader's internal flag belongs to its private root. */
 uint32_t
-pectin_nir_debug(nir_shader *s, bool dump)
+pectin_nir_debug(bool dump)
 {
-   if (dump) {
-      s->info.internal = false;
+   if (dump)
       v3d_process_debug_variable();
-   }
    return v3d_mesa_debug;
-}
-
-int
-pectin_nir_stage(nir_shader *s)
-{
-   return s->info.stage;
 }
 
 /* Only dyld supplies this image. Its load commands remain mapped for
@@ -434,6 +447,7 @@ _Static_assert(NIR_DEBUG_CLONE == 1 && NIR_DEBUG_SERIALIZE == 2 && NIR_DEBUG_EXT
 #define PASS_INLINE(name) __typeof__(&name) const pectin_pass_##name = name
 PASS_INLINE(nir_foreach_function_with_impl_first);
 PASS_INLINE(nir_foreach_function_with_impl_next);
+PASS_INLINE(nir_shader_get_entrypoint);
 PASS_INLINE(nir_start_block);
 PASS_INLINE(nir_block_first_instr);
 PASS_INLINE(nir_instr_next);
@@ -474,16 +488,6 @@ PASS(shared_types, nir_lower_vars_to_explicit_types, nir_var_mem_shared, glsl_ge
 PASS(shared_io, nir_lower_explicit_io, nir_var_mem_shared, nir_address_format_32bit_offset)
 #undef PASS
 
-void pectin_nir_separate(nir_shader *s) { s->info.separate_shader = true; }
-void pectin_nir_gather(nir_shader *s) { nir_shader_gather_info(s, nir_shader_get_entrypoint(s)); }
-
-void
-pectin_nir_locations(nir_shader *s)
-{
-   nir_assign_io_var_locations(s, nir_var_shader_in);
-   nir_assign_io_var_locations(s, nir_var_shader_out);
-}
-
 void
 pectin_nir_varyings(nir_shader *s)
 {
@@ -491,21 +495,9 @@ pectin_nir_varyings(nir_shader *s)
    NIR_PASS(_, s, nir_lower_sysvals_to_varyings, &opts);
 }
 
-bool pectin_nir_explicit(nir_shader *s) { return s->info.shared_memory_explicit_layout; }
-
-uint32_t
-pectin_nir_shared(nir_shader *s, bool *variable, uint32_t sizes[3])
-{
-   *variable = s->info.workgroup_size_variable;
-   for (unsigned i = 0; i < 3; i++)
-      sizes[i] = s->info.workgroup_size[i];
-   return s->info.shared_size;
-}
-
 void
 pectin_nir_zero_shared(nir_shader *s, uint32_t size)
 {
-   s->info.shared_size = size;
    NIR_PASS(_, s, nir_zero_initialize_shared_memory, size, 16u);
 }
 
@@ -537,17 +529,6 @@ _Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 &&
                offsetof(nir_def, num_components) == 20 && sizeof(((nir_def *)0)->num_components) == 1 &&
                offsetof(nir_def, bit_size) == 21 && sizeof(((nir_def *)0)->bit_size) == 1,
                "NIR definition width and channels");
-
-void
-pectin_nir_geometry_info(nir_shader *gs, unsigned vertices, unsigned input, unsigned output)
-{
-   gs->info.gs.input_primitive = input;
-   gs->info.gs.output_primitive = output;
-   gs->info.gs.vertices_in = vertices;
-   gs->info.gs.vertices_out = vertices;
-   gs->info.gs.invocations = 1;
-   gs->info.gs.active_stream_mask = 0x1;
-}
 
 /* The two stream operations are variadic macros. The remaining entries
  * are addresses of Mesa's actual static inline builders. */

@@ -102,11 +102,6 @@ unsafe extern "C" fn mfcs_pipeline_destroy(pipeline: *mut c_void) {
     unsafe { destroy_pipeline(pipeline) };
 }
 
-// SAFETY: compiler_abi.c writes the explicit-layout bit on a private shader.
-unsafe extern "C" {
-    fn pectin_variant_explicit(shader: *mut c_void);
-}
-
 pub(super) struct Request {
     pipeline: *const super::Pipeline,
     output: *mut Entry,
@@ -436,7 +431,7 @@ impl Request {
                             // pass. Its offset table lives through all rewrites.
                             unsafe {
                                 (*fields).shared = placement.total;
-                                pectin_variant_explicit(shader);
+                                (*fields).workgroup_flags |= ShaderPrefix::EXPLICIT_LAYOUT;
                                 return Edit::Place(&placement).run(context);
                             }
                         }

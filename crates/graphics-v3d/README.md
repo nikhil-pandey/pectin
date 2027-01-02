@@ -174,6 +174,19 @@ operands of the same instruction. It skips branch conditions and filters exactne
 The [output rewrites](src/shader/nir/intrinsics.rs) read the first source and use Mesa's generated accessors for
 its target, component and mask. Both passes preserve the [original traversal and builder order](https://github.com/nikhil-pandey/pectin/blob/ad9fce62/crates/graphics-v3d/native/mfv3d_shader_abi.c).
 
+V3D and the [Metal compiler](../graphics-compiler/src/nir_ffi.rs) share a [checked shader prefix](src/shader/nir.rs).
+The stage, workgroup dimensions, shared-memory flags and output mask follow the
+[original preparation order](https://github.com/nikhil-pandey/pectin/blob/f3b5c03d/crates/graphics-v3d/native/mfv3d_shader_abi.c).
+Input locations are assigned before outputs. Compute shaders with a fixed, nonzero workgroup size round
+nonempty shared storage to 16 bytes before Mesa emits the GPU clear.
+
+### Existing diagnostic concurrency concern
+
+With `MF_DUMP_NIR` enabled, [Mesa 26.3.2](../../third_party/mesa/build.sh) refreshes the process-wide
+`v3d_mesa_debug` value in `src/broadcom/common/v3d_debug.c`. This non-atomic write can coincide with reads
+by other compiler workers. The native adapter retains the existing debug readout. The shader port leaves
+this separate synchronization issue open.
+
 The [XR clear conversion](src/job_ffi/finish.rs) preserves the rounding in
 [the native implementation](https://github.com/nikhil-pandey/pectin/blob/fb070438/crates/graphics-v3d/native/mfv3d_job_abi.c)
 at `fb070438`. ARM64 uses one fused multiply-add

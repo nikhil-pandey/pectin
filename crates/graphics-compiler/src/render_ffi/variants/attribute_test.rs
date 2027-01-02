@@ -10,7 +10,6 @@ use crate::nir_ffi::{ShaderPrefix, nir_shader_clone, pectin_glsl_vector_type, ra
 use crate::sampling_nir::{
     Alu, Def,
     imageblock::{pectin_ib_f2f32, pectin_ib_store_var},
-    instruction::pectin_nir_stage,
 };
 use core::ffi::CStr;
 use pectin_graphics_v3d::compiler::{Builder, OfflineDevice, serialize_nir, set_variable_location};
@@ -113,7 +112,7 @@ fn serialize(shader: Scratch) -> (Vec<u8>, (u64, bool)) {
         let data = serialize_nir(shader).unwrap();
         assert!(!data.is_empty() && data.len() <= isize::MAX as usize);
         let info = shader.cast::<ShaderPrefix>();
-        let discard = pectin_nir_stage(shader) == 4 && (*info).fragment_flags & 1 != 0;
+        let discard = (*info).stage == 4 && (*info).fragment_flags & 1 != 0;
         (data.to_vec(), ((*info).outputs_written, discard))
     }
 }

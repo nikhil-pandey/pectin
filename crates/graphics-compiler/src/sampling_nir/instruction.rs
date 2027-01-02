@@ -8,6 +8,7 @@ use super::{
     Alu, Builder, Def, Key, Pred, Ptr,
     imageblock::{nir_pop_if, nir_push_if},
 };
+use crate::nir_ffi::ShaderPrefix;
 use crate::texture::tmu::{SampleInfo, SampleSources, TextureFields};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
@@ -39,9 +40,7 @@ const _: () = {
 };
 
 // SAFETY: The AIR adapter checks the builder and texture record offsets.
-// V3D exposes the packed shader stage through its native header.
 unsafe extern "C" {
-    pub(crate) fn pectin_nir_stage(shader: Ptr) -> i32;
     pub(crate) safe static pectin_sample_inline_before_impl: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(crate) safe static pectin_sample_inline_after_impl: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(crate) safe static pectin_sample_inline_builder_at:
@@ -135,7 +134,7 @@ impl<'a> Alu<'a> {
 
     pub(super) fn is_compute(self) -> bool {
         // SAFETY: The shader retains the checked Mesa stage field.
-        unsafe { pectin_nir_stage(self.shader_ptr()) == 5 }
+        unsafe { (*self.shader_ptr().cast::<ShaderPrefix>()).stage == 5 }
     }
 
     pub(super) fn implementation(self) -> Ptr {
@@ -369,7 +368,7 @@ impl<'a> Builder<'a> {
                 component: unsafe { (*tex.0).component() },
                 offset_channels: offset.map_or(0, |def| def.shape().0),
                 // SAFETY: The borrowed shader retains the packed stage tag.
-                fragment: unsafe { pectin_nir_stage(self.shader_ptr()) == 4 },
+                fragment: unsafe { (*self.shader_ptr().cast::<ShaderPrefix>()).stage == 4 },
             }
         })
     }

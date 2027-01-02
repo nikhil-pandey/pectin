@@ -74,9 +74,9 @@ pub mod compiler {
     pub use crate::shader::serialization::serialize_nir;
     pub use crate::shader::serialization::{Blob, deserialize as deserialize_nir, shader_options};
     pub use crate::shader::{
-        Inputs as Prediction, NirAlu, NirMetadata, NirOptimization, NirPass, make_temporary,
-        set_variable_location, shader_outputs, traversal, variable_location, variable_mode,
-        variable_type,
+        Inputs as Prediction, NirAlu, NirMetadata, NirOptimization, NirPass, ShaderPrefix,
+        make_temporary, set_variable_location, shader_outputs, traversal, variable_location,
+        variable_mode, variable_type,
     };
 }
 #[cfg(not(test))]

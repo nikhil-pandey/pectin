@@ -2,15 +2,16 @@
 //! original varying order and the provoking vertex of Metal strips.
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
-//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+//! src/compiler/shader_info.h, Copyright © 2016 Intel Corporation.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 use super::variables::{copy_qualifiers, move_layer};
 use super::{
-    Definition, Nir, NirOptimization, pectin_nir_elements, pectin_nir_gather, pectin_nir_locations,
-    pectin_nir_lower_copies, pectin_nir_scalar, pectin_nir_separate, pectin_nir_system,
-    pectin_shader_ops, v3d_optimize_nir,
+    Definition, Nir, NirOptimization, pectin_nir_elements, pectin_nir_lower_copies,
+    pectin_nir_scalar, pectin_nir_system, pectin_shader_ops, v3d_optimize_nir,
 };
 use crate::shader::builder::{Builder, glsl_array_type, glsl_type_builtin_uint};
 use core::ffi::{CStr, c_void};
+use core::mem::{MaybeUninit, offset_of};
 use core::ptr::null_mut;
 
 type Raw = *mut c_void;
@@ -18,10 +19,23 @@ const LAYER: i32 = 22;
 const SLOTS: usize = 64;
 const GEOMETRY: u32 = 3;
 
-// SAFETY: Mesa owns the geometry stage's packed fields.
-unsafe extern "C" {
-    fn pectin_nir_geometry_info(shader: Raw, vertices: u32, input: u32, output: u32);
+// The geometry member occupies the same stage union as fragment_flags.
+#[repr(C)]
+struct Geometry {
+    _common: [MaybeUninit<u64>; 52],
+    output: u8,
+    input: u8,
+    vertices_out: u16,
+    invocations: u8,
+    streams: u8,
 }
+
+const _: () = {
+    assert!(size_of::<Geometry>() == 424 && align_of::<Geometry>() == 8);
+    assert!(offset_of!(Geometry, output) == 416 && offset_of!(Geometry, input) == 417);
+    assert!(offset_of!(Geometry, vertices_out) == 418);
+    assert!(offset_of!(Geometry, invocations) == 420 && offset_of!(Geometry, streams) == 421);
+};
 
 /// # Safety
 /// Supply this geometry shader's layer input and a valid vertex index.
@@ -62,7 +76,7 @@ impl Nir {
         // layer variable and the selected flat varying is free.
         unsafe {
             move_layer(layer, slot);
-            pectin_nir_gather(self.raw());
+            self.gather();
         }
         Ok(slot)
     }
@@ -81,10 +95,18 @@ impl Nir {
         let mut builder = unsafe { Builder::for_stage(null_mut(), GEOMETRY, c"mf layer gs") };
         let gs = builder.shader();
         // SAFETY: Transfer the new root once. All builder operations precede drop.
-        let owner =
+        let mut owner =
             unsafe { Self::take(gs) }.ok_or(c"layered vertex stage: no geometry shader\n")?;
         // SAFETY: Only the new geometry shader receives geometry stage metadata.
-        unsafe { pectin_nir_geometry_info(gs, vertices, input, output) };
+        unsafe {
+            let info = gs.cast::<Geometry>();
+            (*info).input = input;
+            (*info).output = output;
+            (*info).vertices_out = vertices as u16;
+            (*info).invocations = 1;
+            // Preserve uses_end_primitive between vertices_in and active_stream_mask.
+            (*info).streams = ((*info).streams & 8) | (vertices as u8 & 7) | (1 << 4);
+        }
 
         let mut pairs = [(null_mut(), null_mut()); SLOTS];
         let mut count = 0;
@@ -149,15 +171,15 @@ impl Nir {
 
         // SAFETY: Construction is complete. No builder handle is used again.
         unsafe {
-            pectin_nir_separate(gs);
+            owner.separate();
             pectin_nir_lower_copies(gs);
             pectin_nir_elements(gs);
-            pectin_nir_locations(gs);
+            owner.assign_locations();
             NirOptimization::LowerVariables.run(gs);
             pectin_nir_system(gs);
             pectin_nir_scalar(gs);
             v3d_optimize_nir(null_mut(), gs);
-            pectin_nir_gather(gs);
+            owner.gather();
         }
         Ok(owner)
     }
