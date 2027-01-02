@@ -89,7 +89,6 @@ unsafe extern "C" {
         Layer,
         Clip,
     ) -> bool;
-    fn pectin_test_saxpy(ctx: &Renderer, inputs: &Inputs, output: *mut Bindings, range: *mut Range);
     fn puts(message: *const c_char) -> i32;
 }
 

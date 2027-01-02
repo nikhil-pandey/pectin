@@ -108,7 +108,7 @@ impl<'a> Builder<'a> {
         let raw = unsafe {
             let ty = glsl_vec_type(width);
             let input = nir_variable_create(self.shader, 1 << 2, ty, name.as_ptr());
-            pectin_recipe_location(input, index, base + slot, smooth);
+            set_location(input, index, base + slot, smooth);
             input
         };
         Variable(raw, PhantomData)
@@ -122,7 +122,7 @@ impl<'a> Builder<'a> {
         let raw = unsafe {
             let ty = (&raw const glsl_type_builtin_vec4).cast();
             let output = nir_variable_create(self.shader, 1 << 3, ty, name.as_ptr());
-            pectin_recipe_location(output, index, slot as u32, false);
+            set_location(output, index, slot as u32, false);
             output
         };
         Variable(raw, PhantomData)
@@ -137,7 +137,7 @@ impl<'a> Builder<'a> {
         // SAFETY: Both handles belong to this shader. Check output mode and
         // vector width before writing all four channels.
         unsafe {
-            if !pectin_recipe_output(variable.0) || channels(value.0) != 4 {
+            if !is_output(variable.0) || channels(value.0) != 4 {
                 std::process::abort();
             }
             pectin_recipe_store_var(self.raw, variable.0, value.0, 15);
@@ -153,15 +153,13 @@ impl<'a> Builder<'a> {
         let address = self.int(offset as i32);
         // SAFETY: Both definitions live in this shader. The aligned scalar or
         // vector access covers exactly size 32-bit components at offset.
-        self.definition(unsafe {
-            pectin_recipe_load_ubo(self.raw, size, index.0, address.0, offset, 4 * size)
-        })
+        self.definition(unsafe { load_ubo(self.raw, size, index.0, address.0, offset) })
     }
 
     pub(crate) fn buffer(self, index: u32, address: Def<'a>) -> Def<'a> {
         let index = self.int(index as i32);
         // SAFETY: Both operands are live SSA values in this shader.
-        self.definition(unsafe { pectin_recipe_load_ssbo(self.raw, index.0, address.0) })
+        self.definition(unsafe { load_ssbo(self.raw, index.0, address.0) })
     }
 
     pub(crate) fn write_if(self, test: Predicate<'a>, value: impl FnOnce() -> (Def<'a>, Def<'a>)) {
@@ -172,7 +170,7 @@ impl<'a> Builder<'a> {
         let index = self.int(0);
         // SAFETY: All operands are live. A null branch selects the innermost if.
         unsafe {
-            pectin_recipe_store_ssbo(self.raw, word.0, index.0, offset.0);
+            store_ssbo(self.raw, word.0, index.0, offset.0);
             nir_pop_if(self.raw, core::ptr::null_mut());
         }
     }
@@ -187,7 +185,7 @@ impl<'a> Builder<'a> {
         // source. Initialize its float4 result before the single insertion.
         self.definition(unsafe {
             let texture = nir_tex_instr_create(self.shader, 1);
-            let def = pectin_recipe_texture(texture, coord.0);
+            let def = texture_result(texture, coord.0);
             nir_def_init(texture, def, 4, 32);
             nir_builder_instr_insert(self.raw, texture);
             def

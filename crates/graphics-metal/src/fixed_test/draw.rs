@@ -1,7 +1,7 @@
 //! Fixed-function Metal cases from tests/graphics/test_draw.c and grid_cases.h.
 use super::*;
+use crate::fixed_draw::Uniform;
 use crate::fixed_texture::mip_count;
-use core::mem::MaybeUninit;
 use pectin_graphics_layout::Grid;
 
 #[repr(C, align(32))]
@@ -143,6 +143,21 @@ fn draw(width: u32) {
     assert_eq!(ctx.pass.indirect_bytes, 0);
 }
 
+#[repr(C)]
+struct ProgramPrefix {
+    _offset: u16,
+    uniforms: Range,
+}
+layout!(ProgramPrefix, 6, 2, uniforms = 2);
+
+// SAFETY: fixed.c checks the generated program prefix. The table,
+// its count and the selected program remain fixed for this executable.
+unsafe extern "C" {
+    static pectin_test_saxpy: *const ProgramPrefix;
+    static pectin_test_bindings: *const Uniform;
+    static pectin_test_entries: usize;
+}
+
 fn compute() {
     let mut storage = Storage::new();
     let mut ctx = storage.context();
@@ -156,15 +171,19 @@ fn compute() {
         base: ctx.indirect.address,
         used: ctx.pass.indirect_bytes,
     };
-    let mut bindings = MaybeUninit::uninit();
-    let mut range = MaybeUninit::uninit();
-    // SAFETY: The native adapter initializes both outputs with the generated
-    // SAXPY range and table. The constants and mapped stream remain live.
+    // SAFETY: The generated SAXPY range indexes the published uniform
+    // table. The constants and mapped stream remain live through the write.
     let gpu = unsafe {
-        pectin_test_saxpy(&ctx, &inputs, bindings.as_mut_ptr(), range.as_mut_ptr());
-        bindings
-            .assume_init()
-            .write(&mut stream, range.assume_init())
+        Bindings {
+            table: pectin_test_bindings,
+            entries: pectin_test_entries,
+            width: ctx.pass.target.width,
+            height: ctx.pass.target.height,
+            cpu: ctx.indirect.cpu,
+            constants: inputs.constants,
+            storage: inputs.storage,
+        }
+        .write(&mut stream, (*pectin_test_saxpy).uniforms)
     };
     assert_eq!(gpu, 0x500004);
     assert_eq!(

@@ -190,12 +190,13 @@ const PectinUpload *const pectin_test_uploads = pectin_uploads;
 const uint8_t *const pectin_test_code = (const uint8_t *)pectin_code;
 const size_t pectin_test_code_bytes = sizeof(pectin_code);
 
-void pectin_test_saxpy(const PectinRenderer *ctx, const PectinBindings *bindings,
-                       PectinFixedBindings *out, PectinFixedRange *range)
-{
-   *out = pectin_fixed_bindings(ctx, bindings);
-   *range = pectin_fixed_range(&pectin_cs_saxpy_f32);
-}
+/* Generated program records and uniform table for the host workload. */
+_Static_assert(sizeof(PectinProgram) == 22 && _Alignof(PectinProgram) == 2 &&
+               offsetof(PectinProgram, first_uniform) == 2 && offsetof(PectinProgram, uniform_count) == 4,
+               "generated uniform ranges");
+const PectinProgram *const pectin_test_saxpy = &pectin_cs_saxpy_f32;
+const PectinUniform *const pectin_test_bindings = pectin_bindings;
+const size_t pectin_test_entries = sizeof(pectin_bindings) / sizeof(*pectin_bindings);
 
 #endif
 
@@ -246,45 +247,46 @@ OPCODE(ushr); OPCODE(bcsel); OPCODE(flrp);
 BUILDER(load_var); BUILDER(store_var); BUILDER(channel); BUILDER(load_global_invocation_id);
 BUILDER(imm_vec4); BUILDER(imm_float); BUILDER(imm_int); BUILDER(fmul_imm);
 BUILDER(iadd_imm); BUILDER(iand_imm); BUILDER(ine_imm); BUILDER(ishl_imm); BUILDER(ushr_imm);
+BUILDER(tex_src_for_ssa);
 #undef BUILDER
 
-/* Packed variable fields, texture source union and generated variadic indices. */
-void pectin_recipe_location(nir_variable *v, unsigned index, unsigned slot, bool smooth)
-{
-   v->data.driver_location = index;
-   v->data.location = slot;
-   if (smooth)
-      v->data.interpolation = INTERP_MODE_SMOOTH;
-}
+_Static_assert(offsetof(nir_variable, data) == 32 && _Alignof(nir_variable) == 8 &&
+               offsetof(nir_variable, data.location) == 68 && sizeof(((nir_variable *)0)->data.location) == 4 &&
+               offsetof(nir_variable, data.driver_location) == 76 &&
+               sizeof(((nir_variable *)0)->data.driver_location) == 4 && INTERP_MODE_SMOOTH == 1,
+               "NIR variable location and interpolation");
 
-bool pectin_recipe_output(const nir_variable *v) { return v->data.mode == nir_var_shader_out; }
+_Static_assert(nir_texop_tex == 0 && GLSL_SAMPLER_DIM_2D == 1 && nir_type_float32 == 160 &&
+               nir_tex_src_coord == 0 && sizeof(nir_tex_src_type) == 4 &&
+               sizeof(nir_tex_src) == 40 && _Alignof(nir_tex_src) == 8, "NIR texture source");
+_Static_assert(sizeof(nir_tex_instr) == 136 && _Alignof(nir_tex_instr) == 8 &&
+               offsetof(nir_tex_instr, instr) == 0 && offsetof(nir_tex_instr, def) == 32 &&
+               offsetof(nir_tex_instr, sampler_dim) == 56 && sizeof(enum glsl_sampler_dim) == 4 &&
+               offsetof(nir_tex_instr, dest_type) == 60 && sizeof(nir_alu_type) == 1 &&
+               offsetof(nir_tex_instr, op) == 64 && sizeof(nir_texop) == 4 &&
+               offsetof(nir_tex_instr, src) == 72 && offsetof(nir_tex_instr, coord_components) == 84 &&
+               sizeof(((nir_tex_instr *)0)->coord_components) == 4, "NIR texture instruction");
 
-_Static_assert(offsetof(nir_tex_instr, instr) == 0, "NIR texture instruction");
-nir_def *pectin_recipe_texture(nir_tex_instr *op, nir_def *coord)
-{
-   op->op = nir_texop_tex;
-   op->sampler_dim = GLSL_SAMPLER_DIM_2D;
-   op->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, coord);
-   op->coord_components = 2;
-   op->dest_type = nir_type_float32;
-   return &op->def;
-}
-
-nir_def *pectin_recipe_load_ubo(nir_builder *b, unsigned size, nir_def *index, nir_def *address,
-                                unsigned offset, unsigned bytes)
-{
-   return nir_load_ubo(b, size, 32, index, address, .align_mul = bytes, .range_base = offset, .range = bytes);
-}
-
-nir_def *pectin_recipe_load_ssbo(nir_builder *b, nir_def *index, nir_def *address)
-{
-   return nir_load_ssbo(b, 1, 32, index, address, .align_mul = 4);
-}
-
-void pectin_recipe_store_ssbo(nir_builder *b, nir_def *value, nir_def *index, nir_def *offset)
-{
-   nir_store_ssbo(b, value, index, offset, .write_mask = 1, .align_mul = 4);
-}
+/* Mesa 26.3.2 src/compiler/nir/nir_builder_opcodes_h.py. */
+#define BUILD(name) __typeof__(&_nir_build_##name) const pectin_recipe_##name = _nir_build_##name
+#define RECORD(name, bytes) \
+   (sizeof(struct _nir_##name##_indices) == (bytes) && _Alignof(struct _nir_##name##_indices) == 4 && \
+    offsetof(struct _nir_##name##_indices, _) == 0)
+#define FIELD(name, field, byte) (offsetof(struct _nir_##name##_indices, field) == (byte))
+_Static_assert(sizeof(enum gl_access_qualifier) == 4 &&
+               RECORD(load_ubo, 24) && FIELD(load_ubo, access, 4) && FIELD(load_ubo, align_mul, 8) &&
+               FIELD(load_ubo, align_offset, 12) && FIELD(load_ubo, range_base, 16) && FIELD(load_ubo, range, 20) &&
+               RECORD(load_ssbo, 20) && FIELD(load_ssbo, access, 4) && FIELD(load_ssbo, align_mul, 8) &&
+               FIELD(load_ssbo, align_offset, 12) && FIELD(load_ssbo, offset_shift, 16) &&
+               RECORD(store_ssbo, 24) && FIELD(store_ssbo, write_mask, 4) && FIELD(store_ssbo, access, 8) &&
+               FIELD(store_ssbo, align_mul, 12) && FIELD(store_ssbo, align_offset, 16) &&
+               FIELD(store_ssbo, offset_shift, 20), "NIR memory indices");
+BUILD(load_ubo);
+BUILD(load_ssbo);
+BUILD(store_ssbo);
+#undef FIELD
+#undef RECORD
+#undef BUILD
 
 /* The tool accepts only the named Mesa uniforms. Check both sides of the
  * translation in src/link.rs so renumbering cannot change a pin. */

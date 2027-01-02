@@ -853,7 +853,8 @@ Neither tool ships in the Metal bundle.
   describe the shaders. The [Rust compiler driver](src/nir/compiler.rs) owns the Mesa compiler, selects the
   stage keys and links each render vertex program to the fragment inputs. The [Rust NIR builder](src/nir.rs)
   creates the variables, buffer accesses, samples and arithmetic in recipe order. The [V3D adapter](native/fixed.c)
-  exposes Mesa's generated opcode IDs, inline builders and packed fields. It fills the private keys, runs the
+  checks the [NIR layouts](src/nir/mesa.rs) and exposes Mesa's generated opcode IDs and inline builders.
+  Rust fills locations, interpolation, texture sources and memory indices. The adapter fills private keys, runs the
   lowering passes and reads the program and VPM metadata. Rust translates supported uniforms to
   [persisted binding IDs](../../graphics/metal/shaders/bindings.h) before releasing the compiled program.
   With the [manifest](../../graphics/metal/shaders/programs.sha256) and output path as arguments, the
