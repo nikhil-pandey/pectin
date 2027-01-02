@@ -12,7 +12,6 @@ using namespace pectin::bt;
 using Bytes = std::vector<uint8_t>;
 
 namespace pectin::eth { bool get_mac_address(uint8_t *) noexcept { return false; } }
-namespace pectin::vmm_identity { void enable_bluetooth() noexcept {} }
 
 static const Bytes reset{1, 3, 12, 0}, reset_reply{4, 14, 4, 1, 3, 12, 0};
 static const Bytes query{1, 0x79, 0xfc, 0};

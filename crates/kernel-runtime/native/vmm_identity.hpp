@@ -1,11 +1,14 @@
+// SPDX-License-Identifier: MIT
 #pragma once
 
-namespace pectin::vmm_identity {
+static_assert(sizeof(int) == 4 && sizeof(unsigned) == 4);
 
-extern "C" bool pectin_runtime_native_process(const char process[32], bool bluetooth) noexcept;
+extern "C" {
+// Called when registration of the onboard Bluetooth controller starts.
+void pectin_runtime_enable_bluetooth() noexcept;
 
-inline bool native(const char (&process)[32], bool bluetooth) noexcept {
-    return pectin_runtime_native_process(process, bluetooth);
+int pectin_runtime_vmm_present(void *oid, void *request,
+                               void (*self_name)(char *, int),
+                               bool (*get_default)(const char *, void *, unsigned),
+                               int (*handle_int)(void *, void *, int, void *)) noexcept;
 }
-
-} // namespace pectin::vmm_identity

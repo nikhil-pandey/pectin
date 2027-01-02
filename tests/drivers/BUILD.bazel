@@ -216,17 +216,16 @@ cc_test(
         "//:drivers/bluetooth/bluetooth_cyw43455.hpp",
         "//:drivers/ethernet/eth_rp1_macb.hpp",
         "//:drivers/serial/stream.hpp",
-        "//:kernel/runtime/vmm_identity.hpp",
         "//:platform/bcm2712/radio_boot_data.hpp",
         "//crates/driver-bluetooth:native/h4.hpp",
         "//crates/driver-wifi:native/radio.hpp",
+        "//crates/kernel-runtime:native/vmm_identity.hpp",
     ],
     copts = [
         "-std=c++20",
         "-UNDEBUG",
         "-Itests/drivers/bluetooth_mock",
         "-Idrivers/ethernet",
-        "-Ikernel/runtime",
         "-Iplatform/bcm2712",
     ],
     # The driver compiles its ARM64 hypervisor call even with the mock kernel.
@@ -238,6 +237,7 @@ cc_test(
     deps = [
         ":bluetooth_port_source",
         "//crates/driver-bluetooth",
+        "//crates/kernel-runtime",
     ],
 )
 
@@ -553,21 +553,6 @@ sh_test(
     ],
     target_compatible_with = ["@platforms//cpu:aarch64"],
     visibility = ["//crates/driver-display:__pkg__"],
-)
-
-cc_test(
-    name = "identity_rust",
-    size = "small",
-    srcs = [
-        "identity_host_test.cpp",
-        "//:kernel/runtime/vmm_identity.cpp",
-        "//:kernel/runtime/vmm_identity.hpp",
-        "//crates/kernel-runtime:native/vmm_identity.hpp",
-    ] + _KPI_HEADERS,
-    copts = _KPI_COPTS,
-    target_compatible_with = _APPLE_SILICON,
-    visibility = ["//crates/kernel-runtime:__pkg__"],
-    deps = ["//crates/kernel-runtime"],
 )
 
 [

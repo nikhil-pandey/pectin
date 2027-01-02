@@ -1,9 +1,14 @@
 //! C linkage for native/startup_policy.hpp and native/vmm_identity.hpp.
-#![allow(unsafe_code, reason = "C linkage and the kernel panic trap")]
+#![allow(
+    unsafe_code,
+    reason = "C linkage, synchronous Darwin KPIs and the kernel panic trap"
+)]
 
-use core::mem::{align_of, offset_of, size_of};
+use core::ffi::{c_char, c_void};
+use core::mem::{align_of, offset_of, size_of, size_of_val};
 
 use crate::startup::{self, RootActions};
+use crate::vmm_identity::Identity;
 
 const _: () = {
     assert!(size_of::<RootActions>() == 3 && align_of::<RootActions>() == 1);
@@ -54,15 +59,48 @@ pub extern "C" fn pectin_startup_scanout_flip(result: u32) -> bool {
     startup::scanout_flip(result)
 }
 
-/// # Safety
-/// Lend the initialized 32-byte process name buffer immutably for this call.
-// SAFETY: The native sysctl handler zeroes the full stack buffer before proc_selfname.
+static IDENTITY: Identity = Identity::new();
+
+// SAFETY: Registration publishes one flag. No pointers cross this boundary.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_runtime_native_process(
-    process: &[u8; 32],
-    bluetooth: bool,
-) -> bool {
-    crate::vmm_identity::native(process, bluetooth)
+pub extern "C" fn pectin_runtime_enable_bluetooth() {
+    IDENTITY.enable_bluetooth();
+}
+
+/// # Safety
+/// Pass the current sysctl handler's OID and request to Darwin's matching
+/// functions from darwin_abi.hpp. Each callback must complete synchronously
+/// without retaining its borrowed pointers or writing past the supplied size.
+// SAFETY: The native sysctl entry point supplies the actual three functions
+// and forwards both opaque request arguments unchanged.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_runtime_vmm_present(
+    oid: *mut c_void,
+    request: *mut c_void,
+    self_name: unsafe extern "C" fn(*mut c_char, i32),
+    get_default: unsafe extern "C" fn(*const c_char, *mut c_void, u32) -> bool,
+    handle_int: unsafe extern "C" fn(*mut c_void, *mut c_void, i32, *mut c_void) -> i32,
+) -> i32 {
+    IDENTITY.present(
+        |name| {
+            // SAFETY: proc_selfname receives the exclusive 32-byte stack buffer.
+            unsafe { self_name(name.as_mut_ptr().cast(), name.len() as i32) }
+        },
+        |property, value| {
+            // SAFETY: The C string is terminated. PE_get_default can fill one word.
+            unsafe {
+                get_default(
+                    property.as_ptr(),
+                    core::ptr::from_mut(value).cast(),
+                    size_of_val(value) as u32,
+                )
+            };
+        },
+        |present| {
+            // SAFETY: sysctl_handle_int borrows the integer only for this request.
+            unsafe { handle_int(oid, core::ptr::from_mut(present).cast(), 0, request) }
+        },
+    )
 }
 
 #[cfg(target_os = "none")]

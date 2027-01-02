@@ -36,8 +36,6 @@ exports_files(
         "kernel/runtime/nvstore_ean.cpp",
         "kernel/runtime/root_search.cpp",
         "kernel/runtime/vma2_kpi.hpp",
-        "kernel/runtime/vmm_identity.cpp",
-        "kernel/runtime/vmm_identity.hpp",
         "platform/bcm2712/cooling.hpp",
         "platform/bcm2712/dma.hpp",
         "platform/bcm2712/hdmi_access.hpp",

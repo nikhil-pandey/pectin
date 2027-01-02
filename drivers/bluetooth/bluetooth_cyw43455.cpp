@@ -4,13 +4,13 @@
 
 #include "bluetooth_cyw43455.hpp"
 #include "../../crates/driver-bluetooth/native/h4.hpp"
+#include "../../crates/kernel-runtime/native/vmm_identity.hpp"
 #include "../serial/stream.hpp"
 #include "eth_rp1_macb.hpp"
 #include "platform.hpp"
 #include "radio_boot_data.hpp"
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
-#include "vmm_identity.hpp"
 
 namespace pectin::bt {
 
@@ -698,7 +698,7 @@ void bt_bringup_thread(void *arg) {
 bool register_bluetooth() noexcept {
     if (g_bt) return true;
 
-    vmm_identity::enable_bluetooth();
+    pectin_runtime_enable_bluetooth();
 
     auto *s = static_cast<BtUartService *>(kpi_IOMallocData(sizeof(BtUartService)));
     if (!s) return false;

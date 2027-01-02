@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use crate::startup::{board_enabled, root_actions, scanout_flip, scanout_target, take_discovery};
-use crate::vmm_identity::native;
+use crate::vmm_identity::{Identity, native};
 
 #[test]
 fn discovery_and_root_retries() {
@@ -53,6 +53,18 @@ fn addon_scanout_results() {
 
 #[test]
 fn process_identity() {
+    let identity = Identity::new();
+    let present = |name: &str, default: u32| {
+        identity.present(
+            |process| process[..name.len()].copy_from_slice(name.as_bytes()),
+            |property, value| {
+                assert_eq!(property, c"vmm-present");
+                assert_eq!(core::mem::size_of_val(value), 4);
+                *value = default;
+            },
+            |value| *value,
+        )
+    };
     let matches = |name: &str, bluetooth| {
         let mut process = [0; 32];
         process[..name.len()].copy_from_slice(name.as_bytes());
@@ -61,6 +73,9 @@ fn process_identity() {
     assert!(matches("WindowServer", false));
     assert!(matches("corebrightnessd", false));
     assert!(!matches("bluetoothd", false));
+    assert_eq!(present("WindowServer", 1), 0);
+    assert_eq!(present("corebrightnessd", 1), 0);
+    assert_eq!(present("bluetoothd", 1), 1);
     for name in [
         "",
         "W",
@@ -70,9 +85,15 @@ fn process_identity() {
         "Finder",
     ] {
         assert!(!matches(name, false), "{name}");
+        assert_eq!(present(name, 1), 1, "{name}");
     }
+    identity.enable_bluetooth();
     assert!(matches("bluetoothd", true));
     assert!(matches("WindowServer", true));
     assert!(!matches("bluetoothuserd", true));
     assert!(!matches("Finder", true));
+    assert_eq!(present("bluetoothd", 1), 0);
+    assert_eq!(present("WindowServer", 1), 0);
+    assert_eq!(present("bluetoothuserd", 1), 1);
+    assert_eq!(present("Finder", 0), 0);
 }

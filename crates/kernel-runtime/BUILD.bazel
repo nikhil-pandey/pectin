@@ -45,7 +45,6 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:identity_rust",
         "//tests/drivers:startup_rust",
     ],
 )
