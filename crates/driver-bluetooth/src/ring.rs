@@ -24,6 +24,29 @@ const _: () = {
     assert!(offset_of!(Queue, tail) == 16 && offset_of!(Queue, count) == 24);
 };
 
+impl<'a, const N: usize> Ring<'a, N> {
+    /// # Safety
+    /// The owner holds the port lock and supplies valid circular cursors.
+    /// Every occupied slot must be initialized before the loan starts.
+    #[allow(
+        unsafe_code,
+        reason = "borrow the occupied slots of the live UART ring"
+    )]
+    pub(super) unsafe fn locked(
+        bytes: &'a mut [MaybeUninit<u8>; N],
+        head: &'a mut u32,
+        tail: &'a mut u32,
+        count: &'a mut u32,
+    ) -> Self {
+        Self {
+            bytes,
+            head,
+            tail,
+            count,
+        }
+    }
+}
+
 impl<const N: usize> Ring<'_, N> {
     pub fn count(&self) -> u32 {
         *self.count

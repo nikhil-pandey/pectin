@@ -1,248 +1,276 @@
-//! One locked UART batch at a time. No port reference crosses a sleep,
-//! worker wake, registry publication or lock transition.
-
-use crate::port::{self, Channel, Port, Schedule, Transfer, Work};
-use crate::session::{Action, Session, Status};
-use core::ffi::c_void;
+//! IOSerialFamily methods installed directly in the UARTA service vtable.
+use super::uart::{Service, Uart};
+use crate::port::Effects;
+use crate::session::{Session, Status};
+use crate::worker::{self, ABORTED, BAD_ARGUMENT, Device, Locked, NOT_OPEN, SUCCESS, Wait};
+use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::slice;
-
-type Context = *mut c_void;
-
-#[repr(C)]
-struct Effects {
-    context: Context,
-    status: unsafe extern "C" fn(Context) -> u32,
-    receive: unsafe extern "C" fn(Context) -> u8,
-    transmit: unsafe extern "C" fn(Context, u8),
-    now: extern "C" fn() -> u64,
-    wake: unsafe extern "C" fn(Context, Channel),
-    account: unsafe extern "C" fn(Context, bool),
-    probe: extern "C" fn(u16),
-    select_client: unsafe extern "C" fn(Context, bool),
-}
-
-#[repr(C)]
-struct LockedPort<'a> {
-    port: Port<'a>,
-    io: Effects,
-}
+use pectin_driver_serial_stream::event;
 
 const _: () = {
-    assert!(size_of::<Channel>() == 1 && align_of::<Channel>() == 1);
-    assert!(Channel::Rx as u8 == 0 && Channel::Tx as u8 == 1 && Channel::State as u8 == 2);
-    assert!(size_of::<Port>() == 136 && align_of::<Port>() == 8);
-    assert!(offset_of!(Port, rx) == 0 && offset_of!(Port, tx) == 32);
-    assert!(offset_of!(Port, flags) == 64 && offset_of!(Port, last_rx) == 72);
-    assert!(offset_of!(Port, deliver) == 80 && offset_of!(Port, receiver) == 88);
-    assert!(offset_of!(Port, sent) == 96 && offset_of!(Port, reports) == 104);
-    assert!(offset_of!(Port, packet) == 112 && offset_of!(Port, used) == 120);
-    assert!(offset_of!(Port, session) == 128);
-    assert!(size_of::<Effects>() == 72 && align_of::<Effects>() == 8);
-    assert!(offset_of!(Effects, context) == 0 && offset_of!(Effects, status) == 8);
-    assert!(offset_of!(Effects, receive) == 16 && offset_of!(Effects, transmit) == 24);
-    assert!(offset_of!(Effects, now) == 32 && offset_of!(Effects, wake) == 40);
-    assert!(offset_of!(Effects, account) == 48 && offset_of!(Effects, probe) == 56);
-    assert!(offset_of!(Effects, select_client) == 64);
-    assert!(size_of::<LockedPort>() == 208 && align_of::<LockedPort>() == 8);
-    assert!(offset_of!(LockedPort, port) == 0 && offset_of!(LockedPort, io) == 136);
     assert!(size_of::<Session>() == 28 && align_of::<Session>() == 4);
     assert!(offset_of!(Session, baud) == 0 && offset_of!(Session, bits) == 4);
     assert!(offset_of!(Session, parity) == 8 && offset_of!(Session, stops) == 12);
     assert!(offset_of!(Session, flow) == 16 && offset_of!(Session, latency) == 20);
     assert!(offset_of!(Session, xon) == 24 && offset_of!(Session, xoff) == 25);
     assert!(offset_of!(Session, acquired) == 26 && offset_of!(Session, active) == 27);
-    assert!(size_of::<Schedule>() == 1 && align_of::<Schedule>() == 1);
-    assert!(
-        Schedule::Progress as u8 == 0
-            && Schedule::Interrupt as u8 == 1
-            && Schedule::Poll as u8 == 2
-    );
-    assert!(size_of::<Status>() == 1 && align_of::<Status>() == 1);
-    assert!(Status::Ready as u8 == 0 && Status::Closed as u8 == 1 && Status::Wait as u8 == 2);
-    assert!(size_of::<Action>() == 1 && align_of::<Action>() == 1);
-    assert!(Action::Done as u8 == 0 && Action::Closed as u8 == 1 && Action::WakeWorker as u8 == 2);
-    assert!(size_of::<Work>() == 16 && align_of::<Work>() == 8);
-    assert!(offset_of!(Work, sleep_ns) == 0 && offset_of!(Work, schedule) == 8);
-    assert!(offset_of!(Work, interrupts) == 9 && offset_of!(Work, ready) == 10);
-    assert!(size_of::<Transfer>() == 8 && align_of::<Transfer>() == 4);
-    assert!(
-        offset_of!(Transfer, count) == 0
-            && offset_of!(Transfer, status) == 4
-            && offset_of!(Transfer, resume) == 5
-    );
 };
 
-impl port::Effects for Effects {
-    fn status(&self) -> u32 {
-        // SAFETY: The service retains the live UART status register.
-        unsafe { (self.status)(self.context) }
-    }
-
-    fn receive(&self) -> u8 {
-        // SAFETY: The native owner reads one byte from the ready UART.
-        unsafe { (self.receive)(self.context) }
-    }
-
-    fn transmit(&self, byte: u8) {
-        // SAFETY: The UART has room and its mapping remains live.
-        unsafe { (self.transmit)(self.context, byte) }
-    }
-
-    fn now(&self) -> u64 {
-        (self.now)()
-    }
-
-    fn wake(&self, channel: Channel) {
-        // SAFETY: These channels use the held port lock without dropping it.
-        unsafe { (self.wake)(self.context, channel) }
-    }
-
-    fn account(&self, tx: bool) {
-        // SAFETY: Only the separate native diagnostic totals are touched.
-        unsafe { (self.account)(self.context, tx) }
-    }
-
-    fn probe(&self, opcode: u16) {
-        (self.probe)(opcode)
-    }
-
-    fn select_client(&self, bluetool: bool) {
-        // SAFETY: Only the separate native BlueTool diagnostic flag changes.
-        unsafe { (self.select_client)(self.context, bluetool) }
-    }
-}
-
-/// # Safety
-/// Hold the port lock and lend disjoint, initialized fields and exclusive
-/// 16 KiB RX and 8 KiB TX allocations. Each ring has valid cursors with its
-/// count initialized bytes starting at head and ending just before tail.
-/// Callbacks must not access the lent fields, unlock, reenter or retain them.
-/// Supply the worker's separate initialized uptime slot exclusively.
-// SAFETY: The worker runs a single synchronous batch before publishing or sleeping.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_pump(
-    locked: &mut LockedPort<'_>,
-    bluetool: bool,
-    irq: bool,
-    last_io: &mut u64,
-) -> Work {
-    locked.port.service(&locked.io, bluetool, irq, last_io)
-}
-
-/// # Safety
-/// Supply the zeroed session exclusively before publishing the service.
-// SAFETY: The driver still owns the initialized port storage at registration.
+// SAFETY: The driver lends its zeroed session before service publication.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_bluetooth_initialize(session: &mut Session) -> u32 {
     session.initialize()
 }
 
-/// # Safety
-/// Lend the same locked port as for pump and a separate 32-byte process name.
-// SAFETY: The native owner zeros this buffer before asking XNU for the name.
+// SAFETY: IOCreateThread receives the permanent service after IRQ setup.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_acquire(locked: &mut LockedPort<'_>, process: &[u8; 32]) {
-    locked.port.acquire(&locked.io, process)
+unsafe extern "C" fn pectin_bluetooth_worker(context: *mut c_void) {
+    // SAFETY: This worker owns the sole UARTA pump for the entire boot.
+    let io = unsafe { Uart::new(context.cast()) };
+    let mut last_io = io.now();
+    while worker::step(&io, &mut last_io) {}
 }
 
-/// # Safety
-/// Lend the same locked port and initialized ranges as for pump.
-// SAFETY: Release ends the borrow before waking the worker and next acquirer.
+// SAFETY: The serial vtable supplies its initialized service and sleep flag.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_release(locked: &mut LockedPort<'_>) -> bool {
-    locked.port.release(&locked.io)
+unsafe extern "C" fn pectin_bluetooth_acquire(service: *mut Service, sleep: bool) -> i32 {
+    // SAFETY: All fields were installed before publication. The process
+    // name is a local terminated copy, and the log reads a single flag.
+    unsafe {
+        let io = Uart::new(service);
+        let mut name = [0; 32];
+        let status = worker::acquire(&io, sleep, &mut name);
+        if status != SUCCESS {
+            return status;
+        }
+        let client = if name[0] == 0 {
+            c"?".as_ptr()
+        } else {
+            name.as_ptr().cast::<c_char>()
+        };
+        log!(
+            c"[pectin:bluetooth] acquirePort by '%s' (bluetool_shim=%u)\n",
+            client,
+            u32::from(io.bluetool())
+        );
+    }
+    SUCCESS
 }
 
-/// # Safety
-/// Lend the same locked port and initialized ranges as for pump.
-// SAFETY: The driver keeps the lock while setting state and notifying watchers.
+// SAFETY: The serial vtable supplies its initialized service.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bluetooth_release(service: *mut Service) -> i32 {
+    // SAFETY: Service and counters remain live after releasing the lock.
+    unsafe {
+        let io = Uart::new(service);
+        let status = worker::release(&io);
+        if status == SUCCESS {
+            let (tx, rx) = io.totals();
+            log!(
+                c"[pectin:bluetooth] releasePort (tx=%llu rx=%llu)\n",
+                tx,
+                rx
+            );
+        }
+        status
+    }
+}
+
+// SAFETY: The serial vtable supplies the service and two state masks.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_bluetooth_set_state(
-    locked: &mut LockedPort<'_>,
-    value: u32,
+    service: *mut Service,
+    state: u32,
     mask: u32,
-) -> bool {
-    locked.port.set(&locked.io, value, mask)
+) -> i32 {
+    // SAFETY: The published service and its locks remain live.
+    let io = unsafe { Uart::new(service) };
+    if io.lock().with_port(|port| port.set(&io, state, mask)) {
+        SUCCESS
+    } else {
+        NOT_OPEN
+    }
 }
 
-/// # Safety
-/// Lend the initialized session immutably under the port lock.
-// SAFETY: The caller ends this borrow before each possible wait.
+// SAFETY: The serial vtable supplies the initialized service.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bluetooth_get_state(service: *mut Service) -> u32 {
+    // SAFETY: The published service and its locks remain live.
+    let io = unsafe { Uart::new(service) };
+    io.lock().with_port(|port| *port.flags)
+}
+
+// SAFETY: XNU lends an optional initialized, exclusively writable state word.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_bluetooth_watch(
-    session: &Session,
-    flags: u32,
-    desired: u32,
+    service: *mut Service,
+    state: Option<&mut u32>,
     mask: u32,
-) -> Status {
-    session.watch(flags, desired, mask)
+) -> i32 {
+    let Some(state) = state else {
+        return BAD_ARGUMENT;
+    };
+    let desired = *state;
+    // SAFETY: The service remains live throughout the wait.
+    let io = unsafe { Uart::new(service) };
+    let mut guard = io.lock();
+    loop {
+        let status = guard.with_port(|p| p.session.watch(*p.flags, desired, mask));
+        if !matches!(status, Status::Wait) {
+            *state = guard.with_port(|p| *p.flags);
+            return if matches!(status, Status::Ready) {
+                SUCCESS
+            } else {
+                NOT_OPEN
+            };
+        }
+        if guard.interrupted(Wait::State) {
+            *state = guard.with_port(|p| *p.flags);
+            return ABORTED;
+        }
+    }
 }
 
-/// # Safety
-/// Lend the initialized session immutably under the port lock.
-// SAFETY: The caller reads the queue count under the same lock.
+// SAFETY: The serial vtable supplies the initialized service.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_next(session: &Session, received: u32) -> u32 {
-    session.next(received)
+unsafe extern "C" fn pectin_bluetooth_next(service: *mut Service) -> u32 {
+    // SAFETY: The published service and its locks remain live.
+    let io = unsafe { Uart::new(service) };
+    io.lock().with_port(|p| p.session.next(p.rx.count()))
 }
 
-/// # Safety
-/// Lend the same locked port and initialized ranges as for pump.
-// SAFETY: Any worker wake follows this synchronous event operation.
+// SAFETY: Both event arguments are scalars provided by IOSerialFamily.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_execute(
-    locked: &mut LockedPort<'_>,
-    event: u32,
-    data: u32,
-    bluetool: bool,
-) -> Action {
-    locked.port.execute(&locked.io, event, data, bluetool)
+unsafe extern "C" fn pectin_bluetooth_execute(service: *mut Service, event: u32, data: u32) -> i32 {
+    // SAFETY: The published service and its locks remain live.
+    worker::execute(&unsafe { Uart::new(service) }, event, data)
 }
 
-/// # Safety
-/// Lend the initialized session immutably under the port lock.
-// SAFETY: The caller copies both queue counts under the same lock.
+// SAFETY: IOSerialFamily passes a null or writable event result.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_bluetooth_request(
-    session: &Session,
+    service: *mut Service,
     event: u32,
-    rx: u32,
-    tx: u32,
-) -> u32 {
-    session.request(event, rx, tx)
+    data: *mut u32,
+) -> i32 {
+    if data.is_null() {
+        return BAD_ARGUMENT;
+    }
+    // SAFETY: XNU lends the result exclusively for this call.
+    let io = unsafe { Uart::new(service) };
+    io.lock().with_port(|p| {
+        // SAFETY: The non-null output is writable and disjoint from the queues.
+        unsafe { data.write(p.session.request(event, p.rx.count(), p.tx.count())) };
+    });
+    SUCCESS
 }
 
-/// # Safety
-/// Lend the port as for pump and a disjoint immutable input of length bytes.
-// SAFETY: The native adapter lends only the remaining caller input and
-// always ends this borrow before waiting for space.
+// SAFETY: Queued events share the immediate event path, including its lock.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bluetooth_enqueue_event(
+    service: *mut Service,
+    event: u32,
+    data: u32,
+    _: bool,
+) -> i32 {
+    // SAFETY: The serial vtable supplies the initialized service.
+    worker::execute(&unsafe { Uart::new(service) }, event, data)
+}
+
+// SAFETY: IOSerialFamily supplies optional writable event and byte outputs.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bluetooth_dequeue_event(
+    service: *mut Service,
+    kind: *mut u32,
+    data: *mut u32,
+    sleep: bool,
+) -> i32 {
+    if kind.is_null() || data.is_null() {
+        return BAD_ARGUMENT;
+    }
+    // SAFETY: The published service remains live while sleeping.
+    let io = unsafe { Uart::new(service) };
+    let mut guard = io.lock();
+    let status = loop {
+        let mut byte = [MaybeUninit::new(0u8)];
+        let result = guard.with_port(|port| port.dequeue(&mut byte, 1, true));
+        if matches!(result.status, Status::Ready) {
+            // SAFETY: The single-byte destination is initialized, and both
+            // event outputs are valid until this method returns.
+            unsafe {
+                kind.write(event::VALID_DATA_BYTE);
+                data.write(byte[0].assume_init().into());
+            }
+            if result.resume {
+                io.wake_worker();
+            }
+            return SUCCESS;
+        }
+        if matches!(result.status, Status::Closed) {
+            break NOT_OPEN;
+        }
+        if !sleep {
+            break SUCCESS;
+        }
+        if guard.interrupted(Wait::Rx) {
+            break ABORTED;
+        }
+    };
+    // SAFETY: A closed, empty or interrupted read fills both outputs.
+    unsafe {
+        kind.write(event::END_OF_QUEUE);
+        data.write(0);
+    }
+    status
+}
+
+// SAFETY: IOSerialFamily lends the immutable input and disjoint count
+// through the last possible wait. Neither is part of the UART state.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_bluetooth_enqueue(
-    locked: &mut LockedPort<'_>,
-    input: *const u8,
-    length: u32,
-    bluetool: bool,
-) -> Transfer {
-    // SAFETY: The caller verified a nonempty buffer. u32 fits in isize.
-    let data = unsafe { slice::from_raw_parts(input, length as usize) };
-    locked.port.enqueue(&locked.io, data, bluetool)
+    service: *mut Service,
+    bytes: *const u8,
+    size: u32,
+    count: *mut u32,
+    sleep: bool,
+) -> i32 {
+    if count.is_null() || (size != 0 && bytes.is_null()) {
+        return BAD_ARGUMENT;
+    }
+    // SAFETY: A nonempty input is readable for size bytes. Initialize
+    // the possibly uninitialized count before borrowing it as a u32.
+    unsafe {
+        count.write(0);
+        if size == 0 {
+            return SUCCESS;
+        }
+        let input = slice::from_raw_parts(bytes, size as usize);
+        worker::enqueue(&Uart::new(service), input, &mut *count, sleep)
+    }
 }
 
-/// # Safety
-/// Lend the port as for pump and separate, exclusive writable output for
-/// length bytes. An event pops one available byte with length set to one.
-// SAFETY: The serial adapter remains locked until the result is consumed.
+// SAFETY: IOSerialFamily lends the separate buffer and count exclusively
+// until the method returns. The caller consumes only the initialized prefix.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_bluetooth_dequeue(
-    locked: &mut LockedPort<'_>,
-    output: *mut MaybeUninit<u8>,
-    length: u32,
+    service: *mut Service,
+    bytes: *mut MaybeUninit<u8>,
+    size: u32,
+    count: *mut u32,
     minimum: u32,
-    event: bool,
-) -> Transfer {
-    // SAFETY: The caller verified this allocation. Only the returned
-    // prefix is initialized by the operation.
-    let data = unsafe { slice::from_raw_parts_mut(output, length as usize) };
-    locked.port.dequeue(data, minimum, event)
+) -> i32 {
+    if count.is_null() || (size != 0 && bytes.is_null()) {
+        return BAD_ARGUMENT;
+    }
+    // SAFETY: The writable allocation covers size bytes. The caller
+    // guarantees it remains live across the intervening waits.
+    unsafe {
+        count.write(0);
+        if size == 0 {
+            return SUCCESS;
+        }
+        let output = slice::from_raw_parts_mut(bytes, size as usize);
+        worker::dequeue(&Uart::new(service), output, &mut *count, minimum)
+    }
 }

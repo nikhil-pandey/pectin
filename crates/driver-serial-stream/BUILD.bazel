@@ -27,7 +27,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        "//tests/drivers:bluetooth_port",
+        "//crates/driver-bluetooth:unit",
         "//crates/driver-serial:unit",
     ],
 )

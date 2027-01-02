@@ -154,49 +154,6 @@ sh_test(
     for implementation in ["cpp", "rust"]
 ]
 
-# The port test includes the driver directly to run its worker with a mock UART.
-cc_library(
-    name = "bluetooth_port_source",
-    testonly = True,
-    textual_hdrs = ["//:drivers/bluetooth/bluetooth_cyw43455.cpp"],
-)
-
-cc_test(
-    name = "bluetooth_port",
-    size = "small",
-    srcs = [
-        "bluetooth_mock/platform.hpp",
-        "bluetooth_mock/vc_mailbox.hpp",
-        "bluetooth_mock/vma2_kpi.hpp",
-        "bluetooth_port_test.cpp",
-        "//:drivers/bluetooth/bluetooth_cyw43455.hpp",
-        "//:drivers/ethernet/eth_rp1_macb.hpp",
-        "//:drivers/serial/stream.hpp",
-        "//:platform/bcm2712/radio_boot_data.hpp",
-        "//crates/driver-bluetooth:native/h4.hpp",
-        "//crates/driver-wifi:native/radio.hpp",
-        "//crates/kernel-runtime:native/vmm_identity.hpp",
-    ],
-    copts = [
-        "-std=c++20",
-        "-UNDEBUG",
-        "-Itests/drivers/bluetooth_mock",
-        "-Idrivers/ethernet",
-        "-Iplatform/bcm2712",
-    ],
-    # The driver compiles its ARM64 hypervisor call even with the mock kernel.
-    target_compatible_with = ["@platforms//cpu:aarch64"],
-    visibility = [
-        "//crates/driver-bluetooth:__pkg__",
-        "//crates/driver-serial-stream:__pkg__",
-    ],
-    deps = [
-        ":bluetooth_port_source",
-        "//crates/driver-bluetooth",
-        "//crates/kernel-runtime",
-    ],
-)
-
 # Run these with run_bootdev_tests.sh --binary and local firmware. No
 # firmware tree or overlay enters the build graph or the shared cache.
 cc_binary(

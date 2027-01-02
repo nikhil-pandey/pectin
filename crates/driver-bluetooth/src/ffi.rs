@@ -4,8 +4,20 @@
     reason = "C linkage, borrowed OSData and UART state, and the kernel panic trap"
 )]
 
+// On the freestanding ELF target the shared assembly bridge places
+// variadic words on the Darwin stack. Hosts use their C convention.
+macro_rules! log {
+    ($format:expr $(, $argument:expr)* $(,)?) => {{
+        #[cfg(target_os = "none")]
+        pectin_kernel_iokit::log_words($format, &[$($argument as u64),*]);
+        #[cfg(not(target_os = "none"))]
+        crate::ffi::uart::kpi_IOLog($format.as_ptr() $(, $argument)*);
+    }};
+}
+
 mod boot;
 mod port;
+mod uart;
 
 use core::mem::{align_of, offset_of, size_of};
 
@@ -52,18 +64,6 @@ pub unsafe extern "C" fn pectin_bluetooth_hcd_descriptor(
     crc32: u32,
 ) -> bool {
     hcd::valid_descriptor(data, address, size, crc32)
-}
-
-/// # Safety
-/// Lend aligned, initialized report snapshots immutably for this call.
-// SAFETY: bt_io_worker copies both snapshots under the lock and compares
-// the copies after unlocking. Neither pointer refers to live driver state.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_bluetooth_publication(
-    before: &ChipReports,
-    report: &ChipReports,
-) -> Publication {
-    report.publication(before)
 }
 
 #[cfg(target_os = "none")]

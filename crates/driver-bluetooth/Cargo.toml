@@ -9,6 +9,7 @@ publish.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-driver-serial-stream = { path = "../driver-serial-stream" }
 pectin-kernel-io-pages = { path = "../kernel-io-pages" }
 pectin-platform-firmware = { path = "../platform-firmware" }

@@ -325,32 +325,6 @@ void descriptor_and_crc() {
     CHECK(result.bytes == 9);
 }
 
-void bluetooth_handoff() {
-    using namespace pectin::boot;
-    std::array<uint8_t, kBluetoothHcdDescriptorBytes> data{};
-    store_le32(data.data(), kBluetoothHcdPa);
-    store_le32(data.data() + 8, kBluetoothHcdBytes);
-    store_le32(data.data() + 16, kBluetoothHcdCrc32);
-    CHECK(valid_bluetooth_hcd_descriptor(data.data(), data.size()));
-    CHECK(!valid_bluetooth_hcd_descriptor(data.data(), data.size() - 1));
-    for (unsigned byte : {0u, 4u, 8u, 12u, 16u, 20u}) {
-        auto wrong = data;
-        wrong[byte] ^= 0x80;
-        CHECK(!valid_bluetooth_hcd_descriptor(wrong.data(), wrong.size()));
-    }
-    const std::array<uint8_t, 12> original{0,1,2,3,4,5,6,7,8,9,10,11};
-    for (unsigned offset = 0; offset < original.size(); ++offset) {
-        for (unsigned size = 0; size <= original.size() - offset; ++size) {
-            std::array<uint8_t, 12> copy{};
-            copy_bytes([&](uint32_t off) {
-                CHECK(!(off & 3u) && off < original.size());
-                return load_le32(original.data() + off);
-            }, offset, copy.data(), size);
-            CHECK(std::memcmp(copy.data(), original.data() + offset, size) == 0);
-        }
-    }
-}
-
 void control_headers() {
     std::array<uint8_t, 64> frame{};
     pack_sdpcm_control(frame.data(), 0x39, 0x05);
@@ -478,7 +452,6 @@ void firmware_scan_frames() {
 
 int main() {
     descriptor_and_crc();
-    bluetooth_handoff();
     control_headers();
     firmware_scan_frames();
     station_frames();

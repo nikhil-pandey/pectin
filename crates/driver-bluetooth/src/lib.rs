@@ -14,6 +14,7 @@ mod hcd;
 mod port;
 mod ring;
 mod session;
+mod worker;
 
 #[cfg(test)]
 mod tests;

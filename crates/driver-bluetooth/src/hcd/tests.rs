@@ -1,4 +1,4 @@
-//! Bluetooth descriptor cases from tests/wifi/test_wifi_sdio.cpp.
+//! Bluetooth descriptor cases from tests/wifi/test_wifi_sdio.cpp at 751833ff.
 use super::valid_descriptor;
 
 #[test]

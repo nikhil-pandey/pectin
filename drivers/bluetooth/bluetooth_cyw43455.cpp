@@ -30,7 +30,6 @@ inline constexpr uint32_t kGioIodir = 0x08u; /* 0 = output, 1 = input */
 inline constexpr uint32_t kBtOnBit  = 1u << 29;
 
 /* BCM7271 / 16550A UART registers (reg-shift = 2, 32-bit access) */
-inline constexpr uint32_t kUartRbrThrDll = 0x00u;
 inline constexpr uint32_t kUartIerDlh    = 0x04u;
 inline constexpr uint32_t kUartLsr       = 0x14u;
 inline constexpr uint32_t kUartMsr       = 0x18u;
@@ -41,11 +40,6 @@ inline constexpr uint32_t kLsrThre       = 0x20u;
 inline constexpr uint32_t kIerErbi       = 0x01u; /* RX data available / character timeout */
 inline constexpr uint32_t kIerEtbei      = 0x02u; /* TX holding register empty */
 inline constexpr unsigned kUartaIntId    = 308u;  /* BCM2712 UARTA GIC SPI 276 */
-
-/* Mach thread sleep constants */
-inline constexpr uint32_t kThreadUnint       = 0u;
-inline constexpr uint32_t kThreadAbortsafe   = 2u;
-inline constexpr int      kThreadInterrupted = 1;
 
 using namespace pectin::serial;
 
@@ -254,69 +248,19 @@ static_assert(kPdEFlowControl == 83 && kPdEValidDataByte == 85);
 static_assert(kPdRs232EXoffByte == 233 && kPdRs232EXonByte == 237);
 static_assert(kPdRs232EStopBits == 243 && kPdRs232ERxStopBits == 247);
 
-// Rust borrows only the listed fields and the two ring allocations. The
-// callbacks access the UART, native wait channels and separate diagnostics.
-LockedPort locked_port(BtUartService *s) noexcept {
-    return {
-        {
-            {s->rx_buf, &s->rx_head, &s->rx_tail, &s->rx_count},
-            {s->tx_buf, &s->tx_head, &s->tx_tail, &s->tx_count},
-            &s->port_state, &s->last_rx_us, &s->rx_deliver,
-            &s->receiver, &s->sent, &s->reports, &s->bt_cmd, &s->bt_cmd_len, &s->session,
-        },
-        {
-            s,
-            [](void *ctx) noexcept { return static_cast<BtUartService *>(ctx)->uarta.rd32(kUartLsr); },
-            [](void *ctx) noexcept {
-                return uint8_t(static_cast<BtUartService *>(ctx)->uarta.rd32(kUartRbrThrDll));
-            },
-            [](void *ctx, uint8_t byte) noexcept {
-                static_cast<BtUartService *>(ctx)->uarta.wr32(kUartRbrThrDll, byte);
-            },
-            []() noexcept { return now_usec(); },
-            [](void *ctx, Channel channel) noexcept {
-                auto *service = static_cast<BtUartService *>(ctx);
-                auto *event = channel == Channel::rx ? &service->rx_chan :
-                              channel == Channel::tx ? &service->tx_chan : &service->state_chan;
-                kpi_IOLockWakeup(service->lock, event, false);
-            },
-            [](void *ctx, bool tx) noexcept {
-                auto *service = static_cast<BtUartService *>(ctx);
-                if (tx) ++service->total_tx_bytes;
-                else ++service->total_rx_bytes;
-            },
-            [](uint16_t opcode) noexcept {
-                if (opcode == 0xfc79u)
-                    klog("[pectin:bluetooth] BlueTool probe 0xfc79 -> chip=0x5c (fw already loaded)\n");
-                else if (opcode == 0x1001u)
-                    klog("[pectin:bluetooth] BlueTool probe 0x1001 -> LMP_sub=0x0086 (no flash needed)\n");
-            },
-            [](void *ctx, bool bluetool) noexcept {
-                static_cast<BtUartService *>(ctx)->is_bluetool = bluetool;
-            },
-        },
-    };
-}
-
-PortWork pump_locked(BtUartService *s, uint64_t &last_io_us) noexcept {
-    auto port = locked_port(s);
-    return pectin_bluetooth_pump(&port, s->is_bluetool, s->irq_enabled && s->irq_lock, &last_io_us);
-}
-
-// The worker is the sole publisher. Never call into IOKit under the UART lock.
-void publish_chip_report(BtUartService *s, const ChipReports &report, bool include_chip) noexcept {
-    kpi_IORegistryEntry_setPropU64(s, "PectinChipQueries", report.queries, 32u);
-    kpi_IORegistryEntry_setPropU64(s, "PectinChipReplies", report.replies, 32u);
-    kpi_IORegistryEntry_setPropU64(s, "PectinChipSubstitutions", report.substituted, 32u);
-    kpi_IORegistryEntry_setPropU64(s, "PectinCancelCommands", report.cancels, 32u);
-    kpi_IORegistryEntry_setPropU64(s, "PectinCancelReplies", report.cancelReplies, 32u);
-    kpi_IORegistryEntry_setPropU64(s, "PectinCancelRepliesWithheld", report.withheld, 32u);
-    kpi_IORegistryEntry_setPropU64(s, "PectinCancelCompletionsWithheld", report.completionsWithheld, 32u);
-    if (!include_chip) return;
-    kpi_IORegistryEntry_setPropU64(s, "PectinLastChipStatus", report.status, 8u);
-    kpi_IORegistryEntry_setPropU64(s, "PectinLastChipID", report.chip, 8u);
-    kpi_IORegistryEntry_setPropU64(s, "PectinLastChipLength", report.length, 8u);
-}
+// The Rust serial methods borrow only the protected fields of the service.
+static_assert(sizeof(BtUartService) == 1048 && alignof(BtUartService) == 8);
+static_assert(offsetof(BtUartService, lock) == 256 && offsetof(BtUartService, uarta) == 296);
+static_assert(offsetof(BtUartService, rx_buf) == 312 && offsetof(BtUartService, tx_buf) == 336);
+static_assert(offsetof(BtUartService, port_state) == 356 && offsetof(BtUartService, session) == 360);
+static_assert(offsetof(BtUartService, is_bluetool) == 388 && offsetof(BtUartService, irq_enabled) == 390);
+static_assert(offsetof(BtUartService, irq_pending) == 391 && offsetof(BtUartService, irq_lock) == 392);
+static_assert(offsetof(BtUartService, bt_cmd) == 408 && offsetof(BtUartService, bt_cmd_len) == 672);
+static_assert(offsetof(BtUartService, receiver) == 676 && offsetof(BtUartService, sent) == 944);
+static_assert(offsetof(BtUartService, last_rx_us) == 960 && offsetof(BtUartService, rx_deliver) == 968);
+static_assert(offsetof(BtUartService, reports) == 972 && offsetof(BtUartService, acquire_chan) == 1008);
+static_assert(offsetof(BtUartService, worker_chan) == 1024 && offsetof(BtUartService, total_tx_bytes) == 1032);
+static_assert(offsetof(BtUartService, total_rx_bytes) == 1040);
 
 int64_t uarta_relay(bool enable) noexcept {
     register uint64_t x0 __asm__("x0") = 0x77770008ULL;
@@ -334,17 +278,6 @@ void bt_uarta_irq(OSObject *, void *ctx, IOService *, int) noexcept {
     s->irq_pending = true;
     (void)kpi_thread_wakeup_prim(&s->worker_chan, false, 0);
     kpi_IOSimpleLockUnlock(s->irq_lock);
-}
-
-void bt_wake_worker_locked(BtUartService *s) noexcept {
-    if (s->irq_lock) {
-        const bool irq = kpi_ml_set_interrupts_enabled(false);
-        kpi_IOSimpleLockLock(s->irq_lock);
-        s->irq_pending = true;
-        kpi_IOSimpleLockUnlock(s->irq_lock);
-        kpi_ml_set_interrupts_enabled(irq);
-    }
-    kpi_IOLockWakeup(s->lock, &s->worker_chan, false);
 }
 
 void setup_uarta_irq(BtUartService *s) noexcept {
@@ -367,288 +300,9 @@ void setup_uarta_irq(BtUartService *s) noexcept {
     klog("[pectin:bluetooth] UARTA interrupt enabled (GIC INTID=%u)\n", kUartaIntId);
 }
 
-/* --------------------------------------------------------------------------
- * Background UART I/O pump thread (interrupt-driven). It keeps reading while the port is
- * closed. Otherwise RTS stops the chip in the middle of a packet, and the rest of it
- * arrives in the next session.
- * -------------------------------------------------------------------------- */
-void bt_io_worker(void *arg) {
-    auto *s = static_cast<BtUartService *>(arg);
-    uint64_t last_io_us = now_usec();
-
-    for (;;) {
-        kpi_IOLockLock(s->lock);
-        const auto before = s->reports;
-        const auto work = pump_locked(s, last_io_us);
-        if (work.schedule == PortSchedule::progress) {
-            const auto report = s->reports;
-            kpi_IOLockUnlock(s->lock);
-            const auto publication = pectin_bluetooth_publication(&before, &report);
-            if (publication != Publication::Unchanged)
-                publish_chip_report(s, report, publication == Publication::WithChip);
-            continue;
-        }
-
-        if (work.schedule == PortSchedule::interrupt) {
-            const uint32_t ier = work.interrupts;
-            kpi_IOLockUnlock(s->lock);
-
-            uint64_t now_abs = 0, delta_abs = 0;
-            kpi_clock_get_uptime(&now_abs);
-            kpi_nanoseconds_to_absolutetime(work.sleep_ns, &delta_abs);
-
-            const bool irq = kpi_ml_set_interrupts_enabled(false);
-            kpi_IOSimpleLockLock(s->irq_lock);
-            int ws = 0;
-            if (s->irq_pending) {
-                s->irq_pending = false;
-            } else {
-                s->uarta.wr32(kUartIerDlh, ier);
-                const uint32_t lsr = s->uarta.rd32(kUartLsr);
-                if (lsr & work.ready) {
-                    s->uarta.wr32(kUartIerDlh, 0x00u);
-                } else {
-                    ws = kpi_assert_wait_deadline(&s->worker_chan, kThreadUnint, now_abs + delta_abs);
-                }
-            }
-            kpi_IOSimpleLockUnlock(s->irq_lock);
-            kpi_ml_set_interrupts_enabled(irq);
-            if (ws == kThreadWaiting) (void)kpi_thread_block(nullptr);
-            continue;
-        }
-
-        /* Polling fallback only when /arm-io/uarta IRQ is unavailable. */
-        const uint64_t sleep_ns = work.sleep_ns;
-        uint64_t now_abs = 0, delta_abs = 0;
-        kpi_clock_get_uptime(&now_abs);
-        kpi_nanoseconds_to_absolutetime(sleep_ns, &delta_abs);
-        kpi_IOLockSleepDeadline(s->lock, &s->worker_chan, now_abs + delta_abs, kThreadUnint);
-        kpi_IOLockUnlock(s->lock);
-    }
-}
-
-/* --------------------------------------------------------------------------
- * IORS232SerialStreamSync virtual method implementations
- * -------------------------------------------------------------------------- */
 const OSMetaClass *bt_get_metaclass(void *) { return g_bt_meta.as_meta(); }
 void bt_free(void *) {}
 OSObject *bt_meta_alloc(const OSMetaClass *) { return reinterpret_cast<OSObject *>(g_bt); }
-
-IOReturn bt_acquire_port(void *self, bool sleep) {
-    auto *s = static_cast<BtUartService *>(self);
-    kpi_IOLockLock(s->lock);
-    while (s->session.acquired) {
-        if (!sleep) {
-            kpi_IOLockUnlock(s->lock);
-            return kIOReturnExclusiveAccess;
-        }
-        const int r = kpi_IOLockSleep(s->lock, &s->acquire_chan, kThreadAbortsafe);
-        if (r == kThreadInterrupted) {
-            kpi_IOLockUnlock(s->lock);
-            return kIOReturnAborted;
-        }
-    }
-
-    char pname[32];
-    mem_zero(pname, sizeof(pname));
-    kpi_proc_selfname(pname, static_cast<int>(sizeof(pname)));
-
-    auto port = locked_port(s);
-    pectin_bluetooth_acquire(&port, &pname);
-    bt_wake_worker_locked(s);
-    kpi_IOLockUnlock(s->lock);
-
-    klog("[pectin:bluetooth] acquirePort by '%s' (bluetool_shim=%u)\n",
-         pname[0] ? pname : "?", s->is_bluetool ? 1u : 0u);
-    return kIOReturnSuccess;
-}
-
-IOReturn bt_release_port(void *self) {
-    auto *s = static_cast<BtUartService *>(self);
-    kpi_IOLockLock(s->lock);
-    auto port = locked_port(s);
-    if (!pectin_bluetooth_release(&port)) {
-        kpi_IOLockUnlock(s->lock);
-        return kIOReturnNotOpen;
-    }
-    bt_wake_worker_locked(s);
-    kpi_IOLockWakeup(s->lock, &s->state_chan, false);
-    kpi_IOLockWakeup(s->lock, &s->rx_chan, false);
-    kpi_IOLockWakeup(s->lock, &s->tx_chan, false);
-    kpi_IOLockWakeup(s->lock, &s->acquire_chan, false);
-    kpi_IOLockUnlock(s->lock);
-    klog("[pectin:bluetooth] releasePort (tx=%llu rx=%llu)\n",
-         static_cast<unsigned long long>(s->total_tx_bytes),
-         static_cast<unsigned long long>(s->total_rx_bytes));
-    return kIOReturnSuccess;
-}
-
-IOReturn bt_set_state(void *self, uint32_t state, uint32_t mask) {
-    auto *s = static_cast<BtUartService *>(self);
-    kpi_IOLockLock(s->lock);
-    auto port = locked_port(s);
-    const bool accepted = pectin_bluetooth_set_state(&port, state, mask);
-    kpi_IOLockUnlock(s->lock);
-    return accepted ? kIOReturnSuccess : kIOReturnNotOpen;
-}
-
-uint32_t bt_get_state(void *self) {
-    auto *s = static_cast<BtUartService *>(self);
-    kpi_IOLockLock(s->lock);
-    const uint32_t st = s->port_state;
-    kpi_IOLockUnlock(s->lock);
-    return st;
-}
-
-IOReturn bt_watch_state(void *self, uint32_t *state, uint32_t mask) {
-    if (!state) return kIOReturnBadArgument;
-    auto *s = static_cast<BtUartService *>(self);
-    const uint32_t desired = *state;
-
-    kpi_IOLockLock(s->lock);
-    for (;;) {
-        const auto status = pectin_bluetooth_watch(&s->session, s->port_state, desired, mask);
-        if (status != PortStatus::wait) {
-            *state = s->port_state;
-            kpi_IOLockUnlock(s->lock);
-            return status == PortStatus::ready ? kIOReturnSuccess : kIOReturnNotOpen;
-        }
-        const int r = kpi_IOLockSleep(s->lock, &s->state_chan, kThreadAbortsafe);
-        if (r == kThreadInterrupted) {
-            *state = s->port_state;
-            kpi_IOLockUnlock(s->lock);
-            return kIOReturnAborted;
-        }
-    }
-}
-
-uint32_t bt_next_event(void *self) {
-    auto *s = static_cast<BtUartService *>(self);
-    kpi_IOLockLock(s->lock);
-    const uint32_t ev = pectin_bluetooth_next(&s->session, s->rx_count);
-    kpi_IOLockUnlock(s->lock);
-    return ev;
-}
-
-IOReturn bt_execute_event(void *self, uint32_t event, uint32_t data) {
-    auto *s = static_cast<BtUartService *>(self);
-    kpi_IOLockLock(s->lock);
-    auto port = locked_port(s);
-    const auto action = pectin_bluetooth_execute(&port, event, data, s->is_bluetool);
-    if (action == PortAction::wake_worker) bt_wake_worker_locked(s);
-    kpi_IOLockUnlock(s->lock);
-    return action == PortAction::closed ? kIOReturnNotOpen : kIOReturnSuccess;
-}
-
-IOReturn bt_request_event(void *self, uint32_t event, uint32_t *data) {
-    if (!data) return kIOReturnBadArgument;
-    auto *s = static_cast<BtUartService *>(self);
-    kpi_IOLockLock(s->lock);
-
-    *data = pectin_bluetooth_request(&s->session, event, s->rx_count, s->tx_count);
-    kpi_IOLockUnlock(s->lock);
-    return kIOReturnSuccess;
-}
-
-IOReturn bt_enqueue_event(void *self, uint32_t event, uint32_t data, bool) {
-    return bt_execute_event(self, event, data);
-}
-
-IOReturn bt_dequeue_event(void *self, uint32_t *event, uint32_t *data, bool sleep) {
-    if (!event || !data) return kIOReturnBadArgument;
-    auto *s = static_cast<BtUartService *>(self);
-    kpi_IOLockLock(s->lock);
-    for (;;) {
-        auto port = locked_port(s);
-        uint8_t byte = 0;
-        const auto result = pectin_bluetooth_dequeue(&port, &byte, 1, 1, true);
-        if (result.status == PortStatus::ready) {
-            *event = kPdEValidDataByte;
-            *data = byte;
-            if (result.resume) bt_wake_worker_locked(s);
-            break;
-        }
-        if (result.status == PortStatus::closed || !sleep) {
-            *event = kPdEEoq;
-            *data = 0;
-            kpi_IOLockUnlock(s->lock);
-            return result.status == PortStatus::closed ? kIOReturnNotOpen : kIOReturnSuccess;
-        }
-        if (kpi_IOLockSleep(s->lock, &s->rx_chan, kThreadAbortsafe) == kThreadInterrupted) {
-            *event = kPdEEoq;
-            *data = 0;
-            kpi_IOLockUnlock(s->lock);
-            return kIOReturnAborted;
-        }
-    }
-    kpi_IOLockUnlock(s->lock);
-    return kIOReturnSuccess;
-}
-
-IOReturn bt_enqueue_data(void *self, uint8_t *buffer, uint32_t size, uint32_t *count, bool sleep) {
-    if (!count || (!buffer && size > 0u)) return kIOReturnBadArgument;
-    *count = 0u;
-    if (size == 0u) return kIOReturnSuccess;
-
-    auto *s = static_cast<BtUartService *>(self);
-    kpi_IOLockLock(s->lock);
-    // A writer that sleeps for space continues the same kind of transfer.
-    const bool bluetool = s->is_bluetool;
-    uint32_t sent = 0;
-    for (;;) {
-        auto port = locked_port(s);
-        const auto result = pectin_bluetooth_enqueue(&port, buffer + sent, size - sent, bluetool);
-        sent += result.count;
-        if (result.status == PortStatus::closed) {
-            *count = sent;
-            kpi_IOLockUnlock(s->lock);
-            return kIOReturnNotOpen;
-        }
-        // BlueTool receives its count before the wake. Ordinary writers get
-        // the final count after any wait for space.
-        if (bluetool) *count = sent;
-        if (result.resume) bt_wake_worker_locked(s);
-        if (result.status == PortStatus::ready || !sleep) break;
-        if (kpi_IOLockSleep(s->lock, &s->tx_chan, kThreadAbortsafe) == kThreadInterrupted) {
-            *count = sent;
-            kpi_IOLockUnlock(s->lock);
-            return kIOReturnAborted;
-        }
-    }
-    if (!bluetool) *count = sent;
-    kpi_IOLockUnlock(s->lock);
-    return kIOReturnSuccess;
-}
-
-IOReturn bt_dequeue_data(void *self, uint8_t *buffer, uint32_t size, uint32_t *count, uint32_t min) {
-    if (!count || (!buffer && size > 0u)) return kIOReturnBadArgument;
-    *count = 0u;
-    if (size == 0u) return kIOReturnSuccess;
-
-    auto *s = static_cast<BtUartService *>(self);
-    kpi_IOLockLock(s->lock);
-    uint32_t got;
-    for (;;) {
-        auto port = locked_port(s);
-        const auto result = pectin_bluetooth_dequeue(&port, buffer, size, min, false);
-        if (result.status == PortStatus::ready) {
-            got = result.count;
-            if (result.resume) bt_wake_worker_locked(s);
-            break;
-        }
-        if (result.status == PortStatus::closed) {
-            kpi_IOLockUnlock(s->lock);
-            return kIOReturnNotOpen;
-        }
-        if (kpi_IOLockSleep(s->lock, &s->rx_chan, kThreadAbortsafe) == kThreadInterrupted) {
-            kpi_IOLockUnlock(s->lock);
-            return kIOReturnAborted;
-        }
-    }
-    *count = got;
-    kpi_IOLockUnlock(s->lock);
-    return kIOReturnSuccess;
-}
 
 /* --------------------------------------------------------------------------
  * Async bringup thread (zero impact on IOFindBSDRoot / APFS mount latency)
@@ -688,7 +342,7 @@ void bt_bringup_thread(void *arg) {
     }
 
     /* Start UART RX/TX pump thread before publishing BLTH to IOSerialBSDClient */
-    kpi_IOCreateThread(bt_io_worker, s);
+    kpi_IOCreateThread(pectin_bluetooth_worker, s);
     kpi_IOService_registerService(svc, 0u);
     klog("[pectin:bluetooth] Registered IORS232SerialStreamSync 'BLTH' -> /dev/cu.BLTH ready\n");
 }
@@ -743,18 +397,18 @@ bool register_bluetooth() noexcept {
     set_vslot(g_bt_vptr, kpi::kSlotGetMetaClass, bt_get_metaclass);
     set_vslot(g_bt_vptr, kpi::kSlotFree, bt_free);
     set_vslot(g_bt_vptr, kpi::kSlotSerAttach, kpi_IOService_attach);
-    set_vslot(g_bt_vptr, kpi::kSlotSerAcquirePort, bt_acquire_port);
-    set_vslot(g_bt_vptr, kpi::kSlotSerReleasePort, bt_release_port);
-    set_vslot(g_bt_vptr, kpi::kSlotSerSetState, bt_set_state);
-    set_vslot(g_bt_vptr, kpi::kSlotSerGetState, bt_get_state);
-    set_vslot(g_bt_vptr, kpi::kSlotSerWatchState, bt_watch_state);
-    set_vslot(g_bt_vptr, kpi::kSlotSerNextEvent, bt_next_event);
-    set_vslot(g_bt_vptr, kpi::kSlotSerExecuteEvent, bt_execute_event);
-    set_vslot(g_bt_vptr, kpi::kSlotSerRequestEvent, bt_request_event);
-    set_vslot(g_bt_vptr, kpi::kSlotSerEnqueueEvent, bt_enqueue_event);
-    set_vslot(g_bt_vptr, kpi::kSlotSerDequeueEvent, bt_dequeue_event);
-    set_vslot(g_bt_vptr, kpi::kSlotSerEnqueueData, bt_enqueue_data);
-    set_vslot(g_bt_vptr, kpi::kSlotSerDequeueData, bt_dequeue_data);
+    set_vslot(g_bt_vptr, kpi::kSlotSerAcquirePort, pectin_bluetooth_acquire);
+    set_vslot(g_bt_vptr, kpi::kSlotSerReleasePort, pectin_bluetooth_release);
+    set_vslot(g_bt_vptr, kpi::kSlotSerSetState, pectin_bluetooth_set_state);
+    set_vslot(g_bt_vptr, kpi::kSlotSerGetState, pectin_bluetooth_get_state);
+    set_vslot(g_bt_vptr, kpi::kSlotSerWatchState, pectin_bluetooth_watch);
+    set_vslot(g_bt_vptr, kpi::kSlotSerNextEvent, pectin_bluetooth_next);
+    set_vslot(g_bt_vptr, kpi::kSlotSerExecuteEvent, pectin_bluetooth_execute);
+    set_vslot(g_bt_vptr, kpi::kSlotSerRequestEvent, pectin_bluetooth_request);
+    set_vslot(g_bt_vptr, kpi::kSlotSerEnqueueEvent, pectin_bluetooth_enqueue_event);
+    set_vslot(g_bt_vptr, kpi::kSlotSerDequeueEvent, pectin_bluetooth_dequeue_event);
+    set_vslot(g_bt_vptr, kpi::kSlotSerEnqueueData, pectin_bluetooth_enqueue);
+    set_vslot(g_bt_vptr, kpi::kSlotSerDequeueData, pectin_bluetooth_dequeue);
 
     kpi_IORS232SerialStreamSync_ctor(s, g_bt_meta.as_meta());
     install_vptr(s, g_bt_vptr);

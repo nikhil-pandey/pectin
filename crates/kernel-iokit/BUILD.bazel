@@ -50,6 +50,7 @@ rust_library(
     crate_name = "pectin_kernel_iokit",
     edition = "2024",
     visibility = [
+        "//crates/driver-bluetooth:__pkg__",
         "//crates/driver-nvram:__pkg__",
         "//crates/driver-rtc:__pkg__",
     ],

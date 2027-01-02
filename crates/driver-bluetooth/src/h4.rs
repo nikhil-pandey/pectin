@@ -173,7 +173,7 @@ impl H4Commands {
 }
 
 #[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Default)]
 pub struct ChipReports {
     pub queries: u32,
     pub replies: u32,
@@ -197,6 +197,22 @@ pub enum Publication {
 }
 
 impl ChipReports {
+    // Copy just the fields published in IORegistry. A wholesale copy
+    // includes the wire parser state and pulls in memcpy using XNU's x18.
+    #[inline(never)]
+    pub fn snapshot(&self, to: &mut Self) {
+        to.queries = self.queries;
+        to.replies = self.replies;
+        to.substituted = self.substituted;
+        to.cancels = self.cancels;
+        to.cancel_replies = self.cancel_replies;
+        to.withheld = self.withheld;
+        to.completions_withheld = self.completions_withheld;
+        to.status = self.status;
+        to.chip = self.chip;
+        to.length = self.length;
+    }
+
     /// Compare the two worker snapshots. Until the first chip reply, only
     /// the counters have values to publish in the registry.
     pub fn publication(&self, before: &Self) -> Publication {

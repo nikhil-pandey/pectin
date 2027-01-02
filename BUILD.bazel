@@ -14,12 +14,8 @@ exports_files(
 
 exports_files(
     [
-        "drivers/bluetooth/bluetooth_cyw43455.cpp",
-        "drivers/bluetooth/bluetooth_cyw43455.hpp",
         "drivers/display/hdmi_kms_bcm2712.cpp",
         "drivers/display/hdmi_kms_entrypoints.inc",
-        "drivers/ethernet/eth_rp1_macb.hpp",
-        "drivers/serial/stream.hpp",
         "drivers/storage/boot_device.cpp",
         "drivers/storage/boot_device.hpp",
         "kernel/interfaces/26B131.json",

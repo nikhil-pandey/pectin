@@ -52,6 +52,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
+        "//crates/driver-bluetooth:unit",
         "//tests/wifi:sdio_link_native",
     ] + [
         "//tests/wifi:" + suite + "_" + implementation

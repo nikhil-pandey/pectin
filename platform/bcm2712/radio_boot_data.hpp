@@ -19,14 +19,6 @@ constexpr uint32_t load_le32(const uint8_t *bytes) noexcept {
 }
 
 #ifdef PECTIN_CPP_REFERENCE
-constexpr bool valid_bluetooth_hcd_descriptor(const uint8_t *bytes, size_t length) noexcept {
-    // <u64 physical address, u64 size, u32 CRC32, u32 reserved>.
-    return bytes && length == kBluetoothHcdDescriptorBytes &&
-           load_le32(bytes) == kBluetoothHcdPa && !load_le32(bytes + 4) &&
-           load_le32(bytes + 8) == kBluetoothHcdBytes && !load_le32(bytes + 12) &&
-           load_le32(bytes + 16) == kBluetoothHcdCrc32 && !load_le32(bytes + 20);
-}
-
 template <typename WordReader>
 void copy_bytes(WordReader read_word, uint32_t offset, uint8_t *dest, uint32_t size) noexcept {
     while (size) {

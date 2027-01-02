@@ -453,7 +453,27 @@ RTC_IMPORTS = IOKIT_IMPORTS | frozenset({
     "kpi_vtable_IORTC",
     "kpi_vtable_OSMetaClass",
 })
+# UARTA worker and IOSerialFamily methods from bluetooth_cyw43455.cpp.
+BLUETOOTH_IMPORTS = frozenset({
+    "kpi_IOLockLock",
+    "kpi_IOLockSleep",
+    "kpi_IOLockSleepDeadline",
+    "kpi_IOLockUnlock",
+    "kpi_IOLockWakeup",
+    "kpi_IOLog",
+    "kpi_IORegistryEntry_setPropU64",
+    "kpi_IOSimpleLockLock",
+    "kpi_IOSimpleLockUnlock",
+    "kpi_absolutetime_to_nanoseconds",
+    "kpi_assert_wait_deadline",
+    "kpi_clock_get_uptime",
+    "kpi_ml_set_interrupts_enabled",
+    "kpi_nanoseconds_to_absolutetime",
+    "kpi_proc_selfname",
+    "kpi_thread_block",
+})
 KERNEL_IMPORTS = {
+    "driver-bluetooth": BLUETOOTH_IMPORTS,
     "driver-rtc": RTC_IMPORTS,
     "driver-nvram": NVRAM_IMPORTS,
     "driver-storage": STORAGE_IMPORTS,

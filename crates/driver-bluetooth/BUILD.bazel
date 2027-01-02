@@ -1,22 +1,19 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/h4.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 BLUETOOTH_SRCS = [
     "src/boot.rs",
     "src/ffi.rs",
     "src/ffi/boot.rs",
     "src/ffi/port.rs",
+    "src/ffi/uart.rs",
     "src/h4.rs",
     "src/hcd.rs",
     "src/lib.rs",
     "src/port.rs",
     "src/ring.rs",
     "src/session.rs",
+    "src/worker.rs",
 ]
 
 rust_static_library(
@@ -27,23 +24,29 @@ rust_static_library(
     deps = [
         "//crates/driver-serial-stream",
         "//crates/kernel-io-pages",
+        "//crates/kernel-iokit:registration",
         "//crates/platform-firmware",
-    ],
-    visibility = [
-        "//tests/drivers:__pkg__",
-        "//tests/wifi:__pkg__",
     ],
 )
 
 rust_test(
     name = "unit",
     size = "small",
-    srcs = BLUETOOTH_SRCS + ["src/hcd/tests.rs", "src/tests.rs"],
+    srcs = BLUETOOTH_SRCS + [
+        "src/hcd/tests.rs",
+        "src/tests.rs",
+        "src/tests/worker.rs",
+    ],
     crate_root = "src/lib.rs",
+    visibility = [
+        "//crates/driver-serial-stream:__pkg__",
+        "//crates/driver-wifi:__pkg__",
+    ],
     edition = "2024",
     deps = [
         "//crates/driver-serial-stream",
         "//crates/kernel-io-pages",
+        "//crates/kernel-iokit:registration",
         "//crates/platform-firmware",
     ],
 )
@@ -64,6 +67,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:bluetooth_port",
     ],
 )

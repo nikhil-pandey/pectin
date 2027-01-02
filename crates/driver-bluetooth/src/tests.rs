@@ -1,5 +1,7 @@
 //! CYW43455 H4 and locked serial operations from tests/drivers/bluetooth_host_test.cpp at 5004ecd4.
 
+mod worker;
+
 use crate::h4::{ChipReports, H4Commands, H4Receive};
 use crate::port::{Channel, Effects, Port};
 use crate::ring::{RX, Ring, TX};
