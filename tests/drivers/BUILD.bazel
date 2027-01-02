@@ -279,6 +279,8 @@ cc_binary(
         "-Idrivers/usb",
         "-Iplatform/bcm2712",
     ],
+    # Only firmware discovery is hosted. Unused LED and fan workers import XNU.
+    linkopts = ["-Wl,-dead_strip"],
     target_compatible_with = _APPLE_SILICON,
     deps = [
         "//crates/driver-hevc",

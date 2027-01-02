@@ -20,7 +20,7 @@ if test "${1:-}" != --binary; then
             //crates/driver-power //crates/driver-sdhci //crates/driver-sensors //crates/platform-rp1
     )
     run_bootdev() {
-        /usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w \
+        /usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w -Wl,-dead_strip \
             -I "$root/kernel/runtime" -I "$root/platform/bcm2712" -I "$root/drivers/storage" \
             -I "$root/drivers/usb" \
             -I "$OBJ" "$H/bootdev_host_test.cpp" "$root/drivers/storage/boot_device.cpp" "$@" -o "$W/bdtest"
