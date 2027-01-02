@@ -5,6 +5,7 @@
 pub(crate) mod compiler;
 pub(crate) mod ffi;
 mod sys;
+pub use sys::monotonic_us;
 #[cfg(native_shared_jobs)]
 pub use sys::shared;
 

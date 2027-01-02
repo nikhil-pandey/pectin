@@ -8,13 +8,25 @@ use crate::rings::{PAGE, PARAM_CAPACITY, VERTEX_CAPACITY};
 use crate::runtime::report::Report;
 use crate::runtime::{self, Path, Startup};
 use crate::submission::{Recovery, Slots};
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char, c_int, c_void};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-// SAFETY: The adapter owns the file. The logger uses no queue storage and
-// never retains its message.
+// SAFETY: The adapter owns the file and the native mutex. The logger uses
+// no queue storage. pthread.h and stdlib.h lend their pointers synchronously.
 unsafe extern "C" {
     fn pectin_ws_log_line(line: *const c_char);
+    fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
+    fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
+    fn getenv(name: *const c_char) -> *const c_char;
+}
+
+fn gpu_environment() -> u8 {
+    // SAFETY: The name is terminated. Read only the first byte of the
+    // stable startup environment before making any further library calls.
+    unsafe {
+        let value = getenv(c"PECTIN_WS_GPU".as_ptr());
+        if value.is_null() { 0 } else { *value as u8 }
+    }
 }
 
 /// # Safety
@@ -54,39 +66,34 @@ type Buffer = *mut c_void;
 
 #[repr(C)]
 pub(crate) struct Session {
-    lock: unsafe extern "C" fn(),
-    unlock: unsafe extern "C" fn(),
-    environment: unsafe extern "C" fn() -> u8,
+    lock: *mut c_void,
     recovery: *mut Recovery,
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(align_of::<Session>() == 8);
-    assert!(offset_of!(Session, lock) == 0 && offset_of!(Session, unlock) == 8);
-    assert!(offset_of!(Session, environment) == 16);
-    assert!(offset_of!(Session, recovery) == 24 && size_of::<Session>() == 32);
+    assert!(align_of::<Session>() == 8 && size_of::<Session>() == 16);
+    assert!(offset_of!(Session, lock) == 0 && offset_of!(Session, recovery) == 8);
 };
 
 impl Session {
     /// # Safety
-    /// Enter without g_lock. Both operations must use the same native mutex.
+    /// Enter without g_lock. Supply the process-lifetime native mutex.
     /// The body must neither unwind nor reenter or release the lock.
     pub(crate) unsafe fn locked<R>(&self, body: impl FnOnce() -> R) -> R {
-        // SAFETY: The callbacks refer to the process-wide compositor mutex.
-        unsafe { (self.lock)() };
+        // SAFETY: The adapter supplies a statically initialized pthread mutex.
+        unsafe { pthread_mutex_lock(self.lock) };
         let result = body();
         // SAFETY: This thread owns the mutex until the body returns.
-        unsafe { (self.unlock)() };
+        unsafe { pthread_mutex_unlock(self.lock) };
         result
     }
 
     /// # Safety
     /// Enter without g_lock. The mutex guards recovery exclusively and
-    /// the environment and log callbacks cannot reenter the session.
+    /// the logger cannot reenter the session.
     pub(crate) unsafe fn enabled(&self) -> bool {
-        // SAFETY: The reader returns just the first byte of PECTIN_WS_GPU.
-        match runtime::probe(|| unsafe { (self.environment)() }, crate::now_ns) {
+        match runtime::probe(gpu_environment, crate::now_ns) {
             Path::Off => return false,
             Path::On => return true,
             Path::CheckResume => {}

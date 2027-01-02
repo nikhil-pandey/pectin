@@ -4,16 +4,14 @@
 #define PECTIN_RUNTIME_H
 #include "flight.h"
 #include "schedule.h"
+#include <pthread.h>
 #include <stdio.h>
 
 struct pectin_switches { uint64_t next; uint8_t bytes[256]; };
 
-/* Enter unlocked. The two mutex callbacks bracket synchronous, non-reentrant
- * operations. Only the lock holder may use recovery and the resume log. */
+/* Enter unlocked. Only the lock holder may use recovery and the resume log. */
 struct pectin_session {
-   void (*lock)(void);
-   void (*unlock)(void);
-   uint8_t (*environment)(void);
+   pthread_mutex_t *lock;
    struct pectin_recovery *recovery;
 };
 
@@ -51,10 +49,8 @@ bool pectin_try_flush_for(const struct pectin_context *, uintptr_t caller,
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
 CHECK_FIELD(pectin_session, lock, 0);
-CHECK_FIELD(pectin_session, unlock, 8);
-CHECK_FIELD(pectin_session, environment, 16);
-CHECK_LAYOUT(pectin_session, 32, 8);
-CHECK_FIELD(pectin_session, recovery, 24);
+CHECK_LAYOUT(pectin_session, 16, 8);
+CHECK_FIELD(pectin_session, recovery, 8);
 CHECK_LAYOUT(pectin_context, 24, 8);
 CHECK_FIELD(pectin_context, draw, 0);
 CHECK_FIELD(pectin_context, pool, 8);

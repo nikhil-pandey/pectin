@@ -19,6 +19,7 @@ pub use crate::device_ffi::{
     append_trace, now_ns, record_flush, record_latency, record_mfws, record_sync, tracing,
 };
 pub use crate::iokit::ffi::note_write;
+pub use crate::iokit::monotonic_us;
 pub use crate::job::Surface;
 pub use crate::job::format::{BGRA8_UNORM, R8_UINT, RGBA16F};
 #[cfg(native_window_test)]

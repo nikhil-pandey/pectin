@@ -30,14 +30,13 @@ struct pectin_pipelines {
    struct mf_device *device;
    struct mf_render_pipeline *pipelines;
    struct pectin_color_builder (*begin)(void *storage, bool fragment, struct nir_shader **root);
-   uint64_t (*now_us)(void);
 };
 _Static_assert(_Alignof(struct pectin_pipelines) == 8 &&
                offsetof(struct pectin_pipelines, programs) == 0 && offsetof(struct pectin_pipelines, slots) == 8 &&
                offsetof(struct pectin_pipelines, device) == 16 && offsetof(struct pectin_pipelines, pipelines) == 24 &&
-               offsetof(struct pectin_pipelines, begin) == 32 && offsetof(struct pectin_pipelines, now_us) == 40,
+               offsetof(struct pectin_pipelines, begin) == 32,
                "pipeline operations");
-_Static_assert(sizeof(struct pectin_pipelines) == 48, "production pipeline operations");
+_Static_assert(sizeof(struct pectin_pipelines) == 40, "production pipeline operations");
 
 struct pectin_pipeline {
    int op;

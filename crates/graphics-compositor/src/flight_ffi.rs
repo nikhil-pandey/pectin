@@ -20,7 +20,6 @@ type Client = *mut c_void;
 pub(crate) struct Operations {
     queue: *mut Queue,
     parts: *const u32,
-    now_us: unsafe extern "C" fn() -> u64,
     order: *const Native,
     drawn: *mut [Drawn; 256],
     recovery: *mut crate::submission::Recovery,
@@ -42,8 +41,7 @@ impl Device for Backend<'_> {
     }
 
     fn now_us(&self) -> u64 {
-        // SAFETY: Monotonic clock with no access to the locked queue.
-        unsafe { (self.ops.now_us)() }
+        v3d::monotonic_us()
     }
 
     fn wait(&self, sequence: u64) -> bool {
@@ -145,9 +143,9 @@ const _: () = {
     use core::mem::offset_of;
     assert!(align_of::<Operations>() == 8);
     assert!(offset_of!(Operations, queue) == 0 && offset_of!(Operations, parts) == 8);
-    assert!(offset_of!(Operations, now_us) == 16 && offset_of!(Operations, order) == 24);
-    assert!(offset_of!(Operations, drawn) == 32 && offset_of!(Operations, recovery) == 40);
-    assert!(offset_of!(Operations, client) == 48 && size_of::<Operations>() == 56);
+    assert!(offset_of!(Operations, order) == 16 && offset_of!(Operations, drawn) == 24);
+    assert!(offset_of!(Operations, recovery) == 32 && offset_of!(Operations, client) == 40);
+    assert!(size_of::<Operations>() == 48);
 };
 
 #[repr(C)]
@@ -258,8 +256,7 @@ impl flight::Commands for Batch<'_> {
     }
 
     fn now_us(&self) -> u64 {
-        // SAFETY: Native monotonic clock, no access to compositor storage.
-        unsafe { (self.ops.waits.now_us)() }
+        v3d::monotonic_us()
     }
 
     fn submit(&self, job: &Encoded) -> bool {

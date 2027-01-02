@@ -19,7 +19,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include "mfv3d.h"
 #include "mfv3d_iokit.h"
@@ -199,36 +198,8 @@ mfws_log(const char *fmt, ...)
    fflush(g_log);
 }
 
-static uint64_t
-now_us(void)
-{
-   struct timespec ts;
-   clock_gettime(CLOCK_MONOTONIC, &ts);
-   return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
-}
-
-static uint8_t
-gpu_environment(void)
-{
-   const char *value = getenv("PECTIN_WS_GPU");
-   return value ? (uint8_t)value[0] : 0;
-}
-
-static void
-lock_compositor(void)
-{
-   pthread_mutex_lock(&g_lock);
-}
-
-static void
-unlock_compositor(void)
-{
-   pthread_mutex_unlock(&g_lock);
-}
-
 static const struct pectin_session g_session = {
-   .lock = lock_compositor, .unlock = unlock_compositor,
-   .environment = gpu_environment, .recovery = &g_recovery,
+   .lock = &g_lock, .recovery = &g_recovery,
 };
 
 static FILE *
@@ -285,14 +256,14 @@ _Static_assert(sizeof(struct mf_render_pipeline) == 256 && _Alignof(struct mf_re
 
 static const struct pectin_pipelines g_pipelines = {
    .programs = &g_cprogs, .slots = &g_pipe_slots, .device = &g_dev, .pipelines = g_pipes,
-   .begin = begin_color_shader, .now_us = now_us,
+   .begin = begin_color_shader,
 };
 
 /* ---- batches ---------------------------------------------------------------- */
 
 static const struct pectin_wait_ops g_wait = {
    .queue = &g_queue, .parts = &g_batch.record.parts,
-   .now_us = now_us, .order = &g_order, .drawn = g_drawn, .recovery = &g_recovery,
+   .order = &g_order, .drawn = g_drawn, .recovery = &g_recovery,
    .client = &g_kio,
 };
 

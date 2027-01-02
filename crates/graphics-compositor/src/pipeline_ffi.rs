@@ -37,7 +37,6 @@ pub(crate) struct Pipelines {
     device: *mut c_void,
     pipelines: *mut c_void,
     begin: BeginShader,
-    now_us: unsafe extern "C" fn() -> u64,
 }
 
 const _: () = {
@@ -46,8 +45,7 @@ const _: () = {
     assert!(align_of::<Pipelines>() == 8);
     assert!(offset_of!(Pipelines, programs) == 0 && offset_of!(Pipelines, slots) == 8);
     assert!(offset_of!(Pipelines, device) == 16 && offset_of!(Pipelines, pipelines) == 24);
-    assert!(offset_of!(Pipelines, begin) == 32 && offset_of!(Pipelines, now_us) == 40);
-    assert!(size_of::<Pipelines>() == 48);
+    assert!(offset_of!(Pipelines, begin) == 32 && size_of::<Pipelines>() == 40);
 };
 
 impl Pipelines {
@@ -71,8 +69,7 @@ impl Pipelines {
     unsafe fn compile(&self, index: u32, key: u64, plan: CompilePlan) -> bool {
         // SAFETY: This unused output is in the disjoint native pipeline array.
         let out = unsafe { crate::v3d::pipeline_at(self.pipelines, index) };
-        // SAFETY: Clock and log callbacks are synchronous and do not reenter.
-        let start = unsafe { (self.now_us)() };
+        let start = crate::v3d::monotonic_us();
         let mut storage = MaybeUninit::uninit();
         let mut vs = core::ptr::null_mut();
         let mut fs = core::ptr::null_mut();
@@ -90,20 +87,18 @@ impl Pipelines {
         let count = unsafe {
             crate::v3d::compile_pipeline(self.device, [vs, fs], &plan.components, plan.target, out)
         };
-        // SAFETY: Read the clock after both stages and report only copied values.
+        let elapsed = crate::v3d::monotonic_us().wrapping_sub(start);
+        let status = if count.is_some() {
+            "compiled"
+        } else {
+            "FAILED"
+        };
+        let instructions = count.unwrap_or(0);
+        // SAFETY: The compositor lock guards the log through compilation.
         unsafe {
-            let elapsed = (self.now_us)().wrapping_sub(start);
-            {
-                let status = if count.is_some() {
-                    "compiled"
-                } else {
-                    "FAILED"
-                };
-                let instructions = count.unwrap_or(0);
-                crate::runtime_ffi::log(crate::runtime::report::Report::new(format_args!(
-                    "mfws: pipeline 0x{key:010x} {status} ({elapsed} us, fs {instructions} QPU instructions)"
-                )));
-            }
+            crate::runtime_ffi::log(crate::runtime::report::Report::new(format_args!(
+                "mfws: pipeline 0x{key:010x} {status} ({elapsed} us, fs {instructions} QPU instructions)"
+            )));
         }
         count.is_some()
     }

@@ -315,6 +315,15 @@ pub(super) fn monotonic() -> Timespec {
     time
 }
 
+/// Read CLOCK_MONOTONIC in microseconds for compositor timings. Truncate
+/// each timestamp before subtraction, as in the original compositor.
+pub fn monotonic_us() -> u64 {
+    let time = monotonic();
+    (time.sec as u64)
+        .wrapping_mul(1_000_000)
+        .wrapping_add(time.nsec as u64 / 1_000)
+}
+
 impl Timespec {
     pub(super) fn elapsed_us(self) -> u64 {
         let end = monotonic();

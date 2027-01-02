@@ -21,8 +21,7 @@ struct pectin_timing { uint64_t total, submission, wait, batches; };
 
 /* Synchronous operations under g_lock. Rust snapshots the failure before
  * releasing receipts.
- * BOs and the IOKit client stay live through completion and any post-sync.
- * No callback retains pointers. */
+ * BOs and the IOKit client stay live through completion and any post-sync. */
 struct mf_iokit;
 struct pectin_order;
 struct drawn;
@@ -30,7 +29,6 @@ struct pectin_ws_failure { uint64_t number, seconds; };
 struct pectin_wait_ops {
    struct pectin_flights *queue;
    const uint32_t *parts;
-   uint64_t (*now_us)(void);
    const struct pectin_order *order;
    struct drawn *drawn;
    struct pectin_recovery *recovery;
@@ -88,12 +86,11 @@ CHECK_FIELD(pectin_timing, wait, 16);
 CHECK_FIELD(pectin_timing, batches, 24);
 CHECK_FIELD(pectin_wait_ops, queue, 0);
 CHECK_FIELD(pectin_wait_ops, parts, 8);
-CHECK_FIELD(pectin_wait_ops, now_us, 16);
-CHECK_FIELD(pectin_wait_ops, order, 24);
-CHECK_FIELD(pectin_wait_ops, drawn, 32);
-CHECK_FIELD(pectin_wait_ops, recovery, 40);
-CHECK_LAYOUT(pectin_wait_ops, 56, 8);
-CHECK_FIELD(pectin_wait_ops, client, 48);
+CHECK_FIELD(pectin_wait_ops, order, 16);
+CHECK_FIELD(pectin_wait_ops, drawn, 24);
+CHECK_FIELD(pectin_wait_ops, recovery, 32);
+CHECK_LAYOUT(pectin_wait_ops, 48, 8);
+CHECK_FIELD(pectin_wait_ops, client, 40);
 _Static_assert(MF_PART_DONE == 1, "synchronous receipt");
 CHECK_FIELD(pectin_finish, waits, 0);
 CHECK_FIELD(pectin_finish, client, 8);
