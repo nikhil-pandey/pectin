@@ -20,7 +20,7 @@ pub(crate) mod texture;
 #[cfg(native_reflection_test)]
 mod workload;
 #[cfg(native_reflection_test)]
-pub(crate) use workload::{fixture_shape, wide_shape};
+pub(crate) use workload::{fixture_shape, texture_shape, wide_shape};
 
 // SAFETY: llvm-c/Core.h uses borrowed opaque pointers for all handles.
 // air_analysis.h checks LLVMTypeKind, LLVMOpcode and LLVMLinkage against

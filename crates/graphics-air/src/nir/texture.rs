@@ -1,19 +1,10 @@
-//! Mesa texture builders and the synchronous operand lookup in air_lower.h.
+//! Mesa texture builders and synchronous LLVM operand lookup.
 
 use super::{Builder, Def, Pred, values::Values};
 use crate::air2nir::texture::Resource;
 use crate::llvm::{Value, ir::Instruction};
-#[cfg(feature = "comparison")]
-use crate::{
-    air2nir::texture::{self, Output},
-    llvm::ir::PointerSource,
-};
-#[cfg(feature = "comparison")]
-use core::ffi::c_char;
 use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
-#[cfg(feature = "comparison")]
-use core::ptr::{null, null_mut};
 
 // The linked Mesa headers check these values in air_math_abi.c.
 #[repr(u32)]
@@ -151,28 +142,6 @@ pub(crate) struct Operand<'a> {
     pub(super) slot: u32,
 }
 
-#[cfg(feature = "comparison")]
-#[repr(C)]
-struct ResultSlot {
-    value: *mut c_void,
-    error: *const c_char,
-    kind: u32,
-    slot: u32,
-    dimension: u8,
-    gradients: bool,
-}
-
-#[cfg(feature = "comparison")]
-const _: () = {
-    assert!(align_of::<Operand>() == 8);
-    assert!(size_of::<Operand>() == 16 && offset_of!(Operand, kind) == 8);
-    assert!(offset_of!(Operand, slot) == 12);
-    assert!(align_of::<ResultSlot>() == 8);
-    assert!(size_of::<ResultSlot>() == 32 && offset_of!(ResultSlot, error) == 8);
-    assert!(offset_of!(ResultSlot, kind) == 16 && offset_of!(ResultSlot, slot) == 20);
-    assert!(offset_of!(ResultSlot, dimension) == 24 && offset_of!(ResultSlot, gradients) == 25);
-};
-
 pub(crate) trait Lookup<'a> {
     fn definition(&mut self, value: Value<'a>, keep_undef: bool) -> Option<Def<'a>>;
     fn binding(&mut self, value: Value<'a>) -> Operand<'a>;
@@ -186,34 +155,6 @@ impl<'a> Lookup<'a> for &mut Values<'a> {
 
     fn binding(&mut self, value: Value<'a>) -> Operand<'a> {
         self.resource(value)
-    }
-}
-
-#[cfg(feature = "comparison")]
-#[repr(C)]
-pub(super) struct Script<'a> {
-    data: *mut c_void,
-    read: unsafe extern "C" fn(*mut c_void, Value<'a>, bool) -> Operand<'a>,
-}
-
-#[cfg(feature = "comparison")]
-const _: () = {
-    type Reader = Script<'static>;
-    assert!(size_of::<Reader>() == 16 && align_of::<Reader>() == 8);
-    assert!(offset_of!(Reader, data) == 0 && offset_of!(Reader, read) == 8);
-};
-
-#[cfg(feature = "comparison")]
-impl<'a> Lookup<'a> for Script<'a> {
-    fn definition(&mut self, value: Value<'a>, _keep_undef: bool) -> Option<Def<'a>> {
-        // SAFETY: The script supplies a shader-owned definition or null.
-        let def = unsafe { (self.read)(self.data, value, true) }.def;
-        (!def.0.is_null()).then_some(def)
-    }
-
-    fn binding(&mut self, value: Value<'a>) -> Operand<'a> {
-        // SAFETY: The script supplies the operand's slot and optional definition.
-        unsafe { (self.read)(self.data, value, false) }
     }
 }
 
@@ -289,60 +230,4 @@ impl<'a, L: Lookup<'a>> Call<'a, L> {
             nonnull: (operand.kind == 8 && !nn.0.is_null()).then_some(Pred(nn.0, nn.1)),
         })
     }
-}
-
-/// # Safety
-/// Supply a live call instruction and its argument count, an exclusive
-/// builder and a writable output. The
-/// comparison supplies a synchronous lookup bound to the builder returning
-/// a definition from this shader or null, and an optional texture predicate
-/// or shared pointer offset for a resource.
-// SAFETY: Sole definition of mf_air_texture_call in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_texture_call<'a>(
-    b: Builder<'a>,
-    value: Value<'a>,
-    count: u32,
-    fragment: bool,
-    int64: bool,
-    lookup: Script<'a>,
-    out: *mut ResultSlot,
-) -> bool {
-    let PointerSource::Instruction(inst) = value.pointer_source() else {
-        return false;
-    };
-    let mut call = Call {
-        lookup,
-        inst,
-        count,
-        fragment,
-        int64,
-    };
-    let mut effects = texture::Effects::default();
-    let Some(result) = texture::emit(b, &mut call, &mut effects) else {
-        return false;
-    };
-    let mut slot = ResultSlot {
-        value: null_mut(),
-        error: null(),
-        kind: 0,
-        slot: effects.slot.unwrap_or(u32::MAX),
-        dimension: effects.dimension,
-        gradients: effects.gradients,
-    };
-    match result {
-        Ok(Output::Value(value)) => slot.value = value.0,
-        Ok(Output::Sample(value)) => {
-            slot.kind = 1;
-            slot.value = value.0;
-        }
-        Ok(Output::Texture) => slot.kind = 8,
-        Ok(Output::Sampler) => slot.kind = 9,
-        Ok(Output::Store) => {}
-        Err(error) => slot.error = error.as_ptr(),
-    }
-    // SAFETY: The caller owns an aligned, writable mf_air_texture_result.
-    unsafe { out.write(slot) };
-    true
 }

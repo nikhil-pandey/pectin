@@ -6,9 +6,11 @@ use crate::llvm::{Value, ir::wide_shape};
 mod arithmetic;
 mod imageblock;
 mod simd;
+mod texture;
 pub(crate) use arithmetic::compare as compare_arithmetic;
 pub(crate) use imageblock::compare as compare_imageblock;
 pub(crate) use simd::compare as compare_simd;
+pub(crate) use texture::compare as compare_texture;
 
 fn undef<'a>(b: Builder<'a>, value: Value<'_>) -> Def<'a> {
     let (ok, width, bits, _) = wide_shape(value);

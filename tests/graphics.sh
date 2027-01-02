@@ -205,11 +205,10 @@ xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ./air2nir_fc .
 
-xcrun clang $CFLAGS -I"$llvm_inc" -DPECTIN_AIR_NIR_TEST -c \
-    "$root/crates/graphics-air/native/air_math_abi.c" -o reflect_abi.o
-xcrun clang $CFLAGS -UNDEBUG -I"$root" -I"$llvm_inc" -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
-    "$root/tests/graphics/reflect/fixtures.c" -o reflect_parity \
-    bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a reflect_abi.o "$out/obj/air_nir_abi.o" \
+xcrun clang $CFLAGS -I"$llvm_inc" -DPECTIN_AIR_NIR_TEST -Wl,-dead_strip \
+    -mmacosx-version-min="$(sw_vers -productVersion)" \
+    "$root/crates/graphics-air/native/air_math_abi.c" -o reflect_parity \
+    bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out/obj/air_nir_abi.o" \
     "$out/lib/libpectin_mesa.a" \
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}"
 ./reflect_parity "${reflection_modules[@]}" fc_null_fragment.bc pointer_walks.bc \

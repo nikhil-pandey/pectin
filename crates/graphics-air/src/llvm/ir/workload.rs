@@ -9,7 +9,7 @@ use core::slice;
 use std::ffi::CString;
 
 mod analysis;
-pub(crate) use analysis::{fixture_shape, wide_shape};
+pub(crate) use analysis::{fixture_shape, texture_shape, wide_shape};
 mod flow;
 mod pointer;
 
@@ -34,12 +34,6 @@ unsafe extern "C" {
     fn LLVMGetIncomingValue(phi: Handle, index: u32) -> Handle;
     fn LLVMCountParams(function: Handle) -> u32;
     fn LLVMGetParam(function: Handle, index: u32) -> Handle;
-}
-
-// The remaining native comparisons in tests/graphics/reflect/fixtures.c
-// borrow the given calls synchronously.
-unsafe extern "C" {
-    fn compare_texture(inst: Value<'_>) -> u32;
 }
 
 impl Module {
@@ -152,8 +146,7 @@ impl<'m> Function<'m> {
         for inst in self.value.instructions() {
             self.compare_value(inst.value(), counts);
             if inst.opcode() == opcode::CALL {
-                // SAFETY: These probes inspect a verified call and borrow its module.
-                counts.textures += unsafe { compare_texture(inst.value()) } as usize;
+                counts.textures += nir::reflection::compare_texture(inst);
                 counts.simd += nir::reflection::compare_simd(inst);
                 counts.imageblock += nir::reflection::compare_imageblock(inst);
                 if arithmetic {

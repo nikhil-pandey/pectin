@@ -28,47 +28,4 @@ _Static_assert(sizeof(struct mf_air_address) == 56 && _Alignof(struct mf_air_add
                offsetof(struct mf_air_address, nn) == 40 && offsetof(struct mf_air_address, which) == 48,
                "AIR address layout");
 
-#ifdef PECTIN_AIR_POINTER_TEST
-struct mf_air_texture_operand;
-typedef struct {
-   void *data;
-   struct mf_air_texture_operand (*read)(void *, LLVMValueRef, bool);
-} mf_air_texture_lookup;
-_Static_assert(sizeof(mf_air_texture_lookup) == 16 && _Alignof(mf_air_texture_lookup) == 8 &&
-               offsetof(mf_air_texture_lookup, data) == 0 && offsetof(mf_air_texture_lookup, read) == 8,
-               "AIR comparison readers");
-
-/* The texture translator resolves operands lazily. A plain lookup yields
- * a shader-owned definition. A resource lookup supplies its kind, slot and
- * optional texture predicate or AV_PTR_SHARED byte offset in def. It borrows the translator
- * only for this call and leaves the LLVM module unmodified. */
-struct mf_air_texture_operand {
-   nir_def *def;
-   enum aval_kind kind;
-   uint32_t slot;
-};
-struct mf_air_texture_result {
-   nir_def *value;
-   const char *error;
-   enum aval_kind kind;
-   uint32_t slot;
-   uint8_t dimension;
-   bool gradients;
-};
-_Static_assert(_Alignof(struct mf_air_texture_operand) == 8 && _Alignof(struct mf_air_texture_result) == 8,
-               "AIR texture record alignment");
-_Static_assert(sizeof(struct mf_air_texture_operand) == 16 && offsetof(struct mf_air_texture_operand, kind) == 8 &&
-               offsetof(struct mf_air_texture_operand, slot) == 12, "AIR texture operand");
-_Static_assert(sizeof(struct mf_air_texture_result) == 32 && offsetof(struct mf_air_texture_result, error) == 8 &&
-               offsetof(struct mf_air_texture_result, kind) == 16 && offsetof(struct mf_air_texture_result, slot) == 20 &&
-               offsetof(struct mf_air_texture_result, dimension) == 24 &&
-               offsetof(struct mf_air_texture_result, gradients) == 25, "AIR texture result");
-
-/* False leaves other intrinsics untouched. On success, AV_AGG denotes a
- * sample plus status. An empty AV_VALUE is an image write. */
-bool mf_air_texture_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool fragment, bool int64,
-                         mf_air_texture_lookup lookup, struct mf_air_texture_result *out);
-
-#endif
-
 #endif

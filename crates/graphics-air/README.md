@@ -121,7 +121,14 @@ retains the field traversal, type numbers, stage selection, depth limit and diag
 [assembled module fixture](src/llvm/ir/workload.rs) reads every module through LLVM, including globals and
 non-entry functions. It compares all members, elements and names while ignoring owner addresses and padding.
 The [analysis reference](src/llvm/ir/workload/analysis.rs) separately checks type widths, pointer uses,
-64-bit arithmetic, device stores and global initializers.
+64-bit arithmetic, device stores and global initializers. The [pointer walks](src/llvm/ir/workload/pointer.rs)
+and [control-flow queries](src/llvm/ir/workload/flow.rs) run on the same borrowed module.
+[Specialization](src/llvm/ir/specialize/workload.rs) compares diagnostics and printed IR on separate clones.
+
+The [AIR call comparisons](src/nir/reflection.rs) build independent reference graphs and compare their serialized
+NIR before lowering. They cover nine imageblock modes, six arithmetic modes and six SIMD modes. The
+[texture comparison](src/nir/reflection/texture.rs) checks six binding combinations in both compute and
+fragment shaders. It tracks operand identities so exchanging equally typed gradients changes the result.
 
 The stitching workload checks [complete Metal replies](src/stitch/ffi/tests/reply.rs) against fixed lengths, offsets and fields,
 including the 64-member structure and final padding. The function-constant cases verify the records and

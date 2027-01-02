@@ -11,7 +11,7 @@ crate-type = ["rlib", "staticlib"]
 [features]
 # The renderer supplies the panic runtime.
 hosted = []
-# Only the standalone AIR comparisons call individual pointer walks and stores.
+# The standalone stitch checker reads captured bitcode with real LLVM.
 comparison = []
 # The compiler's retained sampling and texel fixtures call the C block decoder.
 compiler-test = []

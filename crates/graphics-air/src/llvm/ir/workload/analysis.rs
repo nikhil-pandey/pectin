@@ -11,6 +11,8 @@ unsafe extern "C" {
     fn LLVMIsAFCmpInst(value: Handle) -> Handle;
     fn LLVMIsABinaryOperator(value: Handle) -> Handle;
     fn LLVMIsAStoreInst(value: Handle) -> Handle;
+    fn LLVMCountStructElementTypes(ty: Handle) -> u32;
+    fn LLVMStructGetTypeAtIndex(ty: Handle, index: u32) -> Handle;
 }
 
 // Read the type directly, independently of the translator's read_type.
@@ -23,11 +25,19 @@ struct Type {
 
 impl Type {
     fn of(value: Value<'_>) -> Self {
+        Self::read(value, false)
+    }
+
+    fn read(value: Value<'_>, texture: bool) -> Self {
         assert!(value.present());
         // SAFETY: The immutable module owns this value and every queried
         // type. Each type-specific query is guarded by its LLVMTypeKind.
         unsafe {
             let mut ty = LLVMTypeOf(value.0);
+            if texture && LLVMGetTypeKind(ty) == 10 {
+                assert_ne!(LLVMCountStructElementTypes(ty), 0);
+                ty = LLVMStructGetTypeAtIndex(ty, 0);
+            }
             let mut width = 1;
             if LLVMGetTypeKind(ty) == 13 {
                 width = LLVMGetVectorSize(ty);
@@ -81,7 +91,15 @@ pub(crate) fn wide_shape(value: Value<'_>) -> (bool, u32, u32, bool) {
 }
 
 pub(crate) fn fixture_shape(value: Value<'_>, int64: bool) -> (bool, u32, u32, bool) {
-    let ty = Type::of(value);
+    shape(Type::of(value), int64)
+}
+
+pub(crate) fn texture_shape(value: Value<'_>) -> (u32, u32, bool) {
+    let (_, width, bits, float) = shape(Type::read(value, true), true);
+    (width, bits, float)
+}
+
+fn shape(ty: Type, int64: bool) -> (bool, u32, u32, bool) {
     let (supported, width, bits, float) = ty.shape(int64);
     (
         supported,
