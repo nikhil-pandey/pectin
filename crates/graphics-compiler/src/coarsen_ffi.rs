@@ -7,6 +7,7 @@
 )]
 
 pub(crate) mod analysis;
+mod edges;
 pub(crate) mod hoist;
 pub(crate) mod instructions;
 pub(crate) mod passes;
@@ -26,8 +27,7 @@ use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 
-// Identities are invariant over one synchronous pass and never dereferenced
-// by Rust. Mesa owns the graph, builder storage and all newly allocated values.
+// Identities are invariant over one synchronous pass. Mesa owns the graph, builder storage and all newly allocated values.
 macro_rules! handles {
     ($($vis:vis $name:ident),*) => {$(
         #[repr(transparent)]
@@ -119,7 +119,6 @@ pub(crate) enum Name {
     Slot,
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Edge<'a> {
     src: Source<'a>,
@@ -145,10 +144,6 @@ const _: () = {
     assert!(offset_of!(Fields, barriers) == 15);
     assert!(size_of::<Cursor>() == 16 && align_of::<Cursor>() == 8);
     assert!(offset_of!(Cursor, node) == 0 && offset_of!(Cursor, instruction) == 8);
-    assert!(size_of::<Edge>() == 32 && align_of::<Edge>() == 8);
-    assert!(
-        offset_of!(Edge, src) == 0 && offset_of!(Edge, def) == 8 && offset_of!(Edge, site) == 16
-    );
 };
 
 // These capabilities have no public constructor. In particular, immutable
@@ -227,28 +222,23 @@ operations! {
     1 finish(Ctx<'a>) -> ();
     2 instruction(Instr<'a>) -> Fields;
     3 next_site(Ctx<'a>, Option<Flow<'a>>, bool, &mut Cursor<'a>, &mut MaybeUninit<Site<'a>>, &mut MaybeUninit<Fields>) -> bool;
-    4 sources(Site<'a>, *mut Edge<'a>, usize) -> usize;
-    5 next_use(Def<'a>, Option<Source<'a>>, &mut MaybeUninit<Edge<'a>>) -> bool;
-    6 def(Instr<'a>) -> Option<Def<'a>>;
-    7 producer(Def<'a>) -> Instr<'a>;
-    8 shape(Def<'a>) -> Shape;
-    9 deref(Instr<'a>) -> Option<Var<'a>>;
-    10 phis(Ctx<'a>, Flow<'a>, bool) -> ();
-    11 first_phi(Ctx<'a>) -> Option<Def<'a>>;
-    12 lower_phi(Ctx<'a>, Var<'a>) -> ();
-    13 hoist(Ctx<'a>, Instr<'a>) -> ();
-    14 rewrite(Source<'a>, Def<'a>) -> ();
-    15 replace(Def<'a>, Def<'a>) -> ();
-    16 remove(Instr<'a>) -> ();
-    17 store(Builder<'a>, Var<'a>, Def<'a>, u32) -> ();
-    18 variable(Ctx<'a>, Shape, Name) -> Option<Var<'a>>;
-    19 split(Flow<'a>, Site<'a>) -> Option<Flow<'a>>;
-    20 extract(Ctx<'a>, Site<'a>, Site<'a>) -> Option<Builder<'a>>;
-    21 reinsert(Ctx<'a>, Option<If<'a>>, Def<'a>) -> Option<Builder<'a>>;
-    22 at_entry(Ctx<'a>) -> Option<Builder<'a>>;
-    23 at_site(Ctx<'a>, Site<'a>) -> Option<Builder<'a>>;
-    24 after_def(Ctx<'a>, Def<'a>) -> Option<Builder<'a>>;
-    25 load(Builder<'a>, Var<'a>) -> Option<Def<'a>>;
+    4 deref(Instr<'a>) -> Option<Var<'a>>;
+    5 phis(Ctx<'a>, Flow<'a>, bool) -> ();
+    6 first_phi(Ctx<'a>) -> Option<Def<'a>>;
+    7 lower_phi(Ctx<'a>, Var<'a>) -> ();
+    8 hoist(Ctx<'a>, Instr<'a>) -> ();
+    9 rewrite(Source<'a>, Def<'a>) -> ();
+    10 replace(Def<'a>, Def<'a>) -> ();
+    11 remove(Instr<'a>) -> ();
+    12 store(Builder<'a>, Var<'a>, Def<'a>, u32) -> ();
+    13 variable(Ctx<'a>, Shape, Name) -> Option<Var<'a>>;
+    14 split(Flow<'a>, Site<'a>) -> Option<Flow<'a>>;
+    15 extract(Ctx<'a>, Site<'a>, Site<'a>) -> Option<Builder<'a>>;
+    16 reinsert(Ctx<'a>, Option<If<'a>>, Def<'a>) -> Option<Builder<'a>>;
+    17 at_entry(Ctx<'a>) -> Option<Builder<'a>>;
+    18 at_site(Ctx<'a>, Site<'a>) -> Option<Builder<'a>>;
+    19 after_def(Ctx<'a>, Def<'a>) -> Option<Builder<'a>>;
+    20 load(Builder<'a>, Var<'a>) -> Option<Def<'a>>;
 }
 
 // Check that each producer is still linked before borrowing its definition
@@ -258,7 +248,7 @@ macro_rules! emit {
         impl<'a> Emit<'a> {
             $(
                 pub(crate) fn $op(&self, $($param:$input),*) -> Def<'a> {
-                    $($param.validate(self.ops);)*
+                    $($param.validate();)*
                     self.builder.alu().$method($($param),*)$(.$convert())?
                 }
             )*
@@ -300,20 +290,20 @@ const _: () = {
     assert!(offset_of!(Site, instr) == 0 && offset_of!(Site, node) == 8);
     assert!(size_of::<Shape>() == 8 && align_of::<Shape>() == 4);
     assert!(offset_of!(Shape, components) == 0 && offset_of!(Shape, bits) == 4);
-    assert!(size_of::<Ops>() == 26 * 8 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 21 * 8 && align_of::<Ops>() == 8);
 };
 
-trait Operand<'a> {
-    fn validate(&self, _ops: &Ops<'a>) {}
+trait Operand {
+    fn validate(&self) {}
 }
-impl Operand<'_> for i32 {}
-impl Operand<'_> for u32 {}
-impl Operand<'_> for u64 {}
-impl<'a> Operand<'a> for Def<'a> {
-    fn validate(&self, ops: &Ops<'a>) {
-        // SAFETY: Mesa retains instruction storage until cleanup. wg_shape
-        // verifies that the producer is still linked before exposing its type.
-        unsafe { (ops.shape)(*self) };
+impl Operand for i32 {}
+impl Operand for u32 {}
+impl Operand for u64 {}
+impl Operand for Def<'_> {
+    fn validate(&self) {
+        // SAFETY: Mesa retains instruction storage until cleanup. Verify the
+        // producer is still linked before using an operand for emission.
+        unsafe { self.producer() };
     }
 }
 
@@ -327,8 +317,8 @@ impl Shape {
 
 impl<'a> Emit<'a> {
     pub(crate) fn store(&self, var: Var<'a>, value: Def<'a>) {
-        // SAFETY: wg_shape checks that this pass-local definition is live.
-        let shape = unsafe { (self.ops.shape)(value) };
+        // SAFETY: The shader retains the definition for this store.
+        let shape = unsafe { value.checked_shape() };
         shape.check();
         // SAFETY: Variables live through the pass. The mask covers exactly
         // the components of the stored value, and this cursor is current.
@@ -349,8 +339,8 @@ impl<'a> Emit<'a> {
 impl<'a> Read<'a> {
     pub(crate) fn producer(&self, def: Def<'a>) -> Instr<'a> {
         // SAFETY: Every definition comes from this graph and retains its
-        // enclosing instruction, which wg_producer checks for membership.
-        unsafe { (self.0.producer)(def) }
+        // enclosing instruction. Verify its membership before use.
+        unsafe { def.producer() }
     }
 
     pub(crate) fn kind(&self, i: Instr<'a>) -> Kind {
@@ -360,21 +350,8 @@ impl<'a> Read<'a> {
     }
 
     pub(crate) fn operands(&self, site: Site<'a>) -> Vec<Edge<'a>> {
-        // SAFETY: With zero capacity wg_sources counts the operands of
-        // this linked site without accessing the output pointer.
-        let count = unsafe { (self.0.sources)(site, core::ptr::null_mut(), 0) };
-        let mut edges = Vec::with_capacity(count);
-        if count != 0 {
-            // SAFETY: No graph edits intervene. Mesa writes at most count
-            // complete records, in source order, and retains no pointer.
-            // Publish the initialized prefix only after verifying its size.
-            unsafe {
-                let written = (self.0.sources)(site, edges.as_mut_ptr(), count);
-                assert_eq!(written, count);
-                edges.set_len(written);
-            }
-        }
-        edges
+        // SAFETY: No graph edits intervene between the count and fill.
+        unsafe { edges::operands(site) }
     }
 }
 
@@ -421,29 +398,18 @@ impl<'a> Graph<'a> {
     }
 
     pub(crate) fn uses(&self, def: Def<'a>) -> Vec<Edge<'a>> {
-        let mut edges = Vec::new();
-        let mut previous = None;
-        let mut edge = MaybeUninit::uninit();
-        // SAFETY: The producer stays linked. Only pass back the most
-        // recent use of the same definition, with no edits between steps.
-        while unsafe { (self.read.0.next_use)(def, previous, &mut edge) } {
-            // SAFETY: A successful advance initialized the whole edge,
-            // including the identity of an owning if or instruction.
-            let next = unsafe { edge.assume_init_read() };
-            previous = Some(next.src);
-            edges.push(next);
-        }
-        edges
+        // SAFETY: This graph pins the definition and all its current uses.
+        unsafe { edges::uses(def) }.collect()
     }
 
     pub(crate) fn def(&self, i: Instr<'a>) -> Option<Def<'a>> {
-        // SAFETY: wg_def checks membership and permits instructions with no result.
-        unsafe { (self.read.0.def)(i) }
+        // SAFETY: The graph retains the instruction and its result, if any.
+        unsafe { i.definition() }
     }
 
     pub(crate) fn shape(&self, def: Def<'a>) -> Shape {
-        // SAFETY: wg_shape checks that this pass-local definition is live.
-        unsafe { (self.read.0.shape)(def) }
+        // SAFETY: The definition belongs to the current pass.
+        unsafe { def.checked_shape() }
     }
 
     pub(crate) fn deref(&self, i: Instr<'a>) -> Option<Var<'a>> {

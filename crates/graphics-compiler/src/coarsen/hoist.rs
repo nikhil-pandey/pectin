@@ -6,7 +6,7 @@
 use super::{Item, Kind, List, uniform, visit};
 use crate::coarsen_ffi::{
     Def, Flow, Instr, Read,
-    hoist::{Descriptor, Inspect, Message},
+    hoist::{Descriptor, Message},
 };
 
 const MAX_DEPTH: u8 = 12;
@@ -123,7 +123,7 @@ pub(crate) fn constant<D>(
 // too complex to treat the conversion itself as transparent.
 #[derive(Clone, Copy)]
 struct Scalar<'r, 'a> {
-    graph: &'r Inspect<'a>,
+    graph: &'r Read<'a>,
     def: Def<'a>,
     channel: u32,
     depth: u8,
@@ -336,14 +336,7 @@ fn trailing(rest: &[Item<'_>], outer: bool) -> bool {
 }
 
 impl<'a> Plan<'a> {
-    fn list(
-        &mut self,
-        read: &Read<'a>,
-        graph: &Inspect<'a>,
-        list: &List<'a>,
-        local: [u32; 3],
-        outer: bool,
-    ) {
+    fn list(&mut self, graph: &Read<'a>, list: &List<'a>, local: [u32; 3], outer: bool) {
         let mut preceded = false;
         for (index, item) in list.items.iter().enumerate() {
             // The mailbox's final barrier is inserted after the merge phis.
@@ -354,17 +347,17 @@ impl<'a> Plan<'a> {
             let after = || trailing(&list.items[index + 1..], outer);
             if item.kind == Kind::If {
                 let guard = item.site.flow().unwrap();
-                let def = read.operands(item.site)[0].def;
+                let def = graph.operands(item.site)[0].def;
                 let condition = Scalar {
                     graph,
                     def,
                     channel: 0,
                     depth: 0,
                 };
-                if item.barrier() || uniform(read, def, 0) {
+                if item.barrier() || uniform(graph, def, 0) {
                     let post = after();
                     for child in &item.children {
-                        self.list(read, graph, child, local, post);
+                        self.list(graph, child, local, post);
                     }
                 } else if let Some((flush, constant_slot)) = item.guarded_flush() {
                     // Removing the guard deletes merge phis, even if both
@@ -419,8 +412,7 @@ impl<'a> Plan<'a> {
 }
 
 pub(crate) fn plan<'a>(
-    read: &Read<'a>,
-    graph: &Inspect<'a>,
+    graph: &Read<'a>,
     body: &List<'a>,
     local: [u32; 3],
     shared: u32,
@@ -430,7 +422,7 @@ pub(crate) fn plan<'a>(
         shared,
         mailbox: None,
     };
-    result.list(read, graph, body, local, false);
+    result.list(graph, body, local, false);
     result
 }
 

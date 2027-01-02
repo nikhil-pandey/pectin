@@ -21,6 +21,7 @@ COMPILER_SRCS = [
     "src/coarsen/hoist.rs",
     "src/coarsen_ffi.rs",
     "src/coarsen_ffi/analysis.rs",
+    "src/coarsen_ffi/edges.rs",
     "src/coarsen_ffi/hoist.rs",
     "src/coarsen_ffi/hoist/edits.rs",
     "src/coarsen_ffi/instructions.rs",

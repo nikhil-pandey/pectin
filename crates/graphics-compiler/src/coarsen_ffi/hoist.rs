@@ -70,7 +70,8 @@ impl<'a> Scalar<'a> {
         if self.channel >= u32::from(count) {
             return ScalarFields::default();
         }
-        let producer = super::analysis::workgroup().producer(self.value).0.as_ptr();
+        // SAFETY: The caller retains the value and its attached producer.
+        let producer = unsafe { self.value.producer() }.0.as_ptr();
         // SAFETY: The workgroup reader checks list membership. Only the
         // matching instruction kind exposes each borrowed payload.
         unsafe {
@@ -123,9 +124,7 @@ pub(crate) struct Descriptor<'a> {
     format: u32,
 }
 
-pub(crate) struct Inspect<'a>(&'a Ops<'a>);
-
-impl<'a> Inspect<'a> {
+impl<'a> Read<'a> {
     pub(crate) fn step(&self, value: Def<'a>, channel: u32) -> hoist::Step<Def<'a>> {
         // SAFETY: The graph remains immutable throughout planning.
         unsafe { Scalar::new(value, channel).step() }
@@ -133,7 +132,7 @@ impl<'a> Inspect<'a> {
 
     pub(crate) fn block_local(&self, instr: Instr<'a>) -> bool {
         // SAFETY: The use list and all blocks remain live during planning.
-        unsafe { edits::block_local(self.0, instr) }
+        unsafe { edits::block_local(instr) }
     }
 }
 
@@ -143,8 +142,8 @@ pub(crate) struct Message<'a> {
 
 impl<'a> Message<'a> {
     fn check_operand(&self, value: Def<'a>, allowed: &[u32]) {
-        // SAFETY: wg_shape verifies the producer is attached to this shader.
-        let shape = unsafe { (self.b.ops.shape)(value) };
+        // SAFETY: The shader retains the operand and its producer.
+        let shape = unsafe { value.checked_shape() };
         assert!(shape.bits == 32 && allowed.contains(&shape.components));
     }
 
@@ -178,8 +177,8 @@ impl<'a> Message<'a> {
     }
 
     pub(crate) fn when(&self, condition: Def<'a>, body: impl FnOnce()) {
-        // SAFETY: wg_shape checks that the condition's producer is attached.
-        let shape = unsafe { (self.b.ops.shape)(condition) };
+        // SAFETY: The condition belongs to the active shader.
+        let shape = unsafe { condition.checked_shape() };
         assert!(shape.components == 1 && shape.bits == 1);
         // SAFETY: A scalar condition in the current shader opens the branch.
         let guard = unsafe { self.b.builder.push_if(condition) }
@@ -223,7 +222,7 @@ pub(super) unsafe fn apply<'a>(
             ctx,
         };
         let body = List::read(&graph, None, false);
-        hoist::plan(graph.read(), &Inspect(ops), &body, *local, shared)
+        hoist::plan(graph.read(), &body, *local, shared)
     };
 
     // Each edit owns one original flush. Promoted guards have no other

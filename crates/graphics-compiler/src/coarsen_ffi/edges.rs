@@ -1,0 +1,242 @@
+//! SSA edges from graphics/compiler/mfcs_coarsen.h at d0399064.
+//! Mesa 26.3.2 src/compiler/nir/nir.h, Copyright © 2014 Connor Abbott.
+//! src/compiler/list.h, Copyright © 2008, 2010 Intel Corporation.
+//! src/util/list.h, Copyright 2006 VMware, Inc., Bismarck, ND. USA. All Rights Reserved.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
+
+use super::{Def, Edge, Flow, Instr, Shape, Site, Source};
+use core::ffi::c_void;
+use core::marker::PhantomData;
+use core::mem::{MaybeUninit, offset_of};
+use core::ptr::NonNull;
+
+type Ptr = *mut c_void;
+
+#[repr(C)]
+pub(super) struct Control {
+    _links: [MaybeUninit<u64>; 2],
+    pub(super) kind: u32,
+    pub(super) parent: *mut Control,
+}
+
+#[repr(C)]
+struct Instruction {
+    next: Ptr,
+    previous: Ptr,
+    block: *mut Control,
+}
+
+#[repr(C)]
+struct Link {
+    previous: *mut Link,
+    next: *mut Link,
+}
+
+#[repr(C)]
+struct Operand {
+    _parent: MaybeUninit<usize>,
+    link: Link,
+    ssa: Ptr,
+}
+
+#[repr(C)]
+struct Branch {
+    node: Control,
+    condition: Operand,
+}
+
+const _: () = {
+    assert!(size_of::<Control>() == 32 && align_of::<Control>() == 8);
+    assert!(offset_of!(Control, kind) == 16 && offset_of!(Control, parent) == 24);
+    assert!(offset_of!(Instruction, next) == 0 && offset_of!(Instruction, previous) == 8);
+    assert!(offset_of!(Instruction, block) == 16);
+    assert!(size_of::<Link>() == 16 && align_of::<Link>() == 8);
+    assert!(offset_of!(Link, previous) == 0 && offset_of!(Link, next) == 8);
+    assert!(size_of::<Operand>() == 32 && align_of::<Operand>() == 8);
+    assert!(offset_of!(Operand, link) == 8 && offset_of!(Operand, ssa) == 24);
+    assert!(offset_of!(Branch, condition) == 32);
+};
+
+type Visit = unsafe extern "C" fn(*mut Operand, Ptr) -> bool;
+
+// SAFETY: Mesa nir.h supplies the result lookup and the inline source
+// iterator. Use Mesa's helpers to distinguish tagged parents. The native
+// adapter checks the prefixes, list heads and source offsets.
+unsafe extern "C" {
+    safe fn abort() -> !;
+    fn nir_instr_def<'a>(instr: Instr<'a>) -> Option<Def<'a>>;
+    safe static pectin_sample_inline_foreach_src:
+        unsafe extern "C" fn(Instr<'_>, Visit, Ptr) -> bool;
+    safe static pectin_sample_inline_src_is_if: unsafe extern "C" fn(*mut Operand) -> bool;
+    safe static pectin_sample_inline_src_use_instr: unsafe extern "C" fn(*mut Operand) -> Ptr;
+    safe static pectin_sample_inline_src_use_if: unsafe extern "C" fn(*mut Operand) -> Ptr;
+}
+
+impl<'a> Instr<'a> {
+    /// # Safety
+    /// Retain the instruction allocation. A removal clears the two links
+    /// without releasing the object, so test them even in release builds.
+    pub(super) unsafe fn attached(self) -> Self {
+        let instruction = self.0.cast::<Instruction>().as_ptr();
+        // SAFETY: Both links stay readable until the next Mesa cleanup.
+        if unsafe { (*instruction).next.is_null() || (*instruction).previous.is_null() } {
+            abort();
+        }
+        self
+    }
+
+    /// # Safety
+    /// Hold a linked instruction until the last use of its current block.
+    pub(super) unsafe fn block(self) -> *mut Control {
+        // SAFETY: Every attached instruction has a live containing block.
+        unsafe { (*self.attached().0.cast::<Instruction>().as_ptr()).block }
+    }
+
+    /// # Safety
+    /// Hold this instruction and its definition live for the graph read.
+    pub(super) unsafe fn definition(self) -> Option<Def<'a>> {
+        // SAFETY: Mesa permits a null result for a definition-free instruction.
+        unsafe { nir_instr_def(self.attached()) }
+    }
+}
+
+impl<'a> Def<'a> {
+    /// # Safety
+    /// Keep the producing instruction allocated until its membership check.
+    pub(super) unsafe fn producer(self) -> Instr<'a> {
+        // SAFETY: Every SSA definition is embedded in its producer.
+        unsafe {
+            let producer = NonNull::new(self.instruction()).expect("SSA producer");
+            Instr(producer, PhantomData).attached()
+        }
+    }
+
+    /// # Safety
+    /// Retain this definition with its original producer.
+    pub(super) unsafe fn checked_shape(self) -> Shape {
+        // SAFETY: Membership is checked before reading the definition.
+        unsafe { self.producer() };
+        let (components, bits) = self.shape();
+        Shape {
+            components: components.into(),
+            bits: bits.into(),
+        }
+    }
+}
+
+// Count on the first visit, then fill the caller's exact allocation in
+// source order. No allocation or traversal state escapes the Mesa callback.
+struct Batch<'out, 'a> {
+    output: &'out mut [MaybeUninit<Edge<'a>>],
+    count: usize,
+}
+
+impl Batch<'_, '_> {
+    /// # Safety
+    /// Supply one active source belonging to the graph being enumerated.
+    unsafe fn record(&mut self, source: *mut Operand) {
+        if let Some(slot) = self.output.get_mut(self.count) {
+            // SAFETY: The source retains its definition, which identifies
+            // its producing instruction even in a temporarily extracted list.
+            unsafe {
+                let src = NonNull::new(source).expect("Mesa operand");
+                let def = Def::from_raw((*source).ssa).expect("source definition");
+                let owner = NonNull::new(def.instruction()).expect("SSA producer");
+                slot.write(Edge {
+                    src: Source(src.cast(), PhantomData),
+                    def,
+                    site: Site::instruction(Instr(owner, PhantomData)),
+                });
+            }
+        }
+        self.count += 1;
+    }
+}
+
+/// # Safety
+/// Only pass this callback to the synchronous Mesa traversal below.
+unsafe extern "C" fn collect(source: *mut Operand, state: Ptr) -> bool {
+    // SAFETY: The iterator supplies the original exclusive batch unchanged.
+    unsafe { (*state.cast::<Batch<'_, '_>>()).record(source) };
+    true
+}
+
+/// # Safety
+/// Keep every source of the site unchanged throughout the count and fill.
+unsafe fn visit<'a>(site: Site<'a>, output: &mut [MaybeUninit<Edge<'a>>]) -> usize {
+    let mut batch = Batch { output, count: 0 };
+    // SAFETY: The callback completes before the next source is visited.
+    // A branch contributes its single condition and a loop has no operands.
+    unsafe {
+        if let Some(instr) = site.instr {
+            pectin_sample_inline_foreach_src(instr.attached(), collect, (&raw mut batch).cast());
+        } else if let Some(node) = site.node {
+            let node = node.0.cast::<Control>().as_ptr();
+            if (*node).kind == 1 {
+                batch.record(&raw mut (*node.cast::<Branch>()).condition);
+            }
+        }
+    }
+    batch.count
+}
+
+/// # Safety
+/// Borrow a live site and its entire input list without concurrent edits.
+pub(super) unsafe fn operands<'a>(site: Site<'a>) -> Vec<Edge<'a>> {
+    // SAFETY: Both traversals see the same sources. Only publish the
+    // initialized prefix after checking the second count.
+    unsafe {
+        let count = visit(site, &mut []);
+        let mut edges = Vec::with_capacity(count);
+        if count > 0 {
+            let written = visit(site, edges.spare_capacity_mut());
+            assert_eq!(written, count);
+            edges.set_len(written);
+        }
+        edges
+    }
+}
+
+/// # Safety
+/// Retain the definition and all of its use links without edits until the
+/// iterator is discarded. A use belongs to either a branch or an instruction.
+pub(super) unsafe fn uses<'a>(def: Def<'a>) -> impl Iterator<Item = Edge<'a>> {
+    // SAFETY: The checked definition starts with its own list sentinel.
+    unsafe { def.producer() };
+    let head = def.raw().cast::<Link>();
+    let mut previous = head;
+    core::iter::from_fn(move || {
+        // SAFETY: The previous item is the sentinel or a live source of
+        // this same definition. Only actual operands have enclosing records.
+        unsafe {
+            let link = (*previous).next;
+            if previous != head {
+                debug_assert!(
+                    !link.is_null() && !(*previous).previous.is_null() && link != previous
+                );
+            }
+            if link == head {
+                return None;
+            }
+            previous = link;
+            let source = link.byte_sub(offset_of!(Operand, link)).cast::<Operand>();
+            let site = if pectin_sample_inline_src_is_if(source) {
+                let node =
+                    NonNull::new(pectin_sample_inline_src_use_if(source)).expect("branch use");
+                Site::control(Flow(node, PhantomData))
+            } else {
+                let instr = NonNull::new(pectin_sample_inline_src_use_instr(source))
+                    .expect("instruction use");
+                Site::instruction(Instr(instr, PhantomData))
+            };
+            Some(Edge {
+                src: Source(
+                    NonNull::new(source).expect("source link").cast(),
+                    PhantomData,
+                ),
+                def,
+                site,
+            })
+        }
+    })
+}

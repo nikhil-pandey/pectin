@@ -4,8 +4,11 @@
 //! Control-flow removal uses src/compiler/nir/nir_control_flow.h.
 //! Copyright © 2014 Intel Corporation. Author Connor Abbott.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
-use super::{Builder, Ctx, Descriptor, Flow, Instr, Ops};
-use crate::coarsen_ffi::analysis;
+use super::{Builder, Ctx, Descriptor, Flow, Instr};
+use crate::coarsen_ffi::{
+    analysis,
+    edges::{self, Control},
+};
 use crate::nir_ffi::{pectin_sample_inline_block_first_instr, pectin_sample_inline_instr_next};
 use crate::sampling_nir::{
     Alu,
@@ -17,29 +20,9 @@ use crate::sampling_nir::{
 };
 use core::ffi::c_void;
 use core::marker::PhantomData;
-use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 
 type Ptr = *mut c_void;
-
-#[repr(C)]
-struct Control {
-    _links: [MaybeUninit<u64>; 2],
-    kind: u32,
-    parent: *mut Control,
-}
-
-#[repr(C)]
-struct Instruction {
-    _links: [MaybeUninit<u64>; 2],
-    block: *mut Control,
-}
-
-const _: () = {
-    assert!(size_of::<Control>() == 32 && align_of::<Control>() == 8);
-    assert!(offset_of!(Control, kind) == 16 && offset_of!(Control, parent) == 24);
-    assert!(offset_of!(Instruction, block) == 16);
-};
 
 // SAFETY: compiler_abi.c checks the common cursor and block prefixes and
 // exposes Mesa's inline control-flow operations. nir.h declares instr_move.
@@ -54,27 +37,19 @@ unsafe extern "C" {
 /// # Safety
 /// Keep the instruction, its definition and its entire use list linked
 /// and unchanged throughout this check.
-pub(super) unsafe fn block_local<'a>(ops: &Ops<'a>, instr: Instr<'a>) -> bool {
-    // SAFETY: The workgroup reader checks membership before returning a
-    // definition. Each advance consumes the previous edge of this same list.
+pub(super) unsafe fn block_local(instr: Instr<'_>) -> bool {
+    // SAFETY: The instruction and its users stay linked throughout this
+    // read. Uses by if conditions do not belong to any basic block.
     unsafe {
-        let Some(def) = (ops.def)(instr) else {
+        let Some(def) = instr.definition() else {
             return true;
         };
-        let block = (*instr.0.cast::<Instruction>().as_ptr()).block;
-        let mut previous = None;
-        let mut edge = MaybeUninit::uninit();
-        while (ops.next_use)(def, previous, &mut edge) {
-            let edge = edge.assume_init_read();
-            let Some(owner) = edge.site.instr() else {
-                return false;
-            };
-            if (*owner.0.cast::<Instruction>().as_ptr()).block != block {
-                return false;
-            }
-            previous = Some(edge.src);
-        }
-        true
+        let block = instr.block();
+        edges::uses(def).all(|edge| {
+            edge.site
+                .instr()
+                .is_some_and(|owner| owner.block() == block)
+        })
     }
 }
 
@@ -128,7 +103,7 @@ pub(super) unsafe fn promote(flush: Instr<'_>, guard: Option<Flow<'_>>, before: 
         store(flush);
         let instr = flush.0.as_ptr();
         if let Some(guard) = guard {
-            let block = (*instr.cast::<Instruction>()).block;
+            let block = flush.block();
             let node = guard.0.cast::<Control>().as_ptr();
             assert_eq!((*block).parent, node);
             assert_eq!((*node).kind, 1);

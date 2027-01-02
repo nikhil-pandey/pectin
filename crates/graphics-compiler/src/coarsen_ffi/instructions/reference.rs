@@ -44,8 +44,8 @@ impl Edit<'_> {
                         if !index && name != b"load_global_invocation_id" {
                             return false;
                         }
-                        let old = (ops.def)(instr).expect("invocation ID");
-                        let bits = (ops.shape)(old).bits;
+                        let old = instr.definition().expect("invocation ID");
+                        let bits = old.checked_shape().bits;
                         alu.before(raw);
                         let local = alu.load_local_invocation_id();
                         let id = if index {
@@ -65,8 +65,8 @@ impl Edit<'_> {
                         if name != b"load_ubo" {
                             return false;
                         }
-                        let old = (ops.def)(instr).expect("parameter load");
-                        let shape = (ops.shape)(old);
+                        let old = instr.definition().expect("parameter load");
+                        let shape = old.checked_shape();
                         let input = Inputs::new(raw);
                         if shape.bits != 32 || input.unsigned(0) != Some(31) {
                             return false;
@@ -94,8 +94,8 @@ impl Edit<'_> {
                         if !matches!(name, b"load_shared" | b"store_shared") {
                             return false;
                         }
-                        let access = Access::read(ops, instr).expect("shared access");
-                        let shape = (ops.shape)(access.value);
+                        let access = Access::read(instr).expect("shared access");
+                        let shape = access.value.checked_shape();
                         let store = name == b"store_shared";
                         if shape.bits != 16
                             || !matches!(shape.components, 2 | 4)

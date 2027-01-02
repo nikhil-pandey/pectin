@@ -26,6 +26,17 @@ impl Def<'_> {
         NonNull::new(value).map(|value| Self(value, PhantomData))
     }
 
+    pub(crate) fn raw(self) -> Ptr {
+        self.0.as_ptr()
+    }
+
+    /// # Safety
+    /// Keep the shader and the producer of this definition live.
+    pub(crate) unsafe fn instruction(self) -> Ptr {
+        // SAFETY: Mesa knows the enclosing instruction for this definition.
+        unsafe { nir_def_instr_noninline(self).cast_mut().cast() }
+    }
+
     pub(crate) fn shape(self) -> (u8, u8) {
         let def = self.0.cast::<Definition>().as_ptr();
         // SAFETY: The shader keeps both fields initialized through emission.

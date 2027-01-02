@@ -127,7 +127,7 @@ impl<'a> Reference<'a> {
             }
             // SAFETY: Pure instructions are attached to this unmodified
             // branch. Include uses by conditions outside it.
-            item.kind == Pure && unsafe { edits::block_local(self.ops, item.site.instr().unwrap()) }
+            item.kind == Pure && unsafe { edits::block_local(item.site.instr().unwrap()) }
         })
     }
 

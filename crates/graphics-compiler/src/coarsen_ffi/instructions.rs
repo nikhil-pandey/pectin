@@ -7,7 +7,7 @@
 #[cfg(native_variant_test)]
 mod reference;
 
-use super::{Builder, Def, Emit, Instr, Kind, Ops, Read, analysis, coarsen, passes::Context};
+use super::{Builder, Def, Emit, Instr, Kind, Read, analysis, coarsen, passes::Context};
 use crate::compiler::{BUFFERS, Placement, variant};
 use crate::nir_ffi::{self, Kind as Pass, Open};
 use crate::sampling_nir::{Alu, instruction, lower::Inputs};
@@ -39,7 +39,7 @@ impl<'a> Access<'a> {
     /// # Safety
     /// Supply a linked instruction, retaining its operands and destination
     /// until the last use of the returned access.
-    unsafe fn read(wg: &Ops<'a>, instr: Instr<'a>) -> Option<Self> {
+    unsafe fn read(instr: Instr<'a>) -> Option<Self> {
         let raw = instr.0.as_ptr();
         // SAFETY: The instruction tag precedes the intrinsic projection.
         // A store has a value and address. A load has only its address.
@@ -52,7 +52,7 @@ impl<'a> Access<'a> {
             let value = if store {
                 inputs.value(0)
             } else {
-                (wg.def)(instr).expect("shared load")
+                instr.definition().expect("shared load")
             };
             Some(Self {
                 value,
@@ -143,8 +143,8 @@ impl Edit<'_> {
                             Kind::GlobalId => false,
                             _ => return false,
                         };
-                        let old = (ops.def)(instr).expect("invocation ID");
-                        let bits = (ops.shape)(old).bits;
+                        let old = instr.definition().expect("invocation ID");
+                        let bits = old.checked_shape().bits;
                         alu.before(raw);
                         let id = alu.load_local_invocation_id();
                         let value = variant::partial_id(&b, id, whole, index, bits);
@@ -154,8 +154,8 @@ impl Edit<'_> {
                         if Read(ops).kind(instr) != Kind::Ubo {
                             return false;
                         }
-                        let old = (ops.def)(instr).expect("UBO load");
-                        let shape = (ops.shape)(old);
+                        let old = instr.definition().expect("UBO load");
+                        let shape = old.checked_shape();
                         if shape.bits != 32 {
                             return false;
                         }
@@ -178,10 +178,10 @@ impl Edit<'_> {
                         (ops.replace)(old, value);
                     }
                     Self::Pack => {
-                        let Some(access) = Access::read(ops, instr) else {
+                        let Some(access) = Access::read(instr) else {
                             return false;
                         };
-                        let shape = (ops.shape)(access.value);
+                        let shape = access.value.checked_shape();
                         let words = variant::packed_words(
                             shape.components,
                             shape.bits,

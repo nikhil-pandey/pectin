@@ -302,6 +302,15 @@ _Static_assert(offsetof(nir_instr, block) == 16 && offsetof(nir_block, cf_node) 
                offsetof(nir_cf_node, parent) == 24, "workgroup block and guard");
 
 SAMPLE_INLINE(src_rewrite);
+SAMPLE_INLINE(foreach_src);
+SAMPLE_INLINE(src_is_if);
+SAMPLE_INLINE(src_use_if);
+SAMPLE_INLINE(src_use_instr);
+_Static_assert(offsetof(nir_instr, node.next) == 0 && offsetof(nir_instr, node.prev) == 8 &&
+               offsetof(nir_def, uses) == 0 && sizeof(struct list_head) == 16 && _Alignof(struct list_head) == 8 &&
+               offsetof(struct list_head, prev) == 0 && offsetof(struct list_head, next) == 8 &&
+               offsetof(nir_src, use_link) == 8 && offsetof(nir_if, cf_node) == 0 &&
+               offsetof(nir_if, condition) == 32, "workgroup SSA edges");
 SAMPLE_INLINE(imm_zero);
 SAMPLE_INLINE(resize_vector);
 SAMPLE_INLINE(u2uN);

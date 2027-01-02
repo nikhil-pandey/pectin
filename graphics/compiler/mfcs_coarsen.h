@@ -39,7 +39,6 @@ wg_attached(nir_instr *i)
 }
 
 static nir_instr *wg_producer(nir_def *d) { return wg_attached(nir_def_instr(d)); }
-static nir_def *wg_def(nir_instr *i) { return nir_instr_def(wg_attached(i)); }
 
 /* The type belongs to the instruction or control node identified by wg_site.
  * Read only metadata present on that kind of instruction. Mesa's intrinsic
@@ -106,18 +105,9 @@ struct wg_walk_cursor {
    nir_instr *instruction;
 };
 
-struct wg_edge_record {
-   nir_src *src;
-   nir_def *def;
-   struct wg_site site;
-};
-
 _Static_assert(sizeof(struct wg_walk_cursor) == 16 && _Alignof(struct wg_walk_cursor) == 8 &&
                offsetof(struct wg_walk_cursor, node) == 0 && offsetof(struct wg_walk_cursor, instruction) == 8,
                "wg_walk_cursor");
-_Static_assert(sizeof(struct wg_edge_record) == 32 && _Alignof(struct wg_edge_record) == 8 &&
-               offsetof(struct wg_edge_record, src) == 0 && offsetof(struct wg_edge_record, def) == 8 &&
-               offsetof(struct wg_edge_record, site) == 16, "wg_edge_record");
 
 /* The Rust caller collects a complete list before any graph edits.
  * A block identity is valid only while this read-only cursor is live. */
@@ -164,63 +154,6 @@ wg_next_site(struct wg_context *ctx, nir_cf_node *parent, bool alternate, struct
       }
    }
    return false;
-}
-
-/* nir_foreach_src takes a native callback. Count its inputs first, then
- * write exactly that many edges into the caller's uninitialized storage.
- * No intervening graph mutations or assumptions about maximum arity. */
-struct wg_sources {
-   struct wg_edge_record *out;
-   size_t count, capacity;
-};
-
-static bool
-wg_collect_src(nir_src *src, void *data)
-{
-   struct wg_sources *sources = data;
-   if (sources->count < sources->capacity)
-      sources->out[sources->count] = (struct wg_edge_record){src, src->ssa, {.instr = nir_def_instr(src->ssa)}};
-   ++sources->count;
-   return true;
-}
-
-static size_t
-wg_sources(struct wg_site site, struct wg_edge_record *out, size_t capacity)
-{
-   struct wg_sources sources = {.out = out, .capacity = capacity};
-   if (site.instr)
-      nir_foreach_src(wg_attached(site.instr), wg_collect_src, &sources);
-   else if (site.node->type == nir_cf_node_if)
-      wg_collect_src(&nir_cf_node_as_if(site.node)->condition, &sources);
-   return sources.count;
-}
-
-/* Follow the original use list, including uses in if conditions. */
-static bool
-wg_next_use(nir_def *def, nir_src *previous, struct wg_edge_record *edge)
-{
-   if (previous)
-      list_validate_iter(&previous->use_link, "use _safe iterator");
-   else
-      wg_producer(def);
-   struct list_head *link = previous ? previous->use_link.next : def->uses.next;
-   if (link == &def->uses)
-      return false;
-   nir_src *src = list_entry(link, nir_src, use_link);
-   struct wg_site owner = {0};
-   if (nir_src_is_if(src))
-      owner.node = &nir_src_use_if(src)->cf_node;
-   else
-      owner.instr = nir_src_use_instr(src);
-   *edge = (struct wg_edge_record){src, def, owner};
-   return true;
-}
-
-static struct wg_shape
-wg_shape(nir_def *def)
-{
-   wg_producer(def);
-   return (struct wg_shape){def->num_components, def->bit_size};
 }
 
 static nir_variable *
@@ -450,28 +383,23 @@ wg_store(nir_builder *b, nir_variable *var, nir_def *value, uint32_t mask)
    X(1, wg_progress, void, struct wg_context *) \
    X(2, wg_instruction, struct wg_fields, nir_instr *) \
    X(3, wg_next_site, bool, struct wg_context *, nir_cf_node *, bool, struct wg_walk_cursor *, struct wg_site *, struct wg_fields *) \
-   X(4, wg_sources, size_t, struct wg_site, struct wg_edge_record *, size_t) \
-   X(5, wg_next_use, bool, nir_def *, nir_src *, struct wg_edge_record *) \
-   X(6, wg_def, nir_def *, nir_instr *) \
-   X(7, wg_producer, nir_instr *, nir_def *) \
-   X(8, wg_shape, struct wg_shape, nir_def *) \
-   X(9, wg_deref, nir_variable *, nir_instr *) \
-   X(10, wg_phis, void, struct wg_context *, nir_cf_node *, bool) \
-   X(11, wg_first_phi, nir_def *, struct wg_context *) \
-   X(12, wg_lower_phi, void, struct wg_context *, nir_variable *) \
-   X(13, wg_hoist, void, struct wg_context *, nir_instr *) \
-   X(14, wg_rewrite, void, nir_src *, nir_def *) \
-   X(15, wg_replace, void, nir_def *, nir_def *) \
-   X(16, wg_remove, void, nir_instr *) \
-   X(17, wg_store, void, nir_builder *, nir_variable *, nir_def *, uint32_t) \
-   X(18, wg_variable, nir_variable *, struct wg_context *, struct wg_shape, uint8_t) \
-   X(19, wg_split, nir_cf_node *, nir_cf_node *, struct wg_site) \
-   X(20, wg_extract, nir_builder *, struct wg_context *, struct wg_site, struct wg_site) \
-   X(21, wg_reinsert, nir_builder *, struct wg_context *, nir_if *, nir_def *) \
-   X(22, wg_at_entry, nir_builder *, struct wg_context *) \
-   X(23, wg_at_site, nir_builder *, struct wg_context *, struct wg_site) \
-   X(24, wg_after_def, nir_builder *, struct wg_context *, nir_def *) \
-   X(25, wg_load, nir_def *, nir_builder *, nir_variable *)
+   X(4, wg_deref, nir_variable *, nir_instr *) \
+   X(5, wg_phis, void, struct wg_context *, nir_cf_node *, bool) \
+   X(6, wg_first_phi, nir_def *, struct wg_context *) \
+   X(7, wg_lower_phi, void, struct wg_context *, nir_variable *) \
+   X(8, wg_hoist, void, struct wg_context *, nir_instr *) \
+   X(9, wg_rewrite, void, nir_src *, nir_def *) \
+   X(10, wg_replace, void, nir_def *, nir_def *) \
+   X(11, wg_remove, void, nir_instr *) \
+   X(12, wg_store, void, nir_builder *, nir_variable *, nir_def *, uint32_t) \
+   X(13, wg_variable, nir_variable *, struct wg_context *, struct wg_shape, uint8_t) \
+   X(14, wg_split, nir_cf_node *, nir_cf_node *, struct wg_site) \
+   X(15, wg_extract, nir_builder *, struct wg_context *, struct wg_site, struct wg_site) \
+   X(16, wg_reinsert, nir_builder *, struct wg_context *, nir_if *, nir_def *) \
+   X(17, wg_at_entry, nir_builder *, struct wg_context *) \
+   X(18, wg_at_site, nir_builder *, struct wg_context *, struct wg_site) \
+   X(19, wg_after_def, nir_builder *, struct wg_context *, nir_def *) \
+   X(20, wg_load, nir_def *, nir_builder *, nir_variable *)
 
 struct wg_operations {
 #define WG_FIELD(index, fn, type, ...) type (*fn)(__VA_ARGS__);
@@ -481,7 +409,7 @@ struct wg_operations {
 #define WG_CHECK(index, fn, type, ...) _Static_assert(offsetof(struct wg_operations, fn) == 8 * (index), #fn);
 WG_OPERATIONS(WG_CHECK)
 #undef WG_CHECK
-_Static_assert(sizeof(struct wg_operations) == 26 * 8 && _Alignof(struct wg_operations) == 8, "wg_operations");
+_Static_assert(sizeof(struct wg_operations) == 21 * 8 && _Alignof(struct wg_operations) == 8, "wg_operations");
 static const struct wg_operations wg_ops = {
 #define WG_BIND(index, fn, type, ...) .fn = fn,
    WG_OPERATIONS(WG_BIND)

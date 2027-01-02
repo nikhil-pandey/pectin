@@ -95,8 +95,9 @@ unbound descriptor uninitialized. The native texture adapter checks V3D format t
 A query-only texture contributes dimensions to the parameter block.
 Only storage textures need byte spans. Each [texture scan](src/tmu_ffi.rs) starts with a fresh copy of
 the read-only shader cursor. [Workgroup analysis](src/coarsen_ffi.rs) collects sites and use links before
-editing the graph. Mesa's source iterator counts the operands, then copies them in order into a Rust vector
-while the graph stays unchanged. Only native code participates in its callback.
+editing the graph. Mesa's source iterator invokes a [Rust callback](src/coarsen_ffi/edges.rs) twice over
+the unchanged graph, first to count the operands and then to record them in order. The use list includes
+branch conditions as well as instruction operands.
 The [workgroup inputs](src/sampling_nir/fixture/workgroup.rs) supply the same 16 shader shapes to
 `:coarsen_nir` and `:variant_nir`. The [coarsening workload](src/coarsen_ffi/workload.rs) compares every
 usage field, loop divergence, success or failure and the serialized graph across ten workgroup sizes.
