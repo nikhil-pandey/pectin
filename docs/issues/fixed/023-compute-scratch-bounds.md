@@ -20,4 +20,4 @@ must leave the cursor unchanged. No large allocation is necessary.
 
 - [`compiler.rs`](../../../crates/graphics-compiler/src/compiler.rs)
 - [`parity.c`](../../../tests/graphics/dispatch/parity.c)
-- [`mfcs.c`](../../../graphics/compiler/mfcs.c)
+- [`mfcs.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c)

@@ -18,6 +18,6 @@ Build the C reference and run the offline workload. Compare its output and all 1
 
 ## Code and checks
 
-- [`gpu_test.c`](../../../tools/graphics/gpu_test/gpu_test.c)
+- [`gpu_test.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/tools/graphics/gpu_test/gpu_test.c)
 - [`jobs.h`](../../../drivers/gpu/jobs.h)
 - [`graphics.sh`](../../../tests/graphics.sh)

@@ -5,6 +5,18 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Original C source removal](rust-migration.md#original-c-source-removal).**
+At `181c0545` all 26 hosted and freestanding archives agreed on 498 names. Each synthetic link used 452
+functions and one data symbol with 646 branch sites. Static tracing found no literal Rust reentry from
+47 callback roots. Wi-Fi metadata still associates four storage callbacks with the registry. GPIO retains
+two synchronous native MMIO accessors. Dynamic callback tracing remains open.
+
+At `19b4ae67` all six LLVM scans covered 55 packages, 143 units on Linux ARM64 and Intel Darwin and 144 on
+ARM64 Darwin. No direct Rust calls through C exports were found. The named indirect candidate `mock::YES`
+was four bytes of data. Each Darwin configuration linked 74 executables with no undefined symbols. Later
+changes dropped `pectin_in_flight_limit` and `pectin_grid` from test builds and replaced the two individual
+board settings queries with `pectin_rp1_board_settings`. At `f0c38987` AIR dropped 16 comparison wrappers.
+
 **January 2, 2027 · [HDMI and shader comparisons](rust-migration.md#hdmi-and-shader-comparisons).**
 At `3df2a8e0` the default and all-feature LLVM scans covered 55 packages. Adding AIR math, color and texture
 access brought the number of units to 141 on Linux ARM64 and Intel Darwin, 142 on ARM64 Darwin.
@@ -384,7 +396,7 @@ symbols still use dynamic lookup in these links. These checks cannot resolve eve
 Across the four links, native renderer objects import 223 of 252 project names defined in the two
 graphics archives. The 29 others also appear in offline workloads, diagnostics or retained sources.
 These include the [AIR translator](../tests/graphics/test_opencl.c), [offline device](../tests/graphics/test_grid.c),
-[GPU launcher](../tools/graphics/gpu_test/gpu_test.c) and [compositor](../tests/graphics/test_mfws.c).
+[GPU launcher](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/tools/graphics/gpu_test/gpu_test.c) and [compositor](../tests/graphics/test_mfws.c).
 [Mesa](../crates/graphics-v3d/src/device_ffi.rs) also receives the DRM callback by address.
 Keep archive membership separate from the bundle's only public definition, the Metal device class.
 
@@ -419,7 +431,7 @@ All original C and C++ implementations remain in place.
 | Hosted EL2 | `pectin_power_request`, `pectin_wake_result`, `pectin_should_report` | [EL2 unit suite](../crates/kernel-el2/BUILD.bazel) |
 
 The [C platform reference](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/cpu/platform.c) still builds. Seven [hosted EL1 functions](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/crates/kernel-el1/src/host.rs)
-serve the arithmetic and floating-point comparisons. No hosted EL2 exports remain. The [V3D fixture](../tests/graphics/job_parity.c)
+serve the arithmetic and floating-point comparisons. No hosted EL2 exports remain. The [V3D fixture](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/tests/graphics/job_parity.c)
 uses `mf_job_touches` and `mf_job_cover`. Neither name appears in the production hosted archives.
 
 Default and all-feature scans each covered 119 LLVM units from 56 packages. The empty Cargo converter
@@ -1403,10 +1415,10 @@ decisions that can move together from native side effects the current caller mus
 | [GPU submission](rust-retirement.md#drivers-and-platform) | `pectin_gpu_command_spans` → [locked endpoint lookup](../drivers/gpu/v3d71_hw.cpp) → [`pectin_gpu_lookup` and `pectin_gpu_contains`](../crates/driver-gpu/native/memory.hpp) | Keep containment separate from authorization. Compare direct and queued submissions, implicit endpoints, pin counts and rejection paths before combining lookups. |
 | [EL1](rust-retirement.md#cpu-and-rosetta) | [Rust memory access](../crates/kernel-el1/src/memory.rs) → [`el1_scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) → [`scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) → Rust `resolve` | Compare split accesses and faults. Resolve both parts before writing. Keep address translation, interrupt masking and fault recovery inside their hardware boundaries. |
 | [AIR](rust-retirement.md#graphics-and-diagnostics) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs) → [`pectin_air_emit_instruction` and `pointer_query`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) → [`mf_air_query_pointer`](../crates/graphics-air/src/llvm/pointer.rs) | Group pointer-phi decisions and compare serialized NIR before optimization. Preserve Mesa hash lifetimes, LLVM handles and builder position. |
-| [Shadow copies](rust-retirement.md#graphics-and-diagnostics) | [`pectin_copy_shadows`](../crates/graphics-compiler/src/shadow_ffi.rs) → [`rp_copy_step`](../graphics/compiler/mfcs.c) → `pectin_pass_receipt` or `pectin_shadow_finish` | Move copied state and decision order together. Keep lock ownership, storage waits and queue mutations explicit. Replay [shadow](../tests/graphics/shadow/) and [pass](../tests/graphics/pass/) parity. |
+| [Shadow copies](rust-retirement.md#graphics-and-diagnostics) | [`pectin_copy_shadows`](../crates/graphics-compiler/src/shadow_ffi.rs) → [`rp_copy_step`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) → `pectin_pass_receipt` or `pectin_shadow_finish` | Move copied state and decision order together. Keep lock ownership, storage waits and queue mutations explicit. Replay [shadow](../tests/graphics/shadow/) and [pass](../tests/graphics/pass/) parity. |
 | [Compositor](rust-retirement.md#graphics-and-diagnostics) | [Upload allocation](../crates/graphics-compositor/src/storage_ffi.rs) → [`wait_slot_locked`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) → [`pectin_wait_slot`](../crates/graphics-compositor/src/flight_ffi.rs). The native operations table also points to [Rust V3D waits and sync](../crates/graphics-v3d/src/iokit/ffi.rs). | Trace held buffers and queue borrows through failure callbacks. Keep initialized lock storage in [the stream adapter](../crates/graphics-compositor/native/stream_abi.c). Rust manages the semaphore and launches the native worker. |
 | [V3D shader and tracing](rust-retirement.md#graphics-and-diagnostics) | [`pectin_half_use`](../crates/graphics-v3d/src/shader/nir.rs) → [`pectin_half_any_use`](../crates/graphics-v3d/native/mfv3d_shader_abi.c) → `pectin_half_use`. [Device tracing](../crates/graphics-v3d/native/mfv3d_device_abi.c) calls back to `mf_perf_tracing` and `pectin_v3d_trace_append`. | Keep private NIR iteration and variadic formatting native. Check traversal depth, instruction order and bounded trace length before changing either callback. |
-| [Metal texture pitch](rust-retirement.md#metal) | [Rust image layout](../crates/graphics-metal/src/texture.rs) → [device-selected](../graphics/metal/device.m) `mfrp_zs_pitch` or `mfrp_s8_pitch` → [`pectin_pass_pitch`](../graphics/compiler/mfcs.c) → [Rust stencil pitch](../crates/graphics-compiler/src/pass.rs) → V3D `mf_surface_uif_size_fmt` via `rp_formats` | Share the pitch calculation across Rust owners. Compare single and combined planes, tiny mips, 4× samples and both architectures. Keep selector dispatch and texture ownership in Objective-C. |
+| [Metal texture pitch](rust-retirement.md#metal) | [Rust image layout](../crates/graphics-metal/src/texture.rs) → [device-selected](../graphics/metal/device.m) `mfrp_zs_pitch` or `mfrp_s8_pitch` → [`pectin_pass_pitch`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) → [Rust stencil pitch](../crates/graphics-compiler/src/pass.rs) → V3D `mf_surface_uif_size_fmt` via `rp_formats` | Share the pitch calculation across Rust owners. Compare single and combined planes, tiny mips, 4× samples and both architectures. Keep selector dispatch and texture ownership in Objective-C. |
 | [GPU diagnostic](rust-retirement.md#graphics-and-diagnostics) | [Rust harness](../crates/tools-gpu-test/src/ffi/device.rs) → [`pectin_gpu_begin`, `pectin_gpu_draw`, `pectin_gpu_validate`](../crates/tools-gpu-test/native/gpu_test_abi.c) → Rust `mf_job_*` | Separate draw defaults from native record construction. Preserve signal recovery and the independent [command decoder](../tests/graphics/command_decoder.c). |
 
 The I²C row shows the baseline. The [updated header transaction](../crates/driver-i2c/src/transaction.rs)
@@ -1457,7 +1469,7 @@ A callback that performs I/O can itself enter Rust for a separate device operati
 | [Card inspection](../crates/driver-block/src/gpt/card.rs) | [Controller transfer](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | At `d62631b`, the SD driver began calling retry directly. The one-sector header copy stays native for x18. Preserve the lock, DMA completion and read-back. |
 | [SDIO CIS and core discovery](../crates/driver-wifi/src/ffi.rs) | [Backplane reads](../crates/driver-wifi/native/backplane.hpp) | Trace the CMD52 and CMD53 decisions in `pectin_wifi_direct` and `pectin_wifi_transfer`. Keep the bus transactions ordered. |
 | [MSI preparation](../crates/platform-rp1/src/msi.rs) | [Native map](../platform/bcm2712/rp1_msi.cpp) | The mapping invokes `pectin_iokit_covering`. Preserve the first failure and the lifetime of each region. |
-| [Compute dispatch](../crates/graphics-compiler/src/compiler_ffi.rs) | [Parameter and view callbacks](../graphics/compiler/mfcs.c) | Trace `pectin_compute_params` and `pectin_cs_texture` through the locked operation. |
+| [Compute dispatch](../crates/graphics-compiler/src/compiler_ffi.rs) | [Parameter and view callbacks](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) | Trace `pectin_compute_params` and `pectin_cs_texture` through the locked operation. |
 | [AIR](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | Instruction emission and value lookup | Check constant tables, inline samplers, pointer offsets and stores. Preserve LLVM operand order and NIR builder state. |
 
 For the driver, disassemble the synthetic ELF and follow function addresses loaded into argument registers

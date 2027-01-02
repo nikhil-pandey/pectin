@@ -19,6 +19,6 @@ without a UBSan report and validate both graphs with Mesa.
 
 ## Code and checks
 
-- [`mfcs.c`](../../../graphics/compiler/mfcs.c)
+- [`mfcs.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c)
 - [`variant.rs`](../../../crates/graphics-compiler/src/compiler/variant.rs)
 - [`test_grid.c`](../../../tests/graphics/test_grid.c)

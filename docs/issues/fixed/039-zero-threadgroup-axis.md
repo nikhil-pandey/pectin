@@ -18,5 +18,5 @@ group counts with a valid local size submit no work and still succeed.
 ## Code and checks
 
 - [`compiler.rs`](../../../crates/graphics-compiler/src/compiler.rs)
-- [`mfcs.c`](../../../graphics/compiler/mfcs.c)
+- [`mfcs.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c)
 - [`parity.c`](../../../tests/graphics/dispatch/parity.c)

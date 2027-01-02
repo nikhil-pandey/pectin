@@ -77,7 +77,7 @@ Thank you to the ravynOS community and the developers of the open-source project
 
 - **Mesa** provides the VideoCore VII compiler. The project adapts Mesa’s
   [V3D submission interface](graphics/v3d/mfv3d.h), [NIR options](graphics/v3d/nir_options.h),
-  [command packing](graphics/v3d/mfv3d_cl.h), [render jobs](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/v3d/mfv3d_job.c) and
+  [command packing](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/v3d/mfv3d_cl.h), [render jobs](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/v3d/mfv3d_job.c) and
   [BC6H and BC7 tables](graphics/compiler/bc67.h). The [Rust job encoder](crates/graphics-v3d/src/job.rs)
   and [shared texture layout routines](crates/graphics-layout/src/lib.rs) adapt Mesa 26.3.2 Vulkan image
   and format handling and `src/broadcom/common/v3d_tiling.c`. The [Rust device record](crates/graphics-v3d/src/abi.rs)

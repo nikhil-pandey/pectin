@@ -6,7 +6,7 @@
 | --- | --- |
 | Inspected | Host only |
 
-The [native source callback](../../../graphics/compiler/mfcs.c) returns a pointer into the diagnostic array
+The [native source callback](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) returns a pointer into the diagnostic array
 in the worker's translation job. The [scheduler closure](../../../crates/graphics-compiler/src/render_ffi/variants.rs)
 also captured the job mutably. That could invalidate the earlier array pointer before translation wrote
 a diagnostic. Review identified the aliasing risk without an observed runtime failure.

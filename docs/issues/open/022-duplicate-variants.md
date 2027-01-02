@@ -18,6 +18,6 @@ and verify both callers receive the result. Repeat under concurrent cold pipelin
 
 ## Code and checks
 
-- [`mfcs.c`](../../../graphics/compiler/mfcs.c)
+- [`mfcs.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c)
 - [`compile.rs`](../../../crates/graphics-compiler/src/schedule/compile.rs)
 - [Scheduling workload](../../../crates/graphics-compositor/src/schedule/tests.rs)

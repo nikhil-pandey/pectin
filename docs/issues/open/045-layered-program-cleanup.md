@@ -28,6 +28,6 @@ to return all buffer counts to baseline without a second cleanup call.
 
 ## Code and checks
 
-- [`mfcs.c`](../../../graphics/compiler/mfcs.c)
+- [`mfcs.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c)
 - [`ffi.rs`](../../../crates/graphics-v3d/src/shader/ffi.rs)
 - [`shader_parity.c`](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/tests/graphics/shader_parity.c)

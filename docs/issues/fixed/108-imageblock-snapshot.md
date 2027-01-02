@@ -6,7 +6,7 @@
 | --- | --- |
 | Inspected | Host only |
 
-Before editing a shader, [the compiler](../../../graphics/compiler/mfcs.c) collects pointers to its original
+Before editing a shader, [the compiler](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) collects pointers to its original
 imageblock stores. At `7f620c4`, both `lower_imageblock_flushes` and `cs_begin_flushes` assigned the result of
 `realloc` to the only pointer, then immediately wrote an entry. If allocation fails, that write uses a null
 pointer. A failed resize also loses the previous allocation. No allocation failure was observed.

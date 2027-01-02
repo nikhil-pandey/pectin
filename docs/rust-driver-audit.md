@@ -46,6 +46,21 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Board startup and pin operations
+
+At `1c288223` Rust took over the page planner checks, five startup cases and both add-on slots.
+Twelve ARM64 Darwin fixtures linked. The selected driver objects and joined links matched in both modes.
+At `0666e381` the twelve audio slots, MAI thresholds and DMA channel masks moved to Rust. The HDMI audio
+link retained 29 imports. At `34b513bf` and `8e46d352` the last Wi-Fi board, calibration and firmware tree
+copies were removed. Storage no longer imports Wi-Fi. PCIe and RTC use one typed settings read. The calibration
+workload still needs private inputs.
+
+At `181c0545` the [pin operations](../crates/driver-gpio/src/pins.rs) and [register checks](../crates/driver-gpio/src/tests.rs)
+use the same Rust methods. Live operations lend three regions and synchronous read and write callbacks under
+the original locks. ARM64 assembly preserves the conditional status read, fresh sample, pad gating, alias
+writes, six restore writes and edge clear before notification. The MMIO accessors retain the load barrier,
+store barrier and completion barrier. Both synthetic drivers linked, with 535,076 and 535,236 executable bytes.
+
 ## HDMI and scanout comparisons
 
 At `5466c56a` and `e917dd99` the [Rust KMS cases](../crates/driver-display/src/tests/kms.rs) took over clock,

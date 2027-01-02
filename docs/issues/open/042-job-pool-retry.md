@@ -34,4 +34,4 @@ ownership only.
 
 - [`setup.rs`](../../../crates/graphics-v3d/src/job_ffi/setup.rs)
 - [`setup.rs`](../../../crates/graphics-v3d/src/job/setup.rs)
-- [`job_parity.c`](../../../tests/graphics/job_parity.c)
+- [`job_parity.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/tests/graphics/job_parity.c)

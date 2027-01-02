@@ -20,4 +20,4 @@ reservation covers the copy or fails before allocation.
 
 - [`resources.rs`](../../../crates/graphics-compiler/src/resources.rs)
 - [Upload bounds](../../../crates/graphics-compositor/src/compositor/tests.rs)
-- [`mfcs.c`](../../../graphics/compiler/mfcs.c)
+- [`mfcs.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c)

@@ -44,4 +44,4 @@ process. Preserve the C workload status unless an explicit output-error policy i
 
 - [`workload.rs`](../../../crates/tools-gpu-test/src/workload.rs)
 - [`ffi.rs`](../../../crates/tools-gpu-test/src/ffi.rs)
-- [`gpu_test.c`](../../../tools/graphics/gpu_test/gpu_test.c)
+- [`gpu_test.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/tools/graphics/gpu_test/gpu_test.c)

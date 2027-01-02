@@ -23,4 +23,4 @@ and parameter setup time separately with identical build settings. Report any me
 
 - [`params.rs`](../../../crates/graphics-compiler/src/pass/params.rs)
 - [`pass_ffi.rs`](../../../crates/graphics-compiler/src/pass_ffi.rs)
-- [`mfcs.c`](../../../graphics/compiler/mfcs.c)
+- [`mfcs.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c)

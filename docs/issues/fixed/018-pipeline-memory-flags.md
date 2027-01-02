@@ -20,5 +20,5 @@ check submission ordering when a ready poll is skipped.
 
 ## Code and checks
 
-- [`mfcs.c`](../../../graphics/compiler/mfcs.c)
+- [`mfcs.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c)
 - [`templates.rs`](../../../crates/graphics-compiler/src/render/templates.rs)

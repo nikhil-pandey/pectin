@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `f0c38987` all 58 roots, 22 fixed inputs and 242 exclusions resolve. All 38 original C files are gone.
+Render lists, fixed Metal resources and passes, AIR and color references stay out of the runtime fingerprint.
+The [GPU reference](../crates/tools-gpu-test/src/reference.rs) is outside the runtime roots.
+
 At `948b6424` all 58 roots, 22 fixed entries and 216 exclusions resolve. Only `graphics/compiler/mfcs.c`
 remains among the original C comparison files inside those roots. The installed diagnostic still uses the
 production Rust paths. Keep the [AIR arithmetic](../crates/graphics-air/src/nir/math/workload.rs), KMS,

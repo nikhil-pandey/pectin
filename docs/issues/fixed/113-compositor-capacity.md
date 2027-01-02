@@ -16,5 +16,5 @@ transfer encoder together. The separate prepared shader fixture needs only the t
 
 On December 29, 2026, the Linux ARM64 link failed before the change and succeeded for
 [`compositor_failures`](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/tests/graphics/test_compositor_failures.c) and
-[`color_nir`](../../../tests/graphics/test_color_nir.c) with the corrected archive. Symbol inspection
+[`color_nir`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/tests/graphics/test_color_nir.c) with the corrected archive. Symbol inspection
 confirmed the query stays out of production. The fixtures were linked without running their assertions.

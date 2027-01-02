@@ -14,7 +14,7 @@ fixture code. The [mip cache fixture](../../../tests/graphics/test_mip_cache.c) 
 
 The [fixture link settings](../../../tests/graphics/BUILD.bazel) discard unused sections on Linux and
 macOS. The [compiler comparison](../../../crates/graphics-compiler/BUILD.bazel) includes the mip operation.
-The [GPU reference](../../../tools/graphics/gpu_test/gpu_test.c) separately needs
+The [GPU reference](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/tools/graphics/gpu_test/gpu_test.c) separately needs
 `mf_tfu_raster_to_uif` and now uses the prepared V3D comparison archive in
 [the graphics build checks](../../../tests/graphics.sh). Neither operation is required in the production
 renderer.
