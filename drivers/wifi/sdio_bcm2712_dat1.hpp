@@ -4,7 +4,43 @@
 
 namespace pectin::sdio {
 
-// The interrupt filter only masks/latches DAT1. The single SDIO owner drains F1/F2 in thread context.
+// Mirrored by crates/driver-wifi/src/dat1_ffi.rs. The interrupt handler
+// shares only the filter. The worker owns registration and all card I/O.
+struct Dat1Filter {
+    IOSimpleLock *lock{};
+    const IoMapping *controller{};
+    uint32_t count{};
+    bool pending{};
+    bool armed{};
+};
+
+struct Dat1Registration {
+    IOService *nub{};
+    uint8_t original{};
+    uint8_t busy{};
+    bool registered{};
+    bool relay_armed{};
+    bool changed{};
+};
+
+static_assert(sizeof(Dat1Filter) == 24 && alignof(Dat1Filter) == 8);
+static_assert(offsetof(Dat1Filter, lock) == 0 && offsetof(Dat1Filter, controller) == 8);
+static_assert(offsetof(Dat1Filter, count) == 16 && offsetof(Dat1Filter, pending) == 20);
+static_assert(offsetof(Dat1Filter, armed) == 21);
+static_assert(sizeof(Dat1Registration) == 16 && alignof(Dat1Registration) == 8);
+static_assert(offsetof(Dat1Registration, nub) == 0 && offsetof(Dat1Registration, original) == 8);
+static_assert(offsetof(Dat1Registration, busy) == 9 && offsetof(Dat1Registration, registered) == 10);
+static_assert(offsetof(Dat1Registration, relay_armed) == 11 && offsetof(Dat1Registration, changed) == 12);
+
+extern "C" {
+bool pectin_wifi_dat1_start(Dat1Filter *, Dat1Registration *, HostStorage *, const IoMapping *) noexcept;
+void pectin_wifi_dat1_release(Dat1Filter *, const Dat1Registration *, HostStorage *) noexcept;
+void pectin_wifi_dat1_pause(Dat1Filter *) noexcept;
+bool pectin_wifi_dat1_rearm(Dat1Filter *, Dat1Registration *, HostStorage *, bool) noexcept;
+bool pectin_wifi_dat1_wait(Dat1Filter *, uint64_t) noexcept;
+void pectin_wifi_dat1_wake(Dat1Filter *) noexcept;
+}
+
 class Dat1Interrupt {
 public:
     explicit Dat1Interrupt(Bcm2712Host &host) noexcept : host_(host) {}
@@ -14,28 +50,17 @@ public:
 
     bool start() noexcept;
     bool rearm_after_drain() noexcept;
-    // The interrupt stays registered while the card restarts.
-    void pause() noexcept;
-    bool resume() noexcept;
-    void note_progress() noexcept { consecutive_busy_ = 0; }
+    void pause() noexcept { pectin_wifi_dat1_pause(&filter_); }
+    bool resume() noexcept { return pectin_wifi_dat1_rearm(&filter_, &registration_, &host_.state_, true); }
+    void note_progress() noexcept { registration_.busy = 0; }
     bool wait(uint64_t deadline_abs) noexcept;
-    void wake() noexcept;
-    unsigned count() const noexcept { return __atomic_load_n(&count_, __ATOMIC_RELAXED); }
+    void wake() noexcept { pectin_wifi_dat1_wake(&filter_); }
+    unsigned count() const noexcept { return __atomic_load_n(&filter_.count, __ATOMIC_RELAXED); }
 
 private:
-    static void handle(OSObject *, void *context, IOService *, int) noexcept;
-    bool take() noexcept;
     Bcm2712Host &host_;
-    IOService *nub_ = nullptr;
-    IOSimpleLock *lock_ = nullptr;
-    unsigned count_ = 0;
-    uint8_t original_ien_ = 0;
-    uint8_t consecutive_busy_ = 0;
-    bool registered_ = false;
-    bool relay_armed_ = false;
-    bool ien_changed_ = false;
-    bool pending_ = false;
-    bool armed_ = false;
+    Dat1Filter filter_{};
+    Dat1Registration registration_{};
 };
 
 } // namespace pectin::sdio

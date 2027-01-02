@@ -159,20 +159,20 @@ void Bcm2712Host::begin_firmware_probe() noexcept { firmware->deadline = test_cl
 bool Dat1Interrupt::start() noexcept {
     if (registrations == kInterruptSlots) return false;
     ++registrations;
-    registered_ = true;
+    registration_.registered = true;
     return rearm_after_drain();
 }
 bool Dat1Interrupt::rearm_after_drain() noexcept {
-    armed_ = registered_;
+    filter_.armed = registration_.registered;
     return true;
 }
 bool Dat1Interrupt::wait(uint64_t deadline) noexcept {
-    CHECK(armed_);
+    CHECK(filter_.armed);
     const uint64_t next = firmware->frames.empty() ? deadline : std::min(deadline, firmware->frames.front().at);
     test_clock_us = std::max(test_clock_us, next);
     if (next >= deadline) return false;
-    armed_ = false;
-    ++count_;
+    filter_.armed = false;
+    ++filter_.count;
     return true;
 }
 Dat1Interrupt::~Dat1Interrupt() = default;

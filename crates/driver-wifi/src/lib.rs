@@ -12,6 +12,8 @@ mod apple_ffi;
 #[cfg(target_os = "none")]
 mod boot_ffi;
 mod control;
+#[cfg(target_os = "none")]
+mod dat1_ffi;
 mod ffi;
 mod firmware;
 #[cfg(target_os = "none")]

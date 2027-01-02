@@ -17,12 +17,12 @@ type Object = *mut c_void;
 
 // SAFETY: These declarations match kernel/runtime/darwin_abi.hpp on 26B131.
 unsafe extern "C" {
-    fn kpi_IOBSDRegistryEntryForDeviceTree(path: *const c_char) -> Object;
+    pub(super) fn kpi_IOBSDRegistryEntryForDeviceTree(path: *const c_char) -> Object;
     fn kpi_IORegistryEntry_copyProperty(entry: Object, name: *const c_char) -> Object;
-    fn kpi_OSMetaClassBase_metaCast(object: Object, name: *const c_char) -> Object;
+    pub(super) fn kpi_OSMetaClassBase_metaCast(object: Object, name: *const c_char) -> Object;
     fn kpi_OSData_getLength(data: Object) -> u32;
     fn kpi_OSData_getBytesNoCopy(data: Object) -> *const u8;
-    fn kpi_OSObject_release(object: *const c_void);
+    pub(super) fn kpi_OSObject_release(object: *const c_void);
     fn kpi_ml_io_map(physical: u64, bytes: u64) -> usize;
     fn kpi_IOMallocData(bytes: usize) -> *mut MaybeUninit<u8>;
     fn kpi_IOFreeData(address: *mut MaybeUninit<u8>, bytes: usize);

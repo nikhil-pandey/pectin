@@ -25,8 +25,6 @@ bool pectin_wifi_host_transfer(HostStorage *, bool, unsigned, uint32_t, bool, bo
 bool pectin_wifi_host_cores(HostStorage *, uint32_t *, uint32_t, wifi::WlanCores *) noexcept;
 bool pectin_wifi_host_enable(HostStorage *, unsigned) noexcept;
 uint16_t pectin_wifi_host_device(const HostStorage *) noexcept;
-bool pectin_wifi_dat1_asserted(const IoMapping *) noexcept;
-void pectin_wifi_dat1_enabled(const IoMapping *, bool) noexcept;
 }
 
 class Bcm2712Host {
@@ -60,12 +58,8 @@ public:
     bool enable_function(unsigned function) noexcept { return pectin_wifi_host_enable(&state_, function); }
     uint16_t wlan_device_id() const noexcept { return pectin_wifi_host_device(&state_); }
 
-    // The interrupt filter can mask DAT1 during a command. It shares only
-    // the immutable register map with the station worker.
-    void enable_dat1(bool enabled) noexcept { pectin_wifi_dat1_enabled(&controller_, enabled); }
-    bool dat1_asserted() const noexcept { return pectin_wifi_dat1_asserted(&controller_); }
-
 private:
+    friend class Dat1Interrupt;
     HostStorage state_{};
     IoMapping controller_{};
 };

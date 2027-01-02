@@ -1,5 +1,6 @@
 #include "wifi_cyw43455.hpp"
 #include "platform.hpp"
+#include "sdio_bcm2712_dat1.hpp"
 
 #include "cyw43455_debug.hpp"
 #include "cyw43455_firmware.hpp"
@@ -24,6 +25,22 @@ Bcm2712Host::~Bcm2712Host() {
 
 void Bcm2712Host::begin_firmware_probe() noexcept {
     pectin_wifi_host_probe(&state_);
+}
+
+bool Dat1Interrupt::start() noexcept {
+    return pectin_wifi_dat1_start(&filter_, &registration_, &host_.state_, &host_.controller_);
+}
+
+Dat1Interrupt::~Dat1Interrupt() {
+    pectin_wifi_dat1_release(&filter_, &registration_, &host_.state_);
+}
+
+bool Dat1Interrupt::rearm_after_drain() noexcept {
+    return pectin_wifi_dat1_rearm(&filter_, &registration_, &host_.state_, false);
+}
+
+bool Dat1Interrupt::wait(uint64_t deadline_abs) noexcept {
+    return pectin_wifi_dat1_wait(&filter_, deadline_abs);
 }
 
 } // namespace pectin::sdio

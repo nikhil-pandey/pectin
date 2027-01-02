@@ -33,8 +33,13 @@ The [boot adapter](src/boot_ffi.rs) borrows each property under `/chosen` until 
 The Wi-Fi reservation ends at the Bluetooth HCD. Firmware CRC32 excludes the last word's padding, and the
 firmware tree is copied to RAM before parsing. [Mapping](../kernel-iokit/src/mmio.rs) performs aligned
 volatile loads with the same post-load barrier as the Bluetooth driver. Both Wi-Fi builds use ten XNU
-imports for this handoff and three time and sleep imports for SDIO. The native station adds fifteen
-Skywalk and two WCL imports.
+imports for this handoff, three for time and sleep, and twelve for interrupts, locks and waits.
+The native station adds fifteen Skywalk and two WCL imports.
+
+[DAT1](src/dat1_ffi.rs) follows `drivers/wifi/sdio_bcm2712_dat1.cpp` at `db5d1616`. The interrupt latches
+a pending event under the simple lock. The worker checks that event and registers the deadline under
+the same lock before blocking. The command worker alone drains the card, backs off on consecutive busy
+rearms and restores the card interrupt mask. Teardown drains the handler before freeing the lock.
 
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
 [Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing

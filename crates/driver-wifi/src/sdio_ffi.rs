@@ -13,7 +13,7 @@ use pectin_kernel_iokit::{Mapping, Operations, UncachedDmaRegion, delay_us, log_
 // SAFETY: 26B131 imports declared by kernel/runtime/darwin_abi.hpp.
 unsafe extern "C" {
     fn kpi_ml_io_map(address: u64, length: u64) -> usize;
-    fn kpi_IOSleep(ms: u32);
+    pub(super) fn kpi_IOSleep(ms: u32);
     fn kpi_clock_get_uptime(time: &mut u64);
     fn kpi_absolutetime_to_nanoseconds(time: u64, ns: &mut u64);
 }
@@ -30,7 +30,7 @@ pub(crate) struct Kernel {
     ops: *const Operations,
 }
 
-type Radio = Host<Kernel>;
+pub(super) type Radio = Host<Kernel>;
 const _: () = {
     assert!(size_of::<Radio>() == 176 && align_of::<Radio>() == 8);
     assert!(size_of::<Core>() == 12 && align_of::<Core>() == 4);
@@ -404,31 +404,4 @@ pub unsafe extern "C" fn pectin_wifi_host_cores(
         Some(unsafe { bytes.map(|byte| byte.assume_init()) })
     })
     .is_some()
-}
-
-const CARD_INTERRUPT: u32 = 1 << 8;
-
-// SAFETY: DAT1 holds its own registration and controller mapping loan.
-// It never borrows the command worker or changes the underlying mapping.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_dat1_enabled(mapping: &Mapping, enabled: bool) {
-    // SAFETY: Registered DAT1 owns the card bit only. Drop the GIC
-    // signal before disabling detection. Leave command/error status intact.
-    unsafe {
-        if !enabled {
-            mapping.write_shared_device32(0x38, 0);
-        }
-        let mask = mapping.read32(0x34) & !CARD_INTERRUPT;
-        mapping.write_shared_device32(0x34, if enabled { mask | CARD_INTERRUPT } else { mask });
-        if enabled {
-            mapping.write_shared_device32(0x38, CARD_INTERRUPT);
-        }
-    }
-}
-
-// SAFETY: The interrupt filter lends the stable 0x600-byte SDIO2 mapping.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_dat1_asserted(mapping: &Mapping) -> bool {
-    // SAFETY: Aligned status word in the registered device window.
-    unsafe { mapping.read32(0x30) & CARD_INTERRUPT != 0 }
 }
