@@ -6,7 +6,7 @@ use super::{
 };
 use crate::air2nir::{flow, interface::Outputs};
 use crate::llvm::{Module, graph::Table};
-use crate::nir::{Builder, calls::Calls, values::Values};
+use crate::nir::{calls::Calls, values::Values};
 use crate::storage::{Allocation, Storage};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -157,10 +157,9 @@ pub(super) unsafe fn order<'m>(
     flow::reverse_postorder(Block(first, PhantomData), output, visit)
 }
 
-// SAFETY: llvm-c/Core.h, nir.h and the AIR adapters use opaque pointers. Each adapter
-// operates on a single live function and its exclusive Mesa builder.
+// SAFETY: llvm-c/Core.h and nir.h use opaque pointers to live shaders,
+// LLVM functions and blocks during translation.
 unsafe extern "C" {
-    fn pectin_nir_append_block(builder: Builder<'_>) -> Handle;
     fn nir_lower_goto_ifs(shader: Handle) -> bool;
     fn nir_lower_vars_to_ssa(shader: Handle) -> bool;
     fn LLVMCountIncoming(phi: Handle) -> u32;
@@ -316,17 +315,12 @@ pub(super) unsafe fn emit<'a>(
     // shader-owned NIR blocks for the call state to inspect.
     let blocks =
         unsafe { slice::from_raw_parts(slots.as_ptr().cast::<Block<'a>>(), count as usize) };
-    // SAFETY: All targets and the map belong to this entry. The shader's
-    // first block already exists. Append one block per subsequent source.
-    unsafe {
-        values.cache.init_blocks();
-        let first = values.b.start_block(multi);
-        values.cache.map_block(blocks[0].0, first);
-        for &source in &blocks[1..] {
-            values
-                .cache
-                .map_block(source.0, pectin_nir_append_block(values.b));
-        }
+    // The first block already exists. Append one block per subsequent source.
+    values.cache.init_blocks();
+    let first = values.b.start_block(multi);
+    values.cache.map_block(blocks[0].0, first);
+    for &source in &blocks[1..] {
+        values.cache.map_block(source.0, values.b.append_block());
     }
     if multi {
         values.info().blocks = count;

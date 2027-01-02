@@ -186,6 +186,7 @@ const _: () = {
 unsafe extern "C" {
     static glsl_type_builtin_uint: u8;
     static glsl_type_builtin_float: u8;
+    safe static pectin_air_inline_shader_get_entrypoint: unsafe extern "C" fn(Ptr) -> Ptr;
     safe static pectin_air_vector_type: unsafe extern "C" fn(LocalType, u32) -> Type;
     fn glsl_array_type(element: Type, length: u32, stride: u32) -> Type;
     fn nir_variable_create<'a>(shader: Ptr, mode: u32, ty: Type, name: *const c_char) -> Local<'a>;
@@ -327,6 +328,19 @@ impl<'a> Builder<'a> {
             unsafe { pectin_air_fetch_channel(self, self.imm_int(location as i32), component) };
         assert!(!value.0.is_null());
         value
+    }
+
+    pub(crate) fn local(self, kind: LocalType, width: u32, name: &'static CStr) -> Local<'a> {
+        assert!(matches!(width, 1..=4 | 8 | 16));
+        // SAFETY: Resolve the shader's entry point as the original arithmetic
+        // path does. The checked type and name remain live through allocation.
+        let var = unsafe {
+            let entry = pectin_air_inline_shader_get_entrypoint(self.shader_ptr());
+            let ty = pectin_air_vector_type(kind, width);
+            nir_local_variable_create(entry, ty, name.as_ptr())
+        };
+        assert!(!var.as_ptr().is_null());
+        var
     }
 
     pub(super) fn phi_local(self, width: u32, kind: LocalType, name: &CStr) -> Option<Local<'a>> {

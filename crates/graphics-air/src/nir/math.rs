@@ -1,7 +1,7 @@
 //! Mesa arithmetic and control-flow builders for AIR lowering.
 
 use super::{Builder, Def, Pred};
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ptr::null_mut;
 
@@ -118,24 +118,9 @@ alu! { nir_build_alu3,
 unsafe extern "C" {
     safe static pectin_air_inline_vec:
         for<'a> unsafe extern "C" fn(Builder<'a>, *const Def<'a>, u32) -> Def<'a>;
-    fn pectin_nir_local<'a>(
-        b: Builder<'a>,
-        kind: LocalType,
-        n: u32,
-        name: *const c_char,
-    ) -> Local<'a>;
-    fn pectin_nir_store<'a>(b: Builder<'a>, var: Local<'a>, value: Def<'a>);
-    fn pectin_nir_structured(b: Builder<'_>) -> bool;
-    fn pectin_nir_append_block(b: Builder<'_>) -> *mut c_void;
-    pub(super) fn pectin_nir_goto(b: Builder<'_>, target: *mut c_void);
-    pub(super) fn pectin_nir_goto_if<'a>(
-        b: Builder<'a>,
-        target: *mut c_void,
-        cond: Pred<'a>,
-        other: *mut c_void,
-    );
-    pub(super) fn pectin_nir_after_block(b: Builder<'_>, block: *mut c_void);
-    fn pectin_nir_break_if<'a>(b: Builder<'a>, done: Pred<'a>);
+    safe static pectin_air_inline_component_mask: unsafe extern "C" fn(u32) -> u16;
+    safe static pectin_air_inline_store_var:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Local<'a>, Def<'a>, u32);
     fn pectin_nir_atomic_ssa(b: Builder<'_>);
     fn nir_push_if<'a>(b: Builder<'a>, cond: Pred<'a>) -> *mut c_void;
     fn nir_pop_if(b: Builder<'_>, node: *mut c_void);
@@ -167,18 +152,13 @@ impl<'a> Builder<'a> {
         result
     }
 
-    pub(crate) fn local(self, kind: LocalType, n: u32, name: &'static CStr) -> Local<'a> {
-        assert!(matches!(n, 1..=4 | 8 | 16));
-        // SAFETY: A supported GLSL vector width, valid type index and static
-        // name. The shader owns the resulting local for the builder's lifetime.
-        let var = unsafe { pectin_nir_local(self, kind, n, name.as_ptr()) };
-        assert!(!var.0.is_null());
-        var
-    }
-
     pub(crate) fn store(self, var: Local<'a>, value: Def<'a>) {
-        // SAFETY: Both the variable and the definition belong to this shader.
-        unsafe { pectin_nir_store(self, var, value) }
+        // SAFETY: The definition and local belong to this shader. Preserve
+        // Mesa's validation and full write mask for the definition's width.
+        unsafe {
+            let mask = pectin_air_inline_component_mask(value.components());
+            pectin_air_inline_store_var(self, var, value, u32::from(mask));
+        }
     }
 
     pub(crate) fn if_then(self, cond: Pred<'a>, body: impl FnOnce()) {
@@ -212,14 +192,14 @@ impl<'a> Builder<'a> {
         // SAFETY: The builder owns the active implementation and both new
         // blocks. In structured mode Mesa tracks the loop on its own stack.
         let blocks = unsafe {
-            if pectin_nir_structured(self) {
+            if self.structured() {
                 nir_push_loop(self);
                 None
             } else {
-                let head = pectin_nir_append_block(self);
-                let exit = pectin_nir_append_block(self);
-                pectin_nir_goto(self, head);
-                pectin_nir_after_block(self, head);
+                let head = self.append_block();
+                let exit = self.append_block();
+                self.goto(head);
+                self.begin_block(head);
                 Some((head, exit))
             }
         };
@@ -230,10 +210,10 @@ impl<'a> Builder<'a> {
         // caller emits a fresh result load, as in the original translator.
         unsafe {
             if let Some((head, exit)) = blocks {
-                pectin_nir_goto_if(self, exit, done, head);
-                pectin_nir_after_block(self, exit);
+                self.goto_if(exit, done, head);
+                self.begin_block(exit);
             } else {
-                pectin_nir_break_if(self, done);
+                self.break_if(done);
                 nir_pop_loop(self, null_mut());
                 pectin_nir_atomic_ssa(self);
             }
@@ -248,14 +228,14 @@ unsafe fn if_begin<'a>(b: Builder<'a>, cond: Pred<'a>) -> *mut c_void {
     // SAFETY: All fresh blocks are appended to this builder's implementation.
     // Structured flow instead uses Mesa's own control-flow stack.
     unsafe {
-        if pectin_nir_structured(b) {
+        if b.structured() {
             nir_push_if(b, cond);
             return null_mut();
         }
-        let body = pectin_nir_append_block(b);
-        let join = pectin_nir_append_block(b);
-        pectin_nir_goto_if(b, body, cond, join);
-        pectin_nir_after_block(b, body);
+        let body = b.append_block();
+        let join = b.append_block();
+        b.goto_if(body, cond, join);
+        b.begin_block(body);
         join
     }
 }
@@ -269,8 +249,8 @@ unsafe fn if_end(b: Builder<'_>, join: *mut c_void) {
         if join.is_null() {
             nir_pop_if(b, null_mut());
         } else {
-            pectin_nir_goto(b, join);
-            pectin_nir_after_block(b, join);
+            b.goto(join);
+            b.begin_block(join);
         }
     }
 }
@@ -286,13 +266,13 @@ unsafe fn loop_begin(b: Builder<'_>) -> Loop {
     // SAFETY: The new head belongs to the current implementation. Structured
     // builders keep the loop on Mesa's own stack.
     let head = unsafe {
-        if pectin_nir_structured(b) {
+        if b.structured() {
             nir_push_loop(b);
             null_mut()
         } else {
-            let head = pectin_nir_append_block(b);
-            pectin_nir_goto(b, head);
-            pectin_nir_after_block(b, head);
+            let head = b.append_block();
+            b.goto(head);
+            b.begin_block(head);
             head
         }
     };
@@ -308,13 +288,13 @@ unsafe fn loop_begin(b: Builder<'_>) -> Loop {
 unsafe fn loop_break_if<'a>(b: Builder<'a>, state: &mut Loop, done: Pred<'a>) {
     // SAFETY: This loop is open, and the body and exit belong to its builder.
     unsafe {
-        if pectin_nir_structured(b) {
-            pectin_nir_break_if(b, done);
+        if b.structured() {
+            b.break_if(done);
         } else {
-            let body = pectin_nir_append_block(b);
-            state.exit = pectin_nir_append_block(b);
-            pectin_nir_goto_if(b, state.exit, done, body);
-            pectin_nir_after_block(b, body);
+            let body = b.append_block();
+            state.exit = b.append_block();
+            b.goto_if(state.exit, done, body);
+            b.begin_block(body);
         }
     }
 }
@@ -325,11 +305,11 @@ unsafe fn loop_end(b: Builder<'_>, state: &Loop) {
     // SAFETY: Both unstructured block pointers have been initialized and
     // retained by this implementation, or a structured loop is open.
     unsafe {
-        if pectin_nir_structured(b) {
+        if b.structured() {
             nir_pop_loop(b, null_mut());
         } else {
-            pectin_nir_goto(b, state.head);
-            pectin_nir_after_block(b, state.exit);
+            b.goto(state.head);
+            b.begin_block(state.exit);
         }
     }
 }

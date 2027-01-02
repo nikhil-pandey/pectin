@@ -86,9 +86,15 @@ _Static_assert(sizeof(mesa_shader_stage) == 4 && sizeof(nir_builder) == 40 &&
 _Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8 &&
                offsetof(nir_intrinsic_instr, instr) == 0, "AIR cursor and end marker");
 _Static_assert(sizeof(nir_function_impl) >= 160 && _Alignof(nir_function_impl) == 8 &&
+               offsetof(nir_function_impl, cf_node) == 0 && offsetof(nir_function_impl, body) == 48 &&
                offsetof(nir_function_impl, end_block) == 80 &&
                offsetof(nir_function_impl, structured) == 152 && sizeof(((nir_function_impl *)0)->structured) == 1,
                "AIR implementation prefix");
+_Static_assert(sizeof(nir_cf_node) == 32 && _Alignof(nir_cf_node) == 8 &&
+               offsetof(nir_cf_node, node) == 0 && offsetof(nir_cf_node, parent) == 24 &&
+               offsetof(nir_block, cf_node) == 0 && _Alignof(nir_block) == 8 &&
+               sizeof(struct exec_list) == 32 && _Alignof(struct exec_list) == 8 &&
+               sizeof(struct exec_node) == 16 && _Alignof(struct exec_node) == 8, "AIR block links");
 _Static_assert(nir_fp_preserve_inf == 2 && nir_fp_preserve_nan == 4 &&
                nir_fp_preserve_sz_inf_nan == 7 && nir_fp_exact == 56, "AIR FP controls");
 _Static_assert(_Alignof(nir_shader) == 8 && offsetof(nir_shader, info.workgroup_size) == 376 &&
@@ -209,6 +215,13 @@ BUILDER(load_base_instance);
 BUILDER(load_base_vertex);
 BUILDER(before_impl);
 BUILDER(after_instr);
+BUILDER(after_block);
+BUILDER(goto);
+BUILDER(goto_if);
+BUILDER(break_if);
+BUILDER(shader_get_entrypoint);
+BUILDER(store_var);
+BUILDER(component_mask);
 BUILDER(start_block);
 BUILDER(nop);
 BUILDER(def_block);
@@ -287,6 +300,7 @@ BUILDER(vector_insert);
 BUILDER(vector_insert_imm);
 #undef BUILDER
 
+__typeof__(&exec_list_push_tail) const pectin_air_append = exec_list_push_tail;
 __typeof__(&glsl_vector_type) const pectin_air_vector_type = glsl_vector_type;
 __typeof__(&_mesa_float_to_half) const pectin_air_inline_half = _mesa_float_to_half;
 
@@ -361,37 +375,6 @@ typedef nir_def *value;
 _Static_assert(GLSL_TYPE_UINT == 0 && GLSL_TYPE_INT == 1 && GLSL_TYPE_FLOAT == 2 && GLSL_TYPE_FLOAT16 == 3 &&
                GLSL_TYPE_UINT8 == 8 && GLSL_TYPE_UINT16 == 10 && GLSL_TYPE_UINT64 == 12 && GLSL_TYPE_BOOL == 14,
                "GLSL scalar types");
-
-nir_variable *
-pectin_nir_local(nir_builder *b, uint32_t kind, uint32_t width, const char *name)
-{
-   return nir_local_variable_create(nir_shader_get_entrypoint(b->shader),
-                                    glsl_vector_type((enum glsl_base_type)kind, width), name);
-}
-
-void pectin_nir_store(nir_builder *b, nir_variable *var, value x)
-{
-   nir_store_var(b, var, x, nir_component_mask(x->num_components));
-}
-
-bool pectin_nir_structured(nir_builder *b) { return b->impl->structured; }
-
-nir_block *
-pectin_nir_append_block(nir_builder *b)
-{
-   nir_block *block = nir_block_create(b->impl);
-   exec_list_push_tail(&b->impl->body, &block->cf_node.node);
-   block->cf_node.parent = &b->impl->cf_node;
-   return block;
-}
-
-void pectin_nir_goto(nir_builder *b, nir_block *target) { nir_goto(b, target); }
-void pectin_nir_goto_if(nir_builder *b, nir_block *target, value cond, nir_block *other)
-{
-   nir_goto_if(b, target, cond, other);
-}
-void pectin_nir_after_block(nir_builder *b, nir_block *block) { b->cursor = nir_after_block(block); }
-void pectin_nir_break_if(nir_builder *b, value done) { nir_break_if(b, done); }
 
 /* Mirror the texture enums and operand records in nir/texture.rs. Mesa
  * owns the variable-sized instruction, its sources and the shader flags. */
