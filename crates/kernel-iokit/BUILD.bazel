@@ -33,7 +33,6 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        "//tests/drivers:kpi_cpp",
         "//tests/drivers:kpi_rust",
     ],
 )

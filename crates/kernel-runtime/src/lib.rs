@@ -10,3 +10,6 @@ extern crate std;
 mod ffi;
 mod startup;
 mod vmm_identity;
+
+#[cfg(test)]
+mod tests;

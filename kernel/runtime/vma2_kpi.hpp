@@ -1,8 +1,6 @@
 #pragma once
 #include "darwin_abi.hpp"
-#ifdef PECTIN_RUST_IOKIT
 #include "../../crates/kernel-iokit/native/pages.hpp"
-#endif
 
 // Freestanding services shared by drivers. The ABI declarations and generated
 // slot indices are release-specific. These adapters own no kernel objects.
@@ -86,21 +84,6 @@ inline void complete_storage(IOStorageCompletion *completion, IOReturn status,
 
 // ml_io_map maps whole pages. Device register offsets are relative to the
 // requested physical byte, even when the device starts inside a page.
-#ifndef PECTIN_RUST_IOKIT
-struct IoPages {
-    uint64_t start, length, displacement;
-
-    static constexpr IoPages covering(uint64_t physical, size_t bytes) noexcept {
-        constexpr uint64_t mask = kHostPageSize - 1;
-        static_assert((kHostPageSize & mask) == 0);
-        if (!bytes || bytes - 1 > UINT64_MAX - physical) return {};
-        const auto first = physical & ~mask;
-        const auto last = (physical + (bytes - 1)) | mask;
-        return {first, last - first + 1, physical & mask};
-    }
-};
-#endif
-
 class MmioRegion {
     volatile uint8_t *base_ = nullptr;
     size_t size_ = 0;

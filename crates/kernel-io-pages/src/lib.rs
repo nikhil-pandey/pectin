@@ -18,12 +18,18 @@ const _: () = {
 };
 
 impl IoPages {
-    pub fn covering(physical: u64, bytes: usize, mask: u64) -> Self {
+    const EMPTY: Self = Self {
+        start: 0,
+        length: 0,
+        displacement: 0,
+    };
+
+    pub const fn covering(physical: u64, bytes: usize, mask: u64) -> Self {
         let Some(offset) = (bytes as u64).checked_sub(1) else {
-            return Self::default();
+            return Self::EMPTY;
         };
         let Some(last_byte) = physical.checked_add(offset) else {
-            return Self::default();
+            return Self::EMPTY;
         };
         let start = physical & !mask;
         let last = last_byte | mask;
@@ -35,3 +41,12 @@ impl IoPages {
         }
     }
 }
+
+// The compile-time cases from tests/drivers/kpi.cpp use 16 KiB Darwin pages.
+const _: () = {
+    const MASK: u64 = 16_384 - 1;
+    assert!(IoPages::covering(0, 16_384, MASK).length == 16_384);
+    assert!(IoPages::covering(1, 16_384, MASK).length == 32_768);
+    assert!(IoPages::covering(u64::MAX, 2, MASK).length == 0);
+    assert!(IoPages::covering(0, usize::MAX, MASK).length == 0);
+};

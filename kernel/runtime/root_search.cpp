@@ -25,9 +25,7 @@
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
 #include "wifi_cyw43455.hpp"
-#ifndef PECTIN_CPP_REFERENCE
 #include "../../crates/kernel-runtime/native/startup_policy.hpp"
-#endif
 
 // Volatile: an installer fills the slot in the finished image.
 extern "C" const volatile addon_slot pectin_addon_slot;
@@ -41,25 +39,12 @@ namespace {
 int addon_view(addon_scanout *out) { return display::addon_view(*out); }
 
 int32_t addon_target(uintptr_t owner, addon_scanout *out) {
-#ifdef PECTIN_CPP_REFERENCE
-    switch (display::addon_target(owner, *out)) {
-        case display::ScanoutResult::kOk: return kIOReturnSuccess;
-        case display::ScanoutResult::kUnavailable: return kIOReturnNotReady;
-        case display::ScanoutResult::kBadState: return kIOReturnBusy;
-        default: return kIOReturnError;
-    }
-#else
     return pectin_startup_scanout_target(display::addon_target(owner, *out), kIOReturnSuccess,
                                          kIOReturnNotReady, kIOReturnBusy, kIOReturnError);
-#endif
 }
 
 int addon_flip(uintptr_t owner, uint32_t index) {
-#ifdef PECTIN_CPP_REFERENCE
-    return owner && display::scanout_flip(owner, index, nullptr) == display::ScanoutResult::kOk;
-#else
     return owner && pectin_startup_scanout_flip(display::scanout_flip(owner, index, nullptr));
-#endif
 }
 
 const addon_host kAddonHost = {
@@ -138,17 +123,10 @@ void connect_peripherals() {
 // discovery opportunity before calling out, including on a non-board boot.
 bool begin_discovery() {
     static bool pending = true;
-#ifdef PECTIN_CPP_REFERENCE
-    if (!pending) return false;
-    pending = false;
-    int enabled = 0;
-    return kpi_PE_parse_boot_argn("pectin_pi5", &enabled, sizeof enabled) && enabled == 1;
-#else
     if (!pectin_startup_take_discovery(&pending)) return false;
     int enabled = 0;
     const bool present = kpi_PE_parse_boot_argn("pectin_pi5", &enabled, sizeof enabled);
     return pectin_startup_board_enabled(present, enabled);
-#endif
 }
 
 // A lookup can supply a disk name even when it fails. Check the store on
@@ -184,14 +162,9 @@ extern "C" int pectin_find_bsd_root(char *name, unsigned capacity,
         connect_peripherals();
     }
     const int status = kpi_IOFindBSDRoot(name, capacity, device, flags);
-#ifdef PECTIN_CPP_REFERENCE
-    if (name && capacity) report_media(name, status == 0);
-    finish_search(status == 0);
-#else
     const auto actions = pectin_startup_root_actions(name != nullptr, capacity, status);
     if (actions.report_media) report_media(name, actions.publish_uuid);
     finish_search(actions.start_services);
-#endif
     return status;
 }
 } // namespace pectin

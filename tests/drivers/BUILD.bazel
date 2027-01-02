@@ -42,6 +42,7 @@ _KPI_HEADERS = [
     "vma2_kpi_slots.hpp",
     "//:kernel/runtime/darwin_abi.hpp",
     "//:kernel/runtime/vma2_kpi.hpp",
+    "//crates/kernel-iokit:native/pages.hpp",
 ]
 
 _KPI_COPTS = [
@@ -74,22 +75,15 @@ cc_test(
     deps = ["//crates/platform-rp1"],
 )
 
-[
-    cc_test(
-        name = "kpi_" + implementation,
-        size = "small",
-        srcs = ["kpi.cpp"] + _KPI_HEADERS + headers,
-        copts = _KPI_COPTS,
-        local_defines = ["PECTIN_RUST_IOKIT"] if implementation == "rust" else [],
-        target_compatible_with = _APPLE_SILICON,
-        visibility = ["//crates/kernel-iokit:__pkg__"],
-        deps = ["//crates/kernel-iokit"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        ("cpp", []),
-        ("rust", ["//crates/kernel-iokit:native/pages.hpp"]),
-    ]
-]
+cc_test(
+    name = "kpi_rust",
+    size = "small",
+    srcs = ["kpi.cpp"] + _KPI_HEADERS,
+    copts = _KPI_COPTS,
+    target_compatible_with = _APPLE_SILICON,
+    visibility = ["//crates/kernel-iokit:__pkg__"],
+    deps = ["//crates/kernel-iokit"],
+)
 
 _STORAGE_COPTS = _KPI_COPTS + [
     "-Idrivers/display",
@@ -109,7 +103,7 @@ cc_library(
 
 [
     cc_binary(
-        name = "startup_host_" + implementation + suffix,
+        name = "startup_host_rust" + suffix,
         testonly = True,
         srcs = [
             "startup_host_test.cpp",
@@ -117,11 +111,12 @@ cc_library(
             "//crates/driver-display:native/scanout_policy.hpp",
             "//crates/driver-power:native/button_policy.hpp",
             "//crates/driver-rtc:native/rtc_policy.hpp",
+            "//crates/kernel-runtime:native/startup_policy.hpp",
             "//drivers/gpu:completion.hpp",
             "//drivers/gpu:v3d71_hw.hpp",
             "//drivers/gpu:v3d_service.hpp",
             "//kernel/translation:kept_sites.h",
-        ] + _KPI_HEADERS + headers,
+        ] + _KPI_HEADERS,
         copts = _STORAGE_COPTS + [
             "-Idrivers/audio",
             "-Idrivers/bluetooth",
@@ -133,39 +128,33 @@ cc_library(
             "-Idrivers/sensors",
             "-Idrivers/wifi",
         ],
-        local_defines = defines + slot,
+        local_defines = slot,
         target_compatible_with = _APPLE_SILICON,
         deps = [
             ":startup_source",
+            "//crates/kernel-runtime",
             "//drivers/gpu:jobs",
-        ] + deps,
+        ],
     )
-    for implementation, headers, defines, deps in [
-        ("cpp", [], ["PECTIN_CPP_REFERENCE"], []),
-        ("rust", ["//crates/kernel-runtime:native/startup_policy.hpp"], [], ["//crates/kernel-runtime"]),
-    ]
     for suffix, slot in [("", []), ("_addon", ["FILLED_SLOT"])]
 ]
 
-[
-    sh_test(
-        name = "startup_" + implementation,
-        size = "small",
-        srcs = ["run_startup_tests.sh"],
-        args = [
-            "--binaries",
-            "$(rootpath :startup_host_" + implementation + ")",
-            "$(rootpath :startup_host_" + implementation + "_addon)",
-        ],
-        data = [
-            ":startup_host_" + implementation,
-            ":startup_host_" + implementation + "_addon",
-        ],
-        target_compatible_with = _APPLE_SILICON,
-        visibility = ["//crates/kernel-runtime:__pkg__"],
-    )
-    for implementation in ["cpp", "rust"]
-]
+sh_test(
+    name = "startup_rust",
+    size = "small",
+    srcs = ["run_startup_tests.sh"],
+    args = [
+        "--binaries",
+        "$(rootpath :startup_host_rust)",
+        "$(rootpath :startup_host_rust_addon)",
+    ],
+    data = [
+        ":startup_host_rust",
+        ":startup_host_rust_addon",
+    ],
+    target_compatible_with = _APPLE_SILICON,
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+)
 
 [
     cc_binary(
@@ -672,26 +661,20 @@ sh_test(
     visibility = ["//crates/driver-display:__pkg__"],
 )
 
-[
-    cc_test(
-        name = "identity_" + implementation,
-        size = "small",
-        srcs = [
-            "identity_host_test.cpp",
-            "//:kernel/runtime/vmm_identity.cpp",
-            "//:kernel/runtime/vmm_identity.hpp",
-        ] + _KPI_HEADERS + headers,
-        copts = _KPI_COPTS,
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        target_compatible_with = _APPLE_SILICON,
-        visibility = ["//crates/kernel-runtime:__pkg__"],
-        deps = ["//crates/kernel-runtime"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        ("cpp", []),
-        ("rust", ["//crates/kernel-runtime:native/vmm_identity.hpp"]),
-    ]
-]
+cc_test(
+    name = "identity_rust",
+    size = "small",
+    srcs = [
+        "identity_host_test.cpp",
+        "//:kernel/runtime/vmm_identity.cpp",
+        "//:kernel/runtime/vmm_identity.hpp",
+        "//crates/kernel-runtime:native/vmm_identity.hpp",
+    ] + _KPI_HEADERS,
+    copts = _KPI_COPTS,
+    target_compatible_with = _APPLE_SILICON,
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = ["//crates/kernel-runtime"],
+)
 
 [
     cc_test(

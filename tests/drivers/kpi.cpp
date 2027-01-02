@@ -4,11 +4,6 @@
 #include <cstring>
 
 using namespace pectin;
-#ifdef PECTIN_RUST_IOKIT
-#define CHECK_PAGES(...) assert(__VA_ARGS__)
-#else
-#define CHECK_PAGES(...) static_assert(__VA_ARGS__)
-#endif
 
 alignas(16) static uint8_t registers[2*kHostPageSize];
 static bool fail;
@@ -35,10 +30,10 @@ extern "C" void kpi_OSMetaClass_ctor(OSMetaClass *object, const char *name,
 static OSObject *factory(const OSMetaClass *) { return nullptr; }
 
 int main() {
-    CHECK_PAGES(IoPages::covering(0, 16384).length == 16384);
-    CHECK_PAGES(IoPages::covering(1, 16384).length == 32768);
-    CHECK_PAGES(IoPages::covering(UINT64_MAX, 2).length == 0);
-    CHECK_PAGES(IoPages::covering(0, UINT64_MAX).length == 0);
+    assert(IoPages::covering(0, 16384).length == 16384);
+    assert(IoPages::covering(1, 16384).length == 32768);
+    assert(IoPages::covering(UINT64_MAX, 2).length == 0);
+    assert(IoPages::covering(0, UINT64_MAX).length == 0);
     MmioRegion r;
     assert(!r.valid() && !r.map(0, 0) && r.map(0x7ffc, 8));
     r.wr16(0, 9);

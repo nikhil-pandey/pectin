@@ -1,8 +1,10 @@
 //! Process-specific kern.hv_vmm_present policy from kernel/runtime/vmm_identity.hpp.
 #![forbid(unsafe_code)]
 
-/// On 26B131 WindowServer needs BGRA8 scanout and corebrightnessd drives
-/// the display directly. bluetoothd needs the native UART once registration starts.
+/// On 26B131 WindowServer composites virtual displays in RGBA16Float and
+/// real displays in BGRA8, the format the HVS scans out. corebrightnessd
+/// leaves brightness to the host in a VM. bluetoothd opens the UART only
+/// on real hardware, once controller registration starts.
 pub fn native(process: &[u8; 32], bluetooth: bool) -> bool {
     // Match the terminator too. Bytes after the process name are irrelevant.
     process.starts_with(b"WindowServer\0")
