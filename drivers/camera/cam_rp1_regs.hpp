@@ -1,6 +1,6 @@
 #pragma once
-/* Raspberry Pi 5 RP1 camera registers, port wiring, sensors and mode tables.
- * The Rust camera driver owns the controller sequences and image processing.
+/* Raspberry Pi 5 RP1 camera registers, port wiring and sensor ABI.
+ * The Rust camera driver owns sensor tables, controller sequences and image processing.
  *
  * All register offsets, pinmux funcsel indices, clock offsets, I2C addresses,
  * chip IDs, and D-PHY / CSI-2 bitfields verified against official raspberrypi/linux:
@@ -129,19 +129,8 @@ enum class I2cStatus : uint32_t {
  * 3. RP1 Synopsys DesignWare MIPI D-PHY (rp1-cfe/dphy.c)
  * ========================================================================= */
 inline constexpr uint32_t kDphyVersion          = 0x000u;
-inline constexpr uint32_t kDphyResetN           = 0x008u;
-inline constexpr uint32_t kDphyPhyShutdownZ     = 0x040u;
-inline constexpr uint32_t kDphyDphyRstZ         = 0x044u;
 inline constexpr uint32_t kDphyPhyRx            = 0x048u;
 inline constexpr uint32_t kDphyPhyStopState     = 0x04cu;
-inline constexpr uint32_t kDphyPhyTstCtrl0      = 0x050u;
-inline constexpr uint32_t kDphyPhyTstCtrl1      = 0x054u;
-
-inline constexpr uint32_t kDphyTstCtrl0Clk      = 1u << 1;
-inline constexpr uint32_t kDphyTstCtrl1TestEn   = 1u << 16;
-
-/* D-PHY internal test-bus register addresses */
-inline constexpr uint8_t kDphyTestRegHsRxLane0  = 0x44u; /* hsfreqrange << 1 */
 
 /* =========================================================================
  * 4. RP1 MIPICFG & CSI-2 DMA Receiver (rp1-cfe/cfe.c & rp1-cfe/csi2.c)
@@ -161,19 +150,11 @@ inline constexpr uint32_t kCsi2DiscardsLenLim   = 0x014u;
 /* CSI-2 per-channel registers (ch = 0..3, stride 0x40) */
 inline constexpr uint32_t csi2_ch_ctrl(uint32_t ch) noexcept       { return ch * 0x40u + 0x28u; }
 inline constexpr uint32_t csi2_ch_addr0(uint32_t ch) noexcept      { return ch * 0x40u + 0x2cu; }
-inline constexpr uint32_t csi2_ch_stride(uint32_t ch) noexcept     { return ch * 0x40u + 0x30u; }
-inline constexpr uint32_t csi2_ch_length(uint32_t ch) noexcept     { return ch * 0x40u + 0x34u; }
 inline constexpr uint32_t csi2_ch_debug(uint32_t ch) noexcept      { return ch * 0x40u + 0x38u; }
-inline constexpr uint32_t csi2_ch_addr1(uint32_t ch) noexcept      { return ch * 0x40u + 0x3cu; }
 inline constexpr uint32_t csi2_ch_frame_size(uint32_t ch) noexcept { return ch * 0x40u + 0x40u; }
-inline constexpr uint32_t csi2_ch_comp_ctrl(uint32_t ch) noexcept  { return ch * 0x40u + 0x44u; }
-
-/* MIPI CSI-2 Data Types */
-inline constexpr uint8_t kMipiDtRaw10 = 0x2Bu;
-inline constexpr uint8_t kMipiDtRaw12 = 0x2Cu;
 
 /* =========================================================================
- * 5. Multi-Sensor Auto-Probe Table (All 5 Official Raspberry Pi Cameras)
+ * 5. Sensor records returned by the Rust probe and mode selection
  * ========================================================================= */
 enum class SensorId : uint32_t {
     None   = 0,
@@ -221,80 +202,6 @@ struct SensorProbeEntry {
     uint32_t link_freq_mhz;
     uint8_t default_dt;
     bool full_mode_init_ready;
-};
-
-inline constexpr SensorProbeEntry kSensorProbeTable[] = {
-    {
-        SensorId::Imx219, "imx219", "Raspberry Pi Camera Module v2 (IMX219)",
-        0x10u, 0x0000u, SensorReadOrder::BigEndian16, 0xFFFFu, 0u, 0x0219u,
-        0x00u, 2u, 456u, kMipiDtRaw10, true,
-    },
-    {
-        SensorId::Ov5647, "ov5647", "Raspberry Pi Camera Module v1 (OV5647)",
-        0x36u, 0x300Au, SensorReadOrder::BigEndian16, 0xFFFFu, 0u, 0x5647u,
-        0x00u, 2u, 280u, kMipiDtRaw10, false, /* probe + stream/ctrl verified; mode PLL table staged */
-    },
-    {
-        SensorId::Imx708, "imx708", "Raspberry Pi Camera Module 3 (IMX708)",
-        0x1Au, 0x0016u, SensorReadOrder::BigEndian16, 0xFFFFu, 0u, 0x0708u,
-        0x0Cu /* DW9807 VCM */, 2u, 450u, kMipiDtRaw10, false, /* probe + VCM verified */
-    },
-    {
-        SensorId::Imx477, "imx477", "Raspberry Pi HQ Camera (IMX477)",
-        0x1Au, 0x0016u, SensorReadOrder::BigEndian16, 0xFFFFu, 0u, 0x0477u,
-        0x00u, 2u, 450u, kMipiDtRaw12, false, /* probe verified */
-    },
-    {
-        SensorId::Imx296, "imx296", "Raspberry Pi Global Shutter Camera (IMX296)",
-        0x1Au, 0x3148u, SensorReadOrder::LittleEndian16, 0x01FFu, 6u, 296u,
-        0x00u, 1u, 594u, kMipiDtRaw10, false, /* probe verified (BIT(15) = mono flag) */
-    },
-};
-
-/* =========================================================================
- * 6. Sony IMX219 Register Map and Mode Tables (imx219.c)
- * ========================================================================= */
-inline constexpr uint16_t kImx219RegModeSelect   = 0x0100u; /* 0=standby, 1=stream */
-inline constexpr uint16_t kImx219RegCsiLaneMode  = 0x0114u; /* 0x01=2-lane, 0x03=4-lane */
-inline constexpr uint16_t kImx219RegExckFreq     = 0x012au; /* 16-bit: (MHz << 8) */
-inline constexpr uint16_t kImx219RegDigitalGain  = 0x0158u; /* 16-bit: 0x0100 = 1.0x */
-inline constexpr uint16_t kImx219RegBinningH     = 0x0174u;
-inline constexpr uint16_t kImx219RegBinningV     = 0x0175u;
-inline constexpr uint16_t kImx219RegPllVtMpy     = 0x0306u; /* 16-bit */
-inline constexpr uint16_t kImx219RegOppxckDiv    = 0x0309u;
-inline constexpr uint16_t kImx219RegPllOpMpy     = 0x030cu; /* 16-bit */
-
-inline constexpr uint16_t kImx219LineLength      = 3448u; /* Verified from imx219.c */
-
-/* IMX219 modes:
- *   Mode 0: 1640x1232 @ 30 fps (2x2 binned full 3280x2464 sensor FoV; VTS = 1763 -> 30.00 fps)
- *   Mode 1: 1280x720  @ 30 fps (2x2 binned centered 2560x1440 window; VTS = 1763 -> 30.00 fps)
- * Note: 182,400,000 / (3448 * 1763) = 30.0057 fps!
- */
-inline constexpr CamModeSpec kImx219Modes[2] = {
-    {
-        "1640x1232@30 (2x2 full-FoV)",
-        1640u, 1232u, 30u,
-        0u, 0u, 3280u, 2464u,
-        1u, 1u, kImx219LineLength, 1763u,
-        kMipiDtRaw10, 10u,
-    },
-    {
-        "1280x720@30 (2x2 16:9)",
-        1280u, 720u, 30u,
-        360u, 512u, 2560u, 1440u,
-        1u, 1u, kImx219LineLength, 1763u,
-        kMipiDtRaw10, 10u,
-    },
-};
-
-/* Auto-probe result for a camera port */
-struct SensorProbeResult {
-    SensorId id = SensorId::None;
-    const SensorProbeEntry *entry = nullptr;
-    uint16_t raw_id_reg = 0u;
-    bool mono = false;         /* IMX296LL monochrome bit */
-    bool vcm_present = false;  /* DW9807 VCM detected at 0x0c (IMX708) */
 };
 
 }  // namespace pectin::cam

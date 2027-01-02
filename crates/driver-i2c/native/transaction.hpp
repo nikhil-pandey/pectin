@@ -1,8 +1,12 @@
 #pragma once
-#include "designware.hpp"
+#include <stdint.h>
 #include <stddef.h>
 
 namespace pectin::i2c {
+
+// The GPIO interrupt handler and wait path retain these two register accesses.
+inline constexpr uint32_t kDwIcIntrMask = 0x30u;
+inline constexpr uint32_t kDwIcRawIntrStat = 0x34u;
 
 enum class Result : int32_t { success, noDevice, failed };
 struct Transfer {

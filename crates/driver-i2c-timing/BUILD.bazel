@@ -28,7 +28,6 @@ test_suite(
         ":clippy",
         ":rustfmt",
         "//crates/driver-camera:unit",
-        "//tests/drivers:camera_native",
         "//crates/driver-i2c:unit",
     ],
 )

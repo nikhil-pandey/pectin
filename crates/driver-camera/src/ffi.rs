@@ -42,24 +42,6 @@ pub struct CameraMaster {
 }
 
 #[repr(C)]
-pub struct Entry {
-    id: u32,
-    name: *const u8,
-    label: *const u8,
-    address: u8,
-    register: u16,
-    order: u8,
-    mask: u16,
-    shift: u16,
-    expected: u16,
-    vcm: u8,
-    lanes: u8,
-    mhz: u32,
-    data_type: u8,
-    ready: bool,
-}
-
-#[repr(C)]
 pub struct Device {
     port: u32,
     desc: Descriptors,
@@ -97,10 +79,10 @@ const _: () = {
     assert!(offset_of!(CameraMaster, io) == 0 && offset_of!(CameraMaster, state) == 32);
     assert!(offset_of!(I2cState, clock) == 0 && offset_of!(I2cState, last_abort) == 4);
     assert!(offset_of!(I2cState, address) == 8 && offset_of!(I2cState, fast_mode) == 9);
-    assert!(size_of::<Probe>() == 12 && align_of::<Probe>() == 4);
-    assert!(offset_of!(Probe, id) == 0 && offset_of!(Probe, raw) == 4);
-    assert!(offset_of!(Probe, mono) == 6 && offset_of!(Probe, vcm) == 7);
-    assert!(offset_of!(Probe, index) == 8);
+    assert!(size_of::<Probe>() == 24 && align_of::<Probe>() == 8);
+    assert!(offset_of!(Probe, id) == 0 && offset_of!(Probe, entry) == 8);
+    assert!(offset_of!(Probe, raw) == 16 && offset_of!(Probe, mono) == 18);
+    assert!(offset_of!(Probe, vcm) == 19);
     assert!(size_of::<Mode>() == 32 && align_of::<Mode>() == 8);
     assert!(offset_of!(Mode, name) == 0 && offset_of!(Mode, width) == 8);
     assert!(offset_of!(Mode, height) == 10 && offset_of!(Mode, fps) == 12);
@@ -109,17 +91,17 @@ const _: () = {
     assert!(offset_of!(Mode, bin_h) == 22 && offset_of!(Mode, bin_v) == 23);
     assert!(offset_of!(Mode, line_length) == 24 && offset_of!(Mode, vts) == 26);
     assert!(offset_of!(Mode, mipi_dt) == 28 && offset_of!(Mode, bpp) == 29);
-    assert!(size_of::<Configured>() == 16 && align_of::<Configured>() == 4);
-    assert!(offset_of!(Configured, index) == 0 && offset_of!(Configured, status) == 4);
-    assert!(offset_of!(Configured, layout) == 8);
-    assert!(size_of::<Entry>() == 48 && align_of::<Entry>() == 8);
-    assert!(offset_of!(Entry, id) == 0 && offset_of!(Entry, name) == 8);
-    assert!(offset_of!(Entry, label) == 16 && offset_of!(Entry, address) == 24);
-    assert!(offset_of!(Entry, register) == 26 && offset_of!(Entry, order) == 28);
-    assert!(offset_of!(Entry, mask) == 30 && offset_of!(Entry, shift) == 32);
-    assert!(offset_of!(Entry, expected) == 34 && offset_of!(Entry, vcm) == 36);
-    assert!(offset_of!(Entry, lanes) == 37 && offset_of!(Entry, mhz) == 40);
-    assert!(offset_of!(Entry, data_type) == 44 && offset_of!(Entry, ready) == 45);
+    assert!(size_of::<Configured>() == 24 && align_of::<Configured>() == 8);
+    assert!(offset_of!(Configured, mode) == 0 && offset_of!(Configured, status) == 8);
+    assert!(offset_of!(Configured, layout) == 12);
+    assert!(size_of::<Sensor>() == 48 && align_of::<Sensor>() == 8);
+    assert!(offset_of!(Sensor, id) == 0 && offset_of!(Sensor, name) == 8);
+    assert!(offset_of!(Sensor, label) == 16 && offset_of!(Sensor, address) == 24);
+    assert!(offset_of!(Sensor, register) == 26 && offset_of!(Sensor, order) == 28);
+    assert!(offset_of!(Sensor, mask) == 30 && offset_of!(Sensor, shift) == 32);
+    assert!(offset_of!(Sensor, expected) == 34 && offset_of!(Sensor, vcm) == 36);
+    assert!(offset_of!(Sensor, lanes) == 37 && offset_of!(Sensor, mhz) == 40);
+    assert!(offset_of!(Sensor, data_type) == 44 && offset_of!(Sensor, ready) == 45);
 
     assert!(size_of::<Descriptors>() == 229 && align_of::<Descriptors>() == 1);
     assert!(offset_of!(Descriptors, device) == 0 && offset_of!(Descriptors, qualifier) == 18);
@@ -188,46 +170,26 @@ pub unsafe extern "C" fn pectin_camera_i2c_init(master: &mut CameraMaster, fast:
 }
 
 /// # Safety
-/// Supply a master as for i2c_init and the five immutable native probe records.
-// SAFETY: The sensor table is static. No pointers from it are retained.
+/// Supply a master as for i2c_init. The selected sensor is read-only
+/// and remains valid for the lifetime of the driver.
+// SAFETY: The native driver locks the port and always requests standby.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_probe(
-    master: &mut CameraMaster,
-    table: &[Entry; 5],
-    enter_standby: bool,
-) -> Probe {
-    sensor::probe(
-        &mut master.borrow(),
-        table.iter().map(|e| Sensor {
-            id: e.id,
-            address: e.address,
-            register: e.register,
-            little_endian: e.order == 1,
-            mask: e.mask,
-            shift: e.shift,
-            expected: e.expected,
-            vcm_address: e.vcm,
-        }),
-        enter_standby,
-    )
+pub unsafe extern "C" fn pectin_camera_probe(master: &mut CameraMaster) -> Probe {
+    sensor::probe_port(&mut master.borrow())
 }
 
 /// # Safety
-/// Supply a master as for i2c_init and a separate, aligned array of count
-/// initialized immutable modes in one allocation. The extent must fit isize.
-// SAFETY: The native caller lends the complete mode table for this call.
+/// Supply a master as for i2c_init. The selected mode is read-only and
+/// remains valid for the lifetime of the driver.
+// SAFETY: The camera driver holds the port lock throughout programming.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_configure(
     master: &mut CameraMaster,
     id: u32,
-    modes: *const Mode,
-    count: usize,
     index: u32,
     bars: bool,
 ) -> Configured {
-    // SAFETY: The caller provides a non-null immutable array for this call.
-    let modes = unsafe { slice::from_raw_parts(modes, count) };
-    sensor::configure(&mut master.borrow(), id, modes, index, bars)
+    sensor::configure(&mut master.borrow(), id, index, bars)
 }
 
 /// # Safety

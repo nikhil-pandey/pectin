@@ -1,6 +1,6 @@
 #pragma once
 
-// Included by cam_rp1_regs.hpp after the native register and sensor tables.
+// Included by cam_rp1_regs.hpp after the native register and sensor declarations.
 namespace pectin::cam {
 
 struct CameraBus {
@@ -82,15 +82,16 @@ struct CameraMaster {
     bool fast_mode = false;
 };
 
+// Both records point into immutable Rust tables with driver lifetime.
 struct CameraProbe {
     SensorId id;
-    uint16_t raw;
-    bool mono, vcm;
-    uint32_t index;
+    const SensorProbeEntry *entry;
+    uint16_t raw_id_reg;
+    bool mono, vcm_present;
 };
 
 struct CameraConfigured {
-    uint32_t index;
+    const CamModeSpec *mode;
     I2cStatus status;
     CameraLayout layout;
 };
@@ -110,10 +111,10 @@ static_assert(sizeof(CameraMaster) == 48 && alignof(CameraMaster) == 8);
 static_assert(offsetof(CameraMaster, bus) == 0 && offsetof(CameraMaster, clock) == 32);
 static_assert(offsetof(CameraMaster, last_abort) == 36 && offsetof(CameraMaster, address) == 40);
 static_assert(offsetof(CameraMaster, fast_mode) == 41);
-static_assert(sizeof(CameraProbe) == 12 && alignof(CameraProbe) == 4);
-static_assert(offsetof(CameraProbe, id) == 0 && offsetof(CameraProbe, raw) == 4);
-static_assert(offsetof(CameraProbe, mono) == 6 && offsetof(CameraProbe, vcm) == 7);
-static_assert(offsetof(CameraProbe, index) == 8);
+static_assert(sizeof(CameraProbe) == 24 && alignof(CameraProbe) == 8);
+static_assert(offsetof(CameraProbe, id) == 0 && offsetof(CameraProbe, entry) == 8);
+static_assert(offsetof(CameraProbe, raw_id_reg) == 16 && offsetof(CameraProbe, mono) == 18);
+static_assert(offsetof(CameraProbe, vcm_present) == 19);
 static_assert(sizeof(CamModeSpec) == 32 && alignof(CamModeSpec) == 8);
 static_assert(offsetof(CamModeSpec, name) == 0 && offsetof(CamModeSpec, width) == 8);
 static_assert(offsetof(CamModeSpec, height) == 10 && offsetof(CamModeSpec, fps) == 12);
@@ -122,10 +123,9 @@ static_assert(offsetof(CamModeSpec, crop_width) == 18 && offsetof(CamModeSpec, c
 static_assert(offsetof(CamModeSpec, bin_h) == 22 && offsetof(CamModeSpec, bin_v) == 23);
 static_assert(offsetof(CamModeSpec, line_length_pck) == 24 && offsetof(CamModeSpec, vts_default) == 26);
 static_assert(offsetof(CamModeSpec, mipi_dt) == 28 && offsetof(CamModeSpec, bpp) == 29);
-static_assert(sizeof(kImx219Modes) == 2 * sizeof(CamModeSpec));
-static_assert(sizeof(CameraConfigured) == 16 && alignof(CameraConfigured) == 4);
-static_assert(offsetof(CameraConfigured, index) == 0 && offsetof(CameraConfigured, status) == 4);
-static_assert(offsetof(CameraConfigured, layout) == 8);
+static_assert(sizeof(CameraConfigured) == 24 && alignof(CameraConfigured) == 8);
+static_assert(offsetof(CameraConfigured, mode) == 0 && offsetof(CameraConfigured, status) == 8);
+static_assert(offsetof(CameraConfigured, layout) == 12);
 static_assert(sizeof(SensorProbeEntry) == 48 && alignof(SensorProbeEntry) == 8);
 static_assert(offsetof(SensorProbeEntry, id) == 0 && offsetof(SensorProbeEntry, name) == 8);
 static_assert(offsetof(SensorProbeEntry, model_label) == 16 && offsetof(SensorProbeEntry, i2c_addr) == 24);
@@ -134,13 +134,13 @@ static_assert(offsetof(SensorProbeEntry, id_mask) == 30 && offsetof(SensorProbeE
 static_assert(offsetof(SensorProbeEntry, expected_id) == 34 && offsetof(SensorProbeEntry, vcm_i2c_addr) == 36);
 static_assert(offsetof(SensorProbeEntry, mipi_lanes) == 37 && offsetof(SensorProbeEntry, link_freq_mhz) == 40);
 static_assert(offsetof(SensorProbeEntry, default_dt) == 44 && offsetof(SensorProbeEntry, full_mode_init_ready) == 45);
-static_assert(sizeof(kSensorProbeTable) == 5 * sizeof(SensorProbeEntry));
+static_assert(static_cast<uint8_t>(SensorReadOrder::BigEndian16) == 0 &&
+              static_cast<uint8_t>(SensorReadOrder::LittleEndian16) == 1);
 
 extern "C" {
 bool pectin_camera_i2c_init(CameraMaster *, bool) noexcept;
-CameraProbe pectin_camera_probe(CameraMaster *, const SensorProbeEntry *, bool enter_standby) noexcept;
-CameraConfigured pectin_camera_configure(CameraMaster *, SensorId, const CamModeSpec *, size_t count,
-                                         uint32_t index, bool bars) noexcept;
+CameraProbe pectin_camera_probe(CameraMaster *) noexcept;
+CameraConfigured pectin_camera_configure(CameraMaster *, SensorId, uint32_t index, bool bars) noexcept;
 I2cStatus pectin_camera_stream_on(CameraMaster *, SensorId) noexcept;
 bool pectin_camera_control(CameraMaster *, SensorId, bool *ready, CameraControl, uint32_t value, uint16_t vts) noexcept;
 CameraArmed pectin_camera_receiver_start(const CameraReceiver *, const CameraSetup *, uint8_t *) noexcept;
@@ -161,14 +161,5 @@ struct DwI2cMaster {
     bool init(bool fast = false) noexcept { return pectin_camera_i2c_init(&master, fast); }
     uint32_t last_abort_source() const noexcept { return master.last_abort; }
 };
-
-template <class Master>
-bool probe_known_sensors(Master &i2c, SensorProbeResult &out, bool enter_standby = false) noexcept {
-    const auto result = pectin_camera_probe(&i2c.master, kSensorProbeTable, enter_standby);
-    out = {};
-    if (result.id == SensorId::None) return false;
-    out = {result.id, &kSensorProbeTable[result.index], result.raw, result.mono, result.vcm};
-    return true;
-}
 
 } // namespace pectin::cam

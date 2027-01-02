@@ -25,7 +25,7 @@ fn dw_i2c_framing() {
     assert_eq!(fast.spklen, 10);
 
     // Record IC_DATA_CMD as seen by the controller. Offsets and bits follow
-    // drivers/i2c/designware.hpp independently of the Rust master.
+    // drivers/i2c/designware.hpp at d1d7cff2 independently of the Rust master.
     const READ: u32 = 1 << 8;
     const STOP: u32 = 1 << 9;
     const RESTART: u32 = 1 << 10;

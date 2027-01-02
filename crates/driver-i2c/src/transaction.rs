@@ -1,6 +1,6 @@
 //! DW I²C sequencing from drivers/i2c/transaction.hpp and transfer replies from
 //! drivers/gpio/header.cpp. Register offsets, control bits and timing fields
-//! follow drivers/i2c/designware.hpp.
+//! follow drivers/i2c/designware.hpp at d1d7cff2.
 #![forbid(unsafe_code)]
 
 use core::mem::MaybeUninit;

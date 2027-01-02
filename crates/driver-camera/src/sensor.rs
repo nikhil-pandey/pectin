@@ -6,44 +6,158 @@
 use crate::capture::{self, Bus, Layout};
 use crate::i2c::{Master, Status};
 
+#[cfg(test)]
+mod tests;
+
 const IMX219: u32 = 1;
 const OV5647: u32 = 2;
 const IMX708: u32 = 3;
 const IMX477: u32 = 4;
 const IMX296: u32 = 5;
 
+const RAW10: u8 = 0x2b;
+const RAW12: u8 = 0x2c;
+
+#[repr(u8)]
+pub enum Order {
+    BigEndian,
+    LittleEndian,
+}
+
+#[repr(C)]
 pub struct Sensor {
     pub id: u32,
+    pub name: *const u8,
+    pub label: *const u8,
     pub address: u8,
     pub register: u16,
-    pub little_endian: bool,
+    pub order: Order,
     pub mask: u16,
     pub shift: u16,
     pub expected: u16,
-    pub vcm_address: u8,
+    pub vcm: u8,
+    pub lanes: u8,
+    pub mhz: u32,
+    pub data_type: u8,
+    pub ready: bool,
 }
+
+// Probe order and modes from drivers/camera/cam_rp1_regs.hpp at d1d7cff2.
+// Register addresses and chip IDs follow raspberrypi/linux drivers/media/i2c/
+// {imx219,ov5647,imx708,imx477,imx296}.c. The native driver retains the
+// selected immutable entry, including its static C strings, after probing.
+const SENSORS: &[Sensor; 5] = &[
+    Sensor {
+        id: IMX219,
+        name: c"imx219".as_ptr().cast(),
+        label: c"Raspberry Pi Camera Module v2 (IMX219)".as_ptr().cast(),
+        address: 0x10,
+        register: 0x0000,
+        order: Order::BigEndian,
+        mask: 0xffff,
+        shift: 0,
+        expected: 0x0219,
+        vcm: 0,
+        lanes: 2,
+        mhz: 456,
+        data_type: RAW10,
+        ready: true,
+    },
+    Sensor {
+        id: OV5647,
+        name: c"ov5647".as_ptr().cast(),
+        label: c"Raspberry Pi Camera Module v1 (OV5647)".as_ptr().cast(),
+        address: 0x36,
+        register: 0x300a,
+        order: Order::BigEndian,
+        mask: 0xffff,
+        shift: 0,
+        expected: 0x5647,
+        vcm: 0,
+        lanes: 2,
+        mhz: 280,
+        data_type: RAW10,
+        ready: false,
+    },
+    Sensor {
+        id: IMX708,
+        name: c"imx708".as_ptr().cast(),
+        label: c"Raspberry Pi Camera Module 3 (IMX708)".as_ptr().cast(),
+        address: 0x1a,
+        register: 0x0016,
+        order: Order::BigEndian,
+        mask: 0xffff,
+        shift: 0,
+        expected: 0x0708,
+        vcm: 0x0c, // DW9807
+        lanes: 2,
+        mhz: 450,
+        data_type: RAW10,
+        ready: false,
+    },
+    Sensor {
+        id: IMX477,
+        name: c"imx477".as_ptr().cast(),
+        label: c"Raspberry Pi HQ Camera (IMX477)".as_ptr().cast(),
+        address: 0x1a,
+        register: 0x0016,
+        order: Order::BigEndian,
+        mask: 0xffff,
+        shift: 0,
+        expected: 0x0477,
+        vcm: 0,
+        lanes: 2,
+        mhz: 450,
+        data_type: RAW12,
+        ready: false,
+    },
+    Sensor {
+        id: IMX296,
+        name: c"imx296".as_ptr().cast(),
+        label: c"Raspberry Pi Global Shutter Camera (IMX296)"
+            .as_ptr()
+            .cast(),
+        address: 0x1a,
+        register: 0x3148,
+        order: Order::LittleEndian,
+        mask: 0x01ff,
+        shift: 6,
+        expected: 296,
+        vcm: 0,
+        lanes: 1,
+        mhz: 594,
+        data_type: RAW10,
+        ready: false,
+    },
+];
 
 #[repr(C)]
 #[derive(Default)]
 pub struct Probe {
     pub id: u32,
+    pub entry: Option<&'static Sensor>,
     pub raw: u16,
     pub mono: bool,
     pub vcm: bool,
-    pub index: u32,
 }
 
-pub fn probe(
-    bus: &mut Master<'_, impl Bus>,
-    sensors: impl Iterator<Item = Sensor>,
-    enter_standby: bool,
-) -> Probe {
-    for (index, sensor) in sensors.enumerate() {
+pub fn probe_port(bus: &mut Master<'_, impl Bus>) -> Probe {
+    let result = probe(bus);
+    // Check the lens controller before requesting standby. A failed write
+    // leaves the sensor identification intact.
+    if result.entry.is_some() {
+        stream(bus, result.id, false);
+    }
+    result
+}
+
+fn probe(bus: &mut Master<'_, impl Bus>) -> Probe {
+    for sensor in SENSORS {
         let mut bytes = [0; 2];
         if bus.transfer(sensor.address, &sensor.register.to_be_bytes(), &mut bytes) != Status::Ok {
             continue;
         }
-        let raw = if sensor.little_endian {
+        let raw = if matches!(sensor.order, Order::LittleEndian) {
             u16::from_le_bytes(bytes)
         } else {
             u16::from_be_bytes(bytes)
@@ -51,19 +165,13 @@ pub fn probe(
         if raw.wrapping_shr(sensor.shift.into()) & sensor.mask != sensor.expected {
             continue;
         }
-        let vcm = sensor.vcm_address != 0
-            && bus.transfer(sensor.vcm_address, &[2], &mut [0]) == Status::Ok;
-        // The port puts a detected sensor into standby after checking for
-        // a lens controller. A failed write does not undo identification.
-        if enter_standby {
-            stream(bus, sensor.id, false);
-        }
+        let vcm = sensor.vcm != 0 && bus.transfer(sensor.vcm, &[2], &mut [0]) == Status::Ok;
         return Probe {
             id: sensor.id,
             raw,
             mono: sensor.id == IMX296 && raw & 0x8000 != 0,
             vcm,
-            index: index as u32,
+            entry: Some(sensor),
         };
     }
     Probe::default()
@@ -87,38 +195,63 @@ pub struct Mode {
     pub bpp: u8,
 }
 
+// Sony IMX219 at 30 fps with 2x2 binning. Both modes use the original
+// 3448-pixel line length and 1763-line frame period.
+const MODES: &[Mode; 2] = &[
+    Mode {
+        name: c"1640x1232@30 (2x2 full-FoV)".as_ptr().cast(),
+        width: 1640,
+        height: 1232,
+        fps: 30,
+        left: 0,
+        top: 0,
+        crop_width: 3280,
+        crop_height: 2464,
+        bin_h: 1,
+        bin_v: 1,
+        line_length: 3448,
+        vts: 1763,
+        mipi_dt: RAW10,
+        bpp: 10,
+    },
+    Mode {
+        name: c"1280x720@30 (2x2 16:9)".as_ptr().cast(),
+        width: 1280,
+        height: 720,
+        fps: 30,
+        left: 360,
+        top: 512,
+        crop_width: 2560,
+        crop_height: 1440,
+        bin_h: 1,
+        bin_v: 1,
+        line_length: 3448,
+        vts: 1763,
+        mipi_dt: RAW10,
+        bpp: 10,
+    },
+];
+
 #[repr(C)]
 pub struct Configured {
-    pub index: u32,
+    pub mode: &'static Mode,
     pub status: Status,
     pub layout: Layout,
 }
 
 /// Only IMX219 has a verified mode table. An unknown mode on that sensor
 /// selects the first preset, including its frame geometry.
-pub fn configure(
-    bus: &mut Master<'_, impl Bus>,
-    id: u32,
-    modes: &[Mode],
-    index: u32,
-    bars: bool,
-) -> Configured {
-    let index = if (index as usize) < modes.len() {
-        index
-    } else {
-        0
-    };
+pub fn configure(bus: &mut Master<'_, impl Bus>, id: u32, index: u32, bars: bool) -> Configured {
+    let mode = MODES.get(index as usize).unwrap_or(&MODES[0]);
     let mut result = Configured {
-        index,
+        mode,
         status: Status::InvalidArg,
         layout: Layout {
             stride: 0,
             bytes: 0,
         },
     };
-    if id == IMX219
-        && let Some(mode) = modes.get(index as usize)
-    {
+    if id == IMX219 {
         result.status = program_imx219(bus, mode, bars);
         if result.status == Status::Ok {
             result.layout = capture::layout(mode.width.into(), mode.height.into(), mode.bpp);

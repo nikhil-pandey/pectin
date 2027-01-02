@@ -10,11 +10,11 @@ read packed RAW10 groups by value because the capture ring remains under hardwar
 
 The [sensor operations](src/sensor.rs) follow Pectin's
 [MIT-licensed CSI implementation](../../drivers/camera/cam_rp1_csi.cpp) at `1d9bf3dc`. Rust probes the five
-[native sensor records](../../drivers/camera/cam_rp1_regs.hpp) in order, checks for the optional lens controller
-and requests standby. A failed standby write leaves the identification intact. The native probe fixture uses
-the same search without the port's standby write. Only IMX219 has a complete mode table. Rust selects the first
-mode for an out-of-range index and returns the selected index, register status and frame layout together.
-The native fixture uses the first configured mode's layout to arm its simulated CSI receiver.
+[sensor records](src/sensor.rs) in order, checks for the optional lens controller and requests standby.
+A failed standby write leaves the identification intact. Only IMX219 has a complete mode table. Rust selects
+the first mode for an out-of-range index. The [CSI driver](../../drivers/camera/cam_rp1_csi.cpp) receives
+immutable pointers to the selected records. Both tables and their strings have driver lifetime. The records
+come from `drivers/camera/cam_rp1_regs.hpp` at `d1d7cff2`.
 The twelve IMX219 tuning values retain their [Zephyr attribution](../../ACKNOWLEDGMENTS.md#camera) and
 [Apache 2.0 license](../../third_party/licenses/zephyr.txt).
 
@@ -61,9 +61,11 @@ Run `bazelisk test //crates/driver-camera:tests` for the host workloads, Clippy 
   expectations from `cam_rp1_regs.hpp` at `3d37d761`. NV12 is test-only.
 - The [UVC cases](src/uvc/tests.rs) walk the installed 201-byte configuration, exercise the EP0 state machine,
   reassemble two complete frames and check exposure and white balance across four scenes.
-- The [native fixture](../../tests/drivers/cam_rp1_host_test.cpp) checks register callbacks and abort recovery,
-  the five real sensor records, both IMX219 modes, D-PHY sequencing and CSI address latching. It also checks
-  RAW10 pointer and geometry guards, full-resolution YUY2 statistics, native strings and packed USB requests.
+- The [sensor fixture](src/sensor/tests.rs) checks register writes, abort recovery, all five sensors and
+  both IMX219 modes. It probes without the port's standby write and passes the first mode's layout to
+  the simulated receiver to check D-PHY sequencing and CSI address latching.
+- The [native fixture](../../tests/drivers/cam_rp1_host_test.cpp) checks RAW10 pointer and geometry guards,
+  full-resolution YUY2 statistics, native strings and packed USB requests.
 
 Verify sensor controls, streaming and
 [CAM0 slot reuse](../../docs/issues/open/076-camera-frame-ownership.md) in the final Pi pass.

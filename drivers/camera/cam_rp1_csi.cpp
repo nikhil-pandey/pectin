@@ -58,7 +58,7 @@ struct CamPortState {
     bool irq_enabled;
     IOSimpleLock *irq_lock;
     uint32_t port_index;
-    SensorProbeResult probe;
+    CameraProbe probe;
     CamModeSpec active_mode;
     uint32_t dphy_version;
     uint8_t dphy_hsfreq_code;
@@ -245,9 +245,9 @@ void probe_single_port_locked(CamDriverState &s, uint32_t port) noexcept {
     }
 
     /* 4. Auto-probe all 5 official Pi camera sensors */
-    const bool found = probe_known_sensors(i2c, ps.probe, /*enter_standby=*/true);
+    ps.probe = pectin_camera_probe(&i2c.master);
     ps.probed = true;
-    if (found && ps.probe.entry) {
+    if (ps.probe.id != SensorId::None && ps.probe.entry) {
         vlog("[pectin:camera] %s: FOUND %s (id_reg=0x%04x addr=0x%02x lanes=%u link=%uMHz%s%s) "
              "DPHY=0x%08x gpio_before=(pwr=0x%x sda=0x%x scl=0x%x)\n",
              cfg.name, ps.probe.entry->model_label, ps.probe.raw_id_reg, ps.probe.entry->i2c_addr,
@@ -313,16 +313,14 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
         vlog("[pectin:camera] %s: I2C init failed before mode config\n", cfg.name);
         return false;
     }
-    constexpr size_t mode_count = sizeof(kImx219Modes) / sizeof(kImx219Modes[0]);
-    const auto configured = pectin_camera_configure(&i2c.master, ps.probe.id, kImx219Modes, mode_count,
-                                                     mode_idx, test_pattern);
+    const auto configured = pectin_camera_configure(&i2c.master, ps.probe.id, mode_idx, test_pattern);
     const I2cStatus m_st = configured.status;
     if (m_st != I2cStatus::Ok) {
         vlog("[pectin:camera] %s: sensor init_mode(%u) failed (st=%u abrt=0x%x)\n",
              cfg.name, mode_idx, static_cast<uint32_t>(m_st), i2c.last_abort_source());
         return false;
     }
-    const auto &mode = kImx219Modes[configured.index];
+    const auto &mode = *configured.mode;
     ps.active_mode = mode;
 
     /* 2. Compute 64-byte cache-safe stride & allocate ping-pong uncached DMA buffers */
