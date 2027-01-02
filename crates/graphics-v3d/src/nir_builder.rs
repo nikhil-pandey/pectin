@@ -44,11 +44,10 @@ mod variables {
 
     // SAFETY: compiler/glsl_types.h and compiler/nir/nir.h. The two GLSL
     // singleton symbols are opaque here. Only their addresses are passed to
-    // Mesa. The native fixture checks the mode IDs and projects bitfields.
+    // Mesa. The native fixture checks the mode IDs.
     unsafe extern "C" {
         static glsl_type_builtin_float: u8;
         fn glsl_vec_type(components: u32) -> *const c_void;
-        fn pectin_fixture_location(var: *mut c_void, slot: u32, interpolation: u32);
     }
 
     impl Builder {
@@ -74,7 +73,10 @@ mod variables {
                     _ => glsl_vec_type(width),
                 };
                 let var = self.varying(input, ty, name.as_ptr());
-                pectin_fixture_location(var, slot, interpolation.unwrap_or(u32::MAX));
+                crate::shader::set_variable_location(var, slot as i32);
+                if let Some(mode) = interpolation.filter(|&mode| mode != u32::MAX) {
+                    crate::shader::set_variable_interpolation(var, mode);
+                }
                 var
             }
         }
@@ -113,6 +115,130 @@ impl Builder {
             let def = pectin_fixture_sample(tex, uv);
             nir_builder_instr_insert(self, tex);
             def
+        }
+    }
+}
+
+// Mesa 26.3.2 src/compiler/nir/nir_builder_opcodes_h.py, © 2015 Broadcom.
+// SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+#[cfg(any(feature = "diagnostic", native_byte_dot))]
+mod memory {
+    use super::Builder;
+    use crate::shader::ShaderPrefix;
+    use core::ffi::c_void;
+    type Raw = *mut c_void;
+
+    // Each generated argument record starts with an unused int. Zero the
+    // omitted fields as in Mesa's designated-initializer macros.
+    macro_rules! indices {
+        ($name:ident, $bytes:literal, $($field:ident => $offset:literal),+) => {
+            #[derive(Default)]
+            #[repr(C)]
+            struct $name {
+                _reserved: i32,
+                $($field: u32,)+
+            }
+
+            const _: () = {
+                assert!(size_of::<$name>() == $bytes && align_of::<$name>() == 4);
+                $(assert!(core::mem::offset_of!($name, $field) == $offset);)+
+            };
+        }
+    }
+
+    indices!(Load, 20, access => 4, align_mul => 8, align_offset => 12, offset_shift => 16);
+    indices!(Store, 24, write_mask => 4, access => 8, align_mul => 12, align_offset => 16, offset_shift => 20);
+    #[cfg(feature = "diagnostic")]
+    indices!(Uniform, 24, access => 4, align_mul => 8, align_offset => 12, range_base => 16, range => 20);
+    #[cfg(feature = "diagnostic")]
+    indices!(Barrier, 20, execution_scope => 4, memory_scope => 8, memory_semantics => 12, memory_modes => 16);
+
+    // SAFETY: fixture_abi.c checks the indices and binds the generated
+    // inline builders. Loads return definitions, stores and barriers
+    // return their instruction, all owned by the current shader.
+    unsafe extern "C" {
+        safe static pectin_fixture_build_load_ssbo:
+            unsafe extern "C" fn(&mut Builder, u32, u32, Raw, Raw, Load) -> Raw;
+        safe static pectin_fixture_build_store_ssbo:
+            unsafe extern "C" fn(&mut Builder, Raw, Raw, Raw, Store) -> Raw;
+        #[cfg(feature = "diagnostic")]
+        safe static pectin_fixture_build_load_ubo:
+            unsafe extern "C" fn(&mut Builder, u32, u32, Raw, Raw, Uniform) -> Raw;
+        #[cfg(feature = "diagnostic")]
+        safe static pectin_fixture_build_barrier:
+            unsafe extern "C" fn(&mut Builder, Barrier) -> Raw;
+    }
+
+    impl Builder {
+        /// # Safety
+        /// Own the live compute shader and supply its fixed dimensions.
+        pub unsafe fn workgroup(&self, size: [u32; 3]) {
+            // SAFETY: The shader adapter verifies all three u16 fields.
+            unsafe { (*self.shader().cast::<ShaderPrefix>()).workgroup = size.map(|n| n as u16) };
+        }
+
+        /// # Safety
+        /// Supply live slot and byte offset definitions in this shader and
+        /// the width and alignment of its bound 32-bit SSBO elements.
+        pub unsafe fn load_ssbo(&mut self, slot: Raw, offset: Raw, width: u32, align: u32) -> Raw {
+            let indices = Load {
+                align_mul: align,
+                ..Load::default()
+            };
+            // SAFETY: Mesa copies the indices and borrows both operands.
+            unsafe { pectin_fixture_build_load_ssbo(self, width, 32, slot, offset, indices) }
+        }
+
+        /// # Safety
+        /// Supply definitions in this shader and an aligned destination
+        /// with space for all masked components of the 32-bit value.
+        pub unsafe fn store_ssbo(
+            &mut self,
+            value: Raw,
+            slot: Raw,
+            offset: Raw,
+            mask: u32,
+            align: u32,
+        ) {
+            let indices = Store {
+                write_mask: mask,
+                align_mul: align,
+                ..Store::default()
+            };
+            // SAFETY: The shader owns each operand and the new instruction.
+            unsafe { pectin_fixture_build_store_ssbo(self, value, slot, offset, indices) };
+        }
+
+        /// # Safety
+        /// Supply two live definitions in this shader selecting an aligned
+        /// 32-bit word in the first sixteen bytes of its uniform buffer.
+        #[cfg(feature = "diagnostic")]
+        pub unsafe fn uniform(&mut self, slot: Raw, offset: Raw) -> Raw {
+            let indices = Uniform {
+                align_mul: 4,
+                range: 16,
+                ..Uniform::default()
+            };
+            // SAFETY: The UBO remains bound through this scalar access.
+            unsafe { pectin_fixture_build_load_ubo(self, 1, 32, slot, offset, indices) }
+        }
+
+        /// # Safety
+        /// Own a live compute shader at a workgroup-uniform barrier site.
+        #[cfg(feature = "diagnostic")]
+        pub unsafe fn shared_barrier(&mut self) {
+            const WORKGROUP: u32 = 4;
+            const ACQUIRE_RELEASE: u32 = 3;
+            const SHARED: u32 = 1 << 24;
+            let indices = Barrier {
+                execution_scope: WORKGROUP,
+                memory_scope: WORKGROUP,
+                memory_semantics: ACQUIRE_RELEASE,
+                memory_modes: SHARED,
+                ..Barrier::default()
+            };
+            // SAFETY: Only workgroup-local shared memory is synchronized.
+            unsafe { pectin_fixture_build_barrier(self, indices) };
         }
     }
 }

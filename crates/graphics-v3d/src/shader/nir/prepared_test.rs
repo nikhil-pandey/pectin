@@ -24,7 +24,7 @@ type Immediate = unsafe extern "C" fn(&mut Builder, Raw, f64) -> Raw;
 // SAFETY: fixture_abi.c checks the pinned builder size and binds the actual
 // inline helpers. All definitions and variables belong to one live NIR root.
 unsafe extern "C" {
-    fn pectin_prepared_validate(shader: Raw);
+    safe static pectin_fixture_validate_shader: unsafe extern "C" fn(Raw, *const core::ffi::c_char);
     safe static pectin_fixture_load_var: unsafe extern "C" fn(&mut Builder, Raw) -> Raw;
     safe static pectin_fixture_store_var: unsafe extern "C" fn(&mut Builder, Raw, Raw, u32);
     safe static pectin_fixture_fmul_imm: Immediate;
@@ -55,7 +55,7 @@ fn fragment(compiler: &Compiler<'_>, scale: f32, prepared: &mut usize) -> Bytes 
         shader.render();
     });
     // SAFETY: The validated shader stays live until serialization finishes.
-    unsafe { pectin_prepared_validate(shader.raw()) };
+    unsafe { pectin_fixture_validate_shader(shader.raw(), c"prepared".as_ptr()) };
     shader.serialize().unwrap()
 }
 

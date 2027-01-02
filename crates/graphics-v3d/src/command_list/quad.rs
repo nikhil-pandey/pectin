@@ -12,7 +12,6 @@ use core::ptr::null_mut;
 // SAFETY: The command-list fixture in fixture_abi.c checks the builder layout.
 // Each variable, instruction and definition stays inside a single live NIR root.
 unsafe extern "C" {
-    fn pectin_cl_append(b: &mut Builder, shader: Ptr);
     fn nir_tex_instr_create(shader: Ptr, sources: u32) -> Ptr;
     fn pectin_cl_source(tex: Ptr, fetch: bool, lod: bool, value: Ptr) -> bool;
     fn pectin_cl_lod(tex: Ptr, shape: &mut [u32; 2]) -> Ptr;
@@ -106,13 +105,13 @@ unsafe fn vertex(layered: bool, points: bool) -> Ptr {
         let value = pectin_fixture_load_var(b, uv);
         pectin_fixture_store_var(b, varying, value, 3);
         if layered {
-            pectin_cl_append(b, vs);
+            b.append();
             let layer = b.variable(c"layer", false, 0, pectin_cl_layer, Some(pectin_cl_flat));
             let instance = pectin_fixture_load_instance_id(b);
             pectin_fixture_store_var(b, layer, instance, 1);
         }
         if points {
-            pectin_cl_append(b, vs);
+            b.append();
             let size = b.variable(c"point_size", false, 1, pectin_cl_size, Some(mode));
             let seven = pectin_fixture_imm_float(b, 7.0);
             pectin_fixture_store_var(b, size, seven, 1);

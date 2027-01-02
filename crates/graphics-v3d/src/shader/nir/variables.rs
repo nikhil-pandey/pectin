@@ -118,10 +118,17 @@ pub unsafe fn variable_width(variable: Raw) -> u32 {
 /// Own a freshly allocated varying on a private shader. Its initialized
 /// qualifier word remains exclusive through this update.
 pub unsafe fn set_variable_smooth(variable: Raw) {
+    // SAFETY: The adapter verifies INTERP_MODE_SMOOTH == 1.
+    unsafe { set_variable_interpolation(variable, 1) };
+}
+
+/// # Safety
+/// Own the live variable exclusively and select a valid Mesa interpolation.
+pub(crate) unsafe fn set_variable_interpolation(variable: Raw, mode: u32) {
     let variable = variable.cast::<Variable>();
-    // SAFETY: The adapter verifies INTERP_MODE_SMOOTH == 1. Only replace
-    // the interpolation bits, preserving the fraction and other qualifiers.
-    unsafe { (*variable).qualifiers = ((*variable).qualifiers & !INTERPOLATION) | (1 << 7) };
+    let bits = ((mode as u16) << 7) & INTERPOLATION;
+    // SAFETY: Preserve the component fraction and all other qualifiers.
+    unsafe { (*variable).qualifiers = ((*variable).qualifiers & !INTERPOLATION) | bits };
 }
 
 /// # Safety
@@ -152,11 +159,10 @@ pub unsafe fn make_temporary(variable: Raw) {
 /// # Safety
 /// Own a private output and select a free varying slot in this shader.
 pub(super) unsafe fn move_layer(variable: Raw, slot: u32) {
-    let variable = variable.cast::<Variable>();
     // SAFETY: Keep the component and all other flags while selecting flat interpolation.
     unsafe {
-        (*variable).location = slot as i32;
-        (*variable).qualifiers = ((*variable).qualifiers & !INTERPOLATION) | (2 << 7);
+        set_variable_location(variable, slot as i32);
+        set_variable_interpolation(variable, 2);
     }
 }
 

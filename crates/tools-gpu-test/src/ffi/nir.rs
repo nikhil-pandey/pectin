@@ -62,13 +62,8 @@ unsafe extern "C" {
     safe static pectin_fixture_component_mask: unsafe extern "C" fn(u32) -> u16;
     safe static pectin_fixture_channel:
         for<'a> unsafe extern "C" fn(Builder<'a>, Def<'a>, u32) -> Option<Def<'a>>;
-    fn pectin_fixture_workgroup(b: NonNull<Storage>, size: &[u32; 3]);
-    fn pectin_gpu_store<'a>(b: NonNull<Storage>, slot: u32, offset: Def<'a>, value: Def<'a>);
-    fn pectin_gpu_load<'a>(b: Builder<'a>, slot: u32, offset: Def<'a>) -> Option<Def<'a>>;
-    fn pectin_gpu_uniform<'a>(b: Builder<'a>, slot: u32) -> Option<Def<'a>>;
     safe static pectin_fixture_store_deref:
         for<'a> unsafe extern "C" fn(Builder<'a>, Element<'a>, Def<'a>, u32);
-    fn pectin_gpu_barrier(b: NonNull<Storage>);
 }
 
 // SAFETY: Each result is a new non-owning handle in the builder's ralloc
@@ -151,14 +146,23 @@ impl<'a> Builder<'a> {
         self.isub(self.integer(value as i32), other)
     }
 
-    fn load(self, slot: u32, offset: Def<'a>) -> Def<'a> {
+    fn load(mut self, slot: u32, offset: Def<'a>) -> Def<'a> {
+        let slot = self.integer(slot as i32);
         // SAFETY: This shader binds 32-bit words at the selected SSBO slot.
-        unsafe { pectin_gpu_load(self, slot, offset) }.expect("SSBO load")
+        let def = unsafe {
+            self.0
+                .as_mut()
+                .load_ssbo(slot.0.as_ptr(), offset.0.as_ptr(), 1, 4)
+        };
+        Def(NonNull::new(def).expect("SSBO load"), PhantomData)
     }
 
-    fn uniform(self, slot: u32) -> Def<'a> {
+    fn uniform(mut self, slot: u32) -> Def<'a> {
+        let slot = self.integer(slot as i32);
+        let offset = self.integer(0);
         // SAFETY: The bound UBO has a complete four-word range.
-        unsafe { pectin_gpu_uniform(self, slot) }.expect("UBO load")
+        let def = unsafe { self.0.as_mut().uniform(slot.0.as_ptr(), offset.0.as_ptr()) };
+        Def(NonNull::new(def).expect("UBO load"), PhantomData)
     }
 
     fn load_shared(self, base: Base<'a>, index: Def<'a>) -> Def<'a> {
@@ -210,13 +214,18 @@ impl<'a> Builder<'a> {
     }
 
     fn workgroup(self, size: [u32; 3]) {
-        // SAFETY: The adapter copies exactly three words into this shader.
-        unsafe { pectin_fixture_workgroup(self.0, &size) }
+        // SAFETY: Only the active compute recipe configures these axes.
+        unsafe { self.0.as_ref().workgroup(size) }
     }
 
-    fn store(self, slot: u32, offset: Def<'a>, value: Def<'a>) {
+    fn store(mut self, slot: u32, offset: Def<'a>, value: Def<'a>) {
+        let slot = self.integer(slot as i32);
         // SAFETY: All operands are 32-bit definitions in this compute shader.
-        unsafe { pectin_gpu_store(self.0, slot, offset, value) }
+        unsafe {
+            self.0
+                .as_mut()
+                .store_ssbo(value.0.as_ptr(), slot.0.as_ptr(), offset.0.as_ptr(), 1, 4)
+        }
     }
 
     fn store_shared(self, base: Base<'a>, index: Def<'a>, value: Def<'a>) {
@@ -225,9 +234,9 @@ impl<'a> Builder<'a> {
         unsafe { pectin_fixture_store_deref(self, element, value, 1) }
     }
 
-    fn barrier(self) {
+    fn barrier(mut self) {
         // SAFETY: The builder remains live through this workgroup barrier.
-        unsafe { pectin_gpu_barrier(self.0) }
+        unsafe { self.0.as_mut().shared_barrier() }
     }
 }
 

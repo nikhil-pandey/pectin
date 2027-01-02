@@ -42,12 +42,6 @@ _Static_assert(VERT_ATTRIB_GENERIC0 == 15 && VERT_ATTRIB_GENERIC1 == 16 &&
 _Static_assert(sizeof(nir_variable_mode) == 4 && nir_var_shader_in == (1 << 2) &&
                nir_var_shader_out == (1 << 3) && nir_var_mem_shared == (1 << 24), "variable modes");
 
-void pectin_fixture_location(nir_variable *v, uint32_t slot, uint32_t interpolation)
-{
-    v->data.location = slot;
-    if (interpolation != UINT32_MAX)
-        v->data.interpolation = interpolation;
-}
 ENTRY(store_var);
 #endif
 
@@ -96,13 +90,20 @@ ENTRY(iadd_imm);
 ENTRY(iand_imm);
 ENTRY(ishl_imm);
 
-void
-pectin_fixture_workgroup(nir_builder *b, const uint32_t size[3])
-{
-   b->shader->info.workgroup_size[0] = size[0];
-   b->shader->info.workgroup_size[1] = size[1];
-   b->shader->info.workgroup_size[2] = size[2];
-}
+/* Mesa 26.3.2 src/compiler/nir/nir_builder_opcodes_h.py. */
+#define BUILD(name) __typeof__(&_nir_build_##name) const pectin_fixture_build_##name = _nir_build_##name
+#define RECORD(name, bytes) \
+   (sizeof(struct _nir_##name##_indices) == (bytes) && _Alignof(struct _nir_##name##_indices) == 4 && \
+    offsetof(struct _nir_##name##_indices, _) == 0)
+#define FIELD(name, field, byte) (offsetof(struct _nir_##name##_indices, field) == (byte))
+_Static_assert(sizeof(enum gl_access_qualifier) == 4 &&
+               RECORD(load_ssbo, 20) && FIELD(load_ssbo, access, 4) && FIELD(load_ssbo, align_mul, 8) &&
+               FIELD(load_ssbo, align_offset, 12) && FIELD(load_ssbo, offset_shift, 16) &&
+               RECORD(store_ssbo, 24) && FIELD(store_ssbo, write_mask, 4) && FIELD(store_ssbo, access, 8) &&
+               FIELD(store_ssbo, align_mul, 12) && FIELD(store_ssbo, align_offset, 16) &&
+               FIELD(store_ssbo, offset_shift, 20), "SSBO load and store indices");
+BUILD(load_ssbo);
+BUILD(store_ssbo);
 #endif
 
 #if defined(PECTIN_COMMAND_LIST_TEST)
@@ -119,10 +120,8 @@ const uint32_t pectin_cl_pos = VERT_ATTRIB_GENERIC0, pectin_cl_uv = VERT_ATTRIB_
 const uint32_t pectin_cl_flat = INTERP_MODE_FLAT, pectin_cl_smooth = INTERP_MODE_SMOOTH,
                pectin_cl_default = INTERP_MODE_NONE;
 
-void pectin_cl_append(nir_builder *b, nir_shader *shader)
-{
-    *b = nir_builder_at(nir_after_impl(nir_shader_get_entrypoint(shader)));
-}
+ENTRY(builder_at);
+ENTRY(after_impl);
 
 bool pectin_cl_source(nir_tex_instr *tex, bool fetch, bool lod, nir_def *source)
 {
@@ -154,7 +153,7 @@ bool pectin_cl_constant(const nir_src *src, uint32_t *value)
 ENTRY(fmul_imm);
 ENTRY(fadd_imm);
 
-void pectin_prepared_validate(nir_shader *shader) { nir_validate_shader(shader, "prepared"); }
+ENTRY(validate_shader);
 #elif defined(PECTIN_BYTE_DOT_TEST)
 #include "pectin_packed_dot.h"
 
@@ -171,29 +170,7 @@ const uint32_t pectin_dot_unsigned = nir_op_udot_4x8_uadd;
 const uint32_t pectin_dot_signed = nir_op_sdot_4x8_iadd;
 const uint32_t pectin_dot_mixed = nir_op_sudot_4x8_iadd;
 
-bool pectin_dot_fold(nir_shader *s)
-{
-    return nir_shader_alu_pass(s, pectin_fold_byte_dot, nir_metadata_control_flow, NULL);
-}
-
-bool pectin_dot_sources(nir_def *use, uint32_t opcode, nir_def **left, nir_def **right)
-{
-    nir_scalar first = nir_scalar_chase_alu_src((nir_scalar){use, 0}, 0);
-    if (!pectin_alu(first, (nir_op)opcode)) return false;
-    *left = nir_scalar_chase_alu_src(first, 0).def;
-    *right = nir_scalar_chase_alu_src(first, 1).def;
-    return true;
-}
-
-nir_def *pectin_dot_load(nir_builder *b, nir_def *slot, nir_def *offset)
-{
-    return nir_load_ssbo(b, 2, 32, slot, offset, .align_mul = 8);
-}
-
-void pectin_dot_store(nir_builder *b, nir_def *value, nir_def *slot, nir_def *offset)
-{
-    nir_store_ssbo(b, value, slot, offset, .write_mask = 15, .align_mul = 16);
-}
+__typeof__(&pectin_fold_byte_dot) const pectin_dot_fold_alu = pectin_fold_byte_dot;
 
 #elif defined(PECTIN_GPU_TEST)
 ENTRY(imm_vec2);
@@ -211,29 +188,15 @@ _Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 &&
                offsetof(nir_def, num_components) == 20 && sizeof(((nir_def *)0)->num_components) == 1 &&
                sizeof(nir_component_mask_t) == 2, "SSA vector width and mask");
 
-nir_def *
-pectin_gpu_load(nir_builder *b, uint32_t slot, nir_def *offset)
-{
-   return nir_load_ssbo(b, 1, 32, nir_imm_int(b, slot), offset, .align_mul = 4);
-}
-
-nir_def *
-pectin_gpu_uniform(nir_builder *b, uint32_t slot)
-{
-   return nir_load_ubo(b, 1, 32, nir_imm_int(b, slot), nir_imm_int(b, 0), .align_mul = 4, .range = 16);
-}
-
-void
-pectin_gpu_store(nir_builder *b, uint32_t slot, nir_def *offset, nir_def *value)
-{
-   nir_store_ssbo(b, value, nir_imm_int(b, slot), offset, .write_mask = 1, .align_mul = 4);
-}
-
-void
-pectin_gpu_barrier(nir_builder *b)
-{
-   nir_barrier(b, .execution_scope = SCOPE_WORKGROUP, .memory_scope = SCOPE_WORKGROUP,
-               .memory_semantics = NIR_MEMORY_ACQ_REL, .memory_modes = nir_var_mem_shared);
-}
+_Static_assert(RECORD(load_ubo, 24) && FIELD(load_ubo, access, 4) && FIELD(load_ubo, align_mul, 8) &&
+               FIELD(load_ubo, align_offset, 12) && FIELD(load_ubo, range_base, 16) &&
+               FIELD(load_ubo, range, 20), "UBO load indices");
+_Static_assert(sizeof(mesa_scope) == 4 && sizeof(nir_memory_semantics) == 4 &&
+               SCOPE_WORKGROUP == 4 && NIR_MEMORY_ACQ_REL == 3 &&
+               RECORD(barrier, 20) && FIELD(barrier, execution_scope, 4) &&
+               FIELD(barrier, memory_scope, 8) && FIELD(barrier, memory_semantics, 12) &&
+               FIELD(barrier, memory_modes, 16), "workgroup barrier indices");
+BUILD(load_ubo);
+BUILD(barrier);
 #endif
 #endif

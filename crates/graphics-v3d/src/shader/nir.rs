@@ -176,7 +176,7 @@ unsafe extern "C" {
     fn pectin_nir_debug(dump: bool) -> u32;
     fn nir_shader_replace(destination: *mut c_void, source: *mut c_void);
     fn nir_assign_io_var_locations(shader: Raw, mode: u32);
-    safe static pectin_pass_nir_shader_get_entrypoint: unsafe extern "C" fn(Raw) -> Raw;
+    pub(super) safe static pectin_pass_nir_shader_get_entrypoint: unsafe extern "C" fn(Raw) -> Raw;
     fn nir_shader_gather_info(shader: Raw, entry: Raw);
 }
 
@@ -455,6 +455,8 @@ mod half;
 pub use half::Alu as NirAlu;
 mod intrinsics;
 mod variables;
+#[cfg(any(feature = "diagnostic", native_command_list, native_prepared_test))]
+pub(crate) use variables::set_variable_interpolation;
 pub use variables::{
     make_temporary, set_variable_location, set_variable_smooth, shader_outputs, variable_location,
     variable_mode, variable_type, variable_width,

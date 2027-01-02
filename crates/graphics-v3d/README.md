@@ -231,12 +231,15 @@ used that record for every device.
 
 The compute case clones its NIR before either copy is prepared. The [shared builder](src/nir_builder.rs)
 creates Mesa shader roots directly for this workload, the offline command lists, byte-dot selection and
-the GPU diagnostic. The [native fixture](native/fixture_abi.c) checks the returned builder layout and
-exposes Mesa's inline operations and bitfields. Shader validation uses the same flags as the driver.
+the GPU diagnostic. Rust selects each workgroup size, varying location and interpolation mode.
+The [native fixture](native/fixture_abi.c) checks the returned builder and the index records passed by
+value to Mesa's generated buffer and barrier operations. Shader validation uses the same flags as the driver.
 
 The [packed byte-dot workload](src/byte_dot.rs) builds the 28 selection cases and checks the three
-scheduled signedness modes against the uploaded instructions. It calls the Rust offline device and
-compiler directly. The [interval workload](src/register_intervals.rs) compares the patched register
+scheduled signedness modes against the uploaded instructions. The [instruction walk](src/shader/nir/traversal.rs)
+calls the [patched fold](../../third_party/mesa/compat/include/pectin_packed_dot.h) on each ALU instruction
+and preserves control flow, as in the [original fixture](https://github.com/nikhil-pandey/pectin/blob/764e1c99/crates/graphics-v3d/native/fixture_abi.c).
+The [interval workload](src/register_intervals.rs) compares the patched register
 allocator with an independent pairwise overlap check. Both use separate configurations of the
 [Mesa fixture](native/fixture_abi.c) for inline builders, private records and file-local
 allocator functions. Neither configuration is linked into the driver.

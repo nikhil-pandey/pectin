@@ -13,6 +13,11 @@ mod files;
 mod mesa;
 #[cfg(not(test))]
 mod nir;
+#[cfg(all(
+    not(test),
+    any(feature = "diagnostic", native_command_list, native_prepared_test)
+))]
+pub(crate) use nir::set_variable_interpolation;
 #[cfg(not(test))]
 pub use nir::{
     NirAlu, NirMetadata, NirOptimization, NirPass, ShaderPrefix, make_temporary,

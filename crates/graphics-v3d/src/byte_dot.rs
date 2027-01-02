@@ -6,7 +6,7 @@
 
 use crate::abi::{Device, DeviceInfo};
 use crate::nir_builder::{Builder, Stage};
-use crate::shader::{ComputePipeline, Shader, ffi};
+use crate::shader::{ComputePipeline, NirAlu, NirMetadata, NirPass, Shader, ffi};
 use crate::{device_ffi, offline_ffi, qpu};
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
@@ -26,11 +26,7 @@ unsafe extern "C" {
     fn glsl_type_singleton_init_or_ref();
     fn glsl_type_singleton_decref();
     fn ralloc_free(block: Raw);
-    fn pectin_fixture_workgroup(b: &mut Builder, size: &[u32; 3]);
-    fn pectin_dot_fold(shader: Raw) -> bool;
-    fn pectin_dot_sources(user: Raw, opcode: u32, left: &mut Raw, right: &mut Raw) -> bool;
-    fn pectin_dot_load(b: &mut Builder, slot: Raw, offset: Raw) -> Raw;
-    fn pectin_dot_store(b: &mut Builder, value: Raw, slot: Raw, offset: Raw);
+    safe static pectin_dot_fold_alu: unsafe extern "C" fn(&mut Builder, Raw, Raw) -> bool;
     safe static pectin_fixture_load_local_invocation_index:
         unsafe extern "C" fn(&mut Builder) -> Raw;
     safe static pectin_fixture_load_subgroup_invocation: unsafe extern "C" fn(&mut Builder) -> Raw;
@@ -122,7 +118,12 @@ fn check(case: Variation, left: bool, right: bool) -> bool {
             };
         }
         let user = pectin_fixture_iadd_imm(b, sum, 1);
-        let changed = pectin_dot_fold(shader);
+        // The fixture calls the patched fold directly, outside NIR_PASS.
+        // The original ALU pass preserves control flow and visits every ALU.
+        let changed =
+            NirPass::Instructions(NirMetadata::ControlFlow).walk(shader, |builder, instr| {
+                NirAlu::read(instr).is_some() && pectin_dot_fold_alu(builder, instr, null_mut())
+            });
         let mut ok = changed == (case == Exact || (case == Truncated && !left && !right));
         if ok && changed {
             let opcode = if left != right {
@@ -132,9 +133,8 @@ fn check(case: Variation, left: bool, right: bool) -> bool {
             } else {
                 pectin_dot_unsigned
             };
-            let (mut a, mut b) = (null_mut(), null_mut());
             let expected = if !left && right { (y, x) } else { (x, y) };
-            ok = pectin_dot_sources(user, opcode, &mut a, &mut b) && (a, b) == expected;
+            ok = NirAlu::dot_sources(user, opcode) == Some(expected);
         }
         ralloc_free(shader);
         ok
@@ -146,12 +146,12 @@ fn scheduled_shader() -> Raw {
     // input and sixteen-byte output strides match the SSBO alignments.
     unsafe {
         let b = &mut Builder::new(Stage::Compute, c"signedness");
-        pectin_fixture_workgroup(b, &[16, 1, 1]);
+        b.workgroup([16, 1, 1]);
         let shader = b.shader();
         let index = pectin_fixture_load_local_invocation_index(b);
         let zero = pectin_fixture_imm_int(b, 0);
         let offset = pectin_fixture_ishl_imm(b, index, 3);
-        let words = pectin_dot_load(b, zero, offset);
+        let words = b.load_ssbo(zero, offset, 2, 8);
         let x = pectin_fixture_channel(b, words, 0);
         let y = pectin_fixture_channel(b, words, 1);
         let u = pectin_fixture_udot_4x8_uadd(b, x, y, zero);
@@ -160,7 +160,7 @@ fn scheduled_shader() -> Raw {
         let value = pectin_fixture_vec4(b, u, s, mixed, index);
         let slot = pectin_fixture_imm_int(b, 1);
         let offset = pectin_fixture_ishl_imm(b, index, 4);
-        pectin_dot_store(b, value, slot, offset);
+        b.store_ssbo(value, slot, offset, 15, 16);
         shader
     }
 }

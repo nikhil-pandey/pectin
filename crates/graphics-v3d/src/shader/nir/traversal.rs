@@ -203,7 +203,11 @@ impl NirPass {
     /// # Safety
     /// Retain the private shader, its function list and each saved successor.
     /// The visitor may remove the current instruction or split the block.
-    unsafe fn walk(self, shader: Raw, mut visit: impl FnMut(&mut Builder, Raw) -> bool) -> bool {
+    pub(crate) unsafe fn walk(
+        self,
+        shader: Raw,
+        mut visit: impl FnMut(&mut Builder, Raw) -> bool,
+    ) -> bool {
         let preserved = match self {
             Self::Intrinsics => NirMetadata::ControlFlow,
             Self::Instructions(metadata) => metadata,

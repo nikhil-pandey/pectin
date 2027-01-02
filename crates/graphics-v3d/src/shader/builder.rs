@@ -84,6 +84,24 @@ impl Builder {
         self.cursor = unsafe { pectin_pass_nir_after_instr(instruction) };
     }
 
+    /// # Safety
+    /// Retain the private vertex shader and its single entry point.
+    #[cfg(native_command_list)]
+    pub(crate) unsafe fn append(&mut self) {
+        // SAFETY: fixture_abi.c supplies the two Mesa inline functions. The
+        // cursor and builder layouts are checked by the shader adapter.
+        unsafe extern "C" {
+            safe static pectin_fixture_after_impl: unsafe extern "C" fn(*mut c_void) -> Cursor;
+            safe static pectin_fixture_builder_at: unsafe extern "C" fn(Cursor) -> Builder;
+        }
+        // SAFETY: The entry point remains linked while the new builder is
+        // placed just after its final block, with fresh builder flags.
+        unsafe {
+            let entry = super::nir::pectin_pass_nir_shader_get_entrypoint(self.shader());
+            *self = pectin_fixture_builder_at(pectin_fixture_after_impl(entry));
+        }
+    }
+
     pub fn shader(&self) -> *mut c_void {
         self.shader
     }

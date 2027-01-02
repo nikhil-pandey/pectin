@@ -113,6 +113,29 @@ impl Alu<'_> {
         unsafe { Self::from_instruction(instruction.cast()) }
     }
 
+    /// # Safety
+    /// Supply a live scalar ALU use in the private byte-dot shader. The
+    /// requested dot opcode must have two packed words as its first inputs.
+    #[cfg(native_byte_dot)]
+    pub(crate) unsafe fn dot_sources(user: Raw, opcode: u32) -> Option<(Raw, Raw)> {
+        let scalar = Scalar {
+            def: user.cast(),
+            component: 0,
+        };
+        // SAFETY: Mesa resolves each move chain. Check the producer's ALU
+        // tag and opcode before reading the two expected dot inputs.
+        unsafe {
+            let first = (pectin_half_ops.source)(scalar, 0);
+            let producer = Self::from_instruction(nir_def_instr_noninline(first.def))?;
+            if (*producer.0).opcode != opcode {
+                return None;
+            }
+            let left = (pectin_half_ops.source)(first, 0);
+            let right = (pectin_half_ops.source)(first, 1);
+            Some((left.def.cast(), right.def.cast()))
+        }
+    }
+
     pub fn input_count(&self) -> u8 {
         self.info().inputs
     }
