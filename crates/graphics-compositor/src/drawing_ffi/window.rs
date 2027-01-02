@@ -4,55 +4,42 @@ mod blur;
 mod colors;
 mod frame;
 mod hdr;
+mod layers;
 mod offline;
 mod picture;
 mod reference;
 mod sampling;
 mod scanout;
 mod uploads;
+mod vectors;
+mod video;
 
 use crate::{entry_ffi, v3d};
-use core::ffi::c_void;
 use core::ptr;
 use pectin_graphics_v3d::compiler::offline_backend;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::{eprintln, println, vec::Vec};
 
-// SAFETY: The remaining draw vectors in test_mfws.c own their allocation device
-// and synchronously borrow the connection or the offline log. No call overlaps
-// another, and the standalone process owns all mutable fixture state.
-unsafe extern "C" {
-    fn pectin_window_device() -> *mut c_void;
-    fn pectin_window_failures() -> i32;
-    fn pectin_window_draws(
-        hw: bool,
-        conn: u32,
-        off: *mut c_void,
-        target: *mut c_void,
-        tex: *mut c_void,
-        mask: *mut c_void,
-        expected: *mut u32,
-        queued: i32,
-    ) -> i32;
-}
-
 fn hardware(option: Option<&[u8]>) -> i32 {
-    // SAFETY: The process owns the fixture's static device. Only hardware
+    // SAFETY: The process owns the process-lifetime device. Only hardware
     // modes use this path and the connection outlives all comparisons.
     unsafe {
-        let Some(conn) = v3d::window::hardware(pectin_window_device()) else {
+        let device = v3d::window::allocation_device();
+        let Some(conn) = v3d::window::hardware(device) else {
             println!("FAIL setup");
             return 2;
         };
-        let gpu = offline::Gpu::hardware(pectin_window_device(), conn);
+        let gpu = offline::Gpu::hardware(device, conn);
         match option {
             Some(b"--blur") => gpu.blur_bench(),
             Some(b"--coverage") => gpu.coverage_test(),
             Some(b"--short") => gpu.short_draws(),
             Some(b"--gradient") => gpu.gradient(),
             Some(b"--hdr") => gpu.hdr(),
-            _ => gpu.full_draws(std::env::var_os("MFWS_PROBE").is_some()),
+            _ => gpu
+                .full_draws(std::env::var_os("MFWS_PROBE").is_some())
+                .map_or_else(|status| status, i32::from),
         }
     }
 }
@@ -80,22 +67,24 @@ fn offline(replay: Option<Replay>, directory: Option<CString>) -> i32 {
     // SAFETY: The two initially unused devices share one process-lifetime
     // backend. The path stays live for installation and all synchronous jobs.
     unsafe {
-        if !v3d::initialize(pectin_window_device(), ops, backend)
+        let device = v3d::window::allocation_device();
+        if !v3d::initialize(device, ops, backend)
             || entry_ffi::install(ops, backend, c"out/test/mfws.log".as_ptr(), cache) == 0
         {
             println!("FAIL setup");
             return 2;
         }
-        let gpu = offline::Gpu::new(pectin_window_device(), backend);
+        let gpu = offline::Gpu::new(device, backend);
         if gpu.coverage_test() != 0 || gpu.gradient() != 0 || gpu.hdr() != 0 {
             return 1;
         }
         let alone = v3d::window::submissions(backend);
         let probe = std::env::var_os("MFWS_PROBE").is_some();
-        let status = gpu.full_draws(probe);
-        if status != 0 || probe {
-            return status;
-        }
+        let frame_failed = match gpu.full_draws(probe) {
+            Err(status) => return status,
+            Ok(_) if probe => return 0,
+            Ok(failed) => failed,
+        };
         let total = v3d::window::submissions(backend);
         let batched = total.wrapping_sub(alone);
         println!("offline: {total} CL submit(s) encoded, {batched} of them batched draws");
@@ -113,7 +102,7 @@ fn offline(replay: Option<Replay>, directory: Option<CString>) -> i32 {
         if gpu.short_draws() != 0 || gpu.large_uploads() != 0 {
             return 1;
         }
-        failed |= pectin_window_failures() != 0;
+        failed |= frame_failed;
         if failed {
             println!("FAILED");
         } else {

@@ -1,11 +1,8 @@
-//! Shared descriptors for the stage-model reference and compositor. The C
-//! vectors still use the original LP64 layout while their callers move.
+//! Shared descriptors for the scalar reference and the compositor workload.
 use super::entry_ffi;
 use crate::drawing_ffi::{ClientDraw, Source, submit};
-use core::mem::offset_of;
 use core::ptr::{from_ref, null_mut};
 
-#[repr(C)]
 #[derive(Default)]
 pub(super) struct Texture {
     pub base: *const u8,
@@ -22,9 +19,8 @@ pub(super) struct Texture {
     pub chroma_height: i32,
 }
 
-#[repr(C)]
 #[derive(Default)]
-pub(super) struct Picture {
+pub(super) struct Picture<'a> {
     pub x0: i32,
     pub y0: i32,
     pub x1: i32,
@@ -33,7 +29,7 @@ pub(super) struct Picture {
     pub color: [f32; 4],
     pub op: i32,
     pub inputs: [i32; 2],
-    pub textures: [*const Texture; 2],
+    pub textures: [Option<&'a Texture>; 2],
     pub blend: i32,
     pub blend_state: [u8; 6],
     pub write_mask: u8,
@@ -61,18 +57,12 @@ pub(super) struct Picture {
     pub sdf_k: f32,
 }
 
-const _: () = {
-    assert!(size_of::<Texture>() == 64 && offset_of!(Texture, matrix) == 48);
-    assert!(size_of::<Picture>() == 752 && offset_of!(Picture, textures) == 80);
-    assert!(offset_of!(Picture, blur_off) == 460 && offset_of!(Picture, sdf_k) == 744);
-};
-
-impl Picture {
+impl Picture<'_> {
     /// # Safety
     /// Supply the active source slots indicated by the reference texture
     /// pointers. Lend all CPU sources through staging and retain GPU buffers
     /// on the connection through completion.
-    pub(super) unsafe fn encode(&self, conn: u32, dst: &Source, sources: *const Source) -> i32 {
+    pub(super) unsafe fn encode(&self, conn: u32, dst: &Source, sources: &[Source]) -> i32 {
         let vertices = core::array::from_fn::<_, 4, _>(|i| {
             let x = if i & 1 == 0 { self.x0 } else { self.x1 };
             let y = if i < 2 { self.y0 } else { self.y1 };
@@ -93,11 +83,10 @@ impl Picture {
             ]
         });
         let textures = core::array::from_fn(|i| {
-            if self.textures[i].is_null() {
+            if self.textures[i].is_none() {
                 Source::default()
             } else {
-                // SAFETY: Only the caller's active slots are read.
-                unsafe { (*sources.add(i)).clone() }
+                sources[i].clone()
             }
         });
         let draw = ClientDraw {
@@ -148,17 +137,4 @@ impl Picture {
             )
         }
     }
-}
-
-// SAFETY: The remaining native draw cases pass initialized fixture records,
-// including one source descriptor for every non-null reference texture.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn gpu_rdraw(
-    conn: u32,
-    dst: Source,
-    picture: &Picture,
-    textures: *const Source,
-) -> i32 {
-    // SAFETY: The native workload owns all images through completion.
-    unsafe { picture.encode(conn, &dst, textures) }
 }

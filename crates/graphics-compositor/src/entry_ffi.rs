@@ -325,6 +325,10 @@ pub unsafe fn join(dst: *const c_void, part: *mut c_void, receipt: *mut u64) -> 
 // SAFETY: Sole production endEncoding entry in mfws.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfws_submit_async() -> i32 {
+    end_encoding()
+}
+
+pub(crate) fn end_encoding() -> i32 {
     let ctx = context();
     // SAFETY: Only the locked controller inspects pending or open work.
     unsafe { ctx.submit(|native| pool_ffi::end_encoding(native)) }.into()

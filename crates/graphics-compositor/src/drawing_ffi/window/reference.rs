@@ -4,9 +4,8 @@ mod blend;
 mod fields;
 mod stages;
 
-use super::picture::{Picture, Texture};
+use super::picture::Picture;
 use super::sampling::{Sampler, encode_xr10, xr10};
-use core::mem::MaybeUninit;
 
 type Pixel = [f32; 4];
 
@@ -51,89 +50,28 @@ pub(super) fn pack(mut pixel: Pixel, format: i32) -> u32 {
 }
 
 /// # Safety
-/// Supply a writable initialized pixel rectangle at the given pitch.
-/// All non-null textures must remain readable with the layout required
-/// by their selected operations, including summed-area table borders.
-pub(super) unsafe fn draw(pixels: *mut u32, pitch: i32, format: i32, picture: &Picture) {
-    // SAFETY: Each active slot points at the descriptor and planes retained
-    // by the caller. No reads of image data occur until the selected stage.
+/// Each texture must retain its initialized image, including secondary
+/// planes or the one-texel summed-area table border, during sampling.
+pub(super) unsafe fn draw(pixels: &mut [u32], pitch: usize, format: i32, picture: &Picture<'_>) {
+    // SAFETY: The supplied images remain live through this scalar draw.
     let textures = picture
         .textures
-        .map(|ptr| unsafe { ptr.as_ref().map(|t| Sampler::new(t)) });
+        .map(|input| input.map(|texture| unsafe { Sampler::new(texture) }));
     for y in picture.y0..picture.y1 {
         for x in picture.x0..picture.x1 {
-            // SAFETY: Only the caller's active rectangle is read or written.
-            let pixel = unsafe { pixels.add((y * pitch + x) as usize) };
-            // SAFETY: Pixel storage is initialized before the first picture.
-            let dst = unpack(unsafe { pixel.read() }, format);
+            let pixel = &mut pixels[y as usize * pitch + x as usize];
+            let dst = unpack(*pixel, format);
             if let Some(source) = picture.source(textures, x, y, dst) {
-                let result = pack(picture.blend(source, dst), format);
-                // SAFETY: This pixel belongs to the exclusive output rectangle.
-                unsafe { pixel.write(result) };
+                *pixel = pack(picture.blend(source, dst), format);
             }
         }
     }
 }
 
-// SAFETY: These are the test-only entries for the remaining C vectors.
-// Each call completes before the fixture reuses its image or parameters.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn ref_draw(pixels: *mut u32, pitch: i32, format: i32, picture: &Picture) {
-    // SAFETY: The native cases pass initialized images covering their rectangles.
-    unsafe { draw(pixels, pitch, format, picture) };
+pub(super) fn vibrant(matrix: &[f32; 20], params: [f32; 2], pixel: Pixel, weight: f32) -> Pixel {
+    blend::vibrant(matrix, params, pixel, weight, false)
 }
 
-// SAFETY: The native cases lend one initialized descriptor and four writable floats.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn ref_sample(
-    texture: &Texture,
-    u: f32,
-    v: f32,
-    result: &mut MaybeUninit<Pixel>,
-) {
-    // SAFETY: All selected texture rows and planes remain live through this read.
-    result.write(unsafe { Sampler::new(texture) }.sample(u, v));
-}
-
-// SAFETY: Both rectangle vectors pass their twelve-word stage array and a distinct output.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn ref_sdf_image(
-    u: f32,
-    v: f32,
-    params: &[f32; 12],
-    result: &mut MaybeUninit<Pixel>,
-) {
-    result.write(fields::image(u, v, params));
-}
-
-// SAFETY: The remaining unbounded case lends its fixed-size coefficients and
-// pixel, with independent writable storage for all four channels.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn ref_vcm(
-    matrix: &[f32; 20],
-    params: &[f32; 2],
-    pixel: &Pixel,
-    weight: f32,
-    result: &mut MaybeUninit<Pixel>,
-    clamp: i32,
-) {
-    result.write(blend::vibrant(matrix, *params, *pixel, weight, clamp != 0));
-}
-
-// SAFETY: The fixture uses the native scalar XR conversion signatures.
-#[unsafe(no_mangle)]
-extern "C" fn xr10_u8(word: u32) -> f32 {
-    xr10(word)
-}
-
-// SAFETY: The fixture passes one floating point component by value.
-#[unsafe(no_mangle)]
-extern "C" fn u8_to_xr10(value: f32) -> u32 {
-    encode_xr10(value)
-}
-
-// SAFETY: The fixture passes a single channel by value.
-#[unsafe(no_mangle)]
-extern "C" fn ref_satf(value: f32) -> f32 {
-    sat(value)
+pub(super) fn distance(u: f32, v: f32, parameters: &[f32; 12]) -> Pixel {
+    fields::image(u, v, parameters)
 }

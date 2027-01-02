@@ -53,7 +53,7 @@ pub(super) fn vibrant(
     [rgb[0], rgb[1], rgb[2], sat(alpha)]
 }
 
-impl Picture {
+impl Picture<'_> {
     pub(super) fn texture_function(&self, c: Pixel, t: f32, other: Pixel) -> Pixel {
         let [r, g, b, a] = c;
         let k = &self.tf;

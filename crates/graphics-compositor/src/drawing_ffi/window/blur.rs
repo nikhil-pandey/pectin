@@ -3,7 +3,7 @@ use super::offline::Gpu;
 use super::picture::{Picture, Texture};
 use super::{entry_ffi, v3d};
 use crate::drawing_ffi::Source;
-use core::ptr::{from_ref, null};
+use core::slice::from_ref;
 use std::{print, println, vec::Vec};
 
 const SIDE: usize = 64;
@@ -12,7 +12,7 @@ fn reference(picture: &Picture) -> [u32; SIDE * SIDE] {
     let mut result = [0; SIDE * SIDE];
     // SAFETY: Both callers supply a full 64 by 64 rectangle with one live
     // texture. The CPU reference completes all accesses before returning.
-    unsafe { super::reference::draw(result.as_mut_ptr(), SIDE as i32, 0, picture) };
+    unsafe { super::reference::draw(&mut result, SIDE, 0, picture) };
     result
 }
 
@@ -83,7 +83,7 @@ impl Gpu {
             y1: 64,
             color: [1.; 4],
             op: 14,
-            textures: [from_ref(&texture), null()],
+            textures: [Some(&texture), None],
             blur_taps: 4,
             blur_sym: 2,
             blur_edr: 1.,
@@ -113,7 +113,7 @@ impl Gpu {
                     }
                     let before = v3d::now_ns();
                     // SAFETY: Both images stay mapped and only slot zero is active.
-                    if unsafe { picture.encode(conn, &dst.surface, &source) } == 0 {
+                    if unsafe { picture.encode(conn, &dst.surface, from_ref(&source)) } == 0 {
                         return 2;
                     }
                     entry_ffi::flush_shared();
@@ -195,7 +195,7 @@ impl Gpu {
                 color: [1.; 4],
                 op: 15,
                 inputs: [0, 6],
-                textures: [from_ref(&texture), null()],
+                textures: [Some(&texture), None],
                 vb: [
                     1.6,
                     1.,
@@ -226,8 +226,13 @@ impl Gpu {
                 let before = v3d::now_ns();
                 // SAFETY: The only active texture is the complete summed-area
                 // table, kept alive through staging and the CPU comparison.
-                if unsafe { picture.encode(self.connection.unwrap_or(0), &dst.surface, &source) }
-                    == 0
+                if unsafe {
+                    picture.encode(
+                        self.connection.unwrap_or(0),
+                        &dst.surface,
+                        from_ref(&source),
+                    )
+                } == 0
                 {
                     return false;
                 }

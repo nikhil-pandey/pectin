@@ -15,6 +15,34 @@ unsafe extern "C" {
     static stdout: *mut c_void;
 }
 
+/// Allocate the workload's process-lifetime device, matching the zeroed
+/// storage used by the native application before backend initialization.
+pub fn allocation_device() -> *mut c_void {
+    Box::into_raw(Box::<crate::abi::Device>::new_zeroed()).cast()
+}
+
+/// # Safety
+/// The idle offline device must retain the mapped staging buffers for
+/// the complete texture, including the most recent sparse update.
+pub unsafe fn current_texture(backend: *const c_void, pixels: &[u32]) -> bool {
+    // SAFETY: The offline workload serializes allocation and submission.
+    let log = unsafe { &*backend.cast::<Offline>() };
+    let mut current = false;
+    for &ptr in &log.buffers.bos[..log.buffers.bo_count as usize] {
+        // SAFETY: The published prefix holds live allocations or null slots.
+        if let Some(bo) = unsafe { ptr.as_ref() }
+            && bo.name.starts_with(b"mfws_big_cache\0")
+            && !bo.map.is_null()
+            && bo.size as usize >= core::mem::size_of_val(pixels)
+        {
+            // SAFETY: The mapped texture is word-aligned and fully staged.
+            current = unsafe { core::slice::from_raw_parts(bo.map.cast::<u32>(), pixels.len()) }
+                == pixels;
+        }
+    }
+    current
+}
+
 /// # Safety
 /// Lend the exclusive process-wide mf_device before its first allocation.
 /// Keep the connection open until all GPU jobs and CPU checks finish.

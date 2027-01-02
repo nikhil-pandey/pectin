@@ -54,7 +54,7 @@ fn input(kind: i32, tex: Option<Sampler<'_>>, uv: Uv, params: &[f32; 12], dst: P
     }
 }
 
-impl Picture {
+impl Picture<'_> {
     fn glass_coverage(&self, uv: Uv) -> Pixel {
         let (coverage, rim) = if self.glass_ok != 0 {
             let [w, h, r] = self.glass;

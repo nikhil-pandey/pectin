@@ -8,7 +8,7 @@
  * on the V3D through the Rust compositor. Anything it cannot
  * reproduce exactly goes back to the CPU rasteriser, after pending GPU work has
  * landed, so draw order is kept. The CPU implementation (rv_raster_tri,
- * rv_qc_input, rv_blend) is the spec; tests/graphics/test_mfws.c checks the
+ * rv_qc_input, rv_blend) is the spec. The Rust window workload checks the
  * GPU against a float port of it on the Pi.
  *
  * Off switch: PECTIN_WS_GPU=0. Several failed or timed-out GPU jobs in a row

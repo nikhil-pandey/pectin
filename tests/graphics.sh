@@ -289,7 +289,7 @@ xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -Wl,-
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./v3d71_cl
 
-xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_mfws.c" -o mfws \
+xcrun clang -mmacosx-version-min="$(sw_vers -productVersion)" -fsanitize=address,undefined -Wl,-dead_strip -o mfws \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_window_test.a "${renderer_native[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 python3 -B - <<'REPLAY'

@@ -1,7 +1,7 @@
 //! Basic WindowServer pictures, the four-position probe and the final BGRA frame.
 use super::offline::{Gpu, Image};
 use super::reference::{pack, unpack};
-use super::{entry_ffi, pectin_window_draws, pectin_window_failures, v3d};
+use super::{entry_ffi, v3d};
 use crate::drawing_ffi::{ClientDraw, Source, submit};
 use core::ptr::{from_ref, null_mut};
 use std::{println, vec};
@@ -11,7 +11,7 @@ const HEIGHT: usize = 480;
 const PIXELS: usize = WIDTH * HEIGHT;
 const SIDE: usize = 64;
 const BACKGROUND: u32 = 0xff203040;
-type Vertex = [f32; 10];
+pub(super) type Vertex = [f32; 10];
 
 #[derive(Clone, Copy)]
 enum Draw {
@@ -27,7 +27,7 @@ use Draw::*;
 
 const DRAWS: [Draw; 7] = [Red, ClippedWhite, Nearest, Tinted, Glyph, Masked, Shadow];
 
-fn texel(x: usize, y: usize) -> u32 {
+pub(super) fn texel(x: usize, y: usize) -> u32 {
     u32::from_le_bytes([(4 * x) as u8, (4 * y) as u8, (4 * (x ^ y)) as u8, 255])
 }
 
@@ -198,20 +198,24 @@ fn report(actual: &[u32], expected: &[u32]) -> bool {
 }
 
 impl Gpu {
-    fn queue_frame(&self, mut draw: ClientDraw, vertices: &[Vertex]) -> i32 {
+    pub(super) fn queue_strip(&self, mut draw: ClientDraw, vertices: &[Vertex]) -> i32 {
         draw.verts = vertices.as_ptr().cast();
         draw.count = vertices.len() as u32;
         draw.strip = (vertices.len() == 4).into();
         // SAFETY: The descriptor and vertices live through synchronous staging.
         // The frame owns the destination and both GPU textures through flush.
-        let queued = unsafe {
+        unsafe {
             submit(
                 entry_ffi::draw_ops(),
                 self.connection.unwrap_or(0),
                 from_ref(&draw).cast(),
                 null_mut(),
             )
-        };
+        }
+    }
+
+    fn queue_frame(&self, draw: ClientDraw, vertices: &[Vertex]) -> i32 {
+        let queued = self.queue_strip(draw, vertices);
         if std::env::var_os("FLUSH_EACH").is_some() {
             entry_ffi::flush_shared();
         }
@@ -271,7 +275,7 @@ impl Gpu {
         );
     }
 
-    pub(super) fn full_draws(&self, probe: bool) -> i32 {
+    pub(super) fn full_draws(&self, probe: bool) -> Result<bool, i32> {
         let target = self.image(
             c"target",
             WIDTH as u32,
@@ -284,7 +288,7 @@ impl Gpu {
         let alpha = self.image(c"mask", 64, 64, 64, 1, 64 * 64);
         let (Some(target), Some(texture), Some(alpha)) = (target, texture, alpha) else {
             println!("FAIL BO allocation");
-            return 2;
+            return Err(2);
         };
         let mut expected = vec![BACKGROUND; PIXELS];
         // SAFETY: All three allocations are fresh, mapped and not submitted.
@@ -305,38 +309,51 @@ impl Gpu {
         };
         if probe {
             self.probe(&target);
-            return 0;
+            return Ok(false);
         }
         let mut queued = 0;
         for draw in DRAWS {
             queued += draw.queue(self, &target, &texture, &alpha);
             draw.reference(&mut expected);
         }
-        let hw = self.connection.is_some();
-        let log = if hw { null_mut() } else { self.log() };
-        // SAFETY: All three frame buffers and the writable CPU reference remain
-        // live throughout the synchronous native stages. The device retains
-        // each allocation and the stages never free or resize these buffers.
-        let status = unsafe {
-            pectin_window_draws(
-                hw,
-                self.connection.unwrap_or(0),
-                log,
-                target.buffer,
-                texture.buffer,
-                alpha.buffer,
-                expected.as_mut_ptr(),
-                queued,
-            )
-        };
-        if status != 0 || !hw {
-            return status;
+        let failed = self.layers(&target, &texture, &alpha, &mut expected, queued)?;
+        if self.connection.is_none() {
+            return Ok(failed);
         }
-        // SAFETY: Native stages have flushed the last write to the full frame
-        // and released their borrow. The fixture is single threaded.
+        // SAFETY: The last GPU write to the full frame has retired.
         let actual = unsafe { core::slice::from_raw_parts(frame, PIXELS) };
-        // SAFETY: All native stages have finished updating the failure count.
-        let failed = unsafe { pectin_window_failures() } != 0;
-        (!report(actual, &expected) || failed).into()
+        Ok(!report(actual, &expected) || failed)
     }
+}
+
+pub(super) fn compare_region(
+    label: &str,
+    actual: &[u32],
+    expected: &[u32],
+    pitch: usize,
+    bounds: [usize; 4],
+    tolerance: u8,
+) -> bool {
+    let [x0, y0, x1, y1] = bounds;
+    let mut wrong = 0;
+    let mut first = None;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let index = y * pitch + x;
+            let (got, want) = (actual[index], expected[index]);
+            if !close(got, want, tolerance) {
+                first.get_or_insert((x, y, got, want));
+                wrong += 1;
+            }
+        }
+    }
+    let count = (x1 - x0) * (y1 - y0);
+    if let Some((x, y, got, want)) = first {
+        println!(
+            "  {label:<22} {wrong:5} of {count:5} wrong (first ({x},{y}): got 0x{got:08x} want 0x{want:08x})"
+        );
+    } else {
+        println!("  {label:<22} {wrong:5} of {count:5} wrong");
+    }
+    wrong != 0
 }

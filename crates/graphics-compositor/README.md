@@ -8,7 +8,7 @@ The standalone GPU diagnostic links its own hosted V3D backend.
 
 The first draw or hardware clear [starts the device](src/runtime_ffi.rs) under the compositor lock. Rust marks
 the attempt before opening the native log, attaches the borrowed IOKit connection and tries the user's shader
-cache. An unavailable user cache still allows startup. Only the offline workloads call `mfws_init_backend`.
+cache. An unavailable user cache still allows startup. Offline workloads install the backend directly in Rust.
 They exercise the production layout with a replacement backend that bypasses the environment switch and
 requires its explicit cache directory to work. Both paths allocate the compact, vertex and parameter
 buffers in order, completing all three attempts in a slot before deciding whether to continue.
@@ -158,7 +158,7 @@ The [matrix boundary](src/color_ffi.rs) uses the ARM64 intrinsics for this singl
 `mul_add` is unavailable in `no_std`. The Intel build keeps two rounding steps. Target assembly confirmed
 three double-precision and one single-precision fused operation on ARM64 and separate operations on Intel.
 A temporary replay matched 1,048,576 tint decodes, display programs and video matrices per profile.
-The existing [offline compositor workload](../../tests/graphics/test_mfws.c) matched its baseline, including
+The existing [offline compositor workload](src/drawing_ffi/window.rs) matched its baseline, including
 the tinted desktop and Y′CbCr cases. Live video, display color and conversion checks remain open.
 
 On a cache miss, [Rust](src/pipeline_ffi.rs) times both shader builds and compilation into the corresponding
@@ -263,12 +263,16 @@ checks every slot across 96 submissions with each possible parked slot or none. 
 [runtime workload](src/runtime/tests.rs) checks switch refresh boundaries, pause deadlines and the
 counters after each draw. It keeps recovery and accounting in one test because they share the failure count.
 
-The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
-`standalone` for the `mfws_init_backend` entry. The [shared-job client](src/drawing_ffi/shared.rs) links
-`//crates/graphics-compiler:shared_jobs`. Its two devices use separate clients on one
-[simulated V3D connection](../graphics-v3d/src/iokit/sys/shared.rs). The Rust client draws the same strip,
-presents the display copy, and waits for the standalone job directly. Only the standalone C client still
-uses the backend installation export.
+The [end-to-end workload](src/drawing_ffi/window.rs) links `//crates/graphics-compositor:window_test`.
+The [frame](src/drawing_ffi/window/frame.rs) owns the original seven draws and the final pixel dump.
+[Layer cases](src/drawing_ffi/window/layers.rs) keep the asynchronous render order and compare the completed
+images against a separate [scalar reference](src/drawing_ffi/window/reference.rs). The [video cases](src/drawing_ffi/window/video.rs)
+cover packed and two-plane YCbCr formats and invalid chroma ranges. The offline workload uses the same device for
+allocation and job tracking. It checks cache replay, the sparse texture snapshot and the batched submission count.
+
+The [shared-job client](src/drawing_ffi/shared.rs) links `//crates/graphics-compiler:shared_jobs`. Its two devices
+use separate clients on one [simulated V3D connection](../graphics-v3d/src/iokit/sys/shared.rs). The Rust client
+draws the same strip, presents the display copy and waits for the standalone job directly.
 
 The [failure workload](src/drawing_ffi/failure_test.rs) links the production compositor adapter with the
 [offline V3D submission hook](../graphics-v3d/src/offline_ffi/failures.rs). The

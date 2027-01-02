@@ -59,7 +59,7 @@ fn band(distance: f32, fw: f32, width: f32, light: f32, threshold: f32, soft: f3
     aa * sat((light - threshold) / (1. - threshold).max(1e-4))
 }
 
-impl Picture {
+impl Picture<'_> {
     fn distance_pixel(&self, tex: Option<Sampler<'_>>, u: f32, v: f32) -> Pixel {
         if self.inputs[0] == stage::RSD {
             image(u, v, &self.st[0])
