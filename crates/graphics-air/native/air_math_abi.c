@@ -94,6 +94,19 @@ _Static_assert(sizeof(nir_cf_node) == 32 && _Alignof(nir_cf_node) == 8 &&
                offsetof(nir_block, cf_node) == 0 && _Alignof(nir_block) == 8 &&
                sizeof(struct exec_list) == 32 && _Alignof(struct exec_list) == 8 &&
                sizeof(struct exec_node) == 16 && _Alignof(struct exec_node) == 8, "AIR block links");
+_Static_assert(offsetof(nir_cf_node, type) == 16 && sizeof(((nir_cf_node *)0)->type) == 4 &&
+               nir_cf_node_block == 0 && nir_cf_node_if == 1 && nir_cf_node_loop == 2 &&
+               offsetof(nir_if, cf_node) == 0 && offsetof(nir_loop, cf_node) == 0 &&
+               offsetof(nir_loop, control) == 104 && sizeof(nir_loop_control) == 4 &&
+               nir_loop_control_none == 0 && nir_loop_control_dont_unroll == 2, "AIR structured lists");
+_Static_assert(offsetof(nir_function, impl) == 48 && _Alignof(nir_function) == 8 &&
+               sizeof(nir_instr) == 32 && _Alignof(nir_instr) == 8 &&
+               offsetof(nir_instr, type) == 24 && sizeof(((nir_instr *)0)->type) == 1 &&
+               nir_instr_type_deref == 1 && nir_instr_type_undef == 7, "AIR instruction traversal");
+_Static_assert(offsetof(nir_deref_instr, instr) == 0 && offsetof(nir_deref_instr, deref_type) == 56 &&
+               sizeof(nir_deref_type) == 4 && nir_deref_type_array == 1 && nir_var_function_temp == (1 << 23) &&
+               offsetof(nir_deref_instr, arr.index) == 104 && sizeof(nir_src) == 32 &&
+               _Alignof(nir_src) == 8 && offsetof(nir_src, ssa) == 24, "AIR indirect array indices");
 _Static_assert(nir_fp_preserve_inf == 2 && nir_fp_preserve_nan == 4 &&
                nir_fp_preserve_sz_inf_nan == 7 && nir_fp_exact == 56, "AIR FP controls");
 _Static_assert(_Alignof(nir_shader) == 8 && offsetof(nir_shader, info.workgroup_size) == 376 &&
@@ -223,6 +236,34 @@ BUILDER(store_var);
 BUILDER(component_mask);
 BUILDER(tex_src_for_ssa);
 BUILDER(start_block);
+BUILDER(foreach_function_with_impl_first);
+BUILDER(foreach_function_with_impl_next);
+BUILDER(block_first_instr);
+BUILDER(instr_next);
+BUILDER(cf_node_next);
+BUILDER(if_first_then_block);
+BUILDER(if_first_else_block);
+BUILDER(loop_first_block);
+BUILDER(deref_mode_is);
+BUILDER(src_is_const);
+BUILDER(scalar_is_const);
+BUILDER(scalar_as_uint);
+BUILDER(scalar_is_alu);
+BUILDER(scalar_alu_op);
+BUILDER(scalar_chase_alu_src);
+#if defined(PECTIN_AIR_NIR_TEST) || defined(PECTIN_AIR_MODULE_TEST)
+BUILDER(src_as_uint);
+_Static_assert(nir_instr_type_tex == 3 && nir_instr_type_intrinsic == 4 &&
+               sizeof(nir_intrinsic_op) == 4 && offsetof(nir_intrinsic_instr, intrinsic) == 56 &&
+               offsetof(nir_intrinsic_instr, src) == 112 && _Alignof(nir_intrinsic_instr) == 8,
+               "AIR workload instructions");
+const uint32_t pectin_air_load_ssbo = nir_intrinsic_load_ssbo;
+const uint32_t pectin_air_load_ubo = nir_intrinsic_load_ubo;
+const uint32_t pectin_air_store_ssbo = nir_intrinsic_store_ssbo;
+#endif
+BUILDER(before_instr);
+BUILDER(builder_at);
+BUILDER(def_replace);
 BUILDER(nop);
 BUILDER(def_block);
 BUILDER(imm_false);
@@ -349,24 +390,9 @@ pectin_air_output_fields(nir_builder *b, nir_variable *var, uint32_t location,
       b->shader->info.fs.depth_layout = FRAG_DEPTH_LAYOUT_ANY;
 }
 
-/* Expose a resolved scalar's constant or iadd sources to nir/offset.rs.
- * Mesa owns move chasing, ALU opcodes and component swizzles. */
+/* Resolved scalar and swizzle queries in nir/offset.rs. */
 _Static_assert(sizeof(nir_scalar) == 16 && _Alignof(nir_scalar) == 8 &&
                offsetof(nir_scalar, def) == 0 && offsetof(nir_scalar, comp) == 8, "Mesa scalar layout");
-uint32_t
-pectin_nir_offset_term(nir_scalar s, uint32_t *constant, nir_scalar *left, nir_scalar *right)
-{
-   s = nir_scalar_chase_movs(s);
-   if (nir_scalar_is_const(s)) {
-      *constant = nir_scalar_as_uint(s);
-      return 1;
-   }
-   if (!nir_scalar_is_alu(s) || nir_scalar_alu_op(s) != nir_op_iadd)
-      return 0;
-   *left = nir_scalar_chase_alu_src(s, 0);
-   *right = nir_scalar_chase_alu_src(s, 1);
-   return 2;
-}
 
 typedef nir_def *value;
 #define OP(name) value pectin_nir_math_##name
@@ -498,53 +524,6 @@ OP(load_ubo32)(nir_builder *b, uint32_t width, value slot, value offset, uint32_
                        .range_base = 0, .range = ~0u);
 }
 
-/* Structured NIR lists begin and end with a block. Keep Mesa's intrusive
- * list layout and temporary compiler options on this side of the ABI. */
-nir_cf_node *
-pectin_air_entry(nir_shader *s)
-{
-   return &nir_start_block(nir_shader_get_entrypoint(s))->cf_node;
-}
-
-nir_cf_node *
-pectin_air_next(nir_cf_node *node)
-{
-   return nir_cf_node_next(node);
-}
-
-uint8_t
-pectin_air_children(nir_cf_node *node, nir_cf_node **first, nir_cf_node **second)
-{
-   switch (node->type) {
-   case nir_cf_node_if:
-      *first = &nir_if_first_then_block(nir_cf_node_as_if(node))->cf_node;
-      *second = &nir_if_first_else_block(nir_cf_node_as_if(node))->cf_node;
-      return 1;
-   case nir_cf_node_loop:
-      *first = &nir_loop_first_block(nir_cf_node_as_loop(node))->cf_node;
-      return 2;
-   case nir_cf_node_block:
-      nir_foreach_instr(instr, nir_cf_node_as_block(node)) {
-         if (instr->type != nir_instr_type_deref)
-            continue;
-         nir_deref_instr *d = nir_instr_as_deref(instr);
-         if (d->deref_type == nir_deref_type_array && nir_deref_mode_is(d, nir_var_function_temp) &&
-             !nir_src_is_const(d->arr.index))
-            return 3;
-      }
-      break;
-   default:
-      break;
-   }
-   return 0;
-}
-
-void
-pectin_air_loop_control(nir_cf_node *node, bool allow)
-{
-   nir_cf_node_as_loop(node)->control = allow ? nir_loop_control_none : nir_loop_control_dont_unroll;
-}
-
 /* Pass numbers match Pass in nir/passes.rs. */
 bool
 pectin_air_optimize(nir_shader *s, uint8_t pass)
@@ -594,39 +573,6 @@ pectin_air_optimize_for_unroll(nir_shader *s, uint8_t pass, uint32_t limit)
    const bool progress = pectin_air_optimize(s, pass);
    s->options = own;
    return progress;
-}
-
-void
-pectin_air_zero_undef64(nir_shader *s)
-{
-   nir_foreach_function_impl(impl, s)
-      nir_foreach_block(block, impl)
-         nir_foreach_instr_safe(instr, block) {
-            if (instr->type != nir_instr_type_undef || nir_instr_as_undef(instr)->def.bit_size != 64)
-               continue;
-            nir_def *u = &nir_instr_as_undef(instr)->def;
-            nir_builder b = nir_builder_at(nir_before_instr(instr));
-            nir_def_replace(u, nir_imm_zero(&b, u->num_components, 64));
-         }
-}
-
-static bool
-def_is_64(nir_def *d, void *found)
-{
-   if (d->bit_size == 64)
-      *(bool *)found = true;
-   return true;
-}
-
-bool
-pectin_air_has_64bit_defs(nir_shader *s)
-{
-   bool left = false;
-   nir_foreach_function_impl(impl, s)
-      nir_foreach_block(block, impl)
-         nir_foreach_instr(instr, block)
-            nir_foreach_def(instr, def_is_64, &left);
-   return left;
 }
 
 /* Mesa inline builders for nir/memory.rs. The private array dereference
@@ -795,42 +741,6 @@ pectin_test_compute(const char *name, uint32_t width, nir_shader **root)
    return &s->builder;
 }
 
-/* Mesa's traversal macros and cursor layout stay on the native side. */
-void
-pectin_test_replace_loads(nir_builder *b, float x)
-{
-   nir_foreach_block(block, nir_shader_get_entrypoint(b->shader)) {
-      nir_foreach_instr_safe(instr, block) {
-         if (instr->type != nir_instr_type_intrinsic)
-            continue;
-         nir_intrinsic_instr *op = nir_instr_as_intrinsic(instr);
-         if (op->intrinsic == nir_intrinsic_load_ssbo) {
-            b->cursor = nir_before_instr(instr);
-            nir_def_rewrite_uses(&op->def, nir_imm_float(b, x));
-         }
-      }
-   }
-}
-
-bool
-pectin_test_store_constant(nir_shader *shader, uint64_t *result)
-{
-   bool constant = false;
-   nir_foreach_block(block, nir_shader_get_entrypoint(shader)) {
-      nir_foreach_instr(instr, block) {
-         if (instr->type != nir_instr_type_intrinsic)
-            continue;
-         nir_intrinsic_instr *op = nir_instr_as_intrinsic(instr);
-         if (op->intrinsic == nir_intrinsic_store_ssbo) {
-            constant = nir_src_is_const(op->src[0]);
-            if (constant)
-               *result = nir_src_as_uint(op->src[0]);
-         }
-      }
-   }
-   return constant;
-}
-
 void
 pectin_test_dump(nir_shader *shader)
 {
@@ -924,92 +834,5 @@ pectin_test_finish(nir_builder *b)
    ralloc_free(b->shader);
    blob_finish(&s->bytes);
    free(s);
-}
-#endif
-
-#ifdef PECTIN_AIR_MODULE_TEST
-/* Borrow matching nodes in Mesa's function, block and instruction order.
- * Passing NULL counts nodes. A bounded read returns capacity + 1 on overflow. */
-size_t
-pectin_test_instructions(nir_shader *shader, bool textures, void **out, size_t capacity)
-{
-   size_t n = 0;
-   nir_foreach_function_impl(impl, shader) {
-      nir_foreach_block(block, impl) {
-         nir_foreach_instr(instr, block) {
-            void *node;
-            if (textures) {
-               if (instr->type != nir_instr_type_tex)
-                  continue;
-               node = nir_instr_as_tex(instr);
-            } else {
-               if (instr->type != nir_instr_type_intrinsic)
-                  continue;
-               nir_intrinsic_instr *op = nir_instr_as_intrinsic(instr);
-               if (op->intrinsic != nir_intrinsic_store_ssbo)
-                  continue;
-               node = op;
-            }
-            if (out) {
-               if (n == capacity)
-                  return n + 1;
-               out[n] = node;
-            }
-            n++;
-         }
-      }
-   }
-   return n;
-}
-
-uint32_t
-pectin_test_texture_op(nir_tex_instr *tex)
-{
-   return tex->op;
-}
-
-nir_def *
-pectin_test_texture_source(nir_tex_instr *tex, uint32_t type)
-{
-   int i = nir_tex_instr_src_index(tex, (nir_tex_src_type)type);
-   return i < 0 ? NULL : tex->src[i].src.ssa;
-}
-
-nir_def *
-pectin_test_stored_value(nir_intrinsic_instr *store)
-{
-   return store->src[0].ssa;
-}
-
-bool
-pectin_test_constant(nir_def *def, uint32_t component, uint64_t *result)
-{
-   nir_scalar s = nir_scalar_resolved(def, component);
-   if (!nir_scalar_is_const(s))
-      return false;
-   *result = nir_scalar_as_uint(s);
-   return true;
-}
-
-/* Resolve the first stored component to its buffer load. Return both
- * addresses in bytes and the source component for the Rust comparison. */
-bool
-pectin_test_buffer_access(nir_intrinsic_instr *store, uint64_t address[5])
-{
-   if (!nir_src_is_const(store->src[1]) || !nir_src_is_const(store->src[2]))
-      return false;
-   nir_scalar from = nir_scalar_resolved(store->src[0].ssa, 0);
-   if (nir_def_instr(from.def)->type != nir_instr_type_intrinsic)
-      return false;
-   nir_intrinsic_instr *load = nir_instr_as_intrinsic(nir_def_instr(from.def));
-   if ((load->intrinsic != nir_intrinsic_load_ubo && load->intrinsic != nir_intrinsic_load_ssbo) ||
-       !nir_src_is_const(load->src[0]) || !nir_src_is_const(load->src[1]))
-      return false;
-   address[0] = nir_src_as_uint(store->src[1]);
-   address[1] = nir_src_as_uint(store->src[2]);
-   address[2] = nir_src_as_uint(load->src[0]);
-   address[3] = nir_src_as_uint(load->src[1]);
-   address[4] = from.comp;
-   return true;
 }
 #endif

@@ -2,6 +2,14 @@
 use super::{Pass, Raw, Shader, pectin_test_compute};
 use crate::air2nir::fcmp;
 use crate::nir::fixture::{self, with_glsl};
+use crate::nir::{
+    Builder, Def,
+    instruction::{
+        implementation_instructions, nir_instr_def,
+        probe::{intrinsic, pectin_air_load_ssbo, pectin_air_store_ssbo, source},
+    },
+    interface::pectin_air_inline_shader_get_entrypoint,
+};
 use core::ptr::null_mut;
 
 // LLVMRealPredicate values checked against the compiler headers in air2nir_passes.cpp.
@@ -11,12 +19,43 @@ const UNO: u32 = 8;
 const ORD: u32 = 7;
 
 // SAFETY: Mesa accepts a null compilation context for this standalone pass.
-// The test adapter uses Mesa's own instruction iterators and constant accessors.
 unsafe extern "C" {
     fn v3d_optimize_nir(compiler: Raw, shader: Raw);
-    fn pectin_test_replace_loads(builder: Raw, value: f32);
-    fn pectin_test_store_constant(shader: Raw, result: &mut u64) -> bool;
+    fn nir_def_rewrite_uses(value: Raw, replacement: Def<'_>);
     fn pectin_test_dump(shader: Raw);
+}
+
+fn replace_loads(builder: Builder<'_>, value: f32) {
+    // SAFETY: The fixture finished optimization and retains its entry point.
+    // Each load has a destination. Replacing its uses leaves all blocks live.
+    unsafe {
+        let entry = pectin_air_inline_shader_get_entrypoint(builder.shader_ptr());
+        for raw in implementation_instructions(entry.cast()) {
+            if let Some(op) = intrinsic(raw)
+                && (*op).opcode == pectin_air_load_ssbo
+            {
+                (*builder.state()).cursor = super::pectin_air_inline_before_instr(raw);
+                nir_def_rewrite_uses(nir_instr_def(raw), builder.imm_float_n(value.into(), 32));
+            }
+        }
+    }
+}
+
+fn stored_constant(shader: &Shader) -> Option<u64> {
+    let mut value = None;
+    // SAFETY: Only SSBO stores have their scalar value source inspected.
+    // As in the original check the last store determines the result.
+    unsafe {
+        let entry = pectin_air_inline_shader_get_entrypoint(shader.0);
+        for raw in implementation_instructions(entry.cast()) {
+            if let Some(op) = intrinsic(raw)
+                && (*op).opcode == pectin_air_store_ssbo
+            {
+                value = source(op, 0).constant();
+            }
+        }
+    }
+    value
 }
 
 fn check(predicate: u32, bits: u32, value: f32) -> bool {
@@ -42,14 +81,11 @@ fn check(predicate: u32, bits: u32, value: f32) -> bool {
 
     // Optimize while the load is still unknown. Folding a known input first
     // would hide the regression this workload checks.
-    let builder = b.0;
     // SAFETY: Emission has ended. No definition survives optimization.
-    // The adapter resets the cursor before every replacement in this shader.
-    unsafe {
-        v3d_optimize_nir(null_mut(), root);
-        pectin_test_replace_loads(builder, value);
-    }
-    Shader(root).optimize(Pass::Fold);
+    unsafe { v3d_optimize_nir(null_mut(), root) };
+    replace_loads(owner.builder(), value);
+    let mut shader = Shader(root);
+    shader.optimize(Pass::Fold);
     let expected = match predicate {
         UEQ => !value.is_finite(),
         ONE => value.is_finite(),
@@ -57,10 +93,7 @@ fn check(predicate: u32, bits: u32, value: f32) -> bool {
         ORD => !value.is_nan(),
         _ => unreachable!(),
     };
-    let mut actual = 0;
-    // SAFETY: The shader is live and immutable and actual is writable.
-    let constant = unsafe { pectin_test_store_constant(root, &mut actual) };
-    if constant && actual == u64::from(expected) {
+    if stored_constant(&shader) == Some(u64::from(expected)) {
         return true;
     }
     std::eprintln!(

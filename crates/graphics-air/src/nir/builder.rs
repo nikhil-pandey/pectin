@@ -23,13 +23,14 @@ struct ShaderPrefix {
 // The node is the first member of both a block and an implementation.
 // Mesa owns the links and list sentinels and updates them on insertion.
 #[repr(C)]
-struct Node {
-    _link_and_type: [MaybeUninit<u64>; 3],
+pub(super) struct Node {
+    _links: [MaybeUninit<u64>; 2],
+    pub(super) kind: u32,
     parent: *mut Node,
 }
 
 #[repr(C, align(8))]
-struct Implementation {
+pub(super) struct Implementation {
     node: Node,
     _functions: [MaybeUninit<u64>; 2],
     body: [MaybeUninit<u64>; 4],
@@ -40,11 +41,11 @@ struct Implementation {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Cursor([MaybeUninit<u64>; 2]);
+pub(super) struct Cursor([MaybeUninit<u64>; 2]);
 
 #[repr(C)]
 pub(crate) struct State {
-    cursor: Cursor,
+    pub(super) cursor: Cursor,
     _fold_and_padding: [MaybeUninit<u8>; 4],
     controls: u32,
     shader: *mut ShaderPrefix,
@@ -56,7 +57,7 @@ const _: () = {
     assert!(offset_of!(ShaderPrefix, images) == 120);
     assert!(offset_of!(ShaderPrefix, workgroup) == 376);
     assert!(size_of::<Node>() == 32 && align_of::<Node>() == 8);
-    assert!(offset_of!(Node, _link_and_type) == 0 && offset_of!(Node, parent) == 24);
+    assert!(offset_of!(Node, kind) == 16 && offset_of!(Node, parent) == 24);
     assert!(offset_of!(Implementation, node) == 0 && offset_of!(Implementation, body) == 48);
     assert!(size_of::<Implementation>() == 160 && align_of::<Implementation>() == 8);
     assert!(offset_of!(Implementation, end_block) == 80);
@@ -86,7 +87,8 @@ unsafe extern "C" {
     safe static pectin_air_inline_goto_if: unsafe extern "C" fn(Ptr, Ptr, Ptr, Ptr);
     safe static pectin_air_inline_break_if: unsafe extern "C" fn(Ptr, Ptr);
     safe static pectin_air_inline_after_instr: unsafe extern "C" fn(Ptr) -> Cursor;
-    safe static pectin_air_inline_start_block: unsafe extern "C" fn(*mut Implementation) -> Ptr;
+    pub(super) safe static pectin_air_inline_start_block:
+        unsafe extern "C" fn(*mut Implementation) -> Ptr;
     safe static pectin_air_inline_nop: unsafe extern "C" fn(Ptr) -> Ptr;
     safe static pectin_air_inline_def_block: unsafe extern "C" fn(Ptr) -> Ptr;
 }
@@ -126,7 +128,7 @@ const PRESERVE_SZ_INF_NAN: u32 = 7;
 const EXACT: u32 = 56;
 
 impl<'a> Builder<'a> {
-    fn state(self) -> *mut State {
+    pub(super) fn state(self) -> *mut State {
         self.0.cast()
     }
 

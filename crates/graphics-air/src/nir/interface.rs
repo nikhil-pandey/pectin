@@ -244,7 +244,8 @@ const _: () = {
 unsafe extern "C" {
     static glsl_type_builtin_uint: u8;
     static glsl_type_builtin_float: u8;
-    safe static pectin_air_inline_shader_get_entrypoint: unsafe extern "C" fn(Ptr) -> Ptr;
+    pub(super) safe static pectin_air_inline_shader_get_entrypoint:
+        unsafe extern "C" fn(Ptr) -> Ptr;
     safe static pectin_air_vector_type: unsafe extern "C" fn(LocalType, u32) -> Type;
     fn glsl_array_type(element: Type, length: u32, stride: u32) -> Type;
     fn nir_variable_create<'a>(shader: Ptr, mode: u32, ty: Type, name: *const c_char) -> Local<'a>;
