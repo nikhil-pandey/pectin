@@ -199,16 +199,6 @@ cc_test(
     ],
 )
 
-# The slot workload includes the driver and provides both log sinks. Extract
-# the production dispatch macro without pulling in the physical UART.
-genrule(
-    name = "audio_vlog",
-    testonly = True,
-    srcs = ["//:platform/bcm2712/uart_log.hpp"],
-    outs = ["hdmi_audio_mock/uart_log.hpp"],
-    cmd = "sed -n '/^#define vlog(/,$$p' $< > $@",
-)
-
 cc_library(
     name = "audio_slot_source",
     testonly = True,
@@ -226,7 +216,6 @@ _AUDIO_FORMAT_HEADERS = [
 _AUDIO_SLOT_HEADERS = [
     "hdmi_audio_mock/boot_device.hpp",
     "hdmi_audio_mock/platform.hpp",
-    ":audio_vlog",
     "//:drivers/audio/dma_window.hpp",
     "//:drivers/audio/hdmi_dma_route.hpp",
     "//:drivers/display/core_positions.hpp",
@@ -246,7 +235,6 @@ cc_test(
         "-std=c++20",
         "-UNDEBUG",
         "-Idrivers/audio",
-        "-I$(GENDIR)/tests/drivers/hdmi_audio_mock",
         "-Itests/drivers/hdmi_audio_mock",
         "-Idrivers/display",
         "-Iplatform/bcm2712",

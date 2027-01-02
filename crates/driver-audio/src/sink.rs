@@ -60,13 +60,22 @@ fn audio_collection(mut data: &[u8], sink: &mut LpcmRates, speakers: &mut u16) {
     }
 }
 
+// Parse directly into the caller's local record. Returning a second
+// nine-byte copy from the shared parser pulls in memcpy using XNU's x18.
+#[inline]
 pub fn lpcm_rates(bytes: &[u8]) -> LpcmRates {
     let mut sink = LpcmRates::default();
+    collect_rates(bytes, &mut sink);
+    sink
+}
+
+#[inline(never)]
+fn collect_rates(bytes: &[u8], sink: &mut LpcmRates) {
     let Some((base, extensions)) = bytes.as_chunks::<128>().0.split_first() else {
-        return sink;
+        return;
     };
     if base[..8] != [0, 255, 255, 255, 255, 255, 255, 0] || !valid_checksum(base) {
-        return sink;
+        return;
     }
 
     let mut speakers = 0;
@@ -82,7 +91,7 @@ pub fn lpcm_rates(bytes: &[u8]) -> LpcmRates {
             sink.rates[0][0] |= 7;
         }
         if let Some(collection) = block.get(4..end) {
-            audio_collection(collection, &mut sink, &mut speakers);
+            audio_collection(collection, sink, &mut speakers);
         }
     }
 
@@ -91,5 +100,4 @@ pub fn lpcm_rates(bytes: &[u8]) -> LpcmRates {
             *row = [0; 3];
         }
     }
-    sink
 }

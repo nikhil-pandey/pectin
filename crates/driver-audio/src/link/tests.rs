@@ -8,6 +8,7 @@ mod packet;
 mod ring;
 
 use super::diagnostics::{Message, Shape};
+use super::notifications;
 use super::packet::Slot;
 use super::session::{self, Action, Report, Request, Session};
 use super::{Bank, Link, Playback, Register, Registers, Running};
@@ -19,6 +20,7 @@ use crate::stream::{Route, dma_route};
 use crate::transport::{Dma, Ring};
 use core::cell::RefCell;
 use core::ffi::CStr;
+use core::sync::atomic::{AtomicU32, Ordering};
 use std::collections::BTreeMap;
 
 // Independent byte offsets, lengths and values from the native register trace.
@@ -92,12 +94,12 @@ struct Line {
     format: &'static CStr,
     shape: Shape,
     words: std::vec::Vec<u32>,
-    stage: Option<&'static CStr>,
+    text: Option<&'static CStr>,
 }
 
 struct Board {
     port: u32,
-    state: u32,
+    state: AtomicU32,
     running: u32,
     locked: bool,
     regs: BTreeMap<u64, u32>,
@@ -108,7 +110,12 @@ struct Board {
 impl Board {
     fn reconnect(&mut self) {
         // Reconnecting the same EDID sets ready in the next generation.
-        self.state = (self.state & !3).wrapping_add(4) | 1;
+        let previous = self.state.load(Ordering::Acquire);
+        assert!(notifications::publish(&self.state, previous));
+        assert_eq!(
+            self.state.load(Ordering::Acquire),
+            (previous & !3).wrapping_add(4) | 1
+        );
     }
 
     fn signal(&mut self, event: Event) {
@@ -120,11 +127,11 @@ impl Board {
             return;
         }
         self.trial.changed = true;
-        self.state |= 2;
+        notifications::mark_invalid(&self.state);
         if self.trial.reconnect {
             self.reconnect();
         }
-        assert_ne!(self.state, self.running);
+        assert_ne!(self.state.load(Ordering::Acquire), self.running);
     }
 
     fn address(&self, bank: Bank, offset: u32) -> u64 {
@@ -150,7 +157,7 @@ impl Board {
     fn new(port: u32, armed: bool) -> Self {
         let mut board = Self {
             port,
-            state: 1,
+            state: AtomicU32::new(1),
             running: 0,
             locked: false,
             regs: BTreeMap::new(),
@@ -176,7 +183,7 @@ impl Board {
 
 impl Registers for RefCell<Board> {
     fn generation(&self) -> u32 {
-        self.borrow().state
+        self.borrow().state.load(Ordering::Acquire)
     }
 
     fn valid(&self, _: Bank) -> bool {
@@ -340,7 +347,7 @@ impl Registers for RefCell<Board> {
             format,
             shape,
             words: words.to_vec(),
-            stage: message.stage(),
+            text: message.text(),
         });
     }
 }
@@ -452,7 +459,7 @@ impl Case {
     }
 
     fn invalidate(&mut self) {
-        self.io.get_mut().state |= 2;
+        notifications::mark_invalid(&self.io.get_mut().state);
     }
 
     fn snapshot(&self) -> BTreeMap<u64, u32> {

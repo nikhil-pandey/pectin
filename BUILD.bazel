@@ -39,7 +39,6 @@ exports_files(
         "platform/bcm2712/pcie.hpp",
         "platform/bcm2712/platform.hpp",
         "platform/bcm2712/rp1_targets.hpp",
-        "platform/bcm2712/uart_log.hpp",
         "platform/bcm2712/vc_mailbox.hpp",
     ] + glob([
         "drivers/audio/*.hpp",

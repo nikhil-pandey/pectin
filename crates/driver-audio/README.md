@@ -22,6 +22,17 @@ the chip revision. Startup requires a generation match after all eleven writes. 
 even if a notification arrives immediately after the second one. The
 [native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp) retains the register mappings and pinned buffer.
 
+The [sink transitions](src/link/notifications.rs) follow `drivers/audio/hdmi_audio_bcm2712.cpp`
+at `50e0de94`. Invalidation sets the flag with release ordering. A matching EDID on a ready link
+leaves the generation alone. A changed, supported EDID invalidates the link before the native
+owner copies the rates, bytes and length. Only a successful compare-exchange publishes the new
+generation and allows callback delivery. The parser fills the caller's nine-byte rate record in
+place to avoid a freestanding copy routine that uses x18.
+
+The primary display admits one change at a time. The audio reader checks the generation before
+reading the rates. As at `50e0de94`, a reconnect can run outside the HDMI guard, so exclusion between
+that nine-byte read and a rate replacement still needs verification.
+
 The [register interface](src/ffi/link.rs) borrows the seven mappings from
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `52fa48da`. The freestanding driver calls
 [Mapping](../kernel-iokit/src/mmio.rs) directly for 32-bit accesses. Each load ends with `dmb ld` and
@@ -123,6 +134,9 @@ startup or restoration. They also interrupt the first, fiftieth and final packet
 The diagnostic rows from `e2cc3ae1` interrupt all fifteen DMA, presence and stream reads with and
 without reconnection, check both output records and cover transient DMA status and activation timeout.
 The native fixture checks the formatted kernel and UART output for both completed snapshots.
+On DMA activation it injects the invalid and reconnected states directly into the script. The Rust
+event matrix uses the real atomic transitions. A separate native call checks the callback after
+reconnecting the saved EDID without reentering Rust through a register callback.
 The DMA and restoration rows at `b836665d` interrupt descriptor publication, activation, confirmation and
 the first DMA delay. Each event covers a successful reset, a retained descriptor and a busy channel after
 reset. The retry cases change each of the nine words, replace the link owner and exhaust the stop and

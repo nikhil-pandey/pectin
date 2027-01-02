@@ -56,8 +56,11 @@ struct Trial {
 void signal(Event event) {
     if (trial.change != event || ++trial.hits != trial.occurrence) return;
     trial.changed = true;
-    invalidate_link();
-    if (trial.reconnect) reconnect_sink(g_sink_port, g_boot_edid, g_boot_edid_length);
+    // Each script begins at ready generation 1. Inject the interrupted
+    // state directly during MMIO, without calling the driver recursively.
+    // check_sink exercises the actual notification and callback path.
+    __atomic_store_n(&g_sink_state, 3u, __ATOMIC_RELEASE);
+    if (trial.reconnect) __atomic_store_n(&g_sink_state, 5u, __ATOMIC_RELEASE);
     assert(current_generation() != g_running.state);
 }
 

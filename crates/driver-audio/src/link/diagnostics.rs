@@ -19,7 +19,7 @@ pub enum Shape {
     Pcm = 4,
     Started = 5,
     Stream = 6,
-    Stage = 7,
+    Text = 7,
     Channel = 8,
 }
 
@@ -33,7 +33,7 @@ enum Arguments<'a> {
     Triple(&'a [u32; 3]),
     Pcm(&'a [u32; 3]),
     Started(&'a [u32; 5]),
-    Stage(&'a [u32; 1], &'static CStr),
+    Text(&'a [u32; 1], &'static CStr),
     Stream(&'a [u32; 6]),
     Channel(&'a [u32; 8]),
 }
@@ -54,15 +54,15 @@ impl<'a> Message<'a> {
             Arguments::Triple(words) => (self.format, Shape::Triple, words),
             Arguments::Pcm(words) => (self.format, Shape::Pcm, words),
             Arguments::Started(words) => (self.format, Shape::Started, words),
-            Arguments::Stage(words, _) => (self.format, Shape::Stage, words),
+            Arguments::Text(words, _) => (self.format, Shape::Text, words),
             Arguments::Stream(words) => (self.format, Shape::Stream, words),
             Arguments::Channel(words) => (self.format, Shape::Channel, words),
         }
     }
 
-    pub fn stage(self) -> Option<&'static CStr> {
+    pub fn text(self) -> Option<&'static CStr> {
         match self.arguments {
-            Arguments::Stage(_, stage) => Some(stage),
+            Arguments::Text(_, text) => Some(text),
             _ => None,
         }
     }
@@ -176,7 +176,7 @@ pub fn start(
             send(
                 io,
                 c"[pectin:audio] start rejected: HDMI%u link or clock changed before %s\n",
-                Arguments::Stage(&[io.port()], stage),
+                Arguments::Text(&[io.port()], stage),
             );
         }
         Start::Timeout => send(
@@ -202,4 +202,25 @@ pub fn finish(io: &impl Registers, result: &Finish) {
         ),
         Finish::Complete | Finish::Failed => (),
     }
+}
+
+pub fn invalidated(io: &impl Registers) {
+    send(
+        io,
+        c"[pectin:audio] display hot-plug invalidated the HDMI%u link\n",
+        Arguments::Word(&[io.port()]),
+    );
+}
+
+pub fn reconnected(io: &impl Registers, same: bool) {
+    let reason = if same {
+        c"reconnected with the same EDID"
+    } else {
+        c"hot-plugged with new EDID"
+    };
+    send(
+        io,
+        c"[pectin:audio] HDMI%u %s\n",
+        Arguments::Text(&[io.port()], reason),
+    );
 }

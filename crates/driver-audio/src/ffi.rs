@@ -175,7 +175,7 @@ pub extern "C" fn pectin_audio_speaker_channels(sink: LpcmRates) -> u32 {
 /// # Safety
 /// A non-null EDID must be readable and immutable through the call for
 /// `length` bytes, up to the 256 blocks addressable by the base header.
-// SAFETY: capture_boot_sink and reconnect_sink borrow the display's EDID buffer.
+// SAFETY: capture_boot_sink borrows the display's EDID buffer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_rates(edid: *const u8, length: usize) -> LpcmRates {
     if edid.is_null() || length < 128 {

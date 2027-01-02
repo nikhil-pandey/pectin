@@ -177,7 +177,7 @@ impl<R: Registers> Playback<'_, R> {
         if !self.begin(session) {
             return Start::Cancelled;
         }
-        if request.state & 3 != 1 {
+        if !super::notifications::ready(request.state) {
             return Start::Sink;
         }
         let link = Link {

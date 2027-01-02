@@ -8,6 +8,7 @@ use crate::stream::{Mode, Plan};
 
 pub mod diagnostics;
 pub mod dma;
+pub mod notifications;
 pub mod packet;
 pub mod session;
 
@@ -186,7 +187,7 @@ impl<R: Registers> Link<'_, R> {
 
     // A failed predicate must suppress all subsequent reads and guards.
     pub fn active(&self) -> bool {
-        self.state & 3 == 1
+        notifications::ready(self.state)
             && self.current()
             && self.io.read(HOTPLUG) & 1 != 0
             && self.current()

@@ -6,7 +6,9 @@
 #include "hdmi_dma_route.hpp"
 #include "platform.hpp"
 #include "hdmi_access.hpp"
+#ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 #include "uart_log.hpp"
+#endif
 
 namespace pectin::hdmi_audio {
 namespace {
@@ -59,7 +61,6 @@ Session g_session{};
 constexpr uint32_t kSinkReady = 1u;
 constexpr uint32_t kSinkInvalidated = 2u;
 constexpr uint32_t kSinkFlags = kSinkReady | kSinkInvalidated;
-constexpr uint32_t kSinkGenerationStep = kSinkFlags + 1u;
 
 bool sink_ready(uint32_t state) noexcept { return (state & kSinkFlags) == kSinkReady; }
 
@@ -69,7 +70,7 @@ uint32_t current_generation() noexcept {
 
 // Keep the native IOLog and UART templates at their original argument types.
 void log_message(bool uart, const char *format, LogShape shape, const uint32_t *words,
-                 const char *stage) noexcept {
+                 const char *text) noexcept {
     const auto emit = [=](auto... args) noexcept {
         if (uart) uartlog::log(format, args...);
         else klog(format, args...);
@@ -81,7 +82,7 @@ void log_message(bool uart, const char *format, LogShape shape, const uint32_t *
     case LogShape::triple: emit(words[0], words[1], words[2]); break;
     case LogShape::pcm: emit(words[0], uint8_t(words[1]), uint8_t(words[2])); break;
     case LogShape::started: emit(words[0], words[1], uint8_t(words[2]), uint8_t(words[3]), words[4]); break;
-    case LogShape::stage: emit(words[0], stage); break;
+    case LogShape::text: emit(words[0], text); break;
     case LogShape::stream: emit(words[0], words[1], words[2], words[3], words[4], words[5]); break;
     case LogShape::channel:
         emit(words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7]);
@@ -135,40 +136,18 @@ void set_sink_callback(void (*cb)(void *) noexcept, void *ctx) noexcept {
 }
 
 void invalidate_link() noexcept {
-    const uint32_t previous = __atomic_fetch_or(&g_sink_state, kSinkInvalidated, __ATOMIC_RELEASE);
-    if (sink_ready(previous)) vlog("[pectin:audio] display hot-plug invalidated the HDMI%u link\n", g_sink_port);
+    pectin_audio_invalidate(&link_io);
 }
 
 void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept {
-    uint32_t previous = current_generation();
-    if ((previous & kSinkReady) == 0) return; // No audio sink was captured at boot.
-    if (port != g_sink_port || !edid || length == 0 || length > sizeof(g_boot_edid)) {
-        invalidate_link();
-        return;
-    }
-    bool same_edid = length == g_boot_edid_length;
-    for (size_t i = 0; same_edid && i < length; ++i) same_edid = edid[i] == g_boot_edid[i];
-    if (same_edid && sink_ready(previous)) return;
-    if (!same_edid) {
-        const LpcmRates rates = hdmi_packets::lpcm_rates(edid, length);
-        if (rates == LpcmRates{}) {
-            invalidate_link();
-            return;
-        }
-        invalidate_link();
-        previous = current_generation();
+    const auto replace = [](LpcmRates rates, const uint8_t *bytes, size_t size) noexcept {
         g_sink_rates = rates;
-        mem_copy(g_boot_edid, edid, length);
-        g_boot_edid_length = length;
-    }
-    const uint32_t generation = (previous & ~kSinkFlags) + kSinkGenerationStep;
-    if (__atomic_compare_exchange_n(&g_sink_state, &previous, generation | kSinkReady,
-                                    false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        vlog("[pectin:audio] HDMI%u %s\n", g_sink_port,
-             same_edid ? "reconnected with the same EDID" : "hot-plugged with new EDID");
-        if (auto *cb = __atomic_load_n(&g_sink_cb, __ATOMIC_ACQUIRE))
-            cb(__atomic_load_n(&g_sink_ctx, __ATOMIC_RELAXED));
-    }
+        mem_copy(g_boot_edid, bytes, size);
+        g_boot_edid_length = size;
+    };
+    if (!pectin_audio_reconnect(&link_io, port, edid, length, g_boot_edid, &g_boot_edid_length, replace)) return;
+    if (auto *cb = __atomic_load_n(&g_sink_cb, __ATOMIC_ACQUIRE))
+        cb(__atomic_load_n(&g_sink_ctx, __ATOMIC_RELAXED));
 }
 
 bool link_ok() noexcept {

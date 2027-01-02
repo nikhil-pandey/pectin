@@ -2,10 +2,10 @@
 //! Native register mappings from hdmi_audio_bcm2712.cpp.
 
 use crate::link::diagnostics::{self, Message, Shape};
-use crate::link::dma;
 use crate::link::packet::Slot;
 use crate::link::session::{self, Action, Report, Request, Session};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
+use crate::link::{dma, notifications};
 use crate::sink::LpcmRates;
 use core::ffi::c_char;
 use core::mem::{MaybeUninit, offset_of};
@@ -81,13 +81,17 @@ impl LinkIo {
         // replacement while any register operation is in progress.
         unsafe { &*mapping }
     }
+
+    fn state(&self) -> &AtomicU32 {
+        // SAFETY: The owner supplies its aligned, initialized sink state for
+        // the lifetime of LinkIo. Concurrent accesses to it are 32-bit atomics.
+        unsafe { AtomicU32::from_ptr(self.generation) }
+    }
 }
 
 impl Registers for LinkIo {
     fn generation(&self) -> u32 {
-        // SAFETY: The owner supplies its aligned, initialized sink state for
-        // the lifetime of LinkIo. Concurrent accesses to it are 32-bit atomics.
-        unsafe { AtomicU32::from_ptr(self.generation) }.load(Ordering::Acquire)
+        self.state().load(Ordering::Acquire)
     }
 
     fn valid(&self, bank: Bank) -> bool {
@@ -132,15 +136,70 @@ impl Registers for LinkIo {
 
     fn log(&self, uart: bool, message: Message<'_>) {
         let (format, shape, words) = message.parts();
-        let stage = message
-            .stage()
+        let text = message
+            .text()
             .map_or(core::ptr::null(), |text| text.as_ptr());
         // SAFETY: Only diagnostics constructs messages. Each shape identifies
         // a fixed format and the exact words the native template consumes.
-        // The Stage form also lends a static terminated string. Both
+        // The Text form also lends a static terminated string. Both
         // loggers borrow all arguments synchronously.
-        unsafe { (self.log)(uart, format.as_ptr(), shape, words.as_ptr(), stage) };
+        unsafe { (self.log)(uart, format.as_ptr(), shape, words.as_ptr(), text) };
     }
+}
+
+/// # Safety
+/// Supply the shared sink word and the synchronous log sinks.
+// SAFETY: The display keeps the static audio table live for the boot.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_invalidate(io: &LinkIo) {
+    notifications::invalidate(io, io.state());
+}
+
+/// # Safety
+/// The display owner serializes updates to its saved EDID. Keep a non-null
+/// candidate readable for its declared length (up to EDID_BYTES). A changed
+/// candidate must be disjoint from the saved buffer. Keep the saved length
+/// and bytes readable and lend the replacement callback until return.
+// SAFETY: The primary display supplies its candidate or the identical saved
+// bytes. No reference into the old EDID survives the comparison.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_reconnect(
+    io: &LinkIo,
+    port: u32,
+    edid: *const u8,
+    length: usize,
+    saved: *const u8,
+    saved_length: *const usize,
+    replace: unsafe extern "C" fn(LpcmRates, *const u8, usize),
+) -> bool {
+    notifications::reconnect(
+        io,
+        io.state(),
+        port,
+        || {
+            if edid.is_null() || !(1..=notifications::EDID_BYTES).contains(&length) {
+                return None;
+            }
+            // SAFETY: The display retains these initialized bytes through
+            // the call and the checked bound fits in isize.
+            Some(unsafe { core::slice::from_raw_parts(edid, length) })
+        },
+        |bytes| {
+            // SAFETY: The saved length is initialized by capture at boot.
+            if bytes.len() != unsafe { saved_length.read() } {
+                return false;
+            }
+            // SAFETY: The matching length bounds the original initialized
+            // bytes. The borrow ends before the owner can replace them.
+            let original = unsafe { core::slice::from_raw_parts(saved, bytes.len()) };
+            bytes.iter().zip(original).all(|(a, b)| a == b)
+        },
+        |rates| {
+            // SAFETY: Only a changed, supported EDID reaches this callback.
+            // The owner copies the rates and the separate validated bytes.
+            unsafe { replace(rates, edid, length) };
+        },
+    )
 }
 
 /// # Safety

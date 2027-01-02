@@ -20,7 +20,7 @@ static_assert(offsetof(AudioFormat, byte_order) == 15 && offsetof(AudioFormat, m
 static_assert(offsetof(AudioFormat, driver_tag) == 20);
 
 enum class LogShape : uint32_t {
-    plain = 0, word = 1, pair = 2, triple = 3, pcm = 4, started = 5, stream = 6, stage = 7, channel = 8,
+    plain = 0, word = 1, pair = 2, triple = 3, pcm = 4, started = 5, stream = 6, text = 7, channel = 8,
 };
 static_assert(sizeof(LogShape) == 4);
 
@@ -33,7 +33,7 @@ struct LinkIo {
     void (*sleep_ms)(uint32_t) noexcept;
     void (*delay_us)(uint32_t) noexcept;
     const uint32_t *port;
-    void (*log)(bool uart, const char *format, LogShape, const uint32_t *words, const char *stage) noexcept;
+    void (*log)(bool uart, const char *format, LogShape, const uint32_t *words, const char *text) noexcept;
     void (*barrier)() noexcept;
 };
 
@@ -103,6 +103,10 @@ extern "C" {
 AudioFormat pectin_audio_format(StreamFormat) noexcept;
 bool pectin_audio_supported_format(LpcmRates, StreamFormat) noexcept;
 StreamFormat pectin_audio_default_format(LpcmRates) noexcept;
+void pectin_audio_invalidate(const LinkIo *) noexcept;
+bool pectin_audio_reconnect(const LinkIo *, uint32_t port, const uint8_t *edid, size_t length,
+                            const uint8_t *saved, const size_t *saved_length,
+                            void (*replace)(LpcmRates, const uint8_t *, size_t) noexcept) noexcept;
 bool pectin_audio_active(const LinkIo *, uint32_t state) noexcept;
 bool pectin_audio_clock(const LinkIo *, uint32_t state, uint32_t rm, uint32_t vco) noexcept;
 bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates *, LpcmRates *) noexcept;

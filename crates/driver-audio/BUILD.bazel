@@ -14,6 +14,7 @@ SRCS = [
     "src/link.rs",
     "src/link/diagnostics.rs",
     "src/link/dma.rs",
+    "src/link/notifications.rs",
     "src/link/packet.rs",
     "src/link/session.rs",
     "src/loan.rs",
