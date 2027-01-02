@@ -191,6 +191,12 @@ fn link_loss(case: &mut Case) {
 }
 
 fn pending_packet(case: &mut Case) {
+    // Successful transport stop from hdmi_audio_slot_test.cpp at 5f8d7918.
+    case.reset();
+    assert!(case.start() && case.pending());
+    assert!(case.stop_transport() && !case.io.get_mut().locked && !case.pending());
+    case.original();
+
     case.reset();
     case.trial().fail_dma = true;
     case.trial().busy_on_dma_error = 100;

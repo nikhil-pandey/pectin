@@ -57,6 +57,10 @@ The [session](src/link/session.rs) owns the active-low clock gate, packet and DM
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `cec6be16`. It restores only a gate this stream opened.
 An engine stop may succeed with a pending packet once the transport is down. A failed channel reset
 keeps the ring pinned and blocks restart, even after a later packet retry succeeds.
+The native owner lends 88 bytes of aligned, initially zeroed storage under the display lock.
+Rust keeps the layout checks from `native/record_loan.hpp` at `5f8d7918` and owns all fields.
+The [transport stop cases](src/link/tests/packet.rs) check the original nine packet words,
+enable bit and loan state. The native probe checks release of the actual display guard.
 
 The driver and [scripted registers](src/link/tests.rs) share the startup sequence from
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `10f145cd`. The session settles a previous loan before probing

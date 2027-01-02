@@ -54,7 +54,16 @@ static_assert(sizeof(Running) == 16 && alignof(Running) == 4);
 static_assert(offsetof(Running, state) == 0 && offsetof(Running, rm) == 4);
 static_assert(offsetof(Running, vco) == 8 && offsetof(Running, gate_mask) == 12);
 
-struct Session;
+// The display lock serializes all access. Zero initialization is the idle
+// session. Only Rust interprets or updates the packet and DMA state.
+struct alignas(4) Session {
+    uint8_t storage[88];
+};
+static_assert(sizeof(Session) == 88 && alignof(Session) == 4);
+
+enum class Action : uint32_t { stop = 0, transport = 1 };
+static_assert(sizeof(Action) == 4);
+
 struct StartRequest {
     uint32_t state, revision, gate_mask, config;
     StreamFormat format;
@@ -104,6 +113,7 @@ bool pectin_audio_acknowledge(const LinkIo *) noexcept;
 #endif
 bool pectin_audio_start(const LinkIo *, Running *, Session *, const StartRequest *, const LpcmRates *,
                         uint32_t *ring) noexcept;
+bool pectin_audio_finish(const LinkIo *, Running, Session *, uint32_t config, Action) noexcept;
 DmaRoute pectin_audio_dma_route(uint32_t port, uint32_t revision, uint32_t request) noexcept;
 bool pectin_audio_describe(uint32_t *ring, uint64_t physical, uint64_t fifo, uint32_t request,
                            bool interrupt) noexcept;

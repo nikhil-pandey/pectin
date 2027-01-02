@@ -52,6 +52,8 @@ const _: () = {
     assert!(offset_of!(Request, format) == 16 && offset_of!(Request, physical) == 24);
     assert!(offset_of!(Request, fifo) == 32 && offset_of!(Request, dreq) == 40);
     assert!(offset_of!(Request, interrupt) == 44 && offset_of!(Request, ring_valid) == 45);
+    // The native owner now lends opaque storage. Keep the layout from
+    // native/record_loan.hpp at 5f8d7918, including the two packet snapshots.
     assert!(size_of::<Session>() == 88 && align_of::<Session>() == 4);
     assert!(offset_of!(Session, slot) == 0 && offset_of!(Session, owned) == 84);
     assert!(offset_of!(Session, ungated) == 85 && offset_of!(Session, dma_stuck) == 86);
@@ -224,7 +226,9 @@ unsafe extern "C" fn pectin_audio_dma_frame(io: &LinkIo, base: u64) -> u32 {
 }
 
 /// # Safety
-/// Hold the display lock and exclusively lend the initialized session.
+/// Hold the display lock and exclusively lend the aligned, initialized
+/// session. Its original all-zero storage is valid for every field
+/// (integer, boolean or array). Preserve the contents between calls.
 /// Keep the request, sink rates and previous running snapshot
 /// readable, and lend storage to replace that snapshot before acquisition.
 /// For a valid ring, keep all mappings live and disjoint. The ring must
@@ -291,7 +295,7 @@ unsafe extern "C" fn pectin_audio_finish(
     config: u32,
     action: u32,
 ) -> bool {
-    // Decode the fixed-width Action from native/record_loan.hpp before
+    // Decode the fixed-width Action from native/format.hpp before
     // granting access to the stream or its channel.
     let action = match action {
         0 => Action::Stop,

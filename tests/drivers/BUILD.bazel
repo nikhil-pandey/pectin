@@ -239,7 +239,6 @@ cc_test(
     srcs = [
         "hdmi_audio_slot_test.cpp",
         "//crates/driver-audio:native/format.hpp",
-        "//crates/driver-audio:native/record_loan.hpp",
     ] + _AUDIO_FORMAT_HEADERS + _AUDIO_SLOT_HEADERS,
     copts = [
         "-std=c++20",

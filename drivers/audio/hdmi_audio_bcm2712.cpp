@@ -1,7 +1,6 @@
 #include "hdmi_audio_bcm2712.hpp"
 #include "hdmi_audio_format.hpp"
 #include "core_positions.hpp"
-#include "../../crates/driver-audio/native/record_loan.hpp"
 #include "bcm2712_resources.hpp"
 #include "boot_device.hpp"
 #include "hdmi_dma_route.hpp"

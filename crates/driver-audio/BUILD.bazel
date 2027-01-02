@@ -2,10 +2,7 @@ load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
-    [
-        "native/format.hpp",
-        "native/record_loan.hpp",
-    ],
+    ["native/format.hpp"],
     visibility = ["//tests/drivers:__pkg__"],
 )
 
