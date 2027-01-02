@@ -1,12 +1,53 @@
-//! C linkage for native/bank.hpp.
-#![allow(unsafe_code, reason = "C linkage and the kernel panic trap")]
+//! 26B131 declarations from kernel/runtime/darwin_abi.hpp and nvstore_ean.hpp.
+#![allow(unsafe_code, reason = "XNU imports and the kernel panic trap")]
 
-use crate::bank;
+use core::ffi::{c_char, c_void};
+use core::mem::MaybeUninit;
 
-// SAFETY: The NVRAM controller passes all three unsigned byte counts by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_nvram_in_bank(offset: u64, length: u64, size: u64) -> bool {
-    bank::in_bank(offset, length, size)
+pub(super) type Object = *mut c_void;
+pub(super) type Bytes = *mut MaybeUninit<u8>;
+
+// SAFETY: The kernel linker validates the XNU imports against the selected
+// release. The journal methods are supplied by the linked startup store.
+unsafe extern "C" {
+    pub(super) static kpi_vtable_IONVRAMController: u64;
+    pub(super) static kpi_vtable_OSMetaClass: u64;
+    pub(super) static kpi_gMetaClass_IONVRAMController: u8;
+
+    pub(super) fn kpi_IOBSDRegistryEntryForDeviceTree(path: *const c_char) -> Object;
+    pub(super) fn kpi_IORegistryEntry_copyProperty(entry: Object, name: *const c_char) -> Object;
+    pub(super) fn kpi_OSMetaClassBase_metaCast(object: Object, name: *const c_char) -> Object;
+    pub(super) fn kpi_OSData_getLength(data: Object) -> u32;
+    pub(super) fn kpi_OSData_getBytesNoCopy(data: Object) -> *const MaybeUninit<u8>;
+    pub(super) fn kpi_OSObject_release(object: Object);
+    pub(super) fn kpi_IOLockAlloc() -> Object;
+    pub(super) fn kpi_IOLockLock(lock: Object);
+    pub(super) fn kpi_IOLockUnlock(lock: Object);
+    pub(super) fn kpi_IOMallocData(bytes: usize) -> Object;
+    pub(super) fn kpi_IOFreeData(address: Object, bytes: usize);
+    pub(super) fn kpi_OSMetaClass_ctor(
+        meta: Object,
+        name: *const c_char,
+        parent: *const c_void,
+        size: u32,
+    );
+    pub(super) fn kpi_OSMetaClass_instanceConstructed(meta: *const c_void);
+    pub(super) fn kpi_IONVRAMController_ctor(service: Object, meta: *const c_void);
+    pub(super) fn kpi_IONVRAMController_registerService(service: Object, options: u32);
+    pub(super) fn kpi_IOService_getResourceService() -> Object;
+    pub(super) fn kpi_IOService_init(service: Object, properties: Object) -> bool;
+    pub(super) fn kpi_IOService_attach(service: Object, provider: Object) -> bool;
+    pub(super) fn kpi_IOService_start(service: Object, provider: Object) -> bool;
+    pub(super) fn kpi_IORegistryEntry_setName(entry: Object, name: *const c_char, plane: Object);
+    pub(super) fn kpi_IORegistryEntry_setPropStr(
+        entry: Object,
+        key: *const c_char,
+        value: *const c_char,
+    ) -> bool;
+    pub(super) fn kpi_IOLog(format: *const c_char, ...);
+
+    pub(super) fn pectin_nv_is_persistent() -> bool;
+    pub(super) fn pectin_nv_ean_write(owner: Object, key: u32, buf: Object, len: u32) -> i32;
 }
 
 #[cfg(target_os = "none")]

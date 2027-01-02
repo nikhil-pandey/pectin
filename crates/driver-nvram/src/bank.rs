@@ -1,4 +1,4 @@
-//! Bank bounds from drivers/nvram/nvram_controller.hpp.
+//! Bank bounds from drivers/nvram/nvram_controller.hpp at 47c71a1b.
 #![forbid(unsafe_code)]
 
 pub const fn in_bank(offset: u64, length: u64, size: u64) -> bool {

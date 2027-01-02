@@ -127,7 +127,6 @@ filegroup(
         "drivers/display/tint.hpp",
         "drivers/display/transfer.hpp",
         "drivers/gpio/header.hpp",
-        "drivers/nvram/nvram_controller.hpp",
         "platform/bcm2712/aon_gpio.hpp",
         "drivers/sensors/smc_pi5.hpp",
         "drivers/wifi/wifi_cyw43455.hpp",

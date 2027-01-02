@@ -108,7 +108,10 @@ led::Startup led::pectin_led_start(led::Config, led::Hardware *, uint64_t, uint6
     return record("led") ? led::Startup::running : led::Startup::failed;
 }
 bool rtc::register_rtc() noexcept { return record("rtc"); }
-bool nvram::register_controller() noexcept { return record("nvram"); }
+extern "C" bool pectin_nvram_register(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                                      uint32_t) noexcept {
+    return record("nvram");
+}
 bool sdhci::register_service() noexcept { return record("sd"); }
 bool nvme::register_nvme() noexcept { return record("nvme"); }
 bool v3d::init() noexcept { return record("gpu"); }

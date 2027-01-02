@@ -1,4 +1,4 @@
-//! Range checks for the in-memory NVRAM bank.
+//! Pi NVRAM bank, XNU controller methods and startup registration.
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -8,4 +8,5 @@
 extern crate std;
 
 mod bank;
+mod controller;
 mod ffi;

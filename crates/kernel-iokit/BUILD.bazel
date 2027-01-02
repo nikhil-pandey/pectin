@@ -36,10 +36,23 @@ rust_library(
     deps = ["//crates/kernel-io-pages"],
 )
 
-IOKIT_SRCS = DMA_SRCS + [
+REGISTRATION_SRCS = DMA_SRCS + [
     "src/class.rs",
-    "src/ffi.rs",
     "src/registration.rs",
+]
+
+rust_library(
+    name = "registration",
+    srcs = REGISTRATION_SRCS,
+    crate_features = ["registration"],
+    crate_name = "pectin_kernel_iokit",
+    edition = "2024",
+    visibility = ["//crates/driver-nvram:__pkg__"],
+    deps = ["//crates/kernel-io-pages"],
+)
+
+IOKIT_SRCS = REGISTRATION_SRCS + [
+    "src/ffi.rs",
 ]
 
 rust_static_library(
@@ -75,12 +88,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":dma", ":kernel-iokit", ":unit"],
+    targets = [":dma", ":kernel-iokit", ":registration", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":dma", ":kernel-iokit", ":unit"],
+    targets = [":dma", ":kernel-iokit", ":registration", ":unit"],
 )
 
 test_suite(

@@ -20,7 +20,7 @@ void on_startup_disk_attached() noexcept;
 void verify_root(uint64_t root_media_id, const char *root_name) noexcept;
 
 /* True once the persistent keystore partition is mounted and ready for non-blocking writes. */
-bool is_persistent() noexcept;
+extern "C" bool pectin_nv_is_persistent() noexcept;
 
 }  // namespace pectin::nvstore
 

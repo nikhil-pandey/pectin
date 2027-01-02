@@ -7,13 +7,13 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
-#[cfg(feature = "native")]
-mod class;
+#[cfg(any(feature = "native", feature = "registration"))]
+pub mod class;
 mod dma;
 #[cfg(feature = "native")]
 mod ffi;
 mod mmio;
-#[cfg(all(feature = "native", target_arch = "aarch64", target_os = "none"))]
+#[cfg(any(feature = "registration", all(feature = "native", target_os = "none")))]
 mod registration;
 mod segment;
 mod storage;
@@ -21,8 +21,10 @@ mod storage_ffi;
 mod table;
 
 // Driver dependencies use the Rust interfaces directly. The kernel archive
-// alone supplies registration, native entry points and the panic handler.
+// alone supplies native entry points and the panic handler.
 pub use mmio::Mapping;
+#[cfg(any(feature = "registration", all(feature = "native", target_os = "none")))]
+pub use registration::{log_word, with_module};
 pub use segment::physical_segment;
 pub use storage_ffi::{DeviceDmaRegion, Operations, UncachedDmaRegion};
 pub use table::duplicate as clone_vtable;

@@ -15,9 +15,17 @@ const META_SLOTS: u32 = 30;
 const ALLOC: usize = 21;
 
 #[repr(C, align(8))]
-struct MetaClass {
+pub struct MetaClass {
     storage: [u8; 64],
     methods: *mut u64,
+}
+
+impl MetaClass {
+    /// Zeroed storage for a class that has yet to be registered.
+    pub const EMPTY: Self = Self {
+        storage: [0; 64],
+        methods: ptr::null_mut(),
+    };
 }
 
 const _: () = {
@@ -26,13 +34,16 @@ const _: () = {
     assert!(ALLOC < META_SLOTS as usize);
 };
 
+#[cfg(feature = "native")]
 type Allocate = unsafe extern "C" fn(usize) -> *mut c_void;
+#[cfg(feature = "native")]
 type Construct = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_void, u32);
 
 /// # Safety
 /// Supply the complete table and its verified 26B131 method count. Lend a
 /// synchronous kernel allocator returning fresh aligned storage or null.
 // SAFETY: clone_vtable passes the base symbol and the XNU data allocator.
+#[cfg(feature = "native")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_iokit_clone_vtable(
     original: *const u64,
@@ -43,14 +54,20 @@ unsafe extern "C" fn pectin_iokit_clone_vtable(
     unsafe { duplicate(original, count, |bytes| allocate(bytes)) }
 }
 
-struct Definition {
-    name: *const c_char,
-    parent: *const c_void,
-    bytes: u32,
-    factory: u64,
+pub struct Definition {
+    pub name: *const c_char,
+    pub parent: *const c_void,
+    pub bytes: u32,
+    pub factory: u64,
 }
 
-unsafe fn initialize(
+/// Build a boot-lifetime class with a custom allocation method.
+///
+/// # Safety
+/// Lend fresh, aligned class storage exclusively and supply the complete
+/// 26B131 OSMetaClass table. The name, parent and factory must remain valid
+/// for the boot. Use the matching XNU data allocator and constructor.
+pub unsafe fn initialize(
     target: *mut MetaClass,
     original: *const u64,
     definition: Definition,
@@ -87,6 +104,7 @@ unsafe fn initialize(
 /// a terminated name, its optional parent and the matching factory. Keep
 /// the constructor and allocator callable and non-throwing throughout.
 // SAFETY: CustomMetaClass::init forwards the exact 26B131 bindings.
+#[cfg(feature = "native")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_iokit_init_class(
     target: *mut MetaClass,

@@ -1130,7 +1130,7 @@ void verify_root(uint64_t root_media_id, const char *root_name) noexcept {
     }
 }
 
-bool is_persistent() noexcept {
+extern "C" bool pectin_nv_is_persistent() noexcept {
     return __atomic_load_n(&g_st.mode, __ATOMIC_ACQUIRE) == static_cast<uint32_t>(Mode::Persistent);
 }
 

@@ -1,11 +1,13 @@
 //! Darwin logging and kernel class registration from kernel/runtime/iokit.cpp
-//! at 4fcb5ab2. These entry points are linked only into the ARM64 driver.
+//! at 4fcb5ab2. The C++ wrappers are linked only into the ARM64 driver.
 #![allow(
     unsafe_code,
     reason = "Darwin variadic calling convention and borrowed XNU registration lock"
 )]
 
+#[cfg(target_os = "none")]
 use core::arch::naked_asm;
+use core::ffi::CStr;
 use core::ffi::{c_char, c_int, c_void};
 
 type Lock = *mut c_void;
@@ -28,8 +30,7 @@ unsafe extern "C" {
 // SAFETY: Native callers register one class group under the load handle.
 // XNU loads kexts with sKextLock before sStalledClassesLock. Post can look
 // up a kext before releasing the latter, so reversing this order can deadlock.
-#[unsafe(export_name = "kpi_OSMetaClass_preModLoad")]
-unsafe extern "C" fn pre_mod_load(name: *const c_char) -> *mut c_void {
+unsafe fn begin(name: *const c_char) -> *mut c_void {
     // SAFETY: The optional recursive lock is owned by XNU for this whole
     // operation. A failed pre-load has no subsequent post to release it.
     unsafe {
@@ -49,8 +50,7 @@ unsafe extern "C" fn pre_mod_load(name: *const c_char) -> *mut c_void {
 /// A non-null handle must come from a successful pre-load on this thread.
 // SAFETY: Native registration always forwards the raw post result. As in
 // the original wrapper a null handle does not carry a lock acquisition.
-#[unsafe(export_name = "kpi_OSMetaClass_postModLoad")]
-unsafe extern "C" fn post_mod_load(handle: *mut c_void) -> c_int {
+unsafe fn end(handle: *mut c_void) -> c_int {
     // SAFETY: The raw post completes before the corresponding release, even
     // when it returns an error. The slot is sampled after the call.
     unsafe {
@@ -65,14 +65,65 @@ unsafe extern "C" fn post_mod_load(handle: *mut c_void) -> c_int {
     }
 }
 
+/// Hold XNU's registration locks around class construction. As in the
+/// driver entry points, initialization still runs when pre-load fails.
+///
+/// # Safety
+/// Supply a valid module name, register only on the startup thread and
+/// return synchronously without unwinding.
+pub unsafe fn with_module<T>(name: &CStr, register: impl FnOnce() -> T) -> T {
+    // SAFETY: A successful pre-load has exactly one matching post on
+    // this thread, including when construction reports failure.
+    unsafe {
+        let handle = begin(name.as_ptr());
+        let result = register();
+        if !handle.is_null() {
+            end(handle);
+        }
+        result
+    }
+}
+
+#[cfg(all(feature = "native", target_os = "none"))]
+// SAFETY: Native callers supply a valid name and pair a successful load
+// with post on the same thread.
+#[unsafe(export_name = "kpi_OSMetaClass_preModLoad")]
+unsafe extern "C" fn pre_mod_load(name: *const c_char) -> *mut c_void {
+    // SAFETY: The caller meets the registration contract.
+    unsafe { begin(name) }
+}
+
+#[cfg(all(feature = "native", target_os = "none"))]
+// SAFETY: Native callers supply the matching load handle.
+#[unsafe(export_name = "kpi_OSMetaClass_postModLoad")]
+unsafe extern "C" fn post_mod_load(handle: *mut c_void) -> c_int {
+    // SAFETY: The caller owns the load and registration lock.
+    unsafe { end(handle) }
+}
+
+/// # Safety
+/// Pass a kernel format with one argument matching the supplied word.
+/// A string argument must remain valid until the call returns.
+pub unsafe fn log_word(format: &CStr, argument: u64) {
+    // SAFETY: The freestanding ELF target needs Darwin's stack layout.
+    // Hosted builds use the target C variadic convention directly.
+    unsafe {
+        #[cfg(target_os = "none")]
+        pectin_darwin_iolog_tramp(format.as_ptr(), &argument, 1);
+        #[cfg(not(target_os = "none"))]
+        kpi_IOLog(format.as_ptr(), argument);
+    }
+}
+
 /// # Safety
 /// The native logger lends a format string and `count` initialized argument
 /// words matching that format. The array may be null only for zero arguments.
 // SAFETY: The three fixed arguments enter in x0..x2. Darwin expects the
 // variadic words at sp, in order. Preserve x0 and restore the aligned stack,
 // frame pointer and return address after the call. Use only scratch registers.
+#[cfg(target_os = "none")]
 #[unsafe(naked)]
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "native", unsafe(no_mangle))]
 unsafe extern "C" fn pectin_darwin_iolog_tramp(
     format: *const c_char,
     arguments: *const u64,

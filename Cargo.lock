@@ -249,6 +249,9 @@ dependencies = [
 [[package]]
 name = "pectin-driver-nvram"
 version = "0.1.0"
+dependencies = [
+ "pectin-kernel-iokit",
+]
 
 [[package]]
 name = "pectin-driver-power"

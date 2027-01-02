@@ -11,6 +11,7 @@ crate-type = ["rlib", "staticlib"]
 [features]
 default = ["native"]
 native = []
+registration = []
 
 [dependencies]
 pectin-kernel-io-pages = { path = "../kernel-io-pages" }

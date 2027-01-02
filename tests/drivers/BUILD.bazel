@@ -81,7 +81,6 @@ cc_library(
             "-Idrivers/camera",
             "-Idrivers/gpio",
             "-Idrivers/gpu",
-            "-Idrivers/nvram",
             "-Idrivers/power",
             "-Idrivers/sensors",
             "-Idrivers/wifi",

@@ -9,7 +9,6 @@
 #include "eth_rp1_macb.hpp"
 #include "header.hpp"
 #include "rp1.hpp"
-#include "nvram_controller.hpp"
 #include "hdmi_audio_bcm2712.hpp"
 #include "v3d_service.hpp"
 #include "nvme_bcm2712.hpp"
@@ -34,6 +33,8 @@ extern "C" const volatile addon_slot pectin_addon_slot;
 extern "C" uint64_t *volatile pectin_kept_sites;
 
 namespace pectin {
+extern "C" bool pectin_nvram_register(uint32_t count, uint32_t d0, uint32_t d1, uint32_t meta,
+                                      uint32_t sync, uint32_t read, uint32_t write) noexcept;
 extern "C" bool pectin_fan_init(const fan::Config *, const mbox::property::Channel *, const IoMapping *,
                                 uint64_t (*rp1_base)() noexcept) noexcept;
 namespace {
@@ -110,7 +111,15 @@ void discover_board() {
     if (started == led::Startup::failed || started == led::Startup::input)
         klog("[pectin:led] ACT LED left as the firmware set it\n");
     rtc::register_rtc();
-    nvram::register_controller();
+    static_assert(kpi::kSlotMetaClassAlloc == 21 && kpi::kVtableSlotsOSMetaClass == 30);
+    static_assert(kpi::kSlotDtorD0 < kpi::kVtableSlotsIONVRAMController &&
+                  kpi::kSlotDtorD1 < kpi::kVtableSlotsIONVRAMController &&
+                  kpi::kSlotGetMetaClass < kpi::kVtableSlotsIONVRAMController &&
+                  kpi::kSlotNvramSync < kpi::kVtableSlotsIONVRAMController &&
+                  kpi::kSlotNvramRead < kpi::kVtableSlotsIONVRAMController &&
+                  kpi::kSlotNvramWrite < kpi::kVtableSlotsIONVRAMController);
+    pectin_nvram_register(kpi::kVtableSlotsIONVRAMController, kpi::kSlotDtorD0, kpi::kSlotDtorD1,
+                          kpi::kSlotGetMetaClass, kpi::kSlotNvramSync, kpi::kSlotNvramRead, kpi::kSlotNvramWrite);
     sdhci::register_service();
     nvme::register_nvme();
     start_addon();
