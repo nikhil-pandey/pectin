@@ -28,9 +28,14 @@ use crate::compiler_ffi::{
 #[cfg(feature = "comparison")]
 use crate::pass::creation::Descriptor as Pass;
 use crate::pass_ffi::{begin_pass, end_pass};
+#[cfg(feature = "comparison")]
 use crate::render_ffi::Descriptor;
 #[cfg(feature = "comparison")]
 use crate::render_ffi::variants::fixture::variant;
+use crate::render_ffi::{
+    create_render_pipeline as mfrp_pipeline_create,
+    destroy_render_pipeline as mfrp_pipeline_destroy,
+};
 use core::ffi::{CStr, c_int, c_void};
 use core::ptr::NonNull;
 use pectin_graphics_layout::transfer::Buffer;
@@ -51,13 +56,6 @@ unsafe extern "C" {
     fn pthread_cond_wait(cond: *mut c_void, lock: *mut c_void) -> c_int;
     fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
     fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
-}
-
-// SAFETY: mfcs.h borrows the supplied descriptors and arrays through each
-// synchronous call. Every successful create or begin returns one handle.
-unsafe extern "C" {
-    fn mfrp_pipeline_create(desc: &Descriptor, error: *mut u8, capacity: usize) -> *mut c_void;
-    fn mfrp_pipeline_destroy(pipeline: *mut c_void);
 }
 
 fn diagnostic(error: &[u8]) -> std::borrow::Cow<'_, str> {

@@ -2,7 +2,7 @@
 use super::{Error, Ptr, Run, message, read};
 use crate::pass::{Texture, creation::Descriptor as Pass};
 use crate::pass_ffi::{DrawState, abort_pass, begin_pass};
-use crate::render_ffi::{Descriptor, capture_close, capture_create};
+use crate::render_ffi::{Descriptor, create_render_pipeline, destroy_render_pipeline};
 use core::ffi::c_int;
 use core::ptr::NonNull;
 
@@ -13,7 +13,7 @@ impl Pipeline {
     /// Retain the descriptor's stage names, AIR and constants during creation.
     pub(super) unsafe fn create(desc: &Descriptor, error: &mut Error) -> Option<Self> {
         // SAFETY: All descriptor inputs remain stationary for translation.
-        let ptr = unsafe { capture_create(desc, error) };
+        let ptr = unsafe { create_render_pipeline(desc, error.as_mut_ptr(), error.len()) };
         NonNull::new(ptr).map(Self)
     }
 
@@ -25,7 +25,7 @@ impl Pipeline {
 impl Drop for Pipeline {
     fn drop(&mut self) {
         // SAFETY: Each successful creation has one owner through the last draw.
-        unsafe { capture_close(self.raw()) }
+        unsafe { destroy_render_pipeline(self.raw()) }
     }
 }
 

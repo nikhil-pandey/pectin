@@ -2,7 +2,7 @@
 //! other workload starts background workers. Poll at the captured cadence.
 use super::*;
 use crate::mfcs_test::{Ptr, monotonic};
-use crate::render_ffi::{capture_cancel, integer_setting, set_thread_limit};
+use crate::render_ffi::{cancel_queued, integer_setting, set_thread_limit};
 use core::ffi::c_int;
 use core::ptr::null_mut;
 
@@ -267,7 +267,7 @@ fn deferred(run: &mut Run, cases: &mut [Case], before: u64, t0: u64, c0: u64) {
             "wss {name}: the same description made a second pipeline"
         );
     }
-    let dropped = capture_cancel();
+    let dropped = cancel_queued();
     let (mut t1, mut c1, mut q) = (0, 0, 0);
     counts(Some(&mut t1), Some(&mut c1), Some(&mut q), None);
     let started = t1 - t0;

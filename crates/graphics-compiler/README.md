@@ -140,9 +140,11 @@ The standalone [compute and render workload](src/mfcs_test.rs) uses `:mfcs_test`
 with the [compiler adapter](native/compiler_abi.c) built with `PECTIN_COMPILER_COMPARISON`, the
 [packet decoder](../graphics-v3d/src/decoder.rs) and the same renderer libraries as the other
 compiler fixtures. The [device](../../graphics/metal/device.m) reads the aggregate properties and layouts.
-The [capture pipeline owner](src/mfcs_test/render.rs) uses the shared Rust creation and release functions
-directly. Native code supplies the live compiler operations and reads the pipeline's registry key before
-release.
+The [capture pipeline owner](src/mfcs_test/render.rs) and [pipeline fixtures](src/pipeline_test.rs) call
+the same [Rust creation and release functions](src/render_ffi/lifetime.rs) as Metal. Rust reads the
+compiler's readiness flag and the published pipeline key through the native operation tables. The
+last creator unlinks shared pipelines before releasing its reference. Background cancellation detaches
+the queue under its lock and reports the count after processing the detached jobs.
 The [threadgroup workload](src/mfcs_test/threadgroup.rs) reads the advertised thread count and argument
 sizes directly and checks all four dispatches at the dynamic memory limits. The
 [tile workload](src/mfcs_test/tile.rs) checks render target zero for the 13 QuartzCore kernels and compares

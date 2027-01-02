@@ -6,9 +6,9 @@ pub(crate) mod parity;
 
 mod lifetime;
 #[cfg(native_mfcs_test)]
-pub(crate) use lifetime::{
-    capture_cancel, capture_close, capture_create, capture_status, set_thread_limit,
-};
+pub(crate) use lifetime::{cancel_queued, capture_status, set_thread_limit};
+#[cfg(any(native_pipeline_test, native_mfcs_test))]
+pub(crate) use lifetime::{create_render_pipeline, destroy_render_pipeline};
 mod translation;
 pub(crate) mod variants;
 

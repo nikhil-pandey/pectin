@@ -93,9 +93,6 @@ bool pectin_render_can_join(bool fixed, bool vertex_read_only, bool fragment_rea
 struct rp_key;
 struct pectin_lifetime_ops;
 struct pectin_pipeline_jobs;
-uint32_t pectin_cancel_background(const struct pectin_lifetime_ops *ops);
-void pectin_pipeline_release(const struct pectin_lifetime_ops *ops, struct mfrp_pipeline *pipeline,
-                             bool shared);
 
 /* What is known of a value that a fragment function reads from a buffer. */
 enum rp_value { RP_ANY, RP_ZERO, RP_ONE_FLOAT, RP_ONE_INT };
@@ -374,8 +371,6 @@ _Static_assert(sizeof(struct pectin_creation_ops) == 56 && _Alignof(struct pecti
 struct mf_air_info;
 int pectin_render_arg_resource(const struct mf_air_info *vertex, const struct mf_air_info *fragment, int stage,
                                uint32_t index, struct mfcs_arg_resource *out);
-struct mfrp_pipeline *pectin_render_create(bool ready, const struct mfrp_pipeline_desc *, char *, size_t,
-                                            const struct pectin_creation_ops *ops);
 
 struct pectin_color_plan {
    struct mfrp_color_desc colors[MFRP_MAX_RTS];

@@ -1496,39 +1496,6 @@ rp_air_stage(const struct rp_translate_context *ctx, bool fragment)
                                     d->vs_linked_count, false, &p->vs.info, &p->vs.tmpl, ctx->err, ctx->err_size };
 }
 
-static const struct pectin_creation_ops rp_creation_ops;
-
-#ifdef PECTIN_COMPILER_COMPARISON
-/* The standalone capture owner borrows the live compiler's tables. Only
- * this adapter reads g_ok and the Mesa blob backing the registry key. */
-const struct pectin_creation_ops *
-pectin_mfcs_creation(bool *ready)
-{
-   if (ready)
-      *ready = g_ok;
-   return &rp_creation_ops;
-}
-
-bool
-pectin_mfcs_shared(const struct mfrp_pipeline *p)
-{
-   return p->share_key.b != NULL;
-}
-#endif
-
-struct mfrp_pipeline *
-mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
-{
-   return pectin_render_create(g_ok, d, err, err_size, &rp_creation_ops);
-}
-
-void
-mfrp_pipeline_destroy(struct mfrp_pipeline *p)
-{
-   if (p)
-      pectin_pipeline_release(&rp_lifetime_ops, p, p->share_key.b != NULL);
-}
-
 static struct mfrp_pipeline **
 rp_lock_registry(void)
 {
@@ -2079,7 +2046,7 @@ static const struct pectin_template_ops rp_template_ops = {
    .release = rp_release_templates, .now = rp_now_us, .log = logf_,
 };
 
-static const struct pectin_creation_ops rp_creation_ops = {
+const struct pectin_creation_ops pectin_render_creation = {
    .lifetime = &rp_lifetime_ops, .allocate = rp_allocate_pipeline, .colors = rp_set_pipeline_colors,
    .reserve = rp_allocate_descriptor, .count_translation = rp_count_translation,
    .refused = rp_creation_refused, .templates = &rp_template_ops,
@@ -2122,15 +2089,6 @@ static const struct pectin_lifetime_ops rp_lifetime_ops = {
    .lock_device = rp_lock_device, .retire = rp_retire_variant, .free_variant = free,
    .drop_stages = rp_drop_stages, .finish = rp_finish_release,
 };
-
-unsigned
-mfrp_cancel_background(void)
-{
-   const unsigned n = pectin_cancel_background(&rp_lifetime_ops);
-   if (n)
-      logf_("mfrp: %u background translations / compiles cancelled", n);
-   return n;
-}
 
 void
 mfrp_debug_counts(uint64_t *translations, uint64_t *compiles, uint32_t *queued, uint32_t *threads)

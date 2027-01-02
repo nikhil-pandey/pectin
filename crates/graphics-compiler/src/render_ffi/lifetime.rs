@@ -498,76 +498,44 @@ impl Creation {
     }
 }
 
-// SAFETY: The C adapter owns the immutable operations, compiler-ready
-// flag and pipeline share key. The main thread initializes the device
-// before creating pipelines and retains a creator reference during close.
-#[cfg(native_mfcs_test)]
+// SAFETY: compiler_abi.c initializes this immutable table and the tables
+// reachable from it before publishing the device. They live until exit.
 unsafe extern "C" {
-    fn pectin_mfcs_creation(ready: *mut bool) -> &'static Creation;
-    fn pectin_mfcs_shared(pipeline: Pipeline) -> bool;
+    static pectin_render_creation: Creation;
 }
 
-#[cfg(native_mfcs_test)]
-/// # Safety
-/// Retain all AIR, names and selected constants until creation returns.
-pub(crate) unsafe fn capture_create(descriptor: &Descriptor, error: &mut [u8; 512]) -> Pipeline {
-    let mut ready = false;
-    // SAFETY: The writable slot and diagnostic are disjoint. The compiler
-    // and its table live until exit. The caller retains the entire input.
-    unsafe {
-        let ops = pectin_mfcs_creation(&raw mut ready);
-        create(
-            ready,
-            descriptor,
-            error.as_mut_ptr().cast(),
-            error.len(),
-            ops,
-        )
-    }
-}
-
-#[cfg(native_mfcs_test)]
-/// # Safety
-/// Release a single reference returned by capture_create outside locks.
-pub(crate) unsafe fn capture_close(pipeline: Pipeline) {
-    // SAFETY: The native key is read before consuming the reference and
-    // the creation table supplies the matching lifetime operations.
-    unsafe {
-        let ops = pectin_mfcs_creation(core::ptr::null_mut());
-        close(ops.lifetime, pipeline, pectin_mfcs_shared(pipeline));
-    }
+fn creation() -> &'static Creation {
+    // SAFETY: The static table and its lifetime operations are immutable.
+    unsafe { &pectin_render_creation }
 }
 
 /// # Safety
-/// When ready, retain the immutable descriptor, stage names, bitcode and
-/// selected constant rows through creation. Lend a separate diagnostic span
-/// with a writable first byte even for a zero formatting limit. Operations
-/// must be synchronous, non-unwinding and obey mfcs_render.h. Only the creator
-/// can access a fresh pipeline until publication.
-// SAFETY: Sole production creation entry in mfcs_render.h.
+/// Retain all selected descriptors and lend an exclusive diagnostic buffer
+/// with a writable first byte even at a zero formatting limit.
+// SAFETY: Sole Metal creation entry in mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_create(
-    ready: bool,
+unsafe extern "C" fn mfrp_pipeline_create(
     descriptor: *const Descriptor,
     error: *mut c_char,
     size: usize,
-    ops: &Creation,
 ) -> Pipeline {
-    // SAFETY: Forward the same descriptor, native state and error span.
-    unsafe { create(ready, descriptor, error, size, ops) }
+    // SAFETY: Forward the same borrowed descriptor and diagnostic span.
+    unsafe { create_render_pipeline(descriptor, error.cast(), size) }
 }
 
 /// # Safety
-/// The descriptor and all selected fields must stay live during creation.
-/// The native operations must use this initialized device and the error
-/// span must have a writable first byte even at a zero formatting limit.
-unsafe fn create(
-    ready: bool,
+/// Finish backend initialization before entry. When ready, retain the
+/// immutable descriptor, names, AIR and selected constants until return.
+/// Lend a separate writable first diagnostic byte even at a zero limit.
+pub(crate) unsafe fn create_render_pipeline(
     mut descriptor: *const Descriptor,
-    error: *mut c_char,
+    error: *mut u8,
     size: usize,
-    ops: &Creation,
 ) -> Pipeline {
+    let ops = creation();
+    // SAFETY: The caller has synchronized with backend initialization.
+    let ready = unsafe { *crate::compiler_ffi::startup::state().ready };
+    let error = error.cast::<c_char>();
     // SAFETY: The native entry always requires a writable first byte.
     unsafe { error.write(0) };
     if !ready {
@@ -672,19 +640,25 @@ unsafe fn create(
 }
 
 /// # Safety
-/// Release one creator reference outside the native locks. Shared reports
-/// whether the pipeline has a registry key.
-// SAFETY: Sole production pipeline release entry in mfcs_render.h.
+/// Pass null or release a single creator reference outside all native locks.
+// SAFETY: Sole Metal destruction entry in mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pipeline_release(ops: &Ops, pipeline: Pipeline, shared: bool) {
-    // SAFETY: Forward one live creator reference and its sharing state.
-    unsafe { close(ops, pipeline, shared) }
+unsafe extern "C" fn mfrp_pipeline_destroy(pipeline: Pipeline) {
+    // SAFETY: Transfer the caller's creator reference exactly once.
+    unsafe { destroy_render_pipeline(pipeline) }
 }
 
 /// # Safety
-/// Release one creator reference with no native locks held. The pipeline
-/// must belong to this registry and shared must reflect its native key.
-unsafe fn close(ops: &Ops, pipeline: Pipeline, shared: bool) {
+/// Release one creator reference outside all native locks. A null handle
+/// carries no reference.
+pub(crate) unsafe fn destroy_render_pipeline(pipeline: Pipeline) {
+    if pipeline.is_null() {
+        return;
+    }
+    let ops = creation().lifetime;
+    // SAFETY: Publication fixes the registry key for the lifetime of the
+    // pipeline. This creator keeps the key alive through registry unlock.
+    let shared = unsafe { !(*(ops.jobs.pipeline)(pipeline).key).bytes.is_null() };
     let registry = shared.then(|| {
         // SAFETY: Prevent a new match until the last creator unlinks.
         unsafe { (ops.lock_registry)() }
@@ -703,14 +677,11 @@ unsafe fn close(ops: &Ops, pipeline: Pipeline, shared: bool) {
     unsafe { ops.release(pipeline) };
 }
 
-/// # Safety
-/// The compile queue owns every linked job and each job holds a reference.
-/// Each detached job retains a pipeline until it is unlocked and released.
-// SAFETY: Sole cancellation entry in mfcs_render.h.
+// SAFETY: Sole Metal cancellation entry in mfcs.h. The queue lock
+// serializes detachment and the queue retains each pending pipeline.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cancel_background(ops: &Ops) -> u32 {
-    // SAFETY: Forward the same queue and retained jobs.
-    unsafe { cancel_background(ops) }
+extern "C" fn mfrp_cancel_background() -> u32 {
+    cancel_queued()
 }
 
 #[cfg(native_mfcs_test)]
@@ -722,7 +693,7 @@ pub(crate) unsafe fn capture_status(pipeline: Pipeline) -> (i32, u32) {
     // SAFETY: The creator's reference keeps the native lock alive. Hold
     // it through the complete list traversal and all variant state reads.
     unsafe {
-        let jobs = pectin_mfcs_creation(ptr::null_mut()).lifetime.jobs;
+        let jobs = creation().lifetime.jobs;
         (jobs.lock_refs)(pipeline, &raw mut translation);
         let result = {
             let mut entries = jobs.entries(pipeline);
@@ -737,11 +708,8 @@ pub(crate) unsafe fn capture_status(pipeline: Pipeline) -> (i32, u32) {
     }
 }
 
-#[cfg(native_mfcs_test)]
-pub(crate) fn capture_cancel() -> u32 {
-    // SAFETY: This process initialized one native queue before starting any
-    // pipelines. The operations including the logger have process lifetime.
-    let ops = unsafe { pectin_mfcs_creation(ptr::null_mut()).lifetime };
+pub(crate) fn cancel_queued() -> u32 {
+    let ops = creation().lifetime;
     // SAFETY: The shared queue holds every job and pipeline reference.
     let dropped = unsafe { cancel_background(ops) };
     if dropped != 0 {
