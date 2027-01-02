@@ -6,7 +6,7 @@ use super::{bounds::Draw, pending::Output, wrappers::Chunk};
 use crate::compiler_ffi::calloc;
 use crate::pass::targets::{Aspect, Color, Surface};
 use crate::shadow_ffi::Render;
-use core::ffi::c_void;
+use core::ffi::{c_int, c_void};
 use core::mem::offset_of;
 use core::ptr::NonNull;
 use pectin_graphics_layout::transfer::Buffer;
@@ -137,4 +137,13 @@ impl Record {
         // callback and initially empty job. The final owner uses free.
         NonNull::new(unsafe { calloc(1, size_of::<Self>()).cast() })
     }
+}
+
+/// # Safety
+/// Lend a live pass whose encoder has finished updating the write flag.
+// SAFETY: Sole implementation of the Metal pass query in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_pass_writes_memory(pass: *const Record) -> c_int {
+    // SAFETY: Only the encoder-owned write flag is sampled here.
+    unsafe { (*pass).writes_memory }.into()
 }

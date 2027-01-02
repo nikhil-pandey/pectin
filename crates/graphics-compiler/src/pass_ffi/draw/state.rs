@@ -178,7 +178,6 @@ pub(super) struct Inputs {
     pub(super) zero: *const *const c_void,
     pub(super) indices: *const [u8; 16],
     pub(super) layouts: *const [MaybeUninit<VertexLayout>; BUFFERS],
-    visibility_size: usize,
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) mip_used: u32,
@@ -231,32 +230,32 @@ const _: () = {
     assert!(offset_of!(Draw, base_instance) == 16 && offset_of!(Draw, indexed) == 20);
     assert!(offset_of!(Draw, index_type) == 21 && offset_of!(Draw, base_vertex) == 72);
     assert!(offset_of!(Draw, index) == 24);
-    assert!(size_of::<Inputs>() == 176 && align_of::<Inputs>() == 8);
+    assert!(size_of::<Inputs>() == 168 && align_of::<Inputs>() == 8);
     assert!(offset_of!(Inputs, state) == 0 && offset_of!(Inputs, draw) == 8);
     assert!(offset_of!(Inputs, colors) == 16 && offset_of!(Inputs, formats) == 24);
     assert!(offset_of!(Inputs, stride) == 32 && offset_of!(Inputs, ubos) == 40);
     assert!(offset_of!(Inputs, zero) == 48 && offset_of!(Inputs, indices) == 56);
-    assert!(offset_of!(Inputs, layouts) == 64 && offset_of!(Inputs, visibility_size) == 72);
-    assert!(offset_of!(Inputs, width) == 80 && offset_of!(Inputs, height) == 84);
-    assert!(offset_of!(Inputs, mip_used) == 88 && offset_of!(Inputs, raster) == 92);
-    assert!(offset_of!(Inputs, targets) == 96 && offset_of!(Inputs, attributes) == 100);
+    assert!(offset_of!(Inputs, layouts) == 64);
+    assert!(offset_of!(Inputs, width) == 72 && offset_of!(Inputs, height) == 76);
+    assert!(offset_of!(Inputs, mip_used) == 80 && offset_of!(Inputs, raster) == 84);
+    assert!(offset_of!(Inputs, targets) == 88 && offset_of!(Inputs, attributes) == 92);
     assert!(
-        offset_of!(Inputs, vertex_buffers) == 104 && offset_of!(Inputs, fragment_buffers) == 108
+        offset_of!(Inputs, vertex_buffers) == 96 && offset_of!(Inputs, fragment_buffers) == 100
     );
     assert!(
-        offset_of!(Inputs, vertex_textures) == 112 && offset_of!(Inputs, fragment_textures) == 116
+        offset_of!(Inputs, vertex_textures) == 104 && offset_of!(Inputs, fragment_textures) == 108
     );
     assert!(
-        offset_of!(Inputs, vertex_read_only) == 120
-            && offset_of!(Inputs, fragment_read_only) == 121
+        offset_of!(Inputs, vertex_read_only) == 112
+            && offset_of!(Inputs, fragment_read_only) == 113
     );
-    assert!(offset_of!(Inputs, tracing) == 122 && offset_of!(Inputs, logging) == 123);
-    assert!(offset_of!(Inputs, software) == 124 && offset_of!(Inputs, has_zs) == 125);
-    assert!(offset_of!(Inputs, has_depth) == 126 && offset_of!(Inputs, has_stencil) == 127);
-    assert!(offset_of!(Inputs, units) == 128 && offset_of!(Inputs, samplers) == 136);
-    assert!(offset_of!(Inputs, name) == 144 && offset_of!(Inputs, target) == 152);
-    assert!(offset_of!(Inputs, instructions) == 160 && offset_of!(Inputs, first_offset) == 164);
-    assert!(offset_of!(Inputs, first_components) == 168 && offset_of!(Inputs, fixed) == 169);
+    assert!(offset_of!(Inputs, tracing) == 114 && offset_of!(Inputs, logging) == 115);
+    assert!(offset_of!(Inputs, software) == 116 && offset_of!(Inputs, has_zs) == 117);
+    assert!(offset_of!(Inputs, has_depth) == 118 && offset_of!(Inputs, has_stencil) == 119);
+    assert!(offset_of!(Inputs, units) == 120 && offset_of!(Inputs, samplers) == 128);
+    assert!(offset_of!(Inputs, name) == 136 && offset_of!(Inputs, target) == 144);
+    assert!(offset_of!(Inputs, instructions) == 152 && offset_of!(Inputs, first_offset) == 156);
+    assert!(offset_of!(Inputs, first_components) == 160 && offset_of!(Inputs, fixed) == 161);
 };
 
 impl super::Recording {
@@ -350,12 +349,11 @@ impl Frame {
             // SAFETY: Only a nonempty viewport needs a visibility offset.
             Step::Visibility => unsafe { (*inputs.state).visibility },
             Step::Counter => {
-                // SAFETY: The draw lends disjoint output fields and its
-                // pass owns every retained buffer under the compiler lock.
-                unsafe {
-                    let storage = (native.ops.counter)(native.context);
-                    storage.select(arg, inputs.visibility_size, None).into()
-                }
+                let r = &native.recording;
+                // SAFETY: The locked pass retains all selected counters.
+                // This encoder owns the current draw and diagnostic span.
+                unsafe { super::super::counters::bind(r.pass, r.draw, arg, r.error.cast(), r.size) }
+                    .into()
             }
             Step::Vertices => {
                 // Wrapping the optional index precedes raster and attribute setup.
@@ -364,7 +362,7 @@ impl Frame {
             Step::HasRoom => {
                 // SAFETY: The locked pass owns the current job and both
                 // control lists, including after a split.
-                unsafe { super::v3d::has_room(native.recording.job, 8192, arg) }.into()
+                unsafe { super::v3d::has_room(native.recording.job(), 8192, arg) }.into()
             }
             Step::Buffers => {
                 // Publish the active texture prefix before the final count.
@@ -377,18 +375,18 @@ impl Frame {
                 // SAFETY: The locked pass owns the initialized job and
                 // mappings. All bindings survive submission and completion.
                 self.encoded =
-                    unsafe { super::v3d::encode_compiler_draw(recording.job, recording.draw) };
+                    unsafe { super::v3d::encode_compiler_draw(recording.job(), recording.draw) };
                 self.encoded.is_some().into()
             }
             Step::MarkWrite => {
                 // SAFETY: The successful draw owns this pass under the compiler lock.
-                unsafe { *native.recording.writes = true };
+                unsafe { (*native.recording.pass).writes_memory = true };
                 1
             }
             Step::BoundsSlot => {
                 // SAFETY: Sample the locked pass after encoding. Only a
                 // single-job pass has an unambiguous draw position.
-                if unsafe { *native.recording.jobs } == 1 {
+                if unsafe { (*native.recording.pass).njobs } == 1 {
                     self.encoded.unwrap_or_default()
                 } else {
                     0

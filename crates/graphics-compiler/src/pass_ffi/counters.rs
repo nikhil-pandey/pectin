@@ -1,109 +1,160 @@
-//! Counter storage is shared by explicit visibility requests and draw
-//! encoding. The compiler lock protects each pass and the V3D device.
+//! Explicit visibility requests and draws share each pass's counter blocks.
+//! Selection runs under the compiler lock, including device allocations.
 
+use super::Record;
+use crate::compiler_ffi::{calloc, startup};
 use crate::pass::{self, COUNTER_BYTES, COUNTERS, MAX_COUNTERS};
 use core::ffi::{c_int, c_void};
-use core::mem::offset_of;
-use core::ptr;
 use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler as v3d;
 
-#[repr(C)]
-pub(super) struct Storage {
-    device: *mut c_void,
-    modes: *mut *mut u8,
-    buffers: *mut [*mut Buffer; MAX_COUNTERS / COUNTERS],
-    selected: *mut *mut Buffer,
-    at: *mut u32,
-    calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
+const _: () = assert!(MAX_COUNTERS == 32768 && COUNTERS == 1024 && COUNTER_BYTES == 65536);
+
+/// # Safety
+/// Lend an open pass under the compiler lock and a disjoint writable error
+/// span. Keep each allocated buffer alive until pass completion.
+unsafe fn select(
+    pass: *mut Record,
+    offset: u32,
     error: *mut u8,
-    error_size: usize,
-    enabled: bool,
+    capacity: usize,
+) -> Option<(*mut Buffer, u32)> {
+    // SAFETY: The encoder owns the pass's result registration.
+    let (results, size) = unsafe { ((*pass).vis_results, (*pass).vis_size) };
+    let Some(counter) = pass::counter(offset, size).filter(|_| !results.is_null()) else {
+        // SAFETY: The caller lends capacity writable bytes for errors.
+        unsafe {
+            super::report(
+                error,
+                capacity,
+                format_args!(
+                    "visibility result at offset {offset}: no 8 bytes for it in the pass's result buffer"
+                ),
+            )
+        };
+        return None;
+    };
+    // SAFETY: The locked pass owns one zeroed mode byte per result and
+    // retains even unmapped allocations for cleanup. Only a freshly mapped
+    // counter block needs clearing before the first GPU use.
+    let (modes, bo) = unsafe {
+        if (*pass).vis_mode.is_null() {
+            (*pass).vis_mode = calloc(MAX_COUNTERS, 1).cast();
+        }
+        let modes = (*pass).vis_mode;
+        let index = counter.buffer as usize;
+        let mut bo = (*pass).vis_bo[index];
+        if !modes.is_null() && bo.is_null() {
+            bo = v3d::create_buffer(
+                startup::state().device,
+                COUNTER_BYTES as u32,
+                c"mfrp_counters",
+                true,
+            )
+            .cast();
+            (*pass).vis_bo[index] = bo;
+            if !bo.is_null() && !(*bo).map.is_null() {
+                (*bo).map.cast::<u8>().write_bytes(0, COUNTER_BYTES);
+            }
+        }
+        (modes, bo)
+    };
+    // SAFETY: Non-null entries remain live through pass release.
+    if modes.is_null() || bo.is_null() || unsafe { (*bo).map.is_null() } {
+        // SAFETY: Error storage is disjoint from the pass.
+        unsafe {
+            super::report(
+                error,
+                capacity,
+                format_args!("out of GPU memory for visibility results"),
+            )
+        };
+        return None;
+    }
+    Some((bo, counter.offset))
 }
 
-const _: () = {
-    assert!(MAX_COUNTERS == 32768 && COUNTERS == 1024 && COUNTER_BYTES == 65536);
-    assert!(size_of::<Storage>() == 72 && align_of::<Storage>() == 8);
-    assert!(offset_of!(Storage, device) == 0 && offset_of!(Storage, modes) == 8);
-    assert!(offset_of!(Storage, buffers) == 16 && offset_of!(Storage, selected) == 24);
-    assert!(offset_of!(Storage, at) == 32 && offset_of!(Storage, calloc) == 40);
-    assert!(offset_of!(Storage, error) == 48 && offset_of!(Storage, error_size) == 56);
-    assert!(offset_of!(Storage, enabled) == 64);
-};
-
-impl Storage {
-    fn fail(&self, message: core::fmt::Arguments<'_>) -> bool {
-        // SAFETY: The caller lends error_size bytes separate from the pass.
-        unsafe { super::report(self.error, self.error_size, message) };
-        false
+/// # Safety
+/// Lend the active draw's counter fields exclusively and meet select's
+/// locked pass and error storage requirements.
+pub(super) unsafe fn bind(
+    pass: *mut Record,
+    draw: *mut c_void,
+    offset: u32,
+    error: *mut u8,
+    capacity: usize,
+) -> bool {
+    // SAFETY: The draw starts unbound, including on allocation failure.
+    // Its pass owns every selected buffer through GPU completion.
+    unsafe {
+        v3d::set_draw_counter(draw, None);
+        let Some(counter) = select(pass, offset, error, capacity) else {
+            return false;
+        };
+        v3d::set_draw_counter(draw, Some(counter));
     }
+    true
+}
 
-    /// # Safety
-    /// Lend a live device and disjoint pass slots under the compiler lock.
-    /// For draws lend both output fields. The pass owns all allocations
-    /// through its final submission, including those without a mapping.
-    pub(super) unsafe fn select(&self, offset: u32, size: usize, mode: Option<bool>) -> bool {
-        if mode.is_none() {
-            // SAFETY: The draw starts with no selected buffer on failure.
-            unsafe { self.selected.write(ptr::null_mut()) };
-        }
-        let Some(counter) = pass::counter(offset, size).filter(|_| self.enabled) else {
-            return self.fail(format_args!(
-                "visibility result at offset {offset}: no 8 bytes for it in the pass's result buffer"
-            ));
-        };
-        // SAFETY: The mode table contains one zeroed byte per result.
-        let modes = unsafe {
-            if (*self.modes).is_null() {
-                *self.modes = (self.calloc)(MAX_COUNTERS, 1).cast();
+/// # Safety
+/// Enter unlocked with an open pass and a disjoint writable error span.
+pub(crate) unsafe fn count_at(
+    pass: *mut Record,
+    offset: u32,
+    boolean: bool,
+    error: *mut u8,
+    capacity: usize,
+) -> bool {
+    // SAFETY: Selection and mode publication are serialized. A successful
+    // selection proves this result fits the initialized mode table.
+    unsafe {
+        startup::locked(|_| {
+            if select(pass, offset, error, capacity).is_none() {
+                return false;
             }
-            *self.modes
-        };
-        let index = counter.buffer as usize;
-        // SAFETY: The validated slot is within the locked pass table.
-        // Retain even an unmapped allocation for pass cleanup. Initialize
-        // only fresh, mapped storage before the first GPU use.
-        let bo = unsafe {
-            let mut bo = (*self.buffers)[index];
-            if !modes.is_null() && bo.is_null() {
-                bo = v3d::create_buffer(self.device, COUNTER_BYTES as u32, c"mfrp_counters", true)
-                    .cast();
-                (*self.buffers)[index] = bo;
-                if !bo.is_null() && !(*bo).map.is_null() {
-                    (*bo).map.cast::<u8>().write_bytes(0, COUNTER_BYTES);
-                }
-            }
-            bo
-        };
-        // SAFETY: Non-null entries remain allocated through pass release.
-        if modes.is_null() || bo.is_null() || unsafe { (*bo).map.is_null() } {
-            return self.fail(format_args!("out of GPU memory for visibility results"));
-        }
-        if let Some(boolean) = mode {
-            // SAFETY: Validation proved this aligned result has an in-range slot.
-            unsafe { *modes.add(offset as usize / 8) = pass::visibility_mode(boolean) };
-        } else {
-            // SAFETY: A draw provides both output fields, disjoint from the pass.
-            unsafe {
-                self.at.write(counter.offset);
-                self.selected.write(bo);
-            }
-        }
-        true
+            *(*pass).vis_mode.add(offset as usize / 8) = pass::visibility_mode(boolean);
+            true
+        })
     }
 }
 
 /// # Safety
-/// The caller supplies the live, locked pass storage and the current size
-/// of its result buffer. The output error span is writable when nonempty.
-// SAFETY: Unique implementation of the explicit counter request in mfcs_pass.h.
+/// Lend the encoder's result registration exclusively and retain the
+/// writable output span through pass completion, or supply a null result.
+pub(crate) unsafe fn set_visibility(pass: *mut Record, results: *mut u8, size: usize, add: bool) {
+    // SAFETY: Only this encoder can change the registration.
+    unsafe {
+        (*pass).vis_results = results;
+        (*pass).vis_size = size;
+        (*pass).vis_add = add;
+    }
+}
+
+/// # Safety
+/// Meet set_visibility's result lifetime and encoder ownership contract.
+// SAFETY: Sole implementation of the Metal registration entry in mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_select_counter(
-    storage: &Storage,
-    offset: u32,
+unsafe extern "C" fn mfrp_pass_set_visibility(
+    pass: *mut Record,
+    results: *mut u8,
     size: usize,
+    add: c_int,
+) {
+    // SAFETY: The encoder retains the result storage.
+    unsafe { set_visibility(pass, results, size, add != 0) };
+}
+
+/// # Safety
+/// Enter unlocked with a live encoder and a disjoint writable error span.
+// SAFETY: Sole implementation of the Metal visibility request in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_pass_count_at(
+    pass: *mut Record,
+    offset: u32,
     boolean: c_int,
-) -> bool {
-    // SAFETY: No draw outputs are required by an explicit mode selection.
-    unsafe { storage.select(offset, size, Some(boolean != 0)) }
+    error: *mut u8,
+    capacity: usize,
+) -> c_int {
+    // SAFETY: The native encoder owns this open pass and diagnostic span.
+    unsafe { count_at(pass, offset, boolean != 0, error, capacity) }.into()
 }

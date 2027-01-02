@@ -5,10 +5,10 @@ use super::{
     Buffer, Descriptor, Fixture, Pass, begin_pass, diagnostic, end_pass, mfrp_pipeline_create,
     mfrp_pipeline_destroy, variant,
 };
-use crate::pass_ffi::{FixtureInput, fixture_draw};
+use crate::pass_ffi::{FixtureInput, Record, count_at, fixture_draw, set_visibility};
 use crate::render::stage::VariantKey;
 use crate::render_ffi::variants::fixture::program;
-use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::offset_of;
 use core::ptr::{self, NonNull};
 use pectin_graphics_v3d::compiler::{
@@ -37,19 +37,10 @@ const _: () = {
 };
 
 // SAFETY: compiler_abi.c checks the vertex observation against its native
-// record. mfcs.h describes the pass-owned counter storage and results.
+// record and provides the Mesa clip slot.
 unsafe extern "C" {
     fn pectin_fixture_vertex(pipeline: Ptr) -> Vertex;
     fn pectin_fixture_clip_slot(distance: u32, component: u32) -> u8;
-    fn pectin_fixture_job(pass: Ptr, counter: &mut *mut Buffer) -> Ptr;
-    fn mfrp_pass_set_visibility(pass: Ptr, results: *mut u64, size: usize, add: c_int);
-    fn mfrp_pass_count_at(
-        pass: Ptr,
-        offset: u32,
-        boolean: c_int,
-        error: *mut u8,
-        capacity: usize,
-    ) -> c_int;
 }
 
 struct Pipeline(NonNull<c_void>);
@@ -108,27 +99,27 @@ impl CountingPass {
         // borrows four disjoint words until the pass finishes.
         unsafe {
             let pass = NonNull::new(begin_pass(desc, error.as_mut_ptr(), error.len()))?;
-            mfrp_pass_set_visibility(
-                pass.as_ptr(),
-                results.as_mut_ptr(),
+            set_visibility(
+                pass.as_ptr().cast(),
+                results.as_mut_ptr().cast(),
                 size_of::<Results>(),
-                add.into(),
+                add,
             );
             Some(Self(pass))
         }
     }
 
     fn count(&self, offset: u32, boolean: bool, error: &mut Error) -> bool {
-        // SAFETY: The native query validates each offset, including invalid
+        // SAFETY: The pass validates each offset, including invalid
         // alignment and end-of-buffer inputs, before reserving a counter.
         unsafe {
-            mfrp_pass_count_at(
-                self.0.as_ptr(),
+            count_at(
+                self.0.as_ptr().cast(),
                 offset,
-                boolean.into(),
+                boolean,
                 error.as_mut_ptr(),
                 error.len(),
-            ) != 0
+            )
         }
     }
 
@@ -153,10 +144,10 @@ impl CountingPass {
     }
 
     fn job(&self) -> (Ptr, *mut Buffer) {
-        let mut counter = ptr::null_mut();
-        // SAFETY: This pass owns its job and any allocated counter BO.
-        let job = unsafe { pectin_fixture_job(self.0.as_ptr(), &mut counter) };
-        (job, counter)
+        let pass = self.0.as_ptr().cast::<Record>();
+        // SAFETY: This offline pass owns both the job and its counter BO
+        // and no other encoder can record into it during inspection.
+        unsafe { ((&raw mut (*pass).job).cast(), (*pass).vis_bo[0]) }
     }
 
     fn counter_packets(&self) -> bool {

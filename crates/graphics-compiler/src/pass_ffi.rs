@@ -6,6 +6,8 @@
 
 mod bounds;
 mod counters;
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
+pub(crate) use counters::{count_at, set_visibility};
 #[cfg(native_depth_stencil)]
 pub(crate) mod depth_stencil;
 mod draw;

@@ -135,7 +135,7 @@ pub(crate) struct Draw {
     pub used: *const *mut Buffer,
     pub used_count: u32,
     pub counter_bo: *mut Buffer,
-    counter_offset: u32,
+    pub(crate) counter_offset: u32,
 }
 
 #[cfg(all(feature = "diagnostic", not(test)))]
@@ -231,6 +231,7 @@ const _: () = {
     assert!(offset_of!(Draw, rt) == 1280 && offset_of!(Draw, ubos) == 1288);
     assert!(offset_of!(Draw, ubo_count) == 1304 && offset_of!(Draw, blend_color) == 1312);
     assert!(offset_of!(Draw, used) == 1328 && offset_of!(Draw, counter_bo) == 1344);
+    assert!(offset_of!(Draw, counter_offset) == 1352);
 };
 
 #[derive(Default, Copy, Clone)]

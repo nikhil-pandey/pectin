@@ -248,6 +248,26 @@ unsafe fn new_bos(job: &Job, draw: &Draw) -> u32 {
     .unwrap_or_default()
 }
 
+/// Set this draw's visibility counter, or clear the binding before selection.
+///
+/// # Safety
+/// Lend the two counter fields of a live mf_draw exclusively. A selected
+/// buffer must cover the counter and stay resident through GPU completion.
+#[cfg(not(test))]
+pub unsafe fn set_draw_counter(draw: *mut c_void, counter: Option<(*mut Buffer, u32)>) {
+    let draw = draw.cast::<Draw>();
+    // SAFETY: Draw preparation can still be initializing other fields.
+    // Publish only the counter slots and leave the offset alone on failure.
+    unsafe {
+        if let Some((buffer, offset)) = counter {
+            (*draw).counter_offset = offset;
+            (*draw).counter_bo = buffer;
+        } else {
+            (*draw).counter_bo = core::ptr::null_mut();
+        }
+    }
+}
+
 /// Return the job's current buffer count and this draw's additional buffers.
 ///
 /// # Safety

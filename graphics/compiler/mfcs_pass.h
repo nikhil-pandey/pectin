@@ -99,27 +99,6 @@ _Static_assert(sizeof(struct pectin_pending_ops) == 16 && _Alignof(struct pectin
                offsetof(struct pectin_pending_ops, diagnostics) == 8, "pectin_pending_ops");
 
 enum { RP_MAX_COUNTERS = 32768, RP_BO_COUNTERS = 1024, RP_COUNTER_BYTES = 65536 };
-/* The caller holds the compiler lock and lends the pass slots exclusively.
- * Draw requests supply both selected and at. Each non-null BO mapping covers
- * RP_COUNTER_BYTES. Error storage is writable when error_size is positive. */
-struct pectin_counter_storage {
-   struct mf_device *device;
-   uint8_t **modes;
-   struct mf_bo *(*buffers)[RP_MAX_COUNTERS / RP_BO_COUNTERS];
-   struct mf_bo **selected;
-   uint32_t *at;
-   void *(*calloc)(size_t count, size_t size);
-   char *error;
-   size_t error_size;
-   bool enabled;
-};
-_Static_assert(sizeof(struct pectin_counter_storage) == 72 && _Alignof(struct pectin_counter_storage) == 8 &&
-               offsetof(struct pectin_counter_storage, device) == 0 && offsetof(struct pectin_counter_storage, modes) == 8 &&
-               offsetof(struct pectin_counter_storage, buffers) == 16 && offsetof(struct pectin_counter_storage, selected) == 24 &&
-               offsetof(struct pectin_counter_storage, at) == 32 && offsetof(struct pectin_counter_storage, calloc) == 40 &&
-               offsetof(struct pectin_counter_storage, error) == 48 && offsetof(struct pectin_counter_storage, error_size) == 56 &&
-               offsetof(struct pectin_counter_storage, enabled) == 64, "pectin_counter_storage");
-bool pectin_select_counter(const struct pectin_counter_storage *, uint32_t offset, size_t size, int boolean);
 _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Alignof(struct mfrp_pass_desc) == 8 &&
                offsetof(struct mfrp_pass_desc, color) == 0 && offsetof(struct mfrp_pass_desc, depth) == 768 &&
                offsetof(struct mfrp_pass_desc, stencil) == 864 && offsetof(struct mfrp_pass_desc, width) == 960 &&

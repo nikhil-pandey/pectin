@@ -2761,13 +2761,6 @@ pectin_split_job_count(const struct mfrp_pass *ps, uint32_t *depth_stride)
 }
 #endif
 
-struct mf_job *
-pectin_fixture_job(struct mfrp_pass *ps, struct mf_bo **counter)
-{
-   *counter = ps->vis_bo[0];
-   return &ps->job;
-}
-
 /* Synchronous stages are published before inspection. Deferred translation
  * exposes only the synchronization objects and state protected by the lock. */
 void
@@ -2967,12 +2960,6 @@ mfrp_pipeline_writes_memory(const struct mfrp_pipeline *p)
    return pectin_render_writes_memory(vertex, fragment);
 }
 
-int
-mfrp_pass_writes_memory(const struct mfrp_pass *ps)
-{
-   return ps->writes_memory;
-}
-
 static uint32_t g_last_vb_stride;
 #ifdef PECTIN_COMPILER_COMPARISON
 uint32_t
@@ -2998,33 +2985,6 @@ rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state stat
    tb->max_aniso = state.max_aniso;
    tb->swizzle_explicit = true;
    memcpy(tb->swizzle, state.swizzle, 4);
-}
-
-void
-mfrp_pass_set_visibility(struct mfrp_pass *ps, void *results, size_t size, int add)
-{
-   ps->vis_results = results;
-   ps->vis_size = size;
-   ps->vis_add = add;
-}
-
-static struct pectin_counter_storage
-rp_counters(struct mfrp_pass *ps, char *err, size_t err_size)
-{
-   return (struct pectin_counter_storage){
-      .device = &g_dev, .modes = &ps->vis_mode, .buffers = &ps->vis_bo,
-      .calloc = calloc, .error = err, .error_size = err_size, .enabled = ps->vis_results != NULL,
-   };
-}
-
-int
-mfrp_pass_count_at(struct mfrp_pass *ps, uint32_t offset, int boolean, char *err, size_t err_size)
-{
-   pthread_mutex_lock(&g_lock);
-   const struct pectin_counter_storage storage = rp_counters(ps, err, err_size);
-   const bool ok = pectin_select_counter(&storage, offset, ps->vis_size, boolean);
-   pthread_mutex_unlock(&g_lock);
-   return ok;
 }
 
 _Static_assert(RP_MAX_COUNTERS == 32768 && RP_BO_COUNTERS == 1024 && RP_COUNTER_BYTES == 65536,
@@ -3093,7 +3053,7 @@ rp_draw_inputs(void *data, bool tracing)
    return (struct pectin_draw_inputs){
       .state = ctx->st, .draw = ctx->dr, .colors = p->color, .formats = p->rt_fmt,
       .stride = &ctx->draw.vb.stride, .ubos = &ctx->ubos, .zero = &ps->zero_bo,
-      .indices = p->attr_buf, .layouts = p->layout, .visibility_size = ps->vis_size,
+      .indices = p->attr_buf, .layouts = p->layout,
       .width = ps->width, .height = ps->height, .mip_used = ctx->v->mip_used,
       .raster = tracing ? ctx->key.raster_fragment_mask : 0, .targets = p->nrt, .attributes = p->nattrs,
       .vertex_buffers = p->vs.info.buffer_mask, .fragment_buffers = p->fs.info.buffer_mask,
@@ -3250,16 +3210,6 @@ rp_draw_viewport(void *data, const struct pectin_viewport *v, const struct pecti
    }
 }
 
-static struct pectin_counter_storage
-rp_draw_counter(void *data)
-{
-   struct rp_draw_context *ctx = data;
-   struct pectin_counter_storage storage = rp_counters(ctx->ps, ctx->err, ctx->err_size);
-   storage.selected = &ctx->draw.counter_bo;
-   storage.at = &ctx->draw.counter_offset;
-   return storage;
-}
-
 static bool
 rp_draw_vertices(struct rp_draw_context *ctx)
 {
@@ -3380,17 +3330,16 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .inputs = rp_draw_inputs,
       .tables = rp_draw_tables, .arena = rp_draw_arena,
       .attach = rp_draw_attach, .bindings = rp_draw_bindings, .targets = rp_draw_targets,
-      .viewport = rp_draw_viewport, .counter = rp_draw_counter, .raster = rp_draw_raster,
+      .viewport = rp_draw_viewport, .raster = rp_draw_raster,
       .slots = rp_draw_slots, .fixed = rp_draw_fixed,
       .variants = &rp_variant_ops, .selection = rp_draw_selection,
       .log = logf_, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
       .release_tables = rp_release_draw_tables,
    };
    const struct pectin_draw_recording recording = {
-      .pass = ps, .source = dr, .job = ps ? &ps->job : NULL, .draw = &ctx.draw, .jobs = ps ? &ps->njobs : NULL,
+      .pass = ps, .source = dr, .draw = &ctx.draw,
       .name = p ? p->name : NULL, .error = err, .size = err_size,
       .pipeline = p, .scratch = &ctx.work, .state = &ctx.st, .stencil = &step,
-      .failed = ps ? &ps->failed : NULL, .writes = ps ? &ps->writes_memory : NULL,
    };
    return pectin_render_encode(recording, &ctx, &ops);
 }

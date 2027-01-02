@@ -86,9 +86,7 @@ const _: () = {
 #[repr(C)]
 struct Recording {
     source: *const state::Draw,
-    job: *mut c_void,
-    draw: *const c_void,
-    jobs: *const u32,
+    draw: *mut c_void,
     name: *const c_char,
     error: *mut c_char,
     size: usize,
@@ -96,21 +94,27 @@ struct Recording {
     scratch: *mut c_void,
     state: *mut *const state::State,
     stencil: *mut state::State,
-    failed: *mut bool,
-    writes: *mut bool,
-    pass: *mut c_void,
+    pass: *mut super::Record,
 }
 
 const _: () = {
-    assert!(size_of::<Recording>() == 112 && align_of::<Recording>() == 8);
-    assert!(offset_of!(Recording, source) == 0 && offset_of!(Recording, job) == 8);
-    assert!(offset_of!(Recording, draw) == 16 && offset_of!(Recording, jobs) == 24);
-    assert!(offset_of!(Recording, name) == 32 && offset_of!(Recording, error) == 40);
-    assert!(offset_of!(Recording, size) == 48 && offset_of!(Recording, pipeline) == 56);
-    assert!(offset_of!(Recording, scratch) == 64 && offset_of!(Recording, state) == 72);
-    assert!(offset_of!(Recording, stencil) == 80 && offset_of!(Recording, failed) == 88);
-    assert!(offset_of!(Recording, writes) == 96 && offset_of!(Recording, pass) == 104);
+    assert!(size_of::<Recording>() == 80 && align_of::<Recording>() == 8);
+    assert!(offset_of!(Recording, source) == 0 && offset_of!(Recording, draw) == 8);
+    assert!(offset_of!(Recording, name) == 16 && offset_of!(Recording, error) == 24);
+    assert!(offset_of!(Recording, size) == 32 && offset_of!(Recording, pipeline) == 40);
+    assert!(offset_of!(Recording, scratch) == 48 && offset_of!(Recording, state) == 56);
+    assert!(offset_of!(Recording, stencil) == 64 && offset_of!(Recording, pass) == 72);
 };
+
+impl Recording {
+    /// # Safety
+    /// Hold the compiler lock with a live pass. The job can be replaced
+    /// in place across a split, so reacquire its address at each use.
+    unsafe fn job(&self) -> *mut c_void {
+        // SAFETY: The compiler retains the pass at its original address.
+        unsafe { (&raw mut (*self.pass).job).cast() }
+    }
+}
 
 #[repr(C)]
 struct Ops {
@@ -129,7 +133,6 @@ struct Ops {
         Option<&raster::DepthStencil>,
         Option<&raster::StencilFaces>,
     ),
-    counter: unsafe extern "C" fn(*mut c_void) -> super::counters::Storage,
     raster: unsafe extern "C" fn(*mut c_void, raster::Raster, *mut Bo),
     slots: unsafe extern "C" fn(*mut c_void, &VertexSlots),
     fixed: unsafe extern "C" fn(*mut c_void, u32, FixedLayout),
@@ -142,18 +145,17 @@ struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 160 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, batch) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, limits) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, tables) == 32 && offset_of!(Ops, arena) == 40);
     assert!(offset_of!(Ops, attach) == 48 && offset_of!(Ops, bindings) == 56);
     assert!(offset_of!(Ops, targets) == 64 && offset_of!(Ops, viewport) == 72);
-    assert!(offset_of!(Ops, counter) == 80 && offset_of!(Ops, raster) == 88);
-    assert!(offset_of!(Ops, slots) == 96);
-    assert!(offset_of!(Ops, fixed) == 104 && offset_of!(Ops, variants) == 112);
-    assert!(offset_of!(Ops, selection) == 120 && offset_of!(Ops, log) == 128);
-    assert!(offset_of!(Ops, bind_texture) == 136 && offset_of!(Ops, used) == 144);
-    assert!(offset_of!(Ops, release_tables) == 152);
+    assert!(offset_of!(Ops, raster) == 80 && offset_of!(Ops, slots) == 88);
+    assert!(offset_of!(Ops, fixed) == 96 && offset_of!(Ops, variants) == 104);
+    assert!(offset_of!(Ops, selection) == 112 && offset_of!(Ops, log) == 120);
+    assert!(offset_of!(Ops, bind_texture) == 128 && offset_of!(Ops, used) == 136);
+    assert!(offset_of!(Ops, release_tables) == 144);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -169,7 +171,7 @@ impl Native<'_> {
     fn buffers(&self) -> (u32, u32) {
         // SAFETY: Both preflights run under the lock after vertex binding,
         // with the pipeline and active buffers retained by this pass.
-        unsafe { v3d::draw_buffer_counts(self.recording.job, self.recording.draw) }
+        unsafe { v3d::draw_buffer_counts(self.recording.job(), self.recording.draw) }
     }
 
     fn perform(&self, step: Step, arg: u32) -> u32 {
@@ -690,7 +692,7 @@ unsafe extern "C" fn pectin_render_encode(
     context: *mut c_void,
     ops: &Ops,
 ) -> bool {
-    if recording.job.is_null() || recording.pipeline.is_null() {
+    if recording.pass.is_null() || recording.pipeline.is_null() {
         // SAFETY: Even an incomplete draw supplies a writable error span.
         unsafe {
             super::report(
@@ -721,7 +723,7 @@ unsafe extern "C" fn pectin_render_encode(
     unsafe { recording.prepare_stencil(&mut batch) };
     let copies = Job::recording(
         crate::compiler_ffi::startup::state().pending.queue,
-        recording.pass,
+        recording.pass.cast(),
         recording.error.cast(),
         recording.size,
     );
@@ -774,7 +776,7 @@ unsafe extern "C" fn pectin_render_encode(
                     let r = &native.recording;
                     // SAFETY: The draw owns the locked pass and diagnostic.
                     // No job or target borrows survive across the split.
-                    return unsafe { finish::split(r.pass, reason, r.error, r.size) }.into();
+                    return unsafe { finish::split(r.pass.cast(), reason, r.error, r.size) }.into();
                 }
                 Step::Params => {
                     // Both allocation slots are initialized even on failure.
@@ -792,7 +794,7 @@ unsafe extern "C" fn pectin_render_encode(
                             (ops.release_tables)(context);
                         }
                         if arg == 0 {
-                            *native.recording.failed = true;
+                            (*native.recording.pass).failed = true;
                             (ops.log)(c"mfrp: draw failed: %s".as_ptr(), native.recording.error);
                         }
                     }

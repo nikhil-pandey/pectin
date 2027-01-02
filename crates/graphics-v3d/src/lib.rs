@@ -49,7 +49,7 @@ pub mod compiler {
     pub use crate::iokit::shared;
     pub use crate::job::draw::VertexBuffer;
     pub use crate::job::texture::SamplerState;
-    pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw};
+    pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw, set_draw_counter};
     pub use crate::job_ffi::finish::RenderCommands;
     pub use crate::job_ffi::render::{attach_compiler_aspects, compact_pool, prepare_pool};
     pub use crate::job_ffi::setup::{RenderConfig, begin_compiler_job};

@@ -163,6 +163,7 @@ FIELD(mf_draw, ubo_count, 1304);
 FIELD(mf_draw, blend_color, 1312);
 FIELD(mf_draw, used, 1328);
 FIELD(mf_draw, counter_bo, 1344);
+FIELD(mf_draw, counter_offset, 1352);
 FIELD(v3d_device_info, clipper_xy_granularity, 16);
 
 FIELD(mf_perf_counters, sync_bytes, 296);
