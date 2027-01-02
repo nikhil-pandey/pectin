@@ -5,7 +5,7 @@
     reason = "AppleSMC C linkage and synchronous record borrows"
 )]
 
-use crate::fan::RequestResult;
+use crate::fan::{RequestResult, Telemetry};
 use crate::fan_driver;
 use crate::smc::{self, Action, Data, Decision, Directory};
 use core::mem::{align_of, offset_of, size_of};
@@ -37,13 +37,16 @@ pub(crate) struct Command {
 }
 
 fn cached_temperature() -> u32 {
-    fan_driver::telemetry().temp_millic
+    let mut fan = Telemetry::default();
+    fan_driver::telemetry(&mut fan);
+    fan.temp_millic
 }
 
 // SAFETY: The callback only reads the native NVMe controller's online flag.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_smc_key_count(online: extern "C" fn() -> bool) -> Keys {
-    let fan = fan_driver::telemetry();
+    let mut fan = Telemetry::default();
+    fan_driver::telemetry(&mut fan);
     let count = Directory {
         has_nvme: online(),
         fan: &fan,
@@ -67,7 +70,8 @@ pub unsafe extern "C" fn pectin_smc_command(
     online: extern "C" fn() -> bool,
     pmic: extern "C" fn(&mut u64, &mut u64) -> bool,
 ) -> Command {
-    let fan = fan_driver::telemetry();
+    let mut fan = Telemetry::default();
+    fan_driver::telemetry(&mut fan);
     let decision = Directory {
         has_nvme: online(),
         fan: &fan,

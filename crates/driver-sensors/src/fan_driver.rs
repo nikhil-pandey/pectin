@@ -5,7 +5,7 @@
 )]
 
 use crate::fan::{
-    Board, Config, Controller, PollState, Program, Property, RequestResult, Telemetry, rp1,
+    Board, Config, Controller, PollState, Program, Property, Report, RequestResult, Telemetry, rp1,
 };
 use core::cell::UnsafeCell;
 use core::ffi::{CStr, c_char, c_void};
@@ -133,13 +133,12 @@ impl Platform {
     }
 }
 
-fn publish(snapshot: &Controller) {
+fn publish(snapshot: &Report) {
     if let Some(platform) = Platform::current() {
         snapshot.publish(|key, value| platform.set(key, value));
     }
 }
 
-#[derive(Default)]
 struct State {
     control: Controller,
     polling: PollState,
@@ -193,7 +192,8 @@ impl Fan {
         let sample = temperature(avs, |words| {
             matches!(self.mailbox.exchange(words), Reply::Received)
         });
-        let Some((snapshot, stats)) = self.locked(|state| {
+        let mut snapshot = Report::default();
+        let Some(stats) = self.locked(|state| {
             let stats = state.polling.poll(
                 &mut state.control,
                 self.config,
@@ -202,7 +202,8 @@ impl Fan {
                 sample,
                 initial,
             );
-            (state.control, stats)
+            state.control.snapshot(&mut snapshot);
+            stats
         }) else {
             return false;
         };
@@ -211,15 +212,19 @@ impl Fan {
     }
 }
 
-pub(crate) fn telemetry() -> Telemetry {
+pub(crate) fn telemetry(snapshot: &mut Telemetry) {
     let Some(fan) = service() else {
-        return Telemetry::default();
+        *snapshot = Telemetry::default();
+        return;
     };
-    fan.locked(|state| state.control.state).unwrap_or_else(|| {
+    if fan
+        .locked(|state| snapshot.capture(&state.control.state))
+        .is_none()
+    {
         // SAFETY: A missing lock prevents worker creation, PWM requests and
         // releases. Only a frozen startup snapshot is visible in this case.
-        unsafe { (*fan.state.get()).control.state }
-    })
+        unsafe { snapshot.capture(&(*fan.state.get()).control.state) };
+    }
 }
 
 pub(crate) fn request(client: usize, mode: bool, value: u32) -> RequestResult {
@@ -274,10 +279,26 @@ pub unsafe extern "C" fn pectin_fan_init(
     let mut mode = 3_u32;
     // SAFETY: The key is static and the output is a private four-byte word.
     unsafe { kpi_PE_parse_boot_argn(c"pi5_fan".as_ptr(), (&raw mut mode).cast(), 4) };
-    let mut lock = ptr::null_mut();
-    let mut state = State::default();
-    let mut io = Banks::default();
-    let program = state.control.start(
+    let slot = (&raw mut STORAGE).cast::<Fan>();
+    // SAFETY: One discovery thread initializes this aligned static slot in
+    // place, before either the worker or SMC has received its address.
+    let fan = unsafe {
+        slot.write(Fan {
+            config,
+            mailbox,
+            avs,
+            update_stats,
+            lock: ptr::null_mut(),
+            io: Banks::default(),
+            program: Program::default(),
+            // SAFETY: State contains integers, bools and Condition, whose
+            // zero discriminant is Unobserved. A constant initial image
+            // avoids a freestanding aggregate copy through x18.
+            state: UnsafeCell::new(const { core::mem::zeroed() }),
+        });
+        &mut *slot
+    };
+    fan.program = fan.state.get_mut().control.start(
         config,
         mode,
         |route, valid| {
@@ -286,37 +307,19 @@ pub unsafe extern "C" fn pectin_fan_init(
                 platform.set(c"Pi5FanCurveValid", Property::Flag(valid));
             }
             // SAFETY: One lock allocation at startup. It lives for boot.
-            lock = unsafe { kpi_IOLockAlloc() };
+            fan.lock = unsafe { kpi_IOLockAlloc() };
             Board {
                 base: rp1_base(),
                 page_mask: 16383,
-                has_lock: !lock.is_null(),
+                has_lock: !fan.lock.is_null(),
             }
         },
-        &mut io,
+        &mut fan.io,
     );
-    let slot = (&raw mut STORAGE).cast::<Fan>();
-    // SAFETY: Startup has sole access to the correctly aligned static slot.
-    unsafe {
-        slot.write(Fan {
-            config,
-            mailbox,
-            avs,
-            update_stats,
-            io,
-            program,
-            lock,
-            state: UnsafeCell::new(state),
-        })
-    };
     let mut active = false;
-    if !lock.is_null() {
-        // SAFETY: This borrow ends before handing the instance to IOKit.
-        active = unsafe {
-            let fan = &mut *slot;
-            fan.poll(true);
-            fan.state.get_mut().control.state.active
-        };
+    if !fan.lock.is_null() {
+        fan.poll(true);
+        active = fan.state.get_mut().control.state.active;
         // SAFETY: On success only the locked state may subsequently change.
         // A null result guarantees that no worker has obtained the pointer.
         if unsafe { kpi_IOCreateThread(worker, slot.cast()) }.is_null() && active {
@@ -324,7 +327,9 @@ pub unsafe extern "C" fn pectin_fan_init(
             let fan = unsafe { &mut *slot };
             let control = &mut fan.state.get_mut().control;
             control.worker_failed(&mut fan.program, &fan.io);
-            publish(control);
+            let mut report = Report::default();
+            control.snapshot(&mut report);
+            publish(&report);
             active = false;
         }
     }

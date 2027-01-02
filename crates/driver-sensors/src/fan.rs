@@ -32,7 +32,7 @@ pub(crate) struct Config {
     pub(crate) critical: u32,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct Telemetry {
     pub(crate) temp_millic: u32,
     duty: u32,
@@ -55,11 +55,12 @@ pub(crate) enum RequestResult {
     Denied,
 }
 
+#[repr(u8)]
 #[derive(Clone, Copy, Default)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum Condition {
     #[default]
-    Unobserved,
+    Unobserved = 0,
     Stopped,
     Starting,
     Running,
@@ -76,7 +77,7 @@ pub(crate) fn pwm_ticks(period_ns: u32, level: u32) -> u32 {
     (ns + 10) / 20
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct Trips {
     raised: [bool; 4],
 }
@@ -105,7 +106,7 @@ struct Point {
     rpm: u32,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct Range {
     low: Point,
     high: Point,
@@ -126,7 +127,7 @@ impl Range {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct Controller {
     pub(crate) state: Telemetry,
     policy: Trips,
@@ -152,6 +153,7 @@ pub(crate) struct Board {
     pub(crate) has_lock: bool,
 }
 
+#[derive(Default)]
 pub(crate) struct Program {
     pub(crate) period_ms: u32,
     pub(crate) pwm: bool,
@@ -216,6 +218,42 @@ impl Controller {
         self.emergency(Condition::Emergency);
     }
 
+    pub(crate) fn snapshot(&self, report: &mut Report) {
+        report.state.capture(&self.state);
+        report.condition = self.condition;
+        report.rpm = self
+            .range
+            .ready()
+            .then_some((self.range.low.rpm, self.range.high.rpm));
+    }
+}
+
+// The worker drops the lock before publishing. Capture only the values used
+// by the registry and SMC. Whole-controller copies pull in a freestanding
+// memcpy that uses XNU's reserved x18.
+#[derive(Default)]
+pub(crate) struct Report {
+    state: Telemetry,
+    condition: Condition,
+    rpm: Option<(u32, u32)>,
+}
+
+impl Telemetry {
+    #[inline(never)]
+    pub(crate) fn capture(&mut self, source: &Self) {
+        self.temp_millic = source.temp_millic;
+        self.duty = source.duty;
+        self.tach_rpm = source.tach_rpm;
+        self.requested_rpm = source.requested_rpm;
+        self.active = source.active;
+        self.automatic = source.automatic;
+        self.measured = source.measured;
+        self.controllable = source.controllable;
+        self.manual = source.manual;
+    }
+}
+
+impl Report {
     pub(crate) fn publish(&self, mut set: impl FnMut(&'static CStr, Property)) {
         use Property::{Flag, Number, Text};
         let s = &self.state;
@@ -256,12 +294,14 @@ impl Controller {
         }
         set(c"Pi5FanControlAvailable", Flag(s.controllable));
         set(c"Pi5FanRequestedRPM", Number(s.requested_rpm, 32));
-        if self.range.ready() {
-            set(c"Pi5FanObservedLowRPM", Number(self.range.low.rpm, 32));
-            set(c"Pi5FanObservedHighRPM", Number(self.range.high.rpm, 32));
+        if let Some((low, high)) = self.rpm {
+            set(c"Pi5FanObservedLowRPM", Number(low, 32));
+            set(c"Pi5FanObservedHighRPM", Number(high, 32));
         }
     }
+}
 
+impl Controller {
     pub(crate) fn release(&mut self, client: usize) {
         if self.owner == client {
             self.owner = 0;
@@ -461,7 +501,7 @@ struct PollSample {
     initial: bool,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct PollState {
     filtered: u32,
     current: u32,
