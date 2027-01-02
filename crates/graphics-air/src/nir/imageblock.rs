@@ -1,7 +1,20 @@
 //! Imageblock metadata and Mesa stores for the AIR translator.
-
-use super::{Builder, Def};
+//! Mesa 26.3.2 src/compiler/nir/nir_builder_opcodes_h.py, © 2015 Broadcom.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+use super::{
+    Builder, Def,
+    texture::{Dim, Texel},
+};
 use crate::air2nir::imageblock::Pixel;
+use core::ffi::c_void;
+use core::mem::offset_of;
+
+/// Mesa subpass formats shared with compute imageblock lowering. Index by
+/// floating point, 32-bit components, and channel count minus one.
+pub const SLICE_FORMATS: [[[u32; 4]; 2]; 2] = [
+    [[45, 46, 47, 48], [13, 14, 15, 16]],
+    [[53, 54, 55, 56], [21, 22, 23, 24]],
+];
 
 inline! {
     workgroup_id => load_workgroup_id() -> Def;
@@ -9,21 +22,37 @@ inline! {
     trim_vector(x: Def<'a>, width: u32) -> Def where assert!(matches!(width, 1..=4) && width <= x.components());
 }
 
-// SAFETY: Both wrappers in air_math_abi.c insert a single store into the
-// current shader, borrowing definitions from the same builder.
+#[repr(C)]
+struct ImageIndices {
+    _reserved: i32,
+    dimension: u32,
+    array: bool,
+    format: u32,
+    access: u32,
+    range_base: u32,
+    source_type: u8,
+}
+
+const _: () = {
+    assert!(size_of::<ImageIndices>() == 28 && align_of::<ImageIndices>() == 4);
+    assert!(offset_of!(ImageIndices, _reserved) == 0 && offset_of!(ImageIndices, dimension) == 4);
+    assert!(offset_of!(ImageIndices, array) == 8 && offset_of!(ImageIndices, format) == 12);
+    assert!(offset_of!(ImageIndices, access) == 16 && offset_of!(ImageIndices, range_base) == 20);
+    assert!(offset_of!(ImageIndices, source_type) == 24);
+};
+
+// SAFETY: air_math_abi.c checks the indices and exposes Mesa's generated
+// inline function. It copies five definitions into one new intrinsic.
 unsafe extern "C" {
-    fn pectin_nir_tile_store<'a>(b: Builder<'a>, slot: u32, coord: Def<'a>, pixel: Def<'a>);
-    fn pectin_nir_slice_store<'a>(
-        b: Builder<'a>,
-        slot: u32,
-        dst_size: Def<'a>,
-        member: Def<'a>,
-        origin: Def<'a>,
-        lod: Def<'a>,
-        is_float: bool,
-        bits: u32,
-        count: u32,
-    );
+    safe static pectin_air_image_store: for<'a> unsafe extern "C" fn(
+        Builder<'a>,
+        Def<'a>,
+        Def<'a>,
+        Def<'a>,
+        Def<'a>,
+        Def<'a>,
+        ImageIndices,
+    ) -> *mut c_void;
 }
 
 impl<'a> Def<'a> {
@@ -33,10 +62,40 @@ impl<'a> Def<'a> {
 }
 
 impl<'a> Builder<'a> {
+    pub(super) fn store_image(
+        self,
+        slot: u32,
+        dimension: u32,
+        array: bool,
+        format: u32,
+        texel: Texel,
+        [image, coord, sample, data, lod]: [Def<'a>; 5],
+    ) {
+        let indices = ImageIndices {
+            _reserved: 0,
+            dimension,
+            array,
+            format,
+            access: 0,
+            range_base: 0,
+            source_type: texel as u8,
+        };
+        // SAFETY: All operands borrow this shader. Each caller selects a
+        // validated texture format or subpass and passes the matching shape.
+        unsafe { pectin_air_image_store(self, image, coord, sample, data, lod, indices) };
+        self.record_image(slot);
+    }
+
     pub(crate) fn tile_store(self, slot: u32, coord: Def<'a>, pixel: Def<'a>) {
         assert!(coord.components() == 2 && pixel.components() <= 4);
-        // SAFETY: Mesa can pad both checked definitions to four channels.
-        unsafe { pectin_nir_tile_store(self, slot, coord, pixel) }
+        let sources = [
+            self.imm_int(slot as i32),
+            self.pad_vec4(coord),
+            self.imm_int(0),
+            self.pad_vec4(pixel),
+            self.imm_int(0),
+        ];
+        self.store_image(slot, Dim::D2 as u32, false, 24, Texel::Float, sources);
     }
 
     pub(crate) fn slice_store(
@@ -50,20 +109,10 @@ impl<'a> Builder<'a> {
     ) {
         assert!(dst_size.components() == 4 && origin.components() == 4);
         assert!(matches!(pixel.bits, 16 | 32) && (1..=4).contains(&pixel.count));
-        // SAFETY: The four sources belong to this shader. The scalar type
-        // and checked channel count select a valid entry in the format table.
-        unsafe {
-            pectin_nir_slice_store(
-                self,
-                slot,
-                dst_size,
-                member,
-                origin,
-                lod,
-                pixel.float,
-                pixel.bits,
-                pixel.count,
-            )
-        }
+        let format = SLICE_FORMATS[pixel.float as usize][(pixel.bits == 32) as usize]
+            [pixel.count as usize - 1];
+        let sources = [self.imm_int(slot as i32), dst_size, member, origin, lod];
+        // GLSL_SAMPLER_DIM_SUBPASS carries the deferred slice format.
+        self.store_image(slot, 9, false, format, Texel::Uint, sources);
     }
 }

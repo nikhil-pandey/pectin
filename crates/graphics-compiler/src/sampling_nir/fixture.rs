@@ -23,7 +23,8 @@ unsafe extern "C" {
     pub(crate) fn pectin_fixture_local_index<'a>(b: Ptr) -> Def<'a>;
     #[cfg(any(native_coarsen_test, native_texture_test))]
     pub(crate) fn pectin_fixture_clone(source: Ptr) -> Fixture;
-    pub(crate) fn pectin_fixture_slices(formats: &mut [u32; 16]) -> &'static [u32; 17];
+    #[link_name = "pectin_fixture_slice_formats"]
+    pub(crate) safe static MESA_SLICE_FORMATS: [u32; 17];
     pub(crate) fn pectin_fixture_imageblock_store(
         builder: Ptr,
         slot: Def<'_>,

@@ -79,6 +79,7 @@ pub mod compiler {
     pub use crate::llvm::ir::specialize::Constants;
     pub use crate::llvm::translate::{Linked, Stage};
     pub use crate::nir::block_texel;
+    pub use crate::nir::imageblock::SLICE_FORMATS;
     pub use crate::nir::interface::Info;
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::reflect::argument_buffer::check_argument_buffer;

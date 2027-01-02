@@ -2,7 +2,6 @@
 #include "air2nir.h"
 #include "util/half_float.h"
 #include "compiler/nir/nir_builder.h"
-#include "air_imageblock.h"
 #include "compiler/nir/nir_format_convert.h"
 #include "util/hash_table.h"
 
@@ -222,6 +221,7 @@ BUILDER(break_if);
 BUILDER(shader_get_entrypoint);
 BUILDER(store_var);
 BUILDER(component_mask);
+BUILDER(tex_src_for_ssa);
 BUILDER(start_block);
 BUILDER(nop);
 BUILDER(def_block);
@@ -376,8 +376,7 @@ _Static_assert(GLSL_TYPE_UINT == 0 && GLSL_TYPE_INT == 1 && GLSL_TYPE_FLOAT == 2
                GLSL_TYPE_UINT8 == 8 && GLSL_TYPE_UINT16 == 10 && GLSL_TYPE_UINT64 == 12 && GLSL_TYPE_BOOL == 14,
                "GLSL scalar types");
 
-/* Mirror the texture enums and operand records in nir/texture.rs. Mesa
- * owns the variable-sized instruction, its sources and the shader flags. */
+/* Mesa texture instructions and image stores in nir/texture.rs and nir/imageblock.rs. */
 _Static_assert(GLSL_SAMPLER_DIM_1D == 0 && GLSL_SAMPLER_DIM_2D == 1 && GLSL_SAMPLER_DIM_3D == 2 &&
                GLSL_SAMPLER_DIM_CUBE == 3 && GLSL_SAMPLER_DIM_MS == 8, "sampler dimensions");
 _Static_assert(nir_type_float32 == 160 && nir_type_int32 == 34 && nir_type_uint32 == 36, "texel types");
@@ -388,55 +387,44 @@ _Static_assert(nir_tex_src_coord == 0 && nir_tex_src_comparator == 2 && nir_tex_
                nir_tex_src_bias == 4 && nir_tex_src_lod == 5 && nir_tex_src_min_lod == 6 &&
                nir_tex_src_ms_index == 9 && nir_tex_src_ddx == 11 && nir_tex_src_ddy == 12, "texture sources");
 
-struct pectin_tex_instr {
-   uint32_t dim, op, type, texture, sampler;
-   bool array, shadow;
-   uint8_t coords, component;
-};
-struct pectin_tex_src {
-   uint32_t kind;
-   nir_def *def;
-};
-_Static_assert(_Alignof(struct pectin_tex_instr) == 4 && _Alignof(struct pectin_tex_src) == 8,
-               "AIR texture record alignment");
-_Static_assert(sizeof(struct pectin_tex_instr) == 24 && offsetof(struct pectin_tex_instr, array) == 20 &&
-               offsetof(struct pectin_tex_instr, component) == 23 && sizeof(struct pectin_tex_src) == 16 &&
-               offsetof(struct pectin_tex_src, def) == 8, "NIR texture records");
+_Static_assert(sizeof(nir_tex_src) == 40 && _Alignof(nir_tex_src) == 8 && sizeof(nir_tex_src_type) == 4,
+               "AIR texture sources");
+_Static_assert(sizeof(nir_tex_instr) == 136 && _Alignof(nir_tex_instr) == 8 &&
+               offsetof(nir_tex_instr, instr) == 0 && offsetof(nir_tex_instr, def) == 32 &&
+               offsetof(nir_tex_instr, sampler_dim) == 56 && sizeof(enum glsl_sampler_dim) == 4 &&
+               offsetof(nir_tex_instr, dest_type) == 60 && sizeof(nir_alu_type) == 1 &&
+               offsetof(nir_tex_instr, op) == 64 && sizeof(nir_texop) == 4 &&
+               offsetof(nir_tex_instr, src) == 72 && offsetof(nir_tex_instr, coord_components) == 84 &&
+               offsetof(nir_tex_instr, is_array) == 88 && offsetof(nir_tex_instr, is_shadow) == 89 &&
+               offsetof(nir_tex_instr, texture_index) == 112 && offsetof(nir_tex_instr, sampler_index) == 120,
+               "AIR texture instruction");
 
-nir_def *
-pectin_nir_texture(nir_builder *b, const struct pectin_tex_instr *spec,
-                   const struct pectin_tex_src *sources, unsigned count, unsigned width)
-{
-   nir_tex_instr *t = nir_tex_instr_create(b->shader, count);
-   t->sampler_dim = spec->dim;
-   t->op = spec->op;
-   t->dest_type = spec->type;
-   t->texture_index = spec->texture;
-   t->sampler_index = spec->sampler;
-   t->is_array = spec->array;
-   t->is_shadow = spec->shadow;
-   t->coord_components = spec->coords;
-   t->component = spec->component;
-   for (unsigned i = 0; i < count; ++i)
-      t->src[i] = nir_tex_src_for_ssa(sources[i].kind, sources[i].def);
-   nir_def_init(&t->instr, &t->def, width, 32);
-   nir_builder_instr_insert(b, &t->instr);
-   return &t->def;
-}
+/* The component selector occupies a two-bit field. */
+void pectin_air_texture_component(nir_tex_instr *texture, uint32_t component) { texture->component = component; }
 
-void
-pectin_nir_image_store(nir_builder *b, uint32_t dim, bool array, uint32_t type, uint32_t slot,
-                        nir_def *coord, nir_def *data, nir_def *lod)
-{
-   nir_image_store(b, nir_imm_int(b, slot), coord, nir_imm_int(b, 0), data, lod,
-                   .image_dim = dim, .image_array = array, .src_type = type,
-                   .format = type == nir_type_float32 ? PIPE_FORMAT_R32G32B32A32_FLOAT
-                             : type == nir_type_int32 ? PIPE_FORMAT_R32G32B32A32_SINT
-                                                       : PIPE_FORMAT_R32G32B32A32_UINT);
-   if (slot + 1 > b->shader->info.num_images)
-      b->shader->info.num_images = slot + 1;
-   b->shader->info.writes_memory = true;
-}
+typedef struct _nir_image_store_indices image_indices;
+_Static_assert(sizeof(image_indices) == 28 && _Alignof(image_indices) == 4 &&
+               offsetof(image_indices, _) == 0 && offsetof(image_indices, image_dim) == 4 &&
+               offsetof(image_indices, image_array) == 8 && offsetof(image_indices, format) == 12 &&
+               offsetof(image_indices, access) == 16 && offsetof(image_indices, range_base) == 20 &&
+               offsetof(image_indices, src_type) == 24 && sizeof(enum pipe_format) == 4 &&
+               sizeof(enum gl_access_qualifier) == 4, "image store indices");
+_Static_assert(offsetof(nir_shader, info.num_images) == 120 && sizeof(((nir_shader *)0)->info.num_images) == 1,
+               "AIR image count");
+__typeof__(&_nir_build_image_store) const pectin_air_image_store = _nir_build_image_store;
+
+/* Rust shares these formats with the compute compiler. The test emits its own stores. */
+_Static_assert(GLSL_SAMPLER_DIM_SUBPASS == 9 &&
+               PIPE_FORMAT_R32_UINT == 13 && PIPE_FORMAT_R32G32_UINT == 14 &&
+               PIPE_FORMAT_R32G32B32_UINT == 15 && PIPE_FORMAT_R32G32B32A32_UINT == 16 &&
+               PIPE_FORMAT_R32G32B32A32_SINT == 20 &&
+               PIPE_FORMAT_R32_FLOAT == 21 && PIPE_FORMAT_R32G32_FLOAT == 22 &&
+               PIPE_FORMAT_R32G32B32_FLOAT == 23 && PIPE_FORMAT_R32G32B32A32_FLOAT == 24 &&
+               PIPE_FORMAT_R16_UINT == 45 && PIPE_FORMAT_R16G16_UINT == 46 &&
+               PIPE_FORMAT_R16G16B16_UINT == 47 && PIPE_FORMAT_R16G16B16A16_UINT == 48 &&
+               PIPE_FORMAT_R16_FLOAT == 53 && PIPE_FORMAT_R16G16_FLOAT == 54 &&
+               PIPE_FORMAT_R16G16B16_FLOAT == 55 && PIPE_FORMAT_R16G16B16A16_FLOAT == 56,
+               "AIR image formats");
 
 /* Generated Mesa builders for nir/simd.rs. Keep the table in Reduction order. */
 static const nir_op reduction_ops[] = {
@@ -504,31 +492,6 @@ OP(load_ubo32)(nir_builder *b, uint32_t width, value slot, value offset, uint32_
 {
    return nir_load_ubo(b, width, 32, slot, offset, .align_mul = alignment, .align_offset = 0,
                        .range_base = 0, .range = ~0u);
-}
-
-/* Imageblock intrinsics in nir/imageblock.rs. */
-
-void
-pectin_nir_tile_store(nir_builder *b, uint32_t slot, value coord, value pixel)
-{
-   nir_image_store(b, nir_imm_int(b, slot), nir_pad_vec4(b, coord), nir_imm_int(b, 0), nir_pad_vec4(b, pixel),
-                   nir_imm_int(b, 0), .image_dim = GLSL_SAMPLER_DIM_2D, .image_array = false,
-                   .format = PIPE_FORMAT_R32G32B32A32_FLOAT, .src_type = nir_type_float32);
-   if (slot + 1 > b->shader->info.num_images)
-      b->shader->info.num_images = slot + 1;
-   b->shader->info.writes_memory = true;
-}
-
-void
-pectin_nir_slice_store(nir_builder *b, uint32_t slot, value dst_size, value member, value origin, value lod,
-                       bool is_float, uint32_t bits, uint32_t count)
-{
-   nir_image_store(b, nir_imm_int(b, slot), dst_size, member, origin, lod,
-                   .image_dim = GLSL_SAMPLER_DIM_SUBPASS, .format = ib_slice_formats[is_float][bits == 32][count - 1],
-                   .src_type = nir_type_uint32);
-   if (slot + 1 > b->shader->info.num_images)
-      b->shader->info.num_images = slot + 1;
-   b->shader->info.writes_memory = true;
 }
 
 /* Structured NIR lists begin and end with a block. Keep Mesa's intrusive
@@ -774,19 +737,6 @@ pectin_test_simple(const char *name, bool fragment, bool unstructured)
    blob_init(&s->bytes);
    return &s->builder;
 }
-
-/* The independent AIR image store uses Mesa format values directly. */
-_Static_assert(GLSL_SAMPLER_DIM_SUBPASS == 9 &&
-               PIPE_FORMAT_R32_UINT == 13 && PIPE_FORMAT_R32G32_UINT == 14 &&
-               PIPE_FORMAT_R32G32B32_UINT == 15 && PIPE_FORMAT_R32G32B32A32_UINT == 16 &&
-               PIPE_FORMAT_R32G32B32A32_SINT == 20 &&
-               PIPE_FORMAT_R32_FLOAT == 21 && PIPE_FORMAT_R32G32_FLOAT == 22 &&
-               PIPE_FORMAT_R32G32B32_FLOAT == 23 && PIPE_FORMAT_R32G32B32A32_FLOAT == 24 &&
-               PIPE_FORMAT_R16_UINT == 45 && PIPE_FORMAT_R16G16_UINT == 46 &&
-               PIPE_FORMAT_R16G16B16_UINT == 47 && PIPE_FORMAT_R16G16B16A16_UINT == 48 &&
-               PIPE_FORMAT_R16_FLOAT == 53 && PIPE_FORMAT_R16G16_FLOAT == 54 &&
-               PIPE_FORMAT_R16G16B16_FLOAT == 55 && PIPE_FORMAT_R16G16B16A16_FLOAT == 56,
-               "AIR fixture image formats");
 
 void
 pectin_test_image_store(nir_builder *b, value const *src, uint32_t slot, uint32_t dim,

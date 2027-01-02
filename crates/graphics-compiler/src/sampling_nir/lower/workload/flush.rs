@@ -3,7 +3,7 @@
 use super::{Def, Fixture, OfflineDevice, Ptr, pectin_texture_fixture_shader};
 use crate::coarsen_ffi::passes::workload::Config;
 use crate::sampling_nir::fixture::{
-    pectin_fixture_clone, pectin_fixture_imageblock_store, pectin_fixture_slices,
+    MESA_SLICE_FORMATS, pectin_fixture_clone, pectin_fixture_imageblock_store,
 };
 use crate::texture::format;
 use core::ptr;
@@ -167,10 +167,10 @@ pub(super) fn run(device: OfflineDevice) -> i32 {
             source,
         },
     );
-    let mut slices = [0; 16];
-    // SAFETY: The adapter fills all sixteen producer tags and returns the
-    // immutable array of seventeen independently named Mesa formats.
-    let named = unsafe { pectin_fixture_slices(&mut slices) };
+    // Iterate every producer format. The reference decodes each of them
+    // against independently named Mesa tags, including the invalid case.
+    let slices = pectin_graphics_air::compiler::SLICE_FORMATS;
+    let named = &MESA_SLICE_FORMATS;
     let mut cases = 0;
     let mut bytes = 0;
     let mut compare = |region, slice, key, count, slot| {
@@ -191,7 +191,7 @@ pub(super) fn run(device: OfflineDevice) -> i32 {
             continue;
         }
         formats += 1;
-        for slice in slices {
+        for slice in slices.into_iter().flatten().flatten() {
             for region in regions {
                 compare(region, slice, key, 1, 3);
             }

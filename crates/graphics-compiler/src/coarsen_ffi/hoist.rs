@@ -199,7 +199,7 @@ impl<'a> Message<'a> {
 /// shader, and its three logical dimensions. Callbacks must respect the Mesa
 /// tags, operand widths and lifetimes, run synchronously, retain no pointers
 /// to Rust storage, and never unwind. Every deferred store must have the five
-/// live sources emitted by pectin_nir_slice_store.
+/// live sources emitted by the AIR slice store.
 pub(super) unsafe fn apply<'a>(
     ops: &'a Ops<'a>,
     extra: &'a HoistOps<'a>,

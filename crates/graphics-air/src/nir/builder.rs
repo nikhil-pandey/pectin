@@ -14,7 +14,9 @@ type Ptr = *mut c_void;
 // padding, and access only the checked fields in its shader and function.
 #[repr(C, align(8))]
 struct ShaderPrefix {
-    _info: [MaybeUninit<u8>; 376],
+    _info: [MaybeUninit<u8>; 120],
+    images: u8,
+    _metadata: [MaybeUninit<u8>; 255],
     workgroup: [u16; 3],
 }
 
@@ -51,6 +53,7 @@ pub(crate) struct State {
 
 const _: () = {
     assert!(size_of::<ShaderPrefix>() == 384 && align_of::<ShaderPrefix>() == 8);
+    assert!(offset_of!(ShaderPrefix, images) == 120);
     assert!(offset_of!(ShaderPrefix, workgroup) == 376);
     assert!(size_of::<Node>() == 32 && align_of::<Node>() == 8);
     assert!(offset_of!(Node, _link_and_type) == 0 && offset_of!(Node, parent) == 24);
@@ -130,6 +133,19 @@ impl<'a> Builder<'a> {
     pub(super) fn shader_ptr(self) -> Ptr {
         // SAFETY: The borrowed builder remains bound to its live shader.
         unsafe { (*self.state()).shader.cast() }
+    }
+
+    pub(super) fn record_image(self, slot: u32) {
+        let next = slot.wrapping_add(1);
+        // SAFETY: Only the builder mutates the live shader's image count.
+        // Compare at unsigned width before narrowing to the Mesa field.
+        unsafe {
+            let shader = (*self.state()).shader;
+            if next > u32::from((*shader).images) {
+                (*shader).images = next as u8;
+            }
+        }
+        self.writes_memory();
     }
 
     pub(super) fn implementation(self) -> Ptr {

@@ -86,7 +86,7 @@ pub(crate) mod calls;
 ))]
 mod fixture;
 #[cfg(not(test))]
-mod imageblock;
+pub(crate) mod imageblock;
 #[cfg(not(test))]
 mod instruction;
 #[cfg(not(test))]

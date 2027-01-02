@@ -3,8 +3,6 @@
 #ifndef PECTIN_MFCS_IMAGEBLOCK_H
 #define PECTIN_MFCS_IMAGEBLOCK_H
 
-#include "air_imageblock.h"
-
 /* Keep the 16-bit intermediate inside Mesa. All definitions returned through
  * the texture builder interface have 32-bit components. */
 static nir_def *
@@ -44,7 +42,6 @@ ib_end_loop(nir_builder *b, nir_variable *counter, nir_def *next)
 }
 
 struct pectin_ib_ops {
-   const uint32_t (*formats)[2][2][4];
    const struct ib_scalar_ops *scalars;
    nir_def *(*invocation)(nir_builder *);
    nir_def *(*udiv)(nir_builder *, nir_def *, nir_def *);
@@ -55,7 +52,6 @@ struct pectin_ib_ops {
 };
 
 static const struct pectin_ib_ops ib_ops = {
-   .formats = &ib_slice_formats,
    .scalars = &ib_scalars,
    .invocation = nir_load_local_invocation_index,
    .udiv = nir_udiv,
@@ -73,15 +69,14 @@ struct pectin_ib_flush {
    bool coherent;
 };
 
-_Static_assert(sizeof(struct pectin_ib_ops) == 64 && _Alignof(struct pectin_ib_ops) == 8, "pectin_ib_ops");
-_Static_assert(offsetof(struct pectin_ib_ops, formats) == 0, "formats");
-_Static_assert(offsetof(struct pectin_ib_ops, scalars) == 8, "scalars");
-_Static_assert(offsetof(struct pectin_ib_ops, invocation) == 16, "invocation");
-_Static_assert(offsetof(struct pectin_ib_ops, udiv) == 24, "udiv");
-_Static_assert(offsetof(struct pectin_ib_ops, load) == 32, "load");
-_Static_assert(offsetof(struct pectin_ib_ops, pad) == 40, "pad");
-_Static_assert(offsetof(struct pectin_ib_ops, begin_loop) == 48, "begin_loop");
-_Static_assert(offsetof(struct pectin_ib_ops, end_loop) == 56, "end_loop");
+_Static_assert(sizeof(struct pectin_ib_ops) == 56 && _Alignof(struct pectin_ib_ops) == 8, "pectin_ib_ops");
+_Static_assert(offsetof(struct pectin_ib_ops, scalars) == 0, "scalars");
+_Static_assert(offsetof(struct pectin_ib_ops, invocation) == 8, "invocation");
+_Static_assert(offsetof(struct pectin_ib_ops, udiv) == 16, "udiv");
+_Static_assert(offsetof(struct pectin_ib_ops, load) == 24, "load");
+_Static_assert(offsetof(struct pectin_ib_ops, pad) == 32, "pad");
+_Static_assert(offsetof(struct pectin_ib_ops, begin_loop) == 40, "begin_loop");
+_Static_assert(offsetof(struct pectin_ib_ops, end_loop) == 48, "end_loop");
 _Static_assert(sizeof(struct pectin_ib_flush) == 128 && _Alignof(struct pectin_ib_flush) == 8, "pectin_ib_flush");
 _Static_assert(offsetof(struct pectin_ib_flush, builder) == 0, "builder");
 _Static_assert(offsetof(struct pectin_ib_flush, ops) == 64, "ops");

@@ -722,22 +722,15 @@ pectin_fixture_clone(nir_builder *source)
    return nir_alu_builder(&fixture->builder);
 }
 
-const uint32_t *
-pectin_fixture_slices(uint32_t *formats)
-{
-   /* Project Mesa's named formats independently of the AIR producer table. */
-   static const uint32_t expected[] = {
-      PIPE_FORMAT_R16_UINT, PIPE_FORMAT_R16G16_UINT, PIPE_FORMAT_R16G16B16_UINT, PIPE_FORMAT_R16G16B16A16_UINT,
-      PIPE_FORMAT_R32_UINT, PIPE_FORMAT_R32G32_UINT, PIPE_FORMAT_R32G32B32_UINT, PIPE_FORMAT_R32G32B32A32_UINT,
-      PIPE_FORMAT_R16_FLOAT, PIPE_FORMAT_R16G16_FLOAT, PIPE_FORMAT_R16G16B16_FLOAT, PIPE_FORMAT_R16G16B16A16_FLOAT,
-      PIPE_FORMAT_R32_FLOAT, PIPE_FORMAT_R32G32_FLOAT, PIPE_FORMAT_R32G32B32_FLOAT, PIPE_FORMAT_R32G32B32A32_FLOAT,
-      PIPE_FORMAT_R8G8B8A8_UNORM,
-   };
-   _Static_assert(sizeof(ib_slice_formats) == 16 * sizeof(uint32_t) &&
-                  sizeof(expected) == 17 * sizeof(uint32_t), "imageblock fixture formats");
-   memcpy(formats, ib_slice_formats, sizeof(ib_slice_formats));
-   return expected;
-}
+/* Independent Mesa names for the sixteen AIR tags and the unsupported format. */
+const uint32_t pectin_fixture_slice_formats[] = {
+   PIPE_FORMAT_R16_UINT, PIPE_FORMAT_R16G16_UINT, PIPE_FORMAT_R16G16B16_UINT, PIPE_FORMAT_R16G16B16A16_UINT,
+   PIPE_FORMAT_R32_UINT, PIPE_FORMAT_R32G32_UINT, PIPE_FORMAT_R32G32B32_UINT, PIPE_FORMAT_R32G32B32A32_UINT,
+   PIPE_FORMAT_R16_FLOAT, PIPE_FORMAT_R16G16_FLOAT, PIPE_FORMAT_R16G16B16_FLOAT, PIPE_FORMAT_R16G16B16A16_FLOAT,
+   PIPE_FORMAT_R32_FLOAT, PIPE_FORMAT_R32G32_FLOAT, PIPE_FORMAT_R32G32B32_FLOAT, PIPE_FORMAT_R32G32B32A32_FLOAT,
+   PIPE_FORMAT_R8G8B8A8_UNORM,
+};
+_Static_assert(sizeof(pectin_fixture_slice_formats) == 17 * sizeof(uint32_t), "imageblock fixture formats");
 
 void
 pectin_fixture_setup(nir_builder *b, unsigned shared, unsigned physical)

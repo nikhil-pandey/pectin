@@ -2,10 +2,10 @@
 //! Keep instruction order, including unused uniform expressions, because
 //! both workloads compare complete serialized Mesa graphs.
 use super::{
-    Alu, Def, Fixture, Ptr, pectin_fixture_barrier, pectin_fixture_break, pectin_fixture_group_id,
-    pectin_fixture_imageblock_store, pectin_fixture_local_id, pectin_fixture_local_index,
-    pectin_fixture_ne_zero, pectin_fixture_phi, pectin_fixture_pop_if, pectin_fixture_push_else,
-    pectin_fixture_slices,
+    Alu, Def, Fixture, MESA_SLICE_FORMATS, Ptr, pectin_fixture_barrier, pectin_fixture_break,
+    pectin_fixture_group_id, pectin_fixture_imageblock_store, pectin_fixture_local_id,
+    pectin_fixture_local_index, pectin_fixture_ne_zero, pectin_fixture_phi, pectin_fixture_pop_if,
+    pectin_fixture_push_else,
 };
 use crate::coarsen_ffi::check_uniform;
 use crate::sampling_nir::Pred;
@@ -185,7 +185,7 @@ impl Scenario {
                 // SAFETY: The final named format in the checked adapter
                 // is the unsupported R8G8B8A8_UNORM subpass format.
                 unsafe {
-                    let format = pectin_fixture_slices(&mut [0; 16])[16];
+                    let format = MESA_SLICE_FORMATS[16];
                     pectin_fixture_imageblock_store(
                         b.nir,
                         b.imm_int(0),

@@ -11,6 +11,10 @@ inline helpers. Their component and bit range checks remain active when Mesa ass
 [Arithmetic](src/nir/math.rs) and [vector operations](src/nir/instruction.rs) call Mesa's ALU builders
 directly. Conversion, derivative and swizzle operations use the corresponding Mesa inline functions.
 [Rust](src/nir/air2nir.rs) supplies the channel widths for RGB565 and RGB10A2 packing and conversion.
+The [texture builder](src/nir/texture.rs) fills Mesa's instruction and inserts sources in operand order.
+[Image stores](src/nir/imageblock.rs) use Mesa's generated index record and share their 16 subpass formats
+with [compute lowering](../graphics-compiler/src/texture/imageblock.rs). The comparison reads independently
+named formats from the Mesa headers.
 
 The [public entry points](src/llvm/translate.rs) clear the output record and reserve the first diagnostic before
 parsing. The [entry owner](src/llvm/ir/entry.rs) creates the target layout and keeps a [stack

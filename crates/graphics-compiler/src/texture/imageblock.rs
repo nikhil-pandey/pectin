@@ -13,7 +13,10 @@ struct Slice {
 impl Slice {
     fn decode(flush: &Flush<'_>) -> Option<Self> {
         // Invert the same Mesa format table used by the AIR producer.
-        for (kind, rows) in flush.formats().iter().enumerate() {
+        for (kind, rows) in pectin_graphics_air::compiler::SLICE_FORMATS
+            .iter()
+            .enumerate()
+        {
             for (width, row) in rows.iter().enumerate() {
                 if let Some(channel) = row.iter().position(|&format| format == flush.format) {
                     return Some(Self {

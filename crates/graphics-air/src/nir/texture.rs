@@ -1,9 +1,13 @@
 //! Mesa texture builders and synchronous LLVM operand lookup.
+//! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}.
+//! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 
 use super::{Builder, Def, Pred, values::Values};
 use crate::air2nir::texture::Resource;
 use crate::llvm::{Value, ir::Instruction};
-use core::mem::{offset_of, size_of};
+use core::ffi::c_void;
+use core::mem::{MaybeUninit, offset_of};
 
 // The linked Mesa headers check these values in air_math_abi.c.
 #[repr(u32)]
@@ -53,7 +57,6 @@ pub(crate) enum Input {
     Ddy = 12,
 }
 
-#[repr(C)]
 pub(crate) struct Texture {
     pub dim: Dim,
     pub op: Op,
@@ -66,38 +69,69 @@ pub(crate) struct Texture {
     pub component: u8,
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Source<'a>(pub Input, pub Def<'a>);
 
+// Mesa owns the links in each source, the instruction flags and padding.
+#[repr(C)]
+struct TextureSource([MaybeUninit<u64>; 5]);
+
+#[repr(C)]
+struct TextureInstruction {
+    instruction: [MaybeUninit<u64>; 4],
+    definition: [MaybeUninit<u64>; 3],
+    dimension: u32,
+    destination: u8,
+    opcode: u32,
+    sources: *mut TextureSource,
+    source_count: u32,
+    coordinates: u32,
+    array: bool,
+    shadow: bool,
+    _flags: [MaybeUninit<u8>; 22],
+    texture: u32,
+    _texture_array_size: MaybeUninit<u32>,
+    sampler: u32,
+    _tail: [MaybeUninit<u8>; 12],
+}
+
 const _: () = {
-    assert!(align_of::<Texture>() == 4);
-    assert!(size_of::<Texture>() == 24 && offset_of!(Texture, array) == 20);
-    assert!(offset_of!(Texture, component) == 23);
-    assert!(align_of::<Source>() == 8);
-    assert!(size_of::<Source>() == 16 && offset_of!(Source, 1) == 8);
+    assert!(size_of::<TextureSource>() == 40 && align_of::<TextureSource>() == 8);
+    assert!(size_of::<TextureInstruction>() == 136 && align_of::<TextureInstruction>() == 8);
+    assert!(
+        offset_of!(TextureInstruction, instruction) == 0
+            && offset_of!(TextureInstruction, definition) == 32
+    );
+    assert!(
+        offset_of!(TextureInstruction, dimension) == 56
+            && offset_of!(TextureInstruction, destination) == 60
+    );
+    assert!(
+        offset_of!(TextureInstruction, opcode) == 64
+            && offset_of!(TextureInstruction, sources) == 72
+    );
+    assert!(
+        offset_of!(TextureInstruction, coordinates) == 84
+            && offset_of!(TextureInstruction, array) == 88
+    );
+    assert!(
+        offset_of!(TextureInstruction, shadow) == 89
+            && offset_of!(TextureInstruction, texture) == 112
+    );
+    assert!(offset_of!(TextureInstruction, sampler) == 120);
 };
 
-// SAFETY: air_math_abi.c consumes the borrowed records during the call and
-// attaches the new instruction to the builder's shader.
+type Ptr = *mut c_void;
+
+// SAFETY: air_math_abi.c checks these layouts and supplies Mesa's inline
+// source constructor and the packed component selector.
 unsafe extern "C" {
-    fn pectin_nir_texture<'a>(
-        b: Builder<'a>,
-        spec: &Texture,
-        sources: *const Source<'a>,
-        count: u32,
-        width: u32,
-    ) -> Def<'a>;
-    fn pectin_nir_image_store<'a>(
-        b: Builder<'a>,
-        dim: Dim,
-        array: bool,
-        texel: Texel,
-        slot: u32,
-        coord: Def<'a>,
-        data: Def<'a>,
-        lod: Def<'a>,
-    );
+    fn nir_tex_instr_create(shader: Ptr, count: u32) -> *mut TextureInstruction;
+    fn pectin_air_texture_component(instruction: *mut TextureInstruction, component: u32);
+    safe static pectin_air_inline_tex_src_for_ssa:
+        unsafe extern "C" fn(Input, Ptr) -> TextureSource;
+    fn nir_def_init(instr: Ptr, def: Ptr, components: u32, bits: u32);
+    fn nir_builder_instr_insert(b: Builder<'_>, instr: Ptr);
 }
 
 inline! {
@@ -109,27 +143,54 @@ impl<'a> Builder<'a> {
     pub(crate) fn texture(self, spec: &Texture, sources: &[Source<'a>], width: u32) -> Def<'a> {
         assert!(sources.len() <= 6 && (1..=4).contains(&width));
         assert!(spec.coords <= 4 && spec.component < 4);
-        // SAFETY: Every source belongs to this shader. Mesa copies the
-        // checked prefix into an instruction allocated for that exact count.
-        unsafe { pectin_nir_texture(self, spec, sources.as_ptr(), sources.len() as u32, width) }
+        // SAFETY: The shader owns the fresh texture and one slot per source.
+        // No other builder can observe it before insertion. Copy sources in
+        // the original order, then initialize the checked-width result.
+        let result = unsafe {
+            let t = nir_tex_instr_create(self.shader_ptr(), sources.len() as u32);
+            (*t).dimension = spec.dim as u32;
+            (*t).opcode = spec.op as u32;
+            (*t).destination = spec.texel as u8;
+            (*t).texture = spec.texture;
+            (*t).sampler = spec.sampler;
+            (*t).array = spec.array;
+            (*t).shadow = spec.shadow;
+            (*t).coordinates = u32::from(spec.coords);
+            pectin_air_texture_component(t, u32::from(spec.component));
+            for (index, &Source(kind, value)) in sources.iter().enumerate() {
+                let source = pectin_air_inline_tex_src_for_ssa(kind, value.0);
+                (*t).sources.add(index).write(source);
+            }
+            let def = (&raw mut (*t).definition).cast();
+            nir_def_init(t.cast(), def, width, 32);
+            nir_builder_instr_insert(self, t.cast());
+            def
+        };
+        Def(result, self.1)
     }
 
     pub(crate) fn image_store(self, spec: &Texture, coord: Def<'a>, data: Def<'a>, lod: Def<'a>) {
         assert!(coord.components() == 4 && data.components() == 4);
-        // SAFETY: The image and operand handles belong to this shader and
-        // the packed coordinates and value are four-component vectors.
-        unsafe {
-            pectin_nir_image_store(
-                self,
-                spec.dim,
-                spec.array,
-                spec.texel,
-                spec.texture,
-                coord,
-                data,
-                lod,
-            )
-        }
+        let format = match spec.texel {
+            Texel::Float => 24,
+            Texel::Int => 20,
+            Texel::Uint => 16,
+        };
+        let sources = [
+            self.imm_int(spec.texture as i32),
+            coord,
+            self.imm_int(0),
+            data,
+            lod,
+        ];
+        self.store_image(
+            spec.texture,
+            spec.dim as u32,
+            spec.array,
+            format,
+            spec.texel,
+            sources,
+        );
     }
 }
 

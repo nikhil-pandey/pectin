@@ -7,7 +7,6 @@ use core::mem::offset_of;
 
 #[repr(C)]
 struct Ops<'a> {
-    formats: &'a [[[u32; 4]; 2]; 2],
     scalars: &'a ScalarOps<Def<'a>>,
     invocation: unsafe extern "C" fn(Ptr) -> Option<Def<'a>>,
     udiv: unsafe extern "C" fn(Ptr, Def<'a>, Def<'a>) -> Option<Def<'a>>,
@@ -34,15 +33,14 @@ pub(crate) struct Flush<'a> {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 64 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, formats) == 0);
-    assert!(offset_of!(Ops, scalars) == 8);
-    assert!(offset_of!(Ops, invocation) == 16);
-    assert!(offset_of!(Ops, udiv) == 24);
-    assert!(offset_of!(Ops, load) == 32);
-    assert!(offset_of!(Ops, pad) == 40);
-    assert!(offset_of!(Ops, begin_loop) == 48);
-    assert!(offset_of!(Ops, end_loop) == 56);
+    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, scalars) == 0);
+    assert!(offset_of!(Ops, invocation) == 8);
+    assert!(offset_of!(Ops, udiv) == 16);
+    assert!(offset_of!(Ops, load) == 24);
+    assert!(offset_of!(Ops, pad) == 32);
+    assert!(offset_of!(Ops, begin_loop) == 40);
+    assert!(offset_of!(Ops, end_loop) == 48);
     assert!(size_of::<Flush>() == 128 && align_of::<Flush>() == 8);
     assert!(offset_of!(Flush, builder) == 0);
     assert!(offset_of!(Flush, ops) == 64);
@@ -59,10 +57,6 @@ const _: () = {
 };
 
 impl<'a> Flush<'a> {
-    pub(crate) fn formats(&self) -> &[[[u32; 4]; 2]; 2] {
-        self.ops.formats
-    }
-
     pub(crate) fn constant(&self, value: Def<'a>, channel: u32) -> Option<u32> {
         hoist::constant(value, channel, 0, |def, channel| {
             // SAFETY: The shader and all mixed-width producers remain live

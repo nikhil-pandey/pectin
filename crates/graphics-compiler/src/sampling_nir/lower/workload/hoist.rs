@@ -359,9 +359,8 @@ pub(super) fn run(device: OfflineDevice) -> i32 {
         NextGuard,
         NextFlush,
     ];
-    // SAFETY: The adapter's independently named format table supplies
-    // PIPE_FORMAT_R16G16B16A16_FLOAT, with its extent checked at compile time.
-    let format = unsafe { pectin_fixture_slices(&mut [0; 16]) }[11];
+    // The adapter's independent PIPE_FORMAT_R16G16B16A16_FLOAT.
+    let format = MESA_SLICE_FORMATS[11];
     let mut cases = 0;
     let mut bytes = 0;
     for local in [[32, 1, 1], [16, 16, 1], [8, 4, 2]] {
