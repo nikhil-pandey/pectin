@@ -406,7 +406,7 @@ unsafe fn targets<'a>(formats: *const u32, n: u32, mask: u32) -> Targets<'a> {
 pub(crate) unsafe fn compile_diagnostic(
     dev: *mut Device,
     [vs, fs]: [Ptr; 2],
-    components: &[u8; 2],
+    components: &[u8],
     depth_only: bool,
     mask: u32,
     out: *mut RenderPipeline,
@@ -418,14 +418,14 @@ pub(crate) unsafe fn compile_diagnostic(
         mask,
         ..Targets::default()
     };
-    // SAFETY: The diagnostic's two attributes and both roots are live.
+    // SAFETY: The diagnostic's attributes and both roots are live.
     // Neither compilation form uses sample state or a prediction callback.
     unsafe {
         compile(
             dev,
             vs,
             fs,
-            2,
+            components.len() as u32,
             components.as_ptr(),
             targets,
             null_mut(),
@@ -1059,11 +1059,16 @@ pub(crate) unsafe fn destroy_compute(dev: *mut Device, p: &mut ComputePipeline) 
 /// # Safety
 /// Borrow a live device, an uploaded shader with its mapped BO and program
 /// data, and a writable FILE. The command words must be naturally aligned.
+pub(crate) unsafe fn disassemble(dev: *mut Device, shader: &Shader, out: Ptr) {
+    // SAFETY: The disassembler borrows those records for this call only.
+    unsafe { super::mesa::disassemble((*dev).devinfo.cast(), shader, out) };
+}
+
 // SAFETY: Unique mfv3d.h disassembler.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_shader_disasm(dev: *mut Device, shader: *const Shader, out: Ptr) {
-    // SAFETY: The disassembler borrows those records for this call only.
-    unsafe { super::mesa::disassemble((*dev).devinfo.cast(), &*shader, out) };
+    // SAFETY: The caller lends the uploaded shader, device and stream.
+    unsafe { disassemble(dev, &*shader, out) };
 }
 
 /// # Safety

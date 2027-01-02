@@ -169,13 +169,23 @@ impl Context {
 }
 
 impl Job<'_> {
+    pub(crate) fn raw_commands(&self) -> (&render::Job, &SubmitCl) {
+        // SAFETY: Both records are initialized and stationary until Drop.
+        let commands = unsafe { self.commands.as_ref() };
+        (&commands.job, &commands.submit)
+    }
+
+    pub fn references(&self, buffer: &Buffer<'_>) -> bool {
+        let (job, _) = self.raw_commands();
+        job.bos[..job.bo_count as usize].contains(&buffer.raw())
+    }
+
     /// Borrow the job and submission for the native CLIF decoder.
     pub fn descriptors(&self) -> (*const c_void, *const c_void) {
-        // SAFETY: Both fields stay at stable addresses until Drop.
-        let commands = unsafe { self.commands.as_ref() };
+        let (job, submit) = self.raw_commands();
         (
-            core::ptr::from_ref(&commands.job).cast(),
-            core::ptr::from_ref(&commands.submit).cast(),
+            core::ptr::from_ref(job).cast(),
+            core::ptr::from_ref(submit).cast(),
         )
     }
 

@@ -33,7 +33,7 @@ pub fn astc_blocks() -> [Block; 14] {
 pub struct Context {
     device: NonNull<abi::Device>,
     log: *mut c_void,
-    report_counters: bool,
+    report_counters: Option<unsafe extern "C" fn(&crate::iokit::Client)>,
 }
 
 // SAFETY: libc provides fallible storage with the alignment required for

@@ -34,6 +34,21 @@ impl Context {
         depth_only: bool,
         mask: u32,
     ) -> Option<Pipeline<'_>> {
+        // SAFETY: The caller transfers both stages and their two-attribute layout.
+        unsafe { self.compile_stages(stages, &components, depth_only, mask) }
+    }
+
+    /// # Safety
+    /// Transfer independent vertex and fragment NIR roots to this device.
+    /// Supply the component count of each attribute in slot order.
+    pub unsafe fn compile_stages(
+        &self,
+        stages: [*mut c_void; 2],
+        components: &[u8],
+        depth_only: bool,
+        mask: u32,
+    ) -> Option<Pipeline<'_>> {
+        assert!(components.len() <= 16);
         // SAFETY: The compiler initializes this exclusive pipeline in place.
         let raw = unsafe { malloc(size_of::<RenderPipeline>()) };
         let Some(raw) = NonNull::new(raw.cast::<RenderPipeline>()) else {
@@ -44,12 +59,12 @@ impl Context {
             return None;
         };
         // SAFETY: The compiler consumes both NIR roots, even on failure.
-        // The two attributes and output are disjoint from the live device.
+        // The attributes and output are disjoint from the live device.
         let ok = unsafe {
             ffi::compile_diagnostic(
                 self.device.as_ptr(),
                 stages,
-                &components,
+                components,
                 depth_only,
                 mask,
                 raw.as_ptr(),
@@ -103,6 +118,11 @@ impl Context {
 }
 
 impl Compute<'_> {
+    pub fn instruction_count(&self) -> u32 {
+        // SAFETY: The compute shader remains uploaded until Drop.
+        unsafe { self.raw.as_ref().cs.qpu_count }
+    }
+
     /// # Safety
     /// All bindings must belong to this context and cover the pipeline's
     /// workgroups and uniform reads. Exclude conflicting CPU and GPU access
@@ -128,6 +148,18 @@ impl Compute<'_> {
                 uniform,
             )
         }
+    }
+}
+
+impl Pipeline<'_> {
+    /// # Safety
+    /// Lend a writable FILE for the selected coordinate, vertex or fragment stage.
+    pub unsafe fn disassemble(&self, index: usize, out: *mut c_void) {
+        // SAFETY: All three uploaded shaders belong to this pipeline.
+        let pipe = unsafe { self.raw.as_ref() };
+        let shader = [&pipe.cs, &pipe.vs, &pipe.fs][index];
+        // SAFETY: The pipeline retains its device and the caller lends the stream.
+        unsafe { ffi::disassemble(self.context.device.as_ptr(), shader, out) }
     }
 }
 

@@ -30,52 +30,56 @@ unsafe extern "C" {
 }
 
 impl Context {
+    /// Initialize the offline shader compiler without the GPU tool's
+    /// signal probe, diagnostic output or preliminary buffer allocation.
+    ///
+    /// # Safety
+    /// Use exclusively on the host's main thread with stable environment.
+    pub unsafe fn offline() -> Option<Self> {
+        // SAFETY: The zeroed storage provides disjoint stationary slots
+        // for the device and backend. Its client never opens a connection.
+        let storage = NonNull::new(unsafe { calloc(1, size_of::<Storage>()) }.cast::<Storage>())?;
+        let device = storage.cast::<Device>();
+        // SAFETY: Both slots live until finish, or are released together
+        // if device initialization fails.
+        unsafe {
+            let state = &raw mut (*storage.as_ptr()).offline;
+            offline_ffi::initialize(state);
+            if !initialize(device.as_ptr(), offline_ffi::OFFLINE.table, state.cast()) {
+                free(storage.as_ptr().cast());
+                return None;
+            }
+        }
+        Some(Self {
+            device,
+            log: core::ptr::null_mut(),
+            report_counters: None,
+        })
+    }
+
+    /// # Safety
+    /// Lend a writable FILE, or null, until the next change or teardown.
+    pub unsafe fn set_log(&mut self, log: *mut c_void) {
+        self.log = log;
+    }
+
     /// # Safety
     /// Open once on the diagnostic's main thread, with exclusive use of the
     /// signal handlers during the probe. Lend stdout through teardown and
     /// keep the process environment stable. The live driver must initialize
     /// mappings and synchronize CPU and GPU accesses at synchronous submit.
     pub unsafe fn open(offline: bool, log: *mut c_void) -> Option<Self> {
-        // SAFETY: Storage has native alignment and all fields accept zero.
-        // The two backends and the device occupy disjoint stationary slots.
-        let storage = NonNull::new(unsafe { calloc(1, size_of::<Storage>()) }.cast::<Storage>())?;
-        let device = storage.cast::<Device>();
-        // SAFETY: This allocation is private until initialization succeeds.
-        let client = unsafe { &raw mut (*storage.as_ptr()).client };
-        let ready = if offline {
-            // SAFETY: The new backend's identity and logs live through finish.
-            unsafe {
-                let state = &raw mut (*storage.as_ptr()).offline;
-                offline_ffi::initialize(state);
-                initialize(device.as_ptr(), offline_ffi::OFFLINE.table, state.cast())
-            }
+        let context = if offline {
+            // SAFETY: The launcher supplies a stable environment and keeps
+            // its diagnostic stream open until the device is released.
+            let mut context = unsafe { Self::offline()? };
+            context.log = log;
+            context
         } else {
-            // SAFETY: The fresh client owns its connection. The immutable
-            // IOKit table and exclusive storage remain live through finish.
-            unsafe {
-                if !iokit::ffi::open(client, log) {
-                    false
-                } else {
-                    pectin_gpu_identify(&*client, false);
-                    let ok = initialize(device.as_ptr(), iokit::ffi::IOKIT.table, client.cast());
-                    if !ok {
-                        pectin_gpu_identify(&*client, true);
-                        (*client).close();
-                    }
-                    ok
-                }
-            }
+            // SAFETY: The fresh client owns its connection through teardown.
+            unsafe { Self::connected(log)? }
         };
-        if !ready {
-            // SAFETY: No open connection or device escaped initialization.
-            unsafe { free(storage.as_ptr().cast()) };
-            return None;
-        }
-        let context = Self {
-            device,
-            log,
-            report_counters: false,
-        };
+        let device = context.device;
         // SAFETY: The new device is idle. The probe borrows only this private
         // allocation and returns after restoring the process signal handlers.
         let result = unsafe {
@@ -89,6 +93,35 @@ impl Context {
             result
         };
         (result > 0).then_some(context)
+    }
+
+    /// # Safety
+    /// Follow open's main-thread, stream and IOKit contract.
+    unsafe fn connected(log: *mut c_void) -> Option<Self> {
+        // SAFETY: Device and client are disjoint, zeroed and stationary.
+        let storage = NonNull::new(unsafe { calloc(1, size_of::<Storage>()) }.cast::<Storage>())?;
+        let device = storage.cast::<Device>();
+        // SAFETY: The fresh client borrows an immutable IOKit table.
+        // Failed initialization releases the connection and storage here.
+        unsafe {
+            let client = &raw mut (*storage.as_ptr()).client;
+            if !iokit::ffi::open(client, log) {
+                free(storage.as_ptr().cast());
+                return None;
+            }
+            pectin_gpu_identify(&*client, false);
+            if !initialize(device.as_ptr(), iokit::ffi::IOKIT.table, client.cast()) {
+                pectin_gpu_identify(&*client, true);
+                (*client).close();
+                free(storage.as_ptr().cast());
+                return None;
+            }
+        }
+        Some(Self {
+            device,
+            log,
+            report_counters: None,
+        })
     }
 
     fn client(&self) -> &Client {
@@ -106,7 +139,7 @@ impl Context {
     }
 
     pub fn report_counters_on_close(&mut self) {
-        self.report_counters = true;
+        self.report_counters = Some(pectin_gpu_counters);
     }
 }
 
@@ -119,8 +152,8 @@ impl Drop for Context {
         unsafe {
             finish(self.device.as_ptr());
             let client = &mut (*storage).client;
-            if self.report_counters {
-                pectin_gpu_counters(client);
+            if let Some(report) = self.report_counters {
+                report(client);
             }
             client.close();
             free(storage.cast());

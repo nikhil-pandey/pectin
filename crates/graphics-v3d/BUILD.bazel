@@ -185,6 +185,7 @@ rust_library(
 rust_library(
     name = "diagnostic",
     srcs = V3D_SRCS + [
+        "src/decoder.rs",
         "src/diagnostic.rs",
         "src/diagnostic/device.rs",
         "src/diagnostic/pipeline.rs",
@@ -195,7 +196,7 @@ rust_library(
     edition = "2024",
     deps = ["//crates/graphics-layout"],
     rustc_flags = BACKEND_FLAGS,
-    visibility = ["//crates/tools-gpu-test:__pkg__"],
+    visibility = ["//crates/graphics-air:__pkg__", "//crates/tools-gpu-test:__pkg__"],
 )
 
 # The command-list fixture still links the standalone entry points.

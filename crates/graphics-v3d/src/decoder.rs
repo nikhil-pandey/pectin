@@ -1,0 +1,131 @@
+//! Borrowed command lists for the independent Mesa decoder in tests/graphics.
+#![allow(
+    unsafe_code,
+    reason = "The native decoder reads live command streams and writes to FILE"
+)]
+
+use crate::abi::{Buffer, Device, SubmitCl};
+use core::ffi::c_void;
+use core::mem::offset_of;
+use pectin_graphics_layout::image::{Block, block, format::ASTC_4X4};
+
+// mf_cl_stats in graphics/v3d/mfv3d.h. The command-list fixture checks
+// these offsets and the tail of the record against the native header.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Stats {
+    pub bcl_packets: u32,
+    pub rcl_packets: u32,
+    pub gtl_packets: u32,
+    pub draws: u32,
+    pub supertiles: u32,
+    pub shader_records: u32,
+    pub gs_records: u32,
+    called: u64,
+    errors: u32,
+    pub samplers: u32,
+    pub sampler_min_lod: f32,
+    pub sampler_max_lod: f32,
+    pub sampler_aniso: bool,
+    pub sampler_max_aniso: u32,
+    depth_bounds_draws: u32,
+    depth_bounds_min: f32,
+    depth_bounds_max: f32,
+    loads: u32,
+    stores: u32,
+    load_addr: [u32; 8],
+    store_addr: [u32; 8],
+}
+
+const _: () = {
+    assert!(size_of::<Stats>() == 152 && align_of::<Stats>() == 8);
+    assert!(offset_of!(Stats, called) == 32 && offset_of!(Stats, samplers) == 44);
+    assert!(offset_of!(Stats, sampler_max_aniso) == 60 && offset_of!(Stats, load_addr) == 84);
+};
+
+// SAFETY: Both functions borrow initialized command records for one call.
+// The validator accepts the ASTC block table directly, avoiding a callback
+// through the legacy format query. Only the statistics and FILE are outputs.
+unsafe extern "C" {
+    fn pectin_validate_submit(
+        dev: *mut Device,
+        submit: &SubmitCl,
+        bos: *const *mut Buffer,
+        count: u32,
+        stats: &mut Stats,
+        log: *mut c_void,
+        astc: &[Block; 14],
+    ) -> u32;
+    fn mf_clif_dump(
+        dev: *mut Device,
+        submit: &SubmitCl,
+        bos: *const *mut Buffer,
+        count: u32,
+        out: *mut c_void,
+        pretty: bool,
+    );
+}
+
+/// # Safety
+/// Retain the device, each listed buffer and its mapping until return.
+/// Provide an idle submission and an optional writable FILE. The decoder
+/// checks command bounds and residency, including deliberately missing BOs.
+pub(crate) unsafe fn validate(
+    dev: *mut Device,
+    submit: &SubmitCl,
+    bos: &[*mut Buffer],
+    log: *mut c_void,
+) -> (u32, Stats) {
+    let astc = core::array::from_fn(|i| block(ASTC_4X4 + i as u32));
+    let mut stats = Stats::default();
+    // SAFETY: The count is the exact length of the caller's live buffer slice.
+    let errors = unsafe {
+        pectin_validate_submit(
+            dev,
+            submit,
+            bos.as_ptr(),
+            bos.len() as u32,
+            &mut stats,
+            log,
+            &astc,
+        )
+    };
+    (errors, stats)
+}
+
+/// # Safety
+/// Lend a complete idle job, its submission and a live writable FILE.
+/// All job buffers must remain mapped until the decoder returns.
+pub(crate) unsafe fn dump(job: &crate::job::render::Job, submit: &SubmitCl, out: *mut c_void) {
+    // SAFETY: The command encoder owns this bounded list of initialized buffers.
+    unsafe { mf_clif_dump(job.dev, submit, job.bos.as_ptr(), job.bo_count, out, true) };
+}
+
+#[cfg(feature = "diagnostic")]
+impl crate::diagnostic::Job<'_> {
+    /// Return the error, binning, rendering, tile packet and draw counts.
+    ///
+    /// # Safety
+    /// Supply a writable FILE or null. Keep all GPU mappings idle during validation.
+    pub unsafe fn validate(&self, stream: *mut c_void) -> [u32; 5] {
+        let (job, submit) = self.raw_commands();
+        let bos = &job.bos[..job.bo_count as usize];
+        // SAFETY: This job retains the submitted records and all buffers.
+        let (errors, stats) = unsafe { validate(job.dev, submit, bos, stream) };
+        [
+            errors,
+            stats.bcl_packets,
+            stats.rcl_packets,
+            stats.gtl_packets,
+            stats.draws,
+        ]
+    }
+
+    /// # Safety
+    /// Lend a writable FILE and prevent GPU writes during the dump.
+    pub unsafe fn dump(&self, stream: *mut c_void) {
+        let (job, submit) = self.raw_commands();
+        // SAFETY: The command owner outlives this synchronous dump.
+        unsafe { dump(job, submit, stream) };
+    }
+}
