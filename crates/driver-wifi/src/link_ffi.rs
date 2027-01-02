@@ -295,14 +295,14 @@ const _: () = {
 /// a callback. Each mutable transport borrow ends before entering C++.
 struct Active<'a> {
     worker: &'a Worker,
-    selection: Option<station::join::Selection<'a>>,
+    consumer: scan::Consumer<'a>,
 }
 
 impl<'a> Active<'a> {
     fn new(worker: &'a Worker) -> Self {
         Self {
             worker,
-            selection: None,
+            consumer: scan::Consumer::Passive,
         }
     }
 }

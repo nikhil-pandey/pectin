@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cyw43455_scan.hpp"
+#include "cyw43455_control.hpp"
 #include "cyw43455_station.hpp"
 #include "sdio_bcm2712_dat1.hpp"
 
@@ -90,15 +90,7 @@ public:
     enum class TxRing : uint8_t { Idle, More, Retry };
     using ReceiveData = void (*)(void *, ByteView);
     using RoamStarted = void (*)(void *);
-    // Called on the radio worker. ScanBss views borrow the receive buffer until callback return.
-    using ScanReport = void (*)(void *, const ScanBss &);
-    struct ScanCompletion {
-        bool received;
-        uint32_t firmware_status;
-    };
     struct ScanState {
-        ScanReport report{};
-        void *context{};
         uint16_t id = 0x1233;
         bool pending{};
         uint32_t status{}, reports{}, invalid{};
@@ -150,14 +142,14 @@ inline LinkWorker ControlLink::worker() noexcept { return {&transport, &state}; 
 
 static_assert(sizeof(LinkWorker) == 16 && alignof(LinkWorker) == 8);
 static_assert(offsetof(LinkWorker, transport) == 0 && offsetof(LinkWorker, events) == 8);
-static_assert(sizeof(ControlLink::Events) == 424 && alignof(ControlLink::Events) == 8);
-static_assert(offsetof(ControlLink::Events, rsn) == 144 && offsetof(ControlLink::Events, rsn_len) == 408);
-static_assert(offsetof(ControlLink::Events, failure) == 416);
+static_assert(sizeof(ControlLink::Events) == 400 && alignof(ControlLink::Events) == 8);
+static_assert(offsetof(ControlLink::Events, rsn) == 124 && offsetof(ControlLink::Events, rsn_len) == 384);
+static_assert(offsetof(ControlLink::Events, failure) == 392);
 static_assert(offsetof(ControlLink::Events, input) == 0);
 static_assert(offsetof(ControlLink::Events, roam) == 8 && offsetof(ControlLink::Events, service) == 16);
 static_assert(offsetof(ControlLink::Events, context) == 24 && offsetof(ControlLink::Events, phase) == 32);
 static_assert(offsetof(ControlLink::Events, sae) == 33 && offsetof(ControlLink::Events, sae_logs) == 36);
-static_assert(offsetof(ControlLink::Events, scan) == 40 && offsetof(ControlLink::Events, association) == 80);
+static_assert(offsetof(ControlLink::Events, scan) == 40 && offsetof(ControlLink::Events, association) == 60);
 static_assert(sizeof(ControlLink::Association) == 64 && alignof(ControlLink::Association) == 4);
 static_assert(offsetof(ControlLink::Association, bssid) == 0 && offsetof(ControlLink::Association, roam_peer) == 6);
 static_assert(offsetof(ControlLink::Association, generation) == 12 && offsetof(ControlLink::Association, sae_started) == 16);
@@ -166,25 +158,18 @@ static_assert(offsetof(ControlLink::Association, deauth) == 19 && offsetof(Contr
 static_assert(offsetof(ControlLink::Association, ssid) == 22 && offsetof(ControlLink::Association, ssid_bytes) == 56);
 static_assert(offsetof(ControlLink::Association, pairwise) == 54 && offsetof(ControlLink::Association, groups) == 55);
 static_assert(offsetof(ControlLink::Association, mgmt_id) == 60);
-static_assert(kSupKeyedStatus == 6 && kEventPartial == 8 && unsigned(ControlLink::Station::Roaming) == 4);
-static_assert(sizeof(ControlLink::ScanState) == 40 && alignof(ControlLink::ScanState) == 8);
-static_assert(offsetof(ControlLink::ScanState, report) == 0 && offsetof(ControlLink::ScanState, context) == 8);
-static_assert(offsetof(ControlLink::ScanState, id) == 16 && offsetof(ControlLink::ScanState, pending) == 18);
-static_assert(offsetof(ControlLink::ScanState, status) == 20 && offsetof(ControlLink::ScanState, reports) == 24);
-static_assert(offsetof(ControlLink::ScanState, invalid) == 28 && offsetof(ControlLink::ScanState, strongest_rssi) == 32);
-static_assert(offsetof(ControlLink::ScanState, strongest_chanspec) == 34);
+static_assert(kSupKeyedStatus == 6 && unsigned(ControlLink::Station::Roaming) == 4);
+static_assert(sizeof(ControlLink::ScanState) == 20 && alignof(ControlLink::ScanState) == 4);
+static_assert(offsetof(ControlLink::ScanState, id) == 0 && offsetof(ControlLink::ScanState, pending) == 2);
+static_assert(offsetof(ControlLink::ScanState, status) == 4 && offsetof(ControlLink::ScanState, reports) == 8);
+static_assert(offsetof(ControlLink::ScanState, invalid) == 12 && offsetof(ControlLink::ScanState, strongest_rssi) == 16);
+static_assert(offsetof(ControlLink::ScanState, strongest_chanspec) == 18);
 static_assert(kGetIovar == 262 && kSetIovar == 263 && kSetSsidEvent == 0 && kDeauthEvent == 5);
 static_assert(kDeauthIndEvent == 6 && kDisassocIndEvent == 12 && kLinkEvent == 16 && kRoamEvent == 19);
 static_assert(kSdpcmDataChannel == 2 && kSdpcmEventChannel == 1 && unsigned(ControlLink::Station::Failed) == 5);
 static_assert(kPskSupEvent == 46 && unsigned(ControlLink::Station::Idle) == 0);
-static_assert(kEscanEvent == 69 && kEventSuccess == 0 && kEscanTargetedBytes == 1240);
 static_assert(unsigned(ControlLink::TxRing::Idle) == 0 && unsigned(ControlLink::TxRing::More) == 1);
 static_assert(unsigned(ControlLink::TxRing::Retry) == 2 && sizeof(ControlLink::TxRing) == 1);
-static_assert(sizeof(ControlLink::ScanCompletion) == 8 && alignof(ControlLink::ScanCompletion) == 4);
-static_assert(offsetof(ControlLink::ScanCompletion, received) == 0);
-static_assert(offsetof(ControlLink::ScanCompletion, firmware_status) == 4);
-extern "C" bool pectin_wifi_link_scan(LinkWorker, sdio::Dat1View, ControlLink::ScanReport, void *,
-                                      ControlLink::ScanCompletion *, const EscanTarget *) noexcept;
 extern "C" bool pectin_wifi_link_join(LinkWorker, ByteView ssid, ByteView rsn, const uint8_t *bssid,
                                       StationBss *, bool sae, bool open, bool has_pmk, native::WclJoinPlan *) noexcept;
 extern "C" bool pectin_wifi_start_radio(LinkWorker, const IoMapping *, const FirmwareDescriptor *, uint8_t *mac) noexcept;

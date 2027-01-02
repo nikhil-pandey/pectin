@@ -1,4 +1,4 @@
-//! StationEndpoint in drivers/wifi/wifi_native_registry.hpp at 120255f4.
+//! StationEndpoint in drivers/wifi/wifi_native_registry.hpp at f7858d46, after removing the worker pointer.
 //! The registry can change one field while the radio owns another. Borrow
 //! only the fields protected by the current lock or worker operation.
 use super::{Active, Worker, settings};
@@ -11,14 +11,18 @@ use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use pectin_kernel_iokit::log_words;
 
+#[cfg(not(feature = "debug-station"))]
+mod scan;
+#[cfg(not(feature = "debug-station"))]
+pub(in crate::link_ffi) use scan::Delivery;
+
 type Object = *mut c_void;
 
 // The firmware settings occupy the beginning of the endpoint. The
-// intervening association, request and queue storage belongs to the
+// intervening association, rate, join and queue storage belongs to the
 // native worker and is never read through these opaque byte ranges.
 #[repr(C)]
 struct Fields {
-    radio: Object,
     lock: Object,
     address: [u8; 6],
     radio_address: [u8; 6],
@@ -41,27 +45,36 @@ struct Fields {
     connected: bool,
     connect_complete_sent: bool,
     channels: Inventory,
-    association: [MaybeUninit<u8>; 13760 - 1128],
+    association: [MaybeUninit<u8>; 3610 - 1120],
+    cached_noise: i16,
+    rates: [MaybeUninit<u8>; 3640 - 3612],
+    scan_request: [u8; crate::apple::SCAN_BYTES],
+    scan_event: [MaybeUninit<u8>; crate::apple::BEACON_HEADER + crate::apple::BEACON_IE_MAX],
+    join: [MaybeUninit<u8>; 13752 - 11212],
     wcl: Target,
-    queues: [MaybeUninit<u8>; 17952 - 13784],
+    queues: [MaybeUninit<u8>; 17944 - 13776],
 }
 
 #[repr(transparent)]
 struct Endpoint(UnsafeCell<Fields>);
 
 const _: () = {
-    assert!(size_of::<Endpoint>() == 17952 && align_of::<Endpoint>() == 8);
-    assert!(offset_of!(Fields, lock) == 8 && offset_of!(Fields, address) == 16);
-    assert!(offset_of!(Fields, radio_address) == 22 && offset_of!(Fields, pending_address) == 28);
-    assert!(offset_of!(Fields, mac_pending) == 34 && offset_of!(Fields, radio_up) == 36);
-    assert!(offset_of!(Fields, power_pending) == 37 && offset_of!(Fields, power_target) == 38);
+    assert!(size_of::<Endpoint>() == 17944 && align_of::<Endpoint>() == 8);
+    assert!(offset_of!(Fields, lock) == 0 && offset_of!(Fields, address) == 8);
+    assert!(offset_of!(Fields, radio_address) == 14 && offset_of!(Fields, pending_address) == 20);
+    assert!(offset_of!(Fields, mac_pending) == 26 && offset_of!(Fields, radio_up) == 28);
+    assert!(offset_of!(Fields, power_pending) == 29 && offset_of!(Fields, power_target) == 30);
     assert!(
-        offset_of!(Fields, announce_pending) == 39 && offset_of!(Fields, country_pending) == 40
+        offset_of!(Fields, announce_pending) == 31 && offset_of!(Fields, country_pending) == 32
     );
-    assert!(offset_of!(Fields, pending_country) == 41 && offset_of!(Fields, join_pending) == 46);
-    assert!(offset_of!(Fields, associated) == 50 && offset_of!(Fields, connected) == 51);
-    assert!(offset_of!(Fields, channels) == 56 && offset_of!(Fields, association) == 1128);
-    assert!(offset_of!(Fields, wcl) == 13760 && offset_of!(Fields, queues) == 13784);
+    assert!(offset_of!(Fields, pending_country) == 33 && offset_of!(Fields, join_pending) == 38);
+    assert!(offset_of!(Fields, associated) == 42 && offset_of!(Fields, connected) == 43);
+    assert!(offset_of!(Fields, channels) == 48 && offset_of!(Fields, association) == 1120);
+    assert!(offset_of!(Fields, accepting) == 27 && offset_of!(Fields, scan_pending) == 36);
+    assert!(offset_of!(Fields, scan_running) == 37 && offset_of!(Fields, cached_noise) == 3610);
+    assert!(offset_of!(Fields, scan_request) == 3640 && offset_of!(Fields, scan_event) == 9096);
+    assert!(offset_of!(Fields, join) == 11212);
+    assert!(offset_of!(Fields, wcl) == 13752 && offset_of!(Fields, queues) == 13776);
 };
 
 impl Endpoint {

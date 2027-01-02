@@ -5,6 +5,21 @@
 
 namespace pectin::wifi {
 
+inline constexpr uint8_t kSdpcmControlChannel = 0;
+inline constexpr uint8_t kSdpcmEventChannel = 1;
+
+constexpr uint16_t load_le16(const uint8_t *bytes) noexcept {
+    return static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8));
+}
+
+struct ByteView {
+    const uint8_t *bytes;
+    size_t count;
+};
+
+static_assert(sizeof(ByteView) == 16 && alignof(ByteView) == 8);
+static_assert(offsetof(ByteView, bytes) == 0 && offsetof(ByteView, count) == 8);
+
 inline constexpr unsigned kSdpcmHeader = 12;
 inline constexpr unsigned kBcdcHeader = 16;
 inline constexpr unsigned kControlPayloadMax = 2048;

@@ -7,10 +7,10 @@ use crate::apple_ffi::JoinPlan;
 use crate::link_host::reference::join as profile;
 #[cfg(not(native_wifi_reference))]
 use crate::station as profile;
+use crate::station::ScanBss;
 use crate::station::{StationBss, copy_field, write_field};
 #[cfg(target_os = "none")]
 use crate::station_ffi::ByteView;
-use crate::station_ffi::ScanBss;
 use core::mem::MaybeUninit;
 #[cfg(target_os = "none")]
 use pectin_kernel_iokit::log_words;
@@ -47,7 +47,15 @@ pub(in crate::link_ffi) struct Selection<'a> {
     rank: Option<u32>,
 }
 
+#[cfg(native_wifi_link)]
+impl<'a> Selection<'a> {
+    pub(in crate::link_ffi) fn channels(&self) -> &'a [u16] {
+        self.target.as_ref().map_or(&[], |target| target.channels())
+    }
+}
+
 impl Selection<'_> {
+    #[cfg(target_os = "none")]
     pub(in crate::link_ffi) fn channels(&self) -> &[u16] {
         self.target.as_ref().map_or(&[], |target| target.channels())
     }
@@ -56,7 +64,7 @@ impl Selection<'_> {
         self.rank.is_some()
     }
 
-    pub(super) fn consider(&mut self, bss: &ScanBss) {
+    pub(super) fn consider<'a>(&'a mut self, record: &mut ScanBss<'a>) {
         // SAFETY: The worker lends this constructed output for the entire
         // selection. Only this synchronous step writes it during each scan.
         let selected = unsafe { &mut *self.selected };
@@ -64,16 +72,13 @@ impl Selection<'_> {
         if let Some(plan) = &mut self.target {
             // SAFETY: The WCL worker retains the request and the current
             // scan frame. Neither borrow survives this selection.
-            let rank = unsafe { crate::apple_ffi::select_wcl_join(plan, bss, self.rank, selected) };
+            let rank =
+                unsafe { crate::apple_ffi::select_wcl_join(plan, record, self.rank, selected) };
             if rank != u32::MAX {
                 self.rank = Some(rank);
             }
             return;
         }
-        // SAFETY: Both embedded views borrow the current escan frame.
-        let Some(ref mut record) = (unsafe { bss.as_bss() }) else {
-            return;
-        };
         #[cfg(native_wifi_link)]
         if self
             .target

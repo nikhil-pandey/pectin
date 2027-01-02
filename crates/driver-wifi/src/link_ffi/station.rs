@@ -3,7 +3,6 @@
 use super::{Active, Worker};
 #[cfg(target_os = "none")]
 use crate::station_ffi::ByteView;
-use crate::station_ffi::ScanBss;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
@@ -12,7 +11,7 @@ mod association;
 #[cfg(all(target_os = "none", feature = "debug-station"))]
 pub(super) mod debug;
 #[cfg(target_os = "none")]
-mod endpoint;
+pub(super) mod endpoint;
 mod events;
 pub(super) mod join;
 mod keys;
@@ -28,12 +27,9 @@ type Roam = unsafe extern "C" fn(Context);
 type Service = crate::skywalk_ffi::Service;
 #[cfg(native_wifi_link)]
 type Service = c_void;
-pub(super) type Report = unsafe extern "C" fn(Context, &ScanBss);
 
 #[repr(C)]
 pub(super) struct Scan {
-    pub(super) report: Option<Report>,
-    pub(super) context: Context,
     pub(super) id: u16,
     pub(super) pending: bool,
     pub(super) status: u32,
@@ -80,14 +76,14 @@ pub(crate) struct Events {
 }
 
 const _: () = {
-    assert!(size_of::<Events>() == 424 && align_of::<Events>() == 8);
-    assert!(offset_of!(Events, rsn) == 144 && offset_of!(Events, rsn_len) == 408);
-    assert!(offset_of!(Events, failure) == 416);
+    assert!(size_of::<Events>() == 400 && align_of::<Events>() == 8);
+    assert!(offset_of!(Events, rsn) == 124 && offset_of!(Events, rsn_len) == 384);
+    assert!(offset_of!(Events, failure) == 392);
     assert!(offset_of!(Events, input) == 0);
     assert!(offset_of!(Events, roam) == 8 && offset_of!(Events, service) == 16);
     assert!(offset_of!(Events, context) == 24 && offset_of!(Events, phase) == 32);
     assert!(offset_of!(Events, sae) == 33 && offset_of!(Events, sae_logs) == 36);
-    assert!(offset_of!(Events, scan) == 40 && offset_of!(Events, association) == 80);
+    assert!(offset_of!(Events, scan) == 40 && offset_of!(Events, association) == 60);
     assert!(size_of::<Association>() == 64 && align_of::<Association>() == 4);
     assert!(offset_of!(Association, bssid) == 0 && offset_of!(Association, roam_peer) == 6);
     assert!(
@@ -98,12 +94,11 @@ const _: () = {
     assert!(offset_of!(Association, ssid) == 22 && offset_of!(Association, ssid_bytes) == 56);
     assert!(offset_of!(Association, mgmt_id) == 60);
     assert!(offset_of!(Association, pairwise) == 54 && offset_of!(Association, groups) == 55);
-    assert!(size_of::<Scan>() == 40 && align_of::<Scan>() == 8);
-    assert!(offset_of!(Scan, report) == 0 && offset_of!(Scan, context) == 8);
-    assert!(offset_of!(Scan, id) == 16 && offset_of!(Scan, pending) == 18);
-    assert!(offset_of!(Scan, status) == 20 && offset_of!(Scan, reports) == 24);
-    assert!(offset_of!(Scan, invalid) == 28 && offset_of!(Scan, strongest_rssi) == 32);
-    assert!(offset_of!(Scan, strongest_chanspec) == 34);
+    assert!(size_of::<Scan>() == 20 && align_of::<Scan>() == 4);
+    assert!(offset_of!(Scan, id) == 0 && offset_of!(Scan, pending) == 2);
+    assert!(offset_of!(Scan, status) == 4 && offset_of!(Scan, reports) == 8);
+    assert!(offset_of!(Scan, invalid) == 12 && offset_of!(Scan, strongest_rssi) == 16);
+    assert!(offset_of!(Scan, strongest_chanspec) == 18);
 };
 
 impl Events {
@@ -122,8 +117,6 @@ impl Events {
             sae: false,
             sae_logs: 0,
             scan: Scan {
-                report: None,
-                context: null_mut(),
                 id: 0x1233,
                 pending: false,
                 status: 0,

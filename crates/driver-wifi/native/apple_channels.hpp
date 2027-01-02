@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cyw43455_scan.hpp"
+#include "cyw43455_control.hpp"
 
 namespace pectin::wifi::native {
 

@@ -50,21 +50,6 @@ struct NativeStation {
     TxService tx_service{};
 };
 
-struct ScanDelivery {
-    StationEndpoint &station;
-    bool &completed;
-    const WclScanRequest &request;
-    const EscanTarget &target;
-    int16_t fallback_noise;
-    unsigned seen;
-    unsigned reported;
-};
-
-bool matches_scan(const ScanDelivery &delivery, const ScanBss &bss) noexcept {
-    const auto &request = delivery.request;
-    return pectin_wifi_matches_scan(request.bssid, request.ssids, &delivery.target, &bss);
-}
-
 void flush_pending_eapol(NativeStation &station) noexcept {
     auto &p = station.pending_eapol;
     if (!p.active) return;
@@ -577,7 +562,7 @@ bool start_firmware(NativeStation &station) noexcept {
 bool restart_firmware(NativeStation &station, bool irq_ok, ControlLink::Station &prev_state) noexcept {
     auto &endpoint = station.endpoint;
     klog("[pectin:wifi] native firmware transport stopped, restarting\n");
-    stop_mac80211_requests(endpoint);
+    pectin_wifi_stop_requests(&endpoint);
     kpi_IOLockLock(endpoint.lock);
     const bool joining = prev_state == ControlLink::Station::Joining ||
                          (endpoint.associated && !endpoint.connect_complete_sent);
@@ -693,7 +678,8 @@ void worker(void *context) noexcept {
         if (cur_st != ControlLink::Station::Joining && cur_st != ControlLink::Station::Associated &&
             !station->pending_eapol.active) {
             pectin_wifi_service_country(station->radio.worker(), &station->endpoint);
-            service_mac80211_scan(station->endpoint, irq_ok ? &station->irq : nullptr);
+            pectin_wifi_service_scan(station->radio.worker(), &station->endpoint,
+                                     irq_ok ? station->irq.view() : sdio::Dat1View{});
         }
 
         const auto st = station->radio.station();
@@ -740,93 +726,12 @@ void worker(void *context) noexcept {
 
 } // namespace
 
-void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1) noexcept {
-    kpi_IOLockLock(station.lock);
-    const bool pending = station.scan_pending;
-    if (pending) {
-        station.scan_running = true;
-        station.scan_pending = false;
-    }
-    kpi_IOLockUnlock(station.lock);
-    if (!pending) return;
-
-    bool completed = false;
-    WclScanRequest request{};
-    uint16_t channels[kFirmwareScanChannelMax];
-    ByteView ssids[kEscanMaxSsids];
-    EscanTarget target{};
-    if (pectin_wifi_read_wcl_scan_request({station.scan_request, sizeof(station.scan_request)}, &request) &&
-        pectin_wifi_build_scan_target(&request, &station.channels, &target, channels, ssids)) {
-        klog("[pectin:wifi] native WCL scan requested type=%u private=%u active=%u channels=%u ssids=%u\n",
-             request.scan_type, request.private_address, target.active, target.channel_count, target.ssid_count);
-        int16_t live_noise = 0;
-        if (pectin_wifi_link_read_noise(station.radio->worker(), &live_noise)) {
-            kpi_IOLockLock(station.lock);
-            station.cached_noise = live_noise;
-            kpi_IOLockUnlock(station.lock);
-        }
-        kpi_IOLockLock(station.lock);
-        const int16_t fallback_noise = station.cached_noise;
-        kpi_IOLockUnlock(station.lock);
-        ScanDelivery delivery{station, completed, request, target, fallback_noise, 0, 0};
-        const auto report = [](void *context, const ScanBss &bss) {
-            auto &state = *static_cast<ScanDelivery *>(context);
-            ++state.seen;
-            if (matches_scan(state, bss)) {
-                ++state.reported;
-                if (bss.phy_noise == 0 && state.fallback_noise < 0 && state.fallback_noise >= -127) {
-                    ScanBss copy = bss;
-                    copy.phy_noise = state.fallback_noise;
-                    copy.snr = static_cast<int16_t>(copy.rssi > copy.phy_noise ? copy.rssi - copy.phy_noise : 0);
-                    pectin_wifi_post_scan(&state.station.wcl, &state.completed, &copy, 0, state.station.scan_event);
-                } else {
-                    pectin_wifi_post_scan(&state.station.wcl, &state.completed, &bss, 0, state.station.scan_event);
-                }
-            }
-        };
-        ControlLink::ScanCompletion completion{};
-        const auto interrupt = dat1 ? dat1->view() : sdio::Dat1View{};
-        const bool ok = pectin_wifi_link_scan(station.radio->worker(), interrupt, report, &delivery, &completion, &target);
-        if (pectin_wifi_link_read_noise(station.radio->worker(), &live_noise)) {
-            kpi_IOLockLock(station.lock);
-            station.cached_noise = live_noise;
-            kpi_IOLockUnlock(station.lock);
-        }
-        const auto status = ok ? 0u : (completion.received && completion.firmware_status
-            ? pectin_wifi_wcl_scan_status(completion.firmware_status) : static_cast<uint32_t>(kIOReturnError));
-        pectin_wifi_post_scan(&station.wcl, &completed, nullptr, status, station.scan_event);
-        klog("[pectin:wifi] native WCL scan complete status=0x%x seen=%u reported=%u\n",
-             status, delivery.seen, delivery.reported);
-    } else {
-        klog("[pectin:wifi] native WCL scan has no eligible channels (requested=%u active=%u)\n",
-             request.channel_count, request.scan_type == 1);
-        pectin_wifi_post_scan(&station.wcl, &completed, nullptr, static_cast<uint32_t>(kIOReturnBadArgument),
-                              station.scan_event);
-    }
-    kpi_IOLockLock(station.lock);
-    station.scan_running = false;
-    kpi_IOLockUnlock(station.lock);
-}
-
-void stop_mac80211_requests(StationEndpoint &station) noexcept {
-    kpi_IOLockLock(station.lock);
-    station.accepting = false;
-    const bool queued = station.scan_pending;
-    station.scan_pending = false;
-    kpi_IOLockUnlock(station.lock);
-    if (queued) {
-        bool completed = false;
-        pectin_wifi_post_scan(&station.wcl, &completed, nullptr, static_cast<uint32_t>(kIOReturnOffline), station.scan_event);
-    }
-}
-
 extern "C" bool pectin_wifi_start_station(bool is_d0, const IoMapping *firmware,
                                           const FirmwareDescriptor *descriptor) noexcept {
     void *memory = kpi_IOMallocData(sizeof(NativeStation));
     if (!memory) return false;
     auto *station = new (memory) NativeStation;
     mem_zero(&station->endpoint, sizeof(station->endpoint));
-    station->endpoint.radio = &station->radio;
     station->endpoint.lock = kpi_IOLockAlloc();
     station->firmware.mapping() = *firmware;
     station->descriptor = *descriptor;

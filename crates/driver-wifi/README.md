@@ -30,9 +30,9 @@ FIFO write. The reference profile retains its original 802.1D priority, flow and
 [Receive](src/link_ffi/receive.rs) reads 64 bytes first and bounds the remaining transfer by the channel limit.
 The worker updates credits from the descriptor and then from the validated aggregate header. It validates all
 subframes before delivering the first one. [Firmware events](src/link_ffi/station/events.rs) update the association,
-roaming and scan records on that same worker. Only the primary interface contributes scan results, and each
-report borrows its SSID and information elements until the native callback returns. No controller pointer or
-event dispatch method crosses the receive boundary.
+roaming and scan records on that same worker. Only the primary interface contributes scan results. Each report
+borrows its SSID and information elements through synchronous join selection or WCL delivery. No controller
+pointer or event dispatch method crosses the receive boundary.
 
 [Station setup](src/link_ffi/station.rs) preserves the existing event mask, then enables the seven association
 events and installs the callbacks only after all required commands succeed. Data delivery requires a primary
@@ -46,8 +46,8 @@ a trailing zero only when the caller allows it and the destination has room. The
 PMK or key command immediately after the FIFO operation, including a failed write. Each service pass polls once
 and drains up to 64 frames.
 
-Each [scan](src/link_ffi/scan.rs) renews the card deadline, retains the six-second scan window and borrows its
-report context only through completion. The worker waits for DAT1 when available and polls every 2 ms otherwise.
+Each [scan](src/link_ffi/scan.rs) renews the card deadline, retains the six-second scan window and borrows
+the target slices through completion. The worker waits for DAT1 when available and polls every 2 ms otherwise.
 A blocked transmit gets another attempt after 1 ms. The interrupt latch and registration remain separate. The
 hosted fixture uses its original registration limit and advances the virtual clock to the next frame or deadline.
 
@@ -143,8 +143,15 @@ The [WCL reader](src/apple.rs) uses the same channel decoder for join candidates
 The [join plan](src/apple_ffi.rs) lists each valid primary channel once in request order. Rust ranks
 matching BSSIDs, restores a hidden network's name for the selected beacon and keeps the first candidate
 for a failed submission. The worker holds the request and plan throughout the synchronous scan. The
-hosted session supplies the scripted rank and records the reported name. Scan delivery honors the original BSSID
-and SSID list. A single directed name changes probing only.
+hosted session supplies the scripted rank and records the reported name.
+
+The [scan worker](src/link_ffi/station/endpoint/scan.rs) follows `wifi_native_boot.cpp` at `f7858d46`. The
+registry validates the full request before queueing it. The worker sets `scan_running` under the endpoint lock
+before reading the queued bytes. The registry refuses a replacement while that bit is set. An abort can only
+cancel a pending scan. The worker releases the lock before firmware commands and WCL delivery. It samples noise
+before and after a valid scan and uses the cached noise only for records with no reading. The
+[scan decoder](src/apple/scan.rs) matches the original BSSID and SSID list. A directed name changes probing only.
+The raw target arrays from `cyw43455_scan.hpp` remain in the malformed-input fixture under `cfg(test)` only.
 
 The [schedule](src/worker.rs) selects the telemetry interval and the next wait. With DAT1 enabled, queued
 receive work, more transmit work or a pending join retry takes another pass before interrupt rearming.

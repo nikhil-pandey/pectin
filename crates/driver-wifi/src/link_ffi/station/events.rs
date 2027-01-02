@@ -1,5 +1,6 @@
 //! Firmware event delivery, association and roaming from cyw43455_link.cpp at 0b6a3ac8.
 use super::{Active, Association, Events};
+use crate::link_ffi::scan::Consumer;
 #[cfg(native_wifi_reference)]
 use crate::link_host::reference::scan as profile;
 #[cfg(not(native_wifi_reference))]
@@ -7,8 +8,6 @@ use crate::station as profile;
 #[cfg(target_os = "none")]
 use crate::station::mac_number;
 use crate::station::{FirmwareEvent, SaeRequest};
-use crate::station_ffi::ScanBss;
-use core::mem::MaybeUninit;
 #[cfg(target_os = "none")]
 use pectin_kernel_iokit::log_words;
 
@@ -132,10 +131,10 @@ impl Active<'_> {
             scan.pending = false;
             return;
         }
-        let mut output = MaybeUninit::uninit();
-        let parsed = profile::parse_bss(event.payload, Some(scan.id))
-            .map(|bss| ScanBss::write(&mut output, bss));
-        let Some(bss) = parsed else {
+        // Keep the borrowed result in its parser slot. Moving the full
+        // record here can emit a memcpy that uses XNU's reserved x18.
+        let mut parsed = profile::parse_bss(event.payload, Some(scan.id));
+        let Some(bss) = parsed.as_mut() else {
             scan.invalid = scan.invalid.wrapping_add(1);
             return;
         };
@@ -144,14 +143,11 @@ impl Active<'_> {
             scan.strongest_chanspec = bss.chanspec;
         }
         scan.reports = scan.reports.wrapping_add(1);
-        let report = scan.report;
-        let context = scan.context;
-        if let Some(selection) = &mut self.selection {
-            selection.consider(bss);
-        } else if let Some(report) = report {
-            // SAFETY: The scanner keeps its native report context alive
-            // until it clears this callback. Both views borrow this event.
-            unsafe { report(context, bss) }
+        match &mut self.consumer {
+            Consumer::Passive => {}
+            Consumer::Join(selection) => selection.consider(bss),
+            #[cfg(all(target_os = "none", not(feature = "debug-station")))]
+            Consumer::Wcl(delivery) => delivery.report(bss),
         }
     }
 

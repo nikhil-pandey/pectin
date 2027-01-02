@@ -4,10 +4,12 @@
     reason = "26B131 command gate, borrowed station and WCL event buffers"
 )]
 
+#[cfg(not(feature = "debug-station"))]
 use crate::apple;
 use crate::notifications::{self, Notice};
 use crate::reports::{self, Quality};
-use crate::station_ffi::ScanBss;
+#[cfg(not(feature = "debug-station"))]
+use crate::station::ScanBss;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
@@ -162,25 +164,15 @@ pub unsafe extern "C" fn pectin_wifi_post_quality(target: &Target, link: &Qualit
 /// # Safety
 /// Retain the station target and any BSS with its byte views. Lend the
 /// completion flag and separate event storage exclusively across the post.
-// SAFETY: Only the radio worker dispatches a scan or completes a stopped request.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_post_scan(
+#[cfg(not(feature = "debug-station"))]
+pub(crate) unsafe fn post_scan(
     target: &Target,
     completed: &mut bool,
-    bss: Option<&ScanBss>,
+    bss: Option<&ScanBss<'_>>,
     status: u32,
     storage: &mut [MaybeUninit<u8>; apple::BEACON_HEADER + apple::BEACON_IE_MAX],
 ) {
-    let record = if let Some(bss) = bss {
-        // SAFETY: The callback holds this BSS through encoding.
-        let Some(record) = (unsafe { bss.as_bss() }) else {
-            return;
-        };
-        Some(record)
-    } else {
-        None
-    };
-    let event = apple::scan_event(completed, record.as_ref(), status, storage);
+    let event = apple::scan_event(completed, bss, status, storage);
     if event.bytes != 0 {
         // SAFETY: The encoder publishes only the initialized prefix within
         // this buffer. The gate copies it before the worker can reuse storage.

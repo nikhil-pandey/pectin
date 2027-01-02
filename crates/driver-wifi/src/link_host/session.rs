@@ -21,8 +21,8 @@ pub(crate) struct Target<'a> {
     reported: Option<&'a mut Vec<u8>>,
 }
 
-impl Target<'_> {
-    pub(crate) fn channels(&self) -> &[u16] {
+impl<'a> Target<'a> {
+    pub(crate) fn channels(&self) -> &'a [u16] {
         self.channels
     }
 

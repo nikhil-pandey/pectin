@@ -5,29 +5,28 @@
 )]
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
-use core::slice;
 
-use crate::apple::{
-    self, Authentication, FIRMWARE_CHANNELS, FirmwareChannel, Inventory, JoinResult,
-    SUPPORTED_BYTES,
-};
+use crate::apple::{self, Authentication, FirmwareChannel, Inventory, JoinResult, SUPPORTED_BYTES};
+use crate::station;
 #[cfg(target_os = "none")]
 use crate::station::StationBss;
-use crate::station::{self, MAX_SSIDS, copy_field};
-use crate::station_ffi::{ByteView, EscanTarget, ScanBss};
+use crate::station_ffi::ByteView;
 use crate::worker::{self, FailedJoin, Failure, JoinSource, WorkerSchedule};
 
+#[cfg(all(target_os = "none", not(feature = "debug-station")))]
 #[repr(C)]
 pub struct ScanRequest {
     private_address: bool,
     scan_type: u32,
-    bssid: [MaybeUninit<u8>; 6],
-    channel_count: u32,
-    ssid_count: u32,
-    name: ByteView,
-    channels: ByteView,
-    ssids: ByteView,
 }
+
+#[cfg(all(target_os = "none", not(feature = "debug-station")))]
+const _: () = {
+    assert!(size_of::<ScanRequest>() == 8 && align_of::<ScanRequest>() == 4);
+    assert!(
+        offset_of!(ScanRequest, private_address) == 0 && offset_of!(ScanRequest, scan_type) == 4
+    );
+};
 
 #[repr(C)]
 pub struct JoinRequest {
@@ -61,13 +60,6 @@ const _: () = {
     assert!(size_of::<Inventory>() == 1072 && align_of::<Inventory>() == 4);
     assert!(offset_of!(Inventory, count) == 0 && offset_of!(Inventory, country) == 4);
     assert!(offset_of!(Inventory, entries) == 8);
-    assert!(size_of::<ScanRequest>() == 72 && align_of::<ScanRequest>() == 8);
-    assert!(
-        offset_of!(ScanRequest, private_address) == 0 && offset_of!(ScanRequest, scan_type) == 4
-    );
-    assert!(offset_of!(ScanRequest, bssid) == 8 && offset_of!(ScanRequest, channel_count) == 16);
-    assert!(offset_of!(ScanRequest, ssid_count) == 20 && offset_of!(ScanRequest, name) == 24);
-    assert!(offset_of!(ScanRequest, channels) == 40 && offset_of!(ScanRequest, ssids) == 56);
     assert!(size_of::<JoinRequest>() == 64 && align_of::<JoinRequest>() == 8);
     assert!(offset_of!(JoinRequest, authentication) == 0 && offset_of!(JoinRequest, ssid) == 8);
     assert!(
@@ -111,8 +103,9 @@ pub unsafe extern "C" fn pectin_wifi_write_supported_channels(
 
 /// # Safety
 /// Supply a stable initialized message and distinct, exclusively writable
-/// aligned result. Retain the message while using any returned view.
-// SAFETY: The native scan worker and registry retain each borrowed request.
+/// aligned result. The registry retains only the type and privacy flag.
+// SAFETY: The WCL registry keeps the input alive until validation returns.
+#[cfg(all(target_os = "none", not(feature = "debug-station")))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_wifi_read_wcl_scan_request(
     wire: ByteView,
@@ -125,106 +118,11 @@ pub unsafe extern "C" fn pectin_wifi_read_wcl_scan_request(
     let Some(request) = unsafe { wire.as_slice() }.and_then(apple::scan_request) else {
         return false;
     };
-    let out = out.write(ScanRequest {
+    out.write(ScanRequest {
         private_address: request.private_address,
         scan_type: request.scan_type,
-        bssid: [MaybeUninit::uninit(); 6],
-        channel_count: request.channel_count,
-        ssid_count: request.ssid_count,
-        name: request.name.into(),
-        channels: request.channels.into(),
-        ssids: request.ssids.into(),
     });
-    // Use the same bounded field copy as the beacon encoder. A six-byte
-    // aggregate copy pulls in the freestanding memcpy that clobbers x18.
-    copy_field(&mut out.bssid, request.bssid);
     true
-}
-
-/// # Safety
-/// Lend the initialized request, its backing bytes and allowed inventory
-/// immutably. Lend three disjoint, aligned output objects exclusively. Keep
-/// the arrays and request alive for the duration of the targeted scan.
-// SAFETY: service_mac80211_scan owns the arrays through the radio call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_build_scan_target(
-    request: &ScanRequest,
-    allowed: &Inventory,
-    target: &mut MaybeUninit<EscanTarget>,
-    channels: &mut [MaybeUninit<u16>; FIRMWARE_CHANNELS],
-    ssids: &mut [MaybeUninit<ByteView>; MAX_SSIDS],
-) -> bool {
-    // SAFETY: Both record arrays belong to the live, immutable scan request.
-    let requested = unsafe { request.channels.as_slice() }.unwrap_or_default();
-    let Some(plan) = apple::scan_target(
-        request.scan_type,
-        request.name.count != 0,
-        request.channel_count,
-        request.ssid_count,
-        requested,
-        allowed,
-        channels,
-    ) else {
-        return false;
-    };
-    // SAFETY: The worker holds both views into the immutable request.
-    let (name, records) = unsafe {
-        (
-            request.name.as_slice().unwrap_or_default(),
-            request.ssids.as_slice().unwrap_or_default(),
-        )
-    };
-    let success = plan.names(name, records, request.ssid_count, |index, ssid| {
-        // scan_target already checked the protocol limit on the record count.
-        if let Some(slot) = ssids.get_mut(index) {
-            slot.write(ssid.into());
-        }
-    });
-    target.write(EscanTarget {
-        active: plan.active,
-        channels: channels.as_ptr().cast(),
-        channel_count: plan.channel_count,
-        ssids: ssids.as_ptr().cast(),
-        ssid_count: if plan.single { 1 } else { request.ssid_count },
-    });
-    success
-}
-
-/// # Safety
-/// Keep the requested BSSID, SSID records, populated channel list and
-/// firmware record with its byte views immutable until return.
-// SAFETY: ScanDelivery holds the request and target during each scan callback.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_matches_scan(
-    wanted: &[u8; 6],
-    ssids: ByteView,
-    target: &EscanTarget,
-    bss: &ScanBss,
-) -> bool {
-    let count = target.channel_count as usize;
-    if !(1..=FIRMWARE_CHANNELS).contains(&count)
-        || target.channels.is_null()
-        || !target.channels.is_aligned()
-    {
-        return false;
-    }
-    // SAFETY: build_scan_target populated this aligned prefix of the worker's array.
-    let channels = unsafe { slice::from_raw_parts(target.channels, count) };
-    // SAFETY: The SSID list borrows the worker's WCL request.
-    let Some(ssids) = (unsafe { ssids.as_slice() }) else {
-        return false;
-    };
-    // SAFETY: The firmware record remains live through the synchronous callback.
-    let Some(ref record) = (unsafe { bss.as_bss() }) else {
-        return false;
-    };
-    apple::matches_scan(wanted, ssids, channels, record)
-}
-
-// SAFETY: apple_wcl.hpp supplies the firmware status by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_wcl_scan_status(status: u32) -> u32 {
-    apple::scan_status(status)
 }
 
 // Worker-local state from wifi_native_join_worker.cpp at e15c9aa1. Only
@@ -305,19 +203,17 @@ impl JoinPlan {
 /// Retain the prepared plan's borrowed request and the firmware record.
 /// Exclusively lend separate station and plan outputs during selection.
 #[cfg(target_os = "none")]
-pub(crate) unsafe fn select_wcl_join(
-    plan: &mut JoinPlan,
-    bss: &ScanBss,
+pub(crate) unsafe fn select_wcl_join<'a>(
+    plan: &'a mut JoinPlan,
+    record: &mut station::ScanBss<'a>,
     previous: Option<u32>,
     selected: &mut StationBss,
 ) -> u32 {
     // SAFETY: Both views refer to the original association request, and
-    // the firmware result remains live until the scan callback returns.
-    let (Some(ssid), Some(candidates), Some(ref mut record)) = (
-        unsafe { plan.ssid.as_slice() },
-        unsafe { plan.candidates.as_slice() },
-        unsafe { bss.as_bss() },
-    ) else {
+    // the station holds it throughout the synchronous selection.
+    let (Some(ssid), Some(candidates)) = (unsafe { plan.ssid.as_slice() }, unsafe {
+        plan.candidates.as_slice()
+    }) else {
         return u32::MAX;
     };
     // Only an AP selected by macOS may supply a missing beacon name.

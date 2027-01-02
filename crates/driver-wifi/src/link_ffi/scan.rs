@@ -1,15 +1,17 @@
 //! Radio-worker scan loop and DAT1 waits from cyw43455_link.cpp at 3c52bbdb.
-use super::station::Report;
-use super::{Active, Port, Worker};
+#[cfg(native_wifi_link)]
+use super::Worker;
+use super::{Active, Port};
 #[cfg(target_os = "none")]
 use crate::dat1_ffi::{Filter, Registration};
 #[cfg(native_wifi_link)]
 use crate::link_host::radio;
 use crate::station::TARGETED_BYTES;
-use crate::station_ffi::EscanTarget;
+#[cfg(all(target_os = "none", not(feature = "debug-station")))]
 use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of};
-use core::ptr;
+use core::mem::MaybeUninit;
+#[cfg(all(target_os = "none", not(feature = "debug-station")))]
+use core::mem::offset_of;
 #[cfg(target_os = "none")]
 use pectin_kernel_iokit::log_words;
 
@@ -17,25 +19,23 @@ const TIMEOUT_US: u64 = 6_000_000;
 const MORE: u8 = 1;
 const RETRY: u8 = 2;
 
-#[repr(C)]
-struct Completion {
-    received: bool,
-    firmware_status: u32,
+// The worker delivers each borrowed firmware record synchronously to
+// exactly one consumer. No report pointer survives in the station.
+pub(super) enum Consumer<'a> {
+    Passive,
+    Join(super::station::join::Selection<'a>),
+    #[cfg(all(target_os = "none", not(feature = "debug-station")))]
+    Wcl(super::station::endpoint::Delivery<'a>),
 }
 
 #[repr(C)]
-#[cfg(target_os = "none")]
-struct Dat1View {
+#[cfg(all(target_os = "none", not(feature = "debug-station")))]
+pub(super) struct Dat1View {
     filter: *const c_void,
     registration: *mut c_void,
 }
 
-const _: () = {
-    assert!(size_of::<Completion>() == 8 && align_of::<Completion>() == 4);
-    assert!(offset_of!(Completion, received) == 0 && offset_of!(Completion, firmware_status) == 4);
-};
-
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", not(feature = "debug-station")))]
 const _: () = {
     assert!(size_of::<Dat1View>() == 16 && align_of::<Dat1View>() == 8);
     assert!(offset_of!(Dat1View, filter) == 0 && offset_of!(Dat1View, registration) == 8);
@@ -101,12 +101,16 @@ fn deadline(us: u64) -> u64 {
     }
 }
 
+struct Target<'a> {
+    active: bool,
+    channels: &'a [u16],
+    names: &'a [&'a [u8]],
+}
+
 struct Request<'a> {
     interrupt: Option<Interrupt<'a>>,
-    report: Option<Report>,
-    context: *mut c_void,
-    completion: Option<&'a mut Completion>,
-    target: &'a EscanTarget,
+    completion: Option<u32>,
+    target: &'a Target<'a>,
 }
 
 impl Request<'_> {
@@ -116,14 +120,18 @@ impl Request<'_> {
         version2: bool,
         id: u16,
     ) -> Option<&'a [u8]> {
-        // SAFETY: Request borrows the target arrays for the scan.
-        // Both profiles write a separate full-sized request buffer.
-        let size = unsafe {
-            crate::station_ffi::pack_escan(storage.as_mut_ptr(), version2, id, Some(self.target))
-        };
-        if size == 0 {
-            return None;
-        }
+        #[cfg(native_wifi_reference)]
+        use crate::link_host::reference::scan::pack_escan as pack;
+        #[cfg(not(native_wifi_reference))]
+        use crate::station::pack_escan as pack;
+        let size = pack(
+            storage,
+            version2,
+            id,
+            self.target.active,
+            self.target.channels,
+            self.target.names.iter().copied().map(Some),
+        )?;
         let prefix = storage.get(..size as usize)?;
         // SAFETY: A successful pack initialized exactly this command prefix.
         Some(unsafe { prefix.assume_init_ref() })
@@ -160,8 +168,6 @@ impl Active<'_> {
                 filter,
                 registration,
             }),
-            report: None,
-            context: ptr::null_mut(),
             completion: None,
             target: &PASSIVE,
         })
@@ -185,16 +191,15 @@ impl Active<'_> {
             }
             slots
         };
-        let targeted = EscanTarget {
-            channels: channels.as_ptr(),
-            channel_count: channels.len() as u32,
+        let targeted = Target {
+            channels,
             ..PASSIVE
         };
         let mut scanner = Active {
             worker: self.worker,
-            selection: Some(selection),
+            consumer: Consumer::Join(selection),
         };
-        let attempts = if targeted.channel_count == 0 { 0 } else { 2 };
+        let attempts = if targeted.channels.is_empty() { 0 } else { 2 };
         for attempt in 0..=attempts {
             let target = if attempt == attempts {
                 &PASSIVE
@@ -205,16 +210,10 @@ impl Active<'_> {
             // failed scan. Only a miss warrants another targeted or full scan.
             scanner.scan(&mut Request {
                 interrupt: None,
-                report: None,
-                context: ptr::null_mut(),
                 completion: None,
                 target,
             });
-            if scanner
-                .selection
-                .as_ref()
-                .is_some_and(|current| current.found())
-            {
+            if matches!(&scanner.consumer, Consumer::Join(selection) if selection.found()) {
                 return true;
             }
         }
@@ -228,10 +227,7 @@ impl Active<'_> {
         self.transport().split().1.host.begin_probe();
         #[cfg(native_wifi_link)]
         radio::renew();
-        if let Some(completion) = request.completion.as_mut() {
-            completion.received = false;
-            completion.firmware_status = 0;
-        }
+        request.completion = None;
         let version2 = self.get(c"scan_ver", &mut [0; 4]);
         if !version2 && self.transport().firmware_status != (-23i32) as u32 {
             return false;
@@ -260,16 +256,12 @@ impl Active<'_> {
         let Some(command) = request.pack(&mut storage, version2, scan.id) else {
             return false;
         };
-        scan.report = request.report;
-        scan.context = request.context;
         scan.pending = true;
         // Delivery is synchronous, including events received while waiting
-        // for the escan reply. Clear the borrow even if the command fails.
+        // for the escan reply. Clear pending even if the command fails.
         let result = self.iovar(c"escan", command) && self.wait_scan(request, version2);
         let scan = &mut self.events().scan;
         scan.pending = false;
-        scan.report = None;
-        scan.context = ptr::null_mut();
         result
     }
 
@@ -334,10 +326,7 @@ impl Active<'_> {
             }
             return false;
         }
-        if let Some(completion) = request.completion.as_mut() {
-            completion.received = true;
-            completion.firmware_status = scan.status;
-        }
+        request.completion = Some(scan.status);
         #[cfg(target_os = "none")]
         // SAFETY: A static string and five numeric stack words. The RSSI
         // is promoted to int and the channel to unsigned for the log.
@@ -363,12 +352,10 @@ impl Active<'_> {
     }
 }
 
-const PASSIVE: EscanTarget = EscanTarget {
+const PASSIVE: Target<'static> = Target {
     active: false,
-    channels: ptr::null(),
-    channel_count: 0,
-    ssids: ptr::null(),
-    ssid_count: 0,
+    channels: &[],
+    names: &[],
 };
 
 #[cfg(native_wifi_link)]
@@ -379,37 +366,39 @@ impl Worker {
     pub(crate) unsafe fn passive_scan(&self, host: &radio::Interrupt) -> bool {
         Active::new(self).scan(&mut Request {
             interrupt: Some(Interrupt { host }),
-            report: None,
-            context: ptr::null_mut(),
             completion: None,
             target: &PASSIVE,
         })
     }
 }
 
-// SAFETY: Native callers lend a matching registered interrupt when present,
-// a station worker, a separate completion slot, and a readable target and its
-// arrays through the last callback. Each report context lives until return.
-#[cfg(target_os = "none")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_scan(
-    worker: Worker,
-    dat1: Dat1View,
-    report: Option<Report>,
-    context: *mut c_void,
-    completion: Option<&mut Completion>,
-    target: Option<&EscanTarget>,
-) -> bool {
-    // SAFETY: A non-null view borrows the station's stable shared filter.
-    let interrupt = unsafe { dat1.filter.cast::<Filter>().as_ref() }.map(|filter| Interrupt {
-        filter,
-        registration: dat1.registration.cast(),
-    });
-    Active::new(&worker).scan(&mut Request {
-        interrupt,
-        report,
-        context,
-        completion,
-        target: target.unwrap_or(&PASSIVE),
-    })
+#[cfg(all(target_os = "none", not(feature = "debug-station")))]
+impl Active<'_> {
+    /// # Safety
+    /// A populated view must refer to the registered interrupt for this
+    /// worker and lend its registration exclusively until the scan returns.
+    pub(super) unsafe fn native_scan(
+        &mut self,
+        dat1: Dat1View,
+        active: bool,
+        channels: &[u16],
+        names: &[&[u8]],
+    ) -> (bool, Option<u32>) {
+        // SAFETY: A non-null view borrows the station's stable shared filter.
+        let interrupt = unsafe { dat1.filter.cast::<Filter>().as_ref() }.map(|filter| Interrupt {
+            filter,
+            registration: dat1.registration.cast(),
+        });
+        let mut request = Request {
+            interrupt,
+            completion: None,
+            target: &Target {
+                active,
+                channels,
+                names,
+            },
+        };
+        let ok = self.scan(&mut request);
+        (ok, request.completion)
+    }
 }

@@ -50,19 +50,10 @@ struct WclJoinPlan {
 struct WclScanRequest {
     bool private_address;
     uint32_t scan_type;
-    uint8_t bssid[6];
-    unsigned channel_count;
-    unsigned ssid_count;
-    // The name of the one network to look for, such as a hidden network to join. Empty in other scans.
-    ByteView name;
-    // The name, channel and SSID records borrow the request buffer.
-    ByteView channels;
-    ByteView ssids;
 };
 
 static_assert(kWclScanRequestBytes == 0x1550 && kWclAssociateBytes == 0x6fc);
 static_assert(kWclBeaconHeaderBytes == 0x44 && kWclBeaconIeMax == 2048);
-static_assert(kEscanMaxSsids == 10 && kEscanMaxChannels == 400);
 struct IO80211Controller;
 struct IO80211SkywalkInterface;
 struct LinkQuality;
@@ -82,11 +73,8 @@ static_assert(sizeof(WclKernelTarget) == 24 && alignof(WclKernelTarget) == 8);
 static_assert(offsetof(WclKernelTarget, controller) == 0 && offsetof(WclKernelTarget, station) == 8);
 static_assert(offsetof(WclKernelTarget, gate) == 16);
 static_assert(sizeof(WclNotice) == 4 && alignof(WclNotice) == 4);
-static_assert(sizeof(WclScanRequest) == 72 && alignof(WclScanRequest) == 8);
+static_assert(sizeof(WclScanRequest) == 8 && alignof(WclScanRequest) == 4);
 static_assert(offsetof(WclScanRequest, private_address) == 0 && offsetof(WclScanRequest, scan_type) == 4);
-static_assert(offsetof(WclScanRequest, bssid) == 8 && offsetof(WclScanRequest, channel_count) == 16);
-static_assert(offsetof(WclScanRequest, ssid_count) == 20 && offsetof(WclScanRequest, name) == 24);
-static_assert(offsetof(WclScanRequest, channels) == 40 && offsetof(WclScanRequest, ssids) == 56);
 static_assert(sizeof(WclJoinPlan) == 2216 && alignof(WclJoinPlan) == 8);
 static_assert(offsetof(WclJoinPlan, ssid) == 0 && offsetof(WclJoinPlan, rsn) == 16);
 static_assert(offsetof(WclJoinPlan, candidates) == 32 && offsetof(WclJoinPlan, candidate_count) == 48);
@@ -107,15 +95,9 @@ static_assert(static_cast<unsigned>(JoinRequestResult::Valid) == 0 &&
               static_cast<unsigned>(JoinRequestResult::Invalid) == 1 &&
               static_cast<unsigned>(JoinRequestResult::UnsupportedAuthentication) == 2);
 
-// Request views point into the original WCL message. The radio worker keeps it
-// alive through target selection, scan delivery and join candidate ranking.
+// The radio worker keeps join request views live through candidate ranking.
 extern "C" {
 bool pectin_wifi_read_wcl_scan_request(ByteView, WclScanRequest *) noexcept;
-bool pectin_wifi_build_scan_target(const WclScanRequest *, const FirmwareScanChannels *, EscanTarget *,
-                                   uint16_t *, ByteView *) noexcept;
-bool pectin_wifi_matches_scan(const uint8_t *, ByteView, const EscanTarget *, const ScanBss *) noexcept;
-uint32_t pectin_wifi_wcl_scan_status(uint32_t) noexcept;
-void pectin_wifi_post_scan(const WclKernelTarget *, bool *, const ScanBss *, uint32_t, uint8_t *) noexcept;
 void pectin_wifi_notify(const WclKernelTarget *, WclNotice, const uint8_t *, uint16_t) noexcept;
 void pectin_wifi_post_quality(const WclKernelTarget *, const LinkQuality *) noexcept;
 bool pectin_wifi_prepare_wcl_join(ByteView, WclJoinPlan *) noexcept;

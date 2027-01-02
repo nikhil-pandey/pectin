@@ -18,7 +18,6 @@ struct PendingCipherKey {
 struct StationEndpoint {
     static constexpr unsigned kKeyRingSize = 8;
 
-    ControlLink *radio;
     IOLock *lock;
     uint8_t address[6];
     uint8_t radio_address[6];
@@ -74,16 +73,23 @@ struct StationEndpoint {
     }
 };
 
-static_assert(sizeof(StationEndpoint) == 17952 && alignof(StationEndpoint) == 8);
-static_assert(offsetof(StationEndpoint, lock) == 8 && offsetof(StationEndpoint, address) == 16);
-static_assert(offsetof(StationEndpoint, radio_address) == 22 && offsetof(StationEndpoint, pending_address) == 28);
-static_assert(offsetof(StationEndpoint, mac_pending) == 34 && offsetof(StationEndpoint, radio_up) == 36);
-static_assert(offsetof(StationEndpoint, power_pending) == 37 && offsetof(StationEndpoint, power_target) == 38);
-static_assert(offsetof(StationEndpoint, announce_pending) == 39 && offsetof(StationEndpoint, country_pending) == 40);
-static_assert(offsetof(StationEndpoint, pending_country) == 41 && offsetof(StationEndpoint, join_pending) == 46);
-static_assert(offsetof(StationEndpoint, associated) == 50 && offsetof(StationEndpoint, connected) == 51);
-static_assert(offsetof(StationEndpoint, channels) == 56 && offsetof(StationEndpoint, active_bss) == 1128);
-static_assert(offsetof(StationEndpoint, wcl) == 13760 && offsetof(StationEndpoint, pool) == 13784);
+static_assert(sizeof(StationEndpoint) == 17944 && alignof(StationEndpoint) == 8);
+static_assert(offsetof(StationEndpoint, lock) == 0 && offsetof(StationEndpoint, address) == 8);
+static_assert(offsetof(StationEndpoint, radio_address) == 14 && offsetof(StationEndpoint, pending_address) == 20);
+static_assert(offsetof(StationEndpoint, mac_pending) == 26 && offsetof(StationEndpoint, radio_up) == 28);
+static_assert(offsetof(StationEndpoint, power_pending) == 29 && offsetof(StationEndpoint, power_target) == 30);
+static_assert(offsetof(StationEndpoint, announce_pending) == 31 && offsetof(StationEndpoint, country_pending) == 32);
+static_assert(offsetof(StationEndpoint, pending_country) == 33 && offsetof(StationEndpoint, join_pending) == 38);
+static_assert(offsetof(StationEndpoint, associated) == 42 && offsetof(StationEndpoint, connected) == 43);
+static_assert(offsetof(StationEndpoint, channels) == 48 && offsetof(StationEndpoint, active_bss) == 1120);
+static_assert(offsetof(StationEndpoint, accepting) == 27 && offsetof(StationEndpoint, scan_pending) == 36);
+static_assert(offsetof(StationEndpoint, scan_running) == 37 && offsetof(StationEndpoint, cached_noise) == 3610);
+static_assert(offsetof(StationEndpoint, scan_request) == 3640 && offsetof(StationEndpoint, scan_event) == 9096);
+static_assert(offsetof(StationEndpoint, join_request) == 11212);
+static_assert(static_cast<uint32_t>(kIOReturnBadArgument) == 0xe00002c2u);
+static_assert(static_cast<uint32_t>(kIOReturnOffline) == 0xe00002d9u);
+static_assert(static_cast<uint32_t>(kIOReturnError) == 0xe00002bcu);
+static_assert(offsetof(StationEndpoint, wcl) == 13752 && offsetof(StationEndpoint, pool) == 13776);
 
 extern "C" void pectin_wifi_initial_channels(LinkWorker, StationEndpoint *) noexcept;
 extern "C" bool pectin_wifi_service_power(LinkWorker, StationEndpoint *) noexcept;
@@ -92,7 +98,7 @@ extern "C" void pectin_wifi_service_address(LinkWorker, StationEndpoint *) noexc
 
 bool start_mac80211_service(StationEndpoint &station) noexcept;
 bool publish_mac80211_availability(bool available) noexcept;
-void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1 = nullptr) noexcept;
-void stop_mac80211_requests(StationEndpoint &station) noexcept;
+extern "C" void pectin_wifi_service_scan(LinkWorker, StationEndpoint *, sdio::Dat1View) noexcept;
+extern "C" void pectin_wifi_stop_requests(StationEndpoint *) noexcept;
 
 } // namespace pectin::wifi::native

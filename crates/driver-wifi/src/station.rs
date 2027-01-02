@@ -75,7 +75,9 @@ pub fn parse_firmware_event(frame: &[u8]) -> Option<FirmwareEvent<'_>> {
     })
 }
 
+#[cfg(any(test, target_os = "none", native_wifi_link))]
 pub const MAX_CHANNELS: usize = 400;
+#[cfg(any(test, target_os = "none", native_wifi_link))]
 pub const MAX_SSIDS: usize = 10;
 #[cfg(any(test, target_os = "none", native_wifi_link))]
 const SSID_BYTES: usize = 36;
@@ -84,8 +86,15 @@ pub const PASSIVE_BYTES: usize = 80;
 #[cfg(any(test, target_os = "none", native_wifi_link))]
 pub const TARGETED_BYTES: usize = PASSIVE_BYTES + 2 * MAX_CHANNELS + SSID_BYTES * MAX_SSIDS;
 
+#[cfg(any(test, target_os = "none", native_wifi_link))]
+const _: () = {
+    assert!(PASSIVE_BYTES == 80 && TARGETED_BYTES == 1240);
+    assert!(MAX_CHANNELS == 400 && MAX_SSIDS == 10 && SSID_BYTES == 36);
+};
+
 // A dynamic copy_from_slice can pull in the freestanding memcpy, which uses
 // XNU's reserved x18. Use the same bounded byte loop for all variable fields.
+#[cfg(any(test, target_os = "none", native_wifi_link))]
 pub(crate) fn copy_field(destination: &mut [MaybeUninit<u8>], source: &[u8]) {
     put_bytes(&mut destination.iter_mut(), source, MaybeUninit::new);
 }
@@ -162,10 +171,10 @@ pub fn pack_escan<'a>(
 }
 
 #[cfg_attr(
-    not(any(target_os = "none", native_wifi_link, test)),
+    not(any(target_os = "none", test)),
     expect(
         dead_code,
-        reason = "Only the WCL beacon writer and Rust scan parser consume every firmware field"
+        reason = "Only WCL beacon encoding consumes all scan metadata"
     )
 )]
 pub struct ScanBss<'a> {
@@ -257,6 +266,11 @@ pub fn unicast_bssid(bssid: &[u8; 6]) -> bool {
     bssid[0] & 1 == 0 && *bssid != [0; 6]
 }
 
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn matches_bssid(wanted: &[u8; 6], reported: &[u8; 6]) -> bool {
     unicast_bssid(reported) && (*wanted == [0; 6] || wanted == reported)
 }

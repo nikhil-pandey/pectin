@@ -1,6 +1,4 @@
-//! Synchronous borrows for cyw43455_station.hpp and the scan callback.
-//! The radio worker owns each received frame through the last scan callback.
-//! Returned views point into that same buffer. No pointers are retained here.
+//! Synchronous station borrows for cyw43455_station.hpp.
 #![allow(
     unsafe_code,
     reason = "Wi-Fi C linkage and borrowed frame and command buffers"
@@ -45,6 +43,9 @@ impl From<&[u8]> for ByteView {
     }
 }
 
+// Keep the original raw target contract only for the malformed-array
+// fixture. Production scans pass Rust slices with checked lengths.
+#[cfg(test)]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EscanTarget {
@@ -55,61 +56,20 @@ pub struct EscanTarget {
     pub ssid_count: u32,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ScanBss {
-    pub bssid: [u8; 6],
-    pub chanspec: u16,
-    pub control_channel: u8,
-    pub rssi: i16,
-    pub phy_noise: i8,
-    pub snr: i16,
-    pub firmware_flags: u8,
-    pub beacon_interval: u16,
-    pub capability: u16,
-    pub ssid: ByteView,
-    pub information_elements: ByteView,
-}
-
-impl ScanBss {
-    /// # Safety
-    /// Lend the SSID and information elements immutably in their original
-    /// initialized allocations for as long as the returned record is used.
-    pub unsafe fn as_bss(&self) -> Option<station::ScanBss<'_>> {
-        Some(station::ScanBss {
-            bssid: &self.bssid,
-            chanspec: self.chanspec,
-            control_channel: self.control_channel,
-            rssi: self.rssi,
-            phy_noise: self.phy_noise,
-            snr: self.snr,
-            firmware_flags: self.firmware_flags,
-            beacon_interval: self.beacon_interval,
-            capability: self.capability,
-            // SAFETY: The caller keeps the record and both views live and unchanged.
-            ssid: unsafe { self.ssid.as_slice() }?,
-            // SAFETY: Same borrow as the SSID, possibly in the same allocation.
-            information_elements: unsafe { self.information_elements.as_slice() }?,
-        })
-    }
-}
-
 const _: () = {
     assert!(size_of::<ByteView>() == 16 && align_of::<ByteView>() == 8);
     assert!(offset_of!(ByteView, bytes) == 0 && offset_of!(ByteView, count) == 8);
+};
+
+#[cfg(test)]
+const _: () = {
     assert!(size_of::<EscanTarget>() == 40 && align_of::<EscanTarget>() == 8);
     assert!(offset_of!(EscanTarget, active) == 0 && offset_of!(EscanTarget, channels) == 8);
     assert!(offset_of!(EscanTarget, channel_count) == 16 && offset_of!(EscanTarget, ssids) == 24);
     assert!(offset_of!(EscanTarget, ssid_count) == 32);
-    assert!(size_of::<ScanBss>() == 56 && align_of::<ScanBss>() == 8);
-    assert!(offset_of!(ScanBss, bssid) == 0 && offset_of!(ScanBss, chanspec) == 6);
-    assert!(offset_of!(ScanBss, control_channel) == 8 && offset_of!(ScanBss, rssi) == 10);
-    assert!(offset_of!(ScanBss, phy_noise) == 12 && offset_of!(ScanBss, snr) == 14);
-    assert!(
-        offset_of!(ScanBss, firmware_flags) == 16 && offset_of!(ScanBss, beacon_interval) == 18
-    );
-    assert!(offset_of!(ScanBss, capability) == 20 && offset_of!(ScanBss, ssid) == 24);
-    assert!(offset_of!(ScanBss, information_elements) == 40);
+};
+
+const _: () = {
     assert!(size_of::<StationBss>() == 290 && align_of::<StationBss>() == 2);
     assert!(offset_of!(StationBss, bssid) == 0 && offset_of!(StationBss, chanspec) == 6);
     assert!(offset_of!(StationBss, rssi) == 8 && offset_of!(StationBss, rsn_bytes) == 10);
@@ -118,44 +78,17 @@ const _: () = {
     assert!(offset_of!(StationBss, rsn) == 32);
 };
 
-#[cfg(any(target_os = "none", native_wifi_link))]
-impl ScanBss {
-    // Write the result in place. Returning the record by value can emit
-    // a freestanding memcpy that clobbers the kernel's reserved x18.
-    #[inline(always)]
-    pub(crate) fn write<'a>(out: &'a mut MaybeUninit<Self>, bss: station::ScanBss<'_>) -> &'a Self {
-        let result = out.write(Self {
-            bssid: [0; 6],
-            chanspec: bss.chanspec,
-            control_channel: bss.control_channel,
-            rssi: bss.rssi,
-            phy_noise: bss.phy_noise,
-            snr: bss.snr,
-            firmware_flags: bss.firmware_flags,
-            beacon_interval: bss.beacon_interval,
-            capability: bss.capability,
-            ssid: bss.ssid.into(),
-            information_elements: bss.information_elements.into(),
-        });
-        station::write_field(&mut result.bssid, bss.bssid);
-        result
-    }
-}
-
 /// # Safety
 /// Lend PASSIVE_BYTES output slots without a target, or TARGETED_BYTES otherwise.
 /// For counts within the protocol limits, non-null arrays and names must be
 /// readable through the call and disjoint from the output.
-#[cfg(any(test, target_os = "none", native_wifi_link))]
+#[cfg(test)]
 pub(super) unsafe fn pack_escan(
     request: *mut MaybeUninit<u8>,
     version2: bool,
     sync_id: u16,
     target: Option<&EscanTarget>,
 ) -> u32 {
-    #[cfg(native_wifi_reference)]
-    use crate::link_host::reference::scan::pack_escan as pack;
-    #[cfg(not(native_wifi_reference))]
     use crate::station::pack_escan as pack;
     let Some(target) = target else {
         // SAFETY: passive_escan always passes the whole v2-sized array.
