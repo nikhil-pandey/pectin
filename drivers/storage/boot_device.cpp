@@ -18,16 +18,11 @@ namespace pectin::bootdev {
 
 namespace {
 
-inline constexpr uint32_t kFdtMaxSize = 0x100000u; /* Stage-1 records nothing larger */
-inline constexpr uint32_t kFdtHeaderSize = 40u;
+static_assert(kHostPageSize > 0 && (kHostPageSize & (kHostPageSize - 1u)) == 0u);
 
-/* Raspberry Pi BOOT_ORDER / /chosen/bootloader boot-mode codes. */
+// Raspberry Pi BOOT_ORDER codes from /chosen/bootloader.
 inline constexpr uint32_t kBootModeSd = 1u;
-inline constexpr uint32_t kBootModeNetwork = 2u;
-inline constexpr uint32_t kBootModeRpiboot = 3u;
 inline constexpr uint32_t kBootModeUsbMsd = 4u;
-inline constexpr uint32_t kBootModeNvme = 6u;
-inline constexpr uint32_t kBootModeHttp = 7u;
 
 struct State : Firmware {
     bool fdt_ok;
@@ -40,12 +35,6 @@ struct State : Firmware {
     uint32_t rtc_charge_uv;
 };
 State g{};
-
-inline uint64_t le64(const uint8_t *p) noexcept {
-    uint64_t v = 0;
-    for (uint32_t i = 0; i < 8u; ++i) v |= static_cast<uint64_t>(p[i]) << (8u * i);
-    return v;
-}
 
 bool bytes_eq(const uint8_t *a, const uint8_t *b, size_t n) noexcept {
     for (size_t i = 0; i < n; ++i) {
@@ -65,18 +54,6 @@ void format_uuid(const uint8_t (&c)[16], char (&out)[37]) noexcept {
     pectin_storage_format_uuid(c, out);
 }
 
-const char *boot_mode_name(uint32_t mode) noexcept {
-    switch (mode) {
-        case kBootModeSd: return "SD card";
-        case kBootModeNetwork: return "network";
-        case kBootModeRpiboot: return "RPIBOOT";
-        case kBootModeUsbMsd: return "USB mass storage";
-        case kBootModeNvme: return "NVMe";
-        case kBootModeHttp: return "HTTP";
-        default: return "unknown";
-    }
-}
-
 const char *walk_fdt(const uint8_t *bytes, uint32_t size, header::Target *&targets) noexcept {
     auto allocate = []() noexcept {
         return static_cast<header::Target *>(kpi_IOMallocData(sizeof(header::Target)));
@@ -94,29 +71,20 @@ const char *copy_firmware_fdt(uint8_t *&copy, uint32_t &length) noexcept {
     kpi_OSObject_release(reinterpret_cast<const OSObject *>(chosen));
     if (!prop) return "no /chosen firmware-fdt (kernel image packed without the Stage-1 FDT handover)";
     const char *why = nullptr;
-    uint64_t pa = 0, size = 0;
+    FirmwareMapping range;
     if (!kpi_OSMetaClassBase_metaCast(prop, "OSData")) {
         why = "/chosen firmware-fdt is not data";
     } else {
         const auto *data = reinterpret_cast<const OSData *>(prop);
         const auto *bytes = static_cast<const uint8_t *>(kpi_OSData_getBytesNoCopy(data));
-        if (!bytes || kpi_OSData_getLength(data) != 16u) {
-            why = "/chosen firmware-fdt has the wrong size";
-        } else {
-            pa = le64(bytes);
-            size = le64(bytes + 8);
-        }
+        if (bytes && kpi_OSData_getLength(data) != 16u) bytes = nullptr;
+        why = pectin_storage_mapping(bytes, kHostPageSize, &range);
     }
     kpi_OSObject_release(prop);
     if (why) return why;
-    if (pa == 0u) return "the firmware handed over no valid FDT in x0 (Stage-1 left firmware-fdt empty)";
-    if ((pa & 7u) != 0u || size < kFdtHeaderSize || size > kFdtMaxSize) return "firmware-fdt range is invalid";
 
-    const uint64_t page_base = pa & ~(static_cast<uint64_t>(kHostPageSize) - 1u);
-    const uint64_t offset = pa - page_base;
-    const uint64_t map_len = (offset + size + kHostPageSize - 1u) & ~(static_cast<uint64_t>(kHostPageSize) - 1u);
     // A temporary IOKit mapping of the firmware's pages, gone again once the copy is taken.
-    auto *memory = kpi_IOMemoryDescriptor_withPhysicalAddress(page_base, map_len, kIODirectionIn);
+    auto *memory = kpi_IOMemoryDescriptor_withPhysicalAddress(range.base, range.length, kIODirectionIn);
     auto *map = memory ? kpi_IOMemoryDescriptor_map(memory, 0u) : nullptr;
     const uintptr_t va = map ? kpi_IOMemoryMap_getVirtualAddress(map) : 0u;
     const auto unmap = [&] {
@@ -127,20 +95,19 @@ const char *copy_firmware_fdt(uint8_t *&copy, uint32_t &length) noexcept {
         unmap();
         return "could not map the firmware FDT";
     }
-    const uint32_t words = static_cast<uint32_t>((size + 3u) / 4u);
-    copy = static_cast<uint8_t *>(kpi_IOMallocData(static_cast<size_t>(words) * 4u));
+    copy = static_cast<uint8_t *>(kpi_IOMallocData(static_cast<size_t>(range.words) * 4u));
     if (!copy) {
         unmap();
         return "out of memory copying the firmware FDT";
     }
-    const auto *src = reinterpret_cast<const volatile uint32_t *>(va + offset);
-    for (uint32_t i = 0; i < words; ++i) {
+    const auto *src = reinterpret_cast<const volatile uint32_t *>(va + range.offset);
+    for (uint32_t i = 0; i < range.words; ++i) {
         const uint32_t w = src[i];
         mem_copy(copy + 4u * i, &w, 4u);
     }
     __asm__ volatile("dmb ld" ::: "memory");
     unmap();
-    length = static_cast<uint32_t>(size);
+    length = range.bytes;
     return nullptr;
 }
 
@@ -200,26 +167,17 @@ bool install_root_matching() noexcept {
     if (!chosen) return false;
     OSObject *existing = kpi_IORegistryEntry_copyProperty(chosen, "root-matching");
     OSObject *boot_uuid = kpi_IORegistryEntry_copyProperty(chosen, "boot-uuid");
+    char xml[256]{};
+    uint32_t length = 0;
     bool ok = false;
-    if (existing || boot_uuid) {
+    const char *selector = pectin_storage_root_matching(g.text, existing != nullptr, boot_uuid != nullptr,
+                                                         xml, &length);
+    if (selector) {
         klog("[pectin:boot] /chosen already selects root (%s); the recorded partition is not installed\n",
-             existing ? "root-matching" : "boot-uuid");
-    } else {
-        /* XNU IOFindBSDRoot: OSUnserializeXML(/chosen "root-matching") before rd= / boot-uuid. */
-        char xml[256];
-        size_t n = 0;
-        auto put = [&](const char *s) noexcept {
-            while (*s && n + 1u < sizeof(xml)) xml[n++] = *s++;
-        };
-        put("<dict><key>IOProviderClass</key><string>IOMedia</string>"
-            "<key>IOPropertyMatch</key><dict><key>UUID</key><string>");
-        put(g.text);
-        put("</string></dict></dict>");
-        xml[n] = '\0';
-        if (OSData *data = kpi_OSData_withBytes(xml, static_cast<unsigned int>(n + 1u))) {
-            ok = kpi_IORegistryEntry_setPropObj(chosen, "root-matching", reinterpret_cast<OSObject *>(data));
-            kpi_OSObject_release(reinterpret_cast<const OSObject *>(data));
-        }
+             selector);
+    } else if (OSData *data = kpi_OSData_withBytes(xml, length)) {
+        ok = kpi_IORegistryEntry_setPropObj(chosen, "root-matching", reinterpret_cast<OSObject *>(data));
+        kpi_OSObject_release(reinterpret_cast<const OSObject *>(data));
     }
     if (existing) kpi_OSObject_release(existing);
     if (boot_uuid) kpi_OSObject_release(boot_uuid);
@@ -230,13 +188,11 @@ bool install_root_matching() noexcept {
 }  // namespace
 
 const char *hdmi_audio_route(uint32_t port, uint32_t &dma_request) noexcept {
-    if (port >= 2 || !g.fdt_ok || !g.dma40_compatible || g.dma40_cells != 1 ||
-        !hdmi_dma::available(g.dma40_channel_mask)) return nullptr;
-    const HdmiAudioNode &node = g.hdmi[port];
-    if (!node.compatible[0] || !node.dma_parent || node.dma_parent != g.dma40_phandle ||
-        (node.dma_request & 31u) == 0) return nullptr;
-    dma_request = node.dma_request;
-    return node.compatible;
+    if (port >= 2 || !g.fdt_ok) return nullptr;
+    const auto *node = pectin_storage_audio_route(&g, port, hdmi_dma::channel);
+    if (!node) return nullptr;
+    dma_request = node->dma_request;
+    return node->compatible;
 }
 
 // PCI matching can precede bootdev::init. Read the bounded firmware copy
@@ -305,7 +261,7 @@ void init() noexcept {
          g.have_rsts ? "from firmware" : "not given", g.power_reset, g.have_power_reset ? "from firmware" : "not given");
     if (g.have_boot_mode) {
         klog("[pectin:boot] firmware booted from %s (boot-mode %u), boot partition %u\n",
-             boot_mode_name(g.boot_mode), g.boot_mode, g.have_partition ? g.partition : 0u);
+             pectin_storage_mode_name(g.boot_mode), g.boot_mode, g.have_partition ? g.partition : 0u);
     } else if (g.fdt_ok) {
         klog("[pectin:boot] firmware device tree has no /chosen/bootloader boot-mode\n");
     }

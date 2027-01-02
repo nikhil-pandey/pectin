@@ -12,7 +12,12 @@ methods, return codes and output pointers. The [request fixture](../../tests/dri
 walks whole, split and clipped descriptors through their own `getPhysicalSegment` slots, including the
 `kIOMemoryMapperNone` requirement on wrapped descriptors.
 
-The [startup cases](src/firmware/tests.rs) exercise firmware parsing, partition selection and header targets.
+The [startup cases](src/firmware/tests.rs) cover the Stage 1 handover, firmware parsing, selector precedence,
+root-matching XML, partition selection and header targets. [Firmware](src/firmware.rs) calculates the mapping
+range and checks each HDMI DMA request against the live DMA channel mask. The
+[native caller](../../drivers/storage/boot_device.cpp) reads the uncached firmware pages one word at a time,
+issues the load barrier and releases the temporary mapping. It retains the IOKit objects while
+[Rust](src/boot.rs) checks both existing root selectors and builds the NUL-terminated dictionary.
 The [local startup suite](../../tests/drivers/run_bootdev_tests.sh) supplies real firmware and invokes the
 [SDHCI inspector](../driver-sdhci/src/ffi/inspect.rs) through the native disk probe. The original C++ startup
 parser and partition comparison are available at `1d1bf1e6`.

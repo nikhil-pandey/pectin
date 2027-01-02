@@ -107,6 +107,19 @@ fn usb_recorded() {
     );
     assert!(usb.recorded);
     assert_eq!(&usb.text, ROOT_TEXT);
+    // The USB and DT_BOOT_UUID cases in run_bootdev_tests.sh use the same tree.
+    assert_eq!(boot::mode_name(usb.boot_mode), c"USB mass storage");
+    let mut xml = [0; 256];
+    let length = boot::root_matching(&usb.text, false, false, &mut xml).unwrap();
+    assert_eq!(
+        &xml[..length as usize],
+        b"<dict><key>IOProviderClass</key><string>IOMedia</string><key>IOPropertyMatch</key>\
+          <dict><key>UUID</key><string>D783299B-EFE0-43B3-A507-B8C17EDA6147</string></dict></dict>\0"
+    );
+    assert_eq!(
+        boot::root_matching(&usb.text, false, true, &mut xml),
+        Err(c"boot-uuid")
+    );
     assert!(!early(&usb, true, None));
     assert!(!early(&usb, true, Some(ROOT_GPT)));
 }
@@ -134,6 +147,23 @@ fn no_record() {
     assert!(early(&sd, true, None));
     assert!(!early(&sd, false, None));
     assert!(early(&empty(), true, None));
+
+    // The empty Stage-1 handover, wrong length and oversized range from the native harness.
+    assert_eq!(
+        super::mapping(Some(&[0; 16]), 16384).err(),
+        Some(c"the firmware handed over no valid FDT in x0 (Stage-1 left firmware-fdt empty)")
+    );
+    assert_eq!(
+        super::mapping(None, 16384).err(),
+        Some(c"/chosen firmware-fdt has the wrong size")
+    );
+    let mut range = [0; 16];
+    range[..8].copy_from_slice(&16384u64.to_le_bytes());
+    range[8..].copy_from_slice(&0x20_0000u64.to_le_bytes());
+    assert_eq!(
+        super::mapping(Some(&range), 16384).err(),
+        Some(c"firmware-fdt range is invalid")
+    );
 }
 
 #[test]

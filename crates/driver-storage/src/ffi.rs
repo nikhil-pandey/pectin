@@ -10,10 +10,14 @@ use core::{ptr, slice};
 
 use crate::boot;
 use crate::firmware::target::{Target, TargetList};
-use crate::firmware::{Firmware, HdmiAudioNode};
+use crate::firmware::{self, Firmware, HdmiAudioNode, Mapping};
 use pectin_driver_block::block::{self, Measurement, Query};
 
 const _: () = {
+    assert!(size_of::<Mapping>() == 32 && align_of::<Mapping>() == 8);
+    assert!(offset_of!(Mapping, base) == 0 && offset_of!(Mapping, length) == 8);
+    assert!(offset_of!(Mapping, offset) == 16 && offset_of!(Mapping, bytes) == 20);
+    assert!(offset_of!(Mapping, words) == 24);
     assert!(Query::Capacity as u8 == 0 && Query::Sector as u8 == 1 && Query::LastBlock as u8 == 2);
     assert!(size_of::<Measurement>() == 16 && align_of::<Measurement>() == 8);
     assert!(offset_of!(Measurement, value) == 0 && offset_of!(Measurement, valid) == 8);
@@ -78,6 +82,66 @@ pub extern "C" fn pectin_storage_raw_blocks(size: u64, block_size: u64) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_storage_raw_range(lba: u64, count: u32, total: u64) -> bool {
     block::raw_range(lba, count, total)
+}
+
+// SAFETY: Only a firmware code is passed. The returned string has static storage.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_storage_mode_name(mode: u32) -> *const c_char {
+    boot::mode_name(mode).as_ptr()
+}
+
+/// # Safety
+/// Supply the initialized firmware UUID field and separate, initialized,
+/// exclusive output slots for 256 XML bytes and the byte count.
+// SAFETY: Both outputs belong to the current root-selection call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_storage_root_matching(
+    text: &[u8; 37],
+    existing: bool,
+    boot_uuid: bool,
+    xml: &mut [u8; 256],
+    length: &mut u32,
+) -> *const c_char {
+    match boot::root_matching(text, existing, boot_uuid, xml) {
+        Err(selector) => selector.as_ptr(),
+        Ok(bytes) => {
+            *length = bytes;
+            ptr::null()
+        }
+    }
+}
+
+/// # Safety
+/// Supply null for a missing or wrong-sized payload. Otherwise lend the
+/// immutable 16-byte OSData value and a separate writable mapping record.
+/// Use the kernel's nonzero power-of-two page size.
+// SAFETY: The driver keeps the property alive until this returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_storage_mapping(
+    data: Option<&[u8; 16]>,
+    page_size: u32,
+    output: &mut MaybeUninit<Mapping>,
+) -> *const c_char {
+    match firmware::mapping(data, page_size) {
+        Err(message) => message.as_ptr(),
+        Ok(mapping) => {
+            output.write(mapping);
+            ptr::null()
+        }
+    }
+}
+
+/// # Safety
+/// Lend the initialized firmware record and keep the selected node immutable
+/// for the lifetime of the audio driver.
+// SAFETY: The startup owner stores copied node fields in its permanent record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_storage_audio_route(
+    firmware: &Firmware,
+    port: u32,
+    channel: u32,
+) -> Option<&HdmiAudioNode> {
+    firmware.audio_route(port, channel)
 }
 
 /// # Safety

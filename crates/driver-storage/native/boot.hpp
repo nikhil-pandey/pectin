@@ -5,6 +5,15 @@
 namespace pectin::header { struct Target; }
 namespace pectin::bootdev {
 
+struct FirmwareMapping {
+    uint64_t base, length;
+    uint32_t offset, bytes, words;
+};
+static_assert(sizeof(FirmwareMapping) == 32 && alignof(FirmwareMapping) == 8);
+static_assert(offsetof(FirmwareMapping, base) == 0 && offsetof(FirmwareMapping, length) == 8);
+static_assert(offsetof(FirmwareMapping, offset) == 16 && offsetof(FirmwareMapping, bytes) == 20);
+static_assert(offsetof(FirmwareMapping, words) == 24);
+
 struct HdmiAudioNode {
     char compatible[20];
     uint32_t dma_parent, dma_request;
@@ -45,6 +54,11 @@ static_assert(offsetof(Firmware, have_eth_mac) == 183);
 // one target. The caller owns the resulting list even if the walk fails.
 using AllocateTarget = header::Target *(*)() noexcept;
 extern "C" {
+const char *pectin_storage_mapping(const uint8_t range[16], uint32_t page_size, FirmwareMapping *out) noexcept;
+const char *pectin_storage_mode_name(uint32_t mode) noexcept;
+const char *pectin_storage_root_matching(const char text[37], bool existing, bool boot_uuid,
+                                         char xml[256], uint32_t *length) noexcept;
+const HdmiAudioNode *pectin_storage_audio_route(const Firmware *, uint32_t port, uint32_t channel) noexcept;
 const char *pectin_storage_firmware(const uint8_t *bytes, uint32_t size, Firmware *out,
                                     int (*parse)(const char *, uint8_t *), header::Target **targets,
                                     AllocateTarget allocate) noexcept;

@@ -66,6 +66,22 @@ pub struct Firmware {
 }
 
 impl Firmware {
+    // Consult the live channel mask without reserving the DMA channel.
+    pub fn audio_route(&self, port: u32, channel: u32) -> Option<&HdmiAudioNode> {
+        let node = self.hdmi.get(port as usize)?;
+        if !self.dma40_compatible
+            || self.dma40_cells != 1
+            || self.dma40_channel_mask & 1u32.checked_shl(channel)? == 0
+            || node.compatible[0] == 0
+            || node.dma_parent == 0
+            || node.dma_parent != self.dma40_phandle
+            || node.dma_request & 31 == 0
+        {
+            return None;
+        }
+        Some(node)
+    }
+
     /// Preserve properties seen before a malformed token, just as the
     /// native walker does. The caller separately records a successful walk.
     pub fn collect<'list>(
@@ -170,4 +186,41 @@ impl Firmware {
             _ => {}
         }
     }
+}
+
+// Stage 1 records the firmware tree as two little-endian 64-bit values.
+// Map the covering pages but expose only the recorded byte length to the parser.
+#[repr(C)]
+pub struct Mapping {
+    pub base: u64,
+    pub length: u64,
+    pub offset: u32,
+    pub bytes: u32,
+    pub words: u32,
+}
+
+pub fn mapping(data: Option<&[u8; 16]>, page_size: u32) -> Result<Mapping, &'static CStr> {
+    let Some(bytes) = data else {
+        return Err(c"/chosen firmware-fdt has the wrong size");
+    };
+    let words = bytes.as_chunks::<8>().0;
+    let address = u64::from_le_bytes(words[0]);
+    let size = u64::from_le_bytes(words[1]);
+    if address == 0 {
+        return Err(
+            c"the firmware handed over no valid FDT in x0 (Stage-1 left firmware-fdt empty)",
+        );
+    }
+    if address & 7 != 0 || !(40..=0x10_0000).contains(&size) {
+        return Err(c"firmware-fdt range is invalid");
+    }
+    let mask = u64::from(page_size.wrapping_sub(1));
+    let offset = address & mask;
+    Ok(Mapping {
+        base: address & !mask,
+        length: (offset + size + mask) & !mask,
+        offset: offset as u32,
+        bytes: size as u32,
+        words: size.div_ceil(4) as u32,
+    })
 }
