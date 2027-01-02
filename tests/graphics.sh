@@ -24,7 +24,7 @@ metal_headers=(
         //crates/graphics-compiler:attributes_nir //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test \
         //crates/graphics-compiler:depth_stencil //crates/graphics-compiler:mip_cache //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
-        //crates/graphics-compiler:shared_jobs \
+        //crates/graphics-compiler:shared_jobs //crates/graphics-compiler:split_pass \
         //crates/graphics-compiler:texture_access //crates/graphics-compiler:texture_nir \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
@@ -182,6 +182,8 @@ link_pipeline_fixture() {
 }
 link_pipeline_fixture pipeline_test
 link_pipeline_fixture pipeline_comparison -DPECTIN_COMPILER_COMPARISON
+# Manual split-pass captures require a directory of shader inputs.
+link_pipeline_fixture split_pass -DPECTIN_COMPILER_COMPARISON -DPECTIN_SPLIT_PASS_TEST
 link_pipeline_fixture config_test -DPECTIN_COMPILER_COMPARISON -DPECTIN_CONFIG_TEST -DRP_LARGE_FUNCTION=0
 rm -rf config-cache prepared-cache
 reflection_modules=()

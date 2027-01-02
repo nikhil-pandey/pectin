@@ -69,6 +69,24 @@ impl Descriptor {
         }
     }
 
+    #[cfg(native_split_pass)]
+    pub(crate) fn split_fixture(handle: u32, va: u32, layered: bool) -> Self {
+        if layered {
+            let mut desc = Self::color_fixture(handle, va, 70, 64, 64 * 4, 0);
+            desc.layers = 3;
+            desc.color[0].layer_stride = 64 * 64 * 4;
+            desc.depth.pixel_format = 252;
+            desc.depth.load = 2;
+            desc.depth.clear[0] = 1.;
+            desc
+        } else {
+            let mut desc = Self::color_fixture(handle, va, 115, 64, 64 * 8, 0);
+            desc.stencil.pixel_format = 253;
+            desc.stencil.load = 2;
+            desc
+        }
+    }
+
     #[cfg(native_shared_jobs)]
     pub(crate) fn shared_fixture(handle: u32, va: u32, width: u32, height: u32) -> Self {
         let mut desc = Self::color_fixture(handle, va, 80, width, width * 4, 0);

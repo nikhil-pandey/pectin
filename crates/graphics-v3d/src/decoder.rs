@@ -56,10 +56,10 @@ unsafe extern "C" {
         log: *mut c_void,
         astc: &[Block; 14],
     ) -> u32;
-    #[cfg(any(native_command_list, feature = "diagnostic"))]
-    fn mf_clif_dump(
+    #[cfg(any(native_command_list, native_capture, feature = "diagnostic"))]
+    pub(crate) fn mf_clif_dump(
         dev: *mut Device,
-        submit: &SubmitCl,
+        submit: *const SubmitCl,
         bos: *const *mut Buffer,
         count: u32,
         out: *mut c_void,
@@ -145,5 +145,52 @@ impl crate::diagnostic::Job<'_> {
         let (job, submit) = self.raw_commands();
         // SAFETY: The command owner outlives this synchronous dump.
         unsafe { dump(job, submit, stream) };
+    }
+}
+
+#[cfg(any(native_capture, native_command_list))]
+pub(crate) mod output {
+    use core::ffi::{c_char, c_void};
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    // SAFETY: The system FILE is owned until close. Names and labels are
+    // terminated and neither stdio nor the Mesa decoder retains their pointers.
+    unsafe extern "C" {
+        fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+        fn fclose(file: *mut c_void) -> i32;
+        fn perror(name: *const c_char);
+    }
+
+    pub(crate) struct Output(*mut c_void);
+
+    impl Output {
+        pub(crate) fn open(dir: &Path, name: &str) -> Self {
+            let path = dir.join(name);
+            let bytes = path.as_os_str().as_bytes();
+            let path = CString::new(&bytes[..bytes.len().min(1023)]).unwrap();
+            // SAFETY: Both arguments stay valid until fopen returns. An open
+            // failure preserves the original perror diagnostic and exit status.
+            unsafe {
+                let file = fopen(path.as_ptr(), c"w".as_ptr());
+                if file.is_null() {
+                    perror(path.as_ptr());
+                    std::process::exit(2);
+                }
+                Self(file)
+            }
+        }
+
+        pub(crate) fn raw(&self) -> *mut c_void {
+            self.0
+        }
+    }
+
+    impl Drop for Output {
+        fn drop(&mut self) {
+            // SAFETY: This unique stream has no users after this call.
+            unsafe { fclose(self.0) };
+        }
     }
 }

@@ -3099,6 +3099,16 @@ pectin_fixture_clip_slot(unsigned distance, unsigned component)
    return v3d_slot_from_slot_and_component(VARYING_SLOT_CLIP_DIST0 + distance, component).slot_and_component;
 }
 
+#ifdef PECTIN_SPLIT_PASS_TEST
+uint32_t
+pectin_split_job_count(const struct mfrp_pass *ps, uint32_t *depth_stride)
+{
+   if (depth_stride)
+      *depth_stride = ps->zs[0].layer_stride;
+   return ps->njobs;
+}
+#endif
+
 struct mf_job *
 pectin_fixture_job(struct mfrp_pass *ps, struct mf_bo **counter)
 {

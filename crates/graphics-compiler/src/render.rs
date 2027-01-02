@@ -696,6 +696,20 @@ const _: () = {
     assert!(offset_of!(StencilDraws, steps) == 1);
 };
 
+#[cfg(native_split_pass)]
+impl MetalStencil {
+    pub(crate) fn split_face() -> Self {
+        Self {
+            compare: 7,
+            fail: 0,
+            depth_fail: 0,
+            pass: 2,
+            read_mask: 0xff,
+            write_mask: 0xff,
+        }
+    }
+}
+
 #[repr(C)]
 pub struct MetalStencil {
     pub(crate) compare: u8,
@@ -920,6 +934,28 @@ pub(crate) struct PipelineState {
 
 #[cfg(native_pipeline_test)]
 impl PipelineState {
+    #[cfg(native_split_pass)]
+    pub(crate) fn split_target(&mut self, layered: bool, color: Option<[u8; 7]>) {
+        if layered {
+            self.depth_format = 252;
+            return;
+        }
+        self.stencil_format = 253;
+        if let Some([blend, src_rgb, dst_rgb, op_rgb, src_a, dst_a, op_a]) = color {
+            self.color[0].blend = blend;
+            self.color[0].factors = Blend {
+                src_rgb,
+                dst_rgb,
+                op_rgb,
+                src_a,
+                dst_a,
+                op_a,
+            };
+        } else {
+            self.color[0] = Color::default();
+        }
+    }
+
     #[cfg(feature = "comparison")]
     pub(crate) fn vertex_fixture(&mut self, stride: u32, formats: [u8; 2], offset: u32) {
         self.has_vertex_desc = 1;

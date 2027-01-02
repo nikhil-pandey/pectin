@@ -133,6 +133,11 @@ PIPELINE_COMPARISON_SRCS = PIPELINE_SRCS + [
 ]
 
 # Individual cache, dispatch and pass decisions and synthetic geometry callbacks.
+COMPARISON_BACKENDS = {
+    "shared_jobs": "renderer_shared",
+    "split_pass": "renderer_capture",
+}
+
 [
     rust_static_library(
         name = name,
@@ -148,9 +153,9 @@ PIPELINE_COMPARISON_SRCS = PIPELINE_SRCS + [
         rustc_flags = RENDERER_FLAGS + flags,
         deps = [
             "//crates/graphics-air:renderer_comparison",
-            "//crates/graphics-compositor:" + ("renderer_shared" if name == "shared_jobs" else "renderer_comparison"),
+            "//crates/graphics-compositor:" + COMPARISON_BACKENDS.get(name, "renderer_comparison"),
             "//crates/graphics-layout",
-            "//crates/graphics-v3d:" + ("renderer_shared" if name == "shared_jobs" else "renderer_comparison"),
+            "//crates/graphics-v3d:" + COMPARISON_BACKENDS.get(name, "renderer_comparison"),
         ],
         visibility = [] if name != "comparison" else [
             "//tests/graphics:__pkg__",
@@ -204,6 +209,9 @@ PIPELINE_COMPARISON_SRCS = PIPELINE_SRCS + [
             "src/pipeline_test/shared.rs",
             "src/pipeline_test/shared/cases.rs",
         ], ["--cfg=native_pipeline_test", "--cfg=native_shared_jobs"]),
+        ("split_pass", PIPELINE_COMPARISON_SRCS + [
+            "src/pipeline_test/split.rs",
+        ], ["--cfg=native_pipeline_test", "--cfg=native_split_pass"]),
         ("config_test", PIPELINE_COMPARISON_SRCS + [
             "src/pass_ffi/draw/state/config.rs",
             "src/pipeline_test/config.rs",
@@ -243,12 +251,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":graphics-compiler", ":attributes_nir", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":texture_access", ":texture_nir"],
+    targets = [":graphics-compiler", ":attributes_nir", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":split_pass", ":texture_access", ":texture_nir"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":graphics-compiler", ":attributes_nir", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":texture_access", ":texture_nir"],
+    targets = [":graphics-compiler", ":attributes_nir", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":split_pass", ":texture_access", ":texture_nir"],
 )
 
 test_suite(

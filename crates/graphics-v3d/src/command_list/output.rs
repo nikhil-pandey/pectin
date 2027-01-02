@@ -2,48 +2,22 @@
 use super::{Buffer, Job, SubmitCl, check};
 use crate::decoder::{self, Stats};
 use core::ffi::{CStr, c_char, c_void};
-use std::ffi::CString;
 use std::io::Read;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::vec::Vec;
 use std::{println, string::String};
 
-// SAFETY: The system FILE is owned until close. Names and labels are
-// terminated and neither stdio nor the Mesa decoder retains their pointers.
+pub(crate) use crate::decoder::output::Output;
+
+// SAFETY: The decoder owns the stream and the label is NUL-terminated.
 unsafe extern "C" {
-    fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-    fn fclose(file: *mut c_void) -> i32;
-    fn perror(name: *const c_char);
     fn fputs(s: *const c_char, stream: *mut c_void) -> i32;
 }
 
-pub(crate) struct Output(*mut c_void);
-
 impl Output {
-    pub(super) fn open(dir: &Path, name: &str) -> Self {
-        let path = dir.join(name);
-        let bytes = path.as_os_str().as_bytes();
-        let path = CString::new(&bytes[..bytes.len().min(1023)]).unwrap();
-        // SAFETY: Both arguments stay valid until fopen returns. An open
-        // failure preserves the original perror diagnostic and exit status.
-        unsafe {
-            let file = fopen(path.as_ptr(), c"w".as_ptr());
-            if file.is_null() {
-                perror(path.as_ptr());
-                std::process::exit(2);
-            }
-            Self(file)
-        }
-    }
-
-    pub(crate) fn raw(&self) -> *mut c_void {
-        self.0
-    }
-
     pub(crate) fn label(&self, label: &CStr) {
         // SAFETY: This object owns an open writable stream.
-        unsafe { fputs(label.as_ptr(), self.0) };
+        unsafe { fputs(label.as_ptr(), self.raw()) };
     }
 
     /// # Safety
@@ -57,7 +31,7 @@ impl Output {
         self.label(label);
         let bos = &job.bos[..job.bo_count as usize];
         // SAFETY: The job retains its counted list and the stream is open.
-        let (errors, stats) = unsafe { decoder::validate(job.dev, submit, bos, self.0) };
+        let (errors, stats) = unsafe { decoder::validate(job.dev, submit, bos, self.raw()) };
         check!(
             errors == 0,
             "{} has {errors} validation errors (see validate.txt)",
@@ -73,24 +47,17 @@ impl Output {
         let subset: Vec<_> = bos.iter().copied().filter(|&bo| bo != texture).collect();
         self.label(c"== negative: job B without the texture BO ==\n");
         // SAFETY: The decoder checks residency before dereferencing a BO.
-        let (missing, _) = unsafe { decoder::validate(job.dev, submit, &subset, self.0) };
+        let (missing, _) = unsafe { decoder::validate(job.dev, submit, &subset, self.raw()) };
         let mut bad = *submit;
         bad.rcl_end -= 1;
         self.label(c"== negative: truncated RCL ==\n");
         // SAFETY: Only shorten the readable RCL range by its final byte.
-        let (short, _) = unsafe { decoder::validate(job.dev, &bad, bos, self.0) };
+        let (short, _) = unsafe { decoder::validate(job.dev, &bad, bos, self.raw()) };
         println!(
             "negative checks: missing texture BO -> {missing} error(s), truncated RCL -> {short} error(s)"
         );
         check!(missing > 0, "validator missed a BO absent from the job");
         check!(short > 0, "validator missed a truncated RCL");
-    }
-}
-
-impl Drop for Output {
-    fn drop(&mut self) {
-        // SAFETY: This unique stream has no users after this call.
-        unsafe { fclose(self.0) };
     }
 }
 

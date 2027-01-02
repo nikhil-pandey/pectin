@@ -5,6 +5,9 @@
     reason = "The backend owns POSIX mappings and borrows C buffers and per-queue logs"
 )]
 
+#[cfg(native_capture)]
+pub mod capture;
+
 use crate::abi::{BackendOps, Buffer, Builtin, SubmitCl, SubmitCsd, SubmitTfu};
 use crate::device::PAGE_SIZE;
 use crate::offline::{Buffers, FIRST_ADDRESS, Identity, MAX_SUBMITS, record};
@@ -255,6 +258,9 @@ pub(crate) const OFFLINE: Builtin = Builtin {
     submit_csd: dispatch_csd,
     #[cfg(not(test))]
     sync: None,
+    #[cfg(native_capture)]
+    submit_cl: capture::submit,
+    #[cfg(not(native_capture))]
     submit_cl: dispatch_cl,
     submit_tfu: dispatch_tfu,
 };

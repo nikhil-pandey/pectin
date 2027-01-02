@@ -138,7 +138,7 @@ rust_static_library(
         }) + (["--cfg=native_shared_jobs"] if name == "renderer_shared" else []),
         visibility = ["//crates/graphics-compiler:__pkg__"],
     )
-    for name, comparison in [("renderer", False), ("renderer_comparison", True), ("renderer_shared", True)]
+    for name, comparison in [("renderer", False), ("renderer_capture", True), ("renderer_comparison", True), ("renderer_shared", True)]
 ]
 
 # The local graphics runner supplies the real Mesa, platform and storage adapters.
@@ -282,7 +282,7 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":color_test", ":failure_test", ":graphics-compositor", ":renderer", ":renderer_comparison", ":renderer_shared", ":stream_test", ":tint_test", ":unit"],
+    targets = [":color_test", ":failure_test", ":graphics-compositor", ":renderer", ":renderer_capture", ":renderer_comparison", ":renderer_shared", ":stream_test", ":tint_test", ":unit"],
 )
 
 rustfmt_test(

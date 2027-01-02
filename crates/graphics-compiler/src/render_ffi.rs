@@ -333,6 +333,12 @@ impl Descriptor {
         self.fs_size = fragment.map_or(0, |_| self.vs_size);
     }
 
+    #[cfg(native_split_pass)]
+    pub(crate) fn split_fragment(&mut self, module: &[u8]) {
+        self.fs_bitcode = module.as_ptr().cast();
+        self.fs_size = module.len();
+    }
+
     pub(crate) fn target_fixture(
         module: &[u8],
         vertex: &CStr,

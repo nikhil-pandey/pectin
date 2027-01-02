@@ -372,9 +372,10 @@ The clip and argument-buffer fixtures use `:pipeline_comparison` to acquire a va
 call the Rust variant selector directly with the native compiler's operation table. The grid, address-space
 and target fixtures link `:pipeline_test` with the production compiler settings.
 
-For the manual [split-pass workload](../../tests/graphics/test_mfrp_split.c), link the command decoder and
-`//crates/graphics-compiler:comparison` (`libpectin_graphics_comparison.a`). The fixture defines
-`PECTIN_COMPILER_COMPARISON` around its private `mfcs.c` include. Keep that definition paired with the archive.
-The comparison share record has an extra callback flag and its submit function takes a context and step.
-The decoder also needs the comparison archive's ASTC block query. A successful link alone cannot detect a
-callback signature mismatch.
+The [manual split-pass workload](src/pipeline_test/split.rs) uses `//crates/graphics-compiler:split_pass`.
+The [graphics runner](../../tests/graphics.sh) links `split_pass` alongside the pipeline fixtures. It leaves
+the captured shader inputs and output directory to the caller. Run `split_pass CASEDIR N OUTDIR` for the
+48-draw stencil workload or `split_pass --layered LAYDIR OUTDIR` for the 96-draw, three-layer depth workload.
+The output directory must already exist. Each submission produces `jobN_validate.txt` and `jobN.clif`.
+The [offline recorder](../graphics-v3d/src/offline_ffi/capture.rs) reads the BOs before their next use and
+then records the ordinary offline submission. Only the capture build enables it.

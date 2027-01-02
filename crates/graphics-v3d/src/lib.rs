@@ -52,6 +52,8 @@ pub mod compiler {
     pub use crate::job_ffi::finish::finish_compiler_job;
     pub use crate::job_ffi::render::{attach_compiler_aspects, compact_pool, prepare_pool};
     pub use crate::job_ffi::setup::{RenderConfig, begin_compiler_job};
+    #[cfg(native_capture)]
+    pub use crate::offline_ffi::capture;
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::offline_ffi::compiler::{
         OfflineDevice, clear_compute_submissions, draw_packets, finish_tile_lists, offline_backend,

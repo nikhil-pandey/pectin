@@ -18,6 +18,8 @@ mod nir;
 pub(crate) mod partial_groups;
 #[cfg(native_shared_jobs)]
 mod shared;
+#[cfg(native_split_pass)]
+mod split;
 mod targets;
 
 use crate::compiler_ffi::Bindings;
@@ -166,10 +168,16 @@ impl Fixture {
 extern "C" fn run() -> c_int {
     #[cfg(native_shared_jobs)]
     let name = String::from("shared_jobs");
-    #[cfg(not(native_shared_jobs))]
+    #[cfg(native_split_pass)]
+    let name = String::from("split_pass");
+    #[cfg(not(any(native_shared_jobs, native_split_pass)))]
     let Some(name) = std::env::args().nth(1) else {
         return 1;
     };
+    #[cfg(native_split_pass)]
+    if name == "split_pass" {
+        return split::main();
+    }
     let workload = match name.as_str() {
         "address_space" => address_space::run,
         #[cfg(feature = "comparison")]

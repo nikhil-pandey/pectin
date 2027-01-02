@@ -24,7 +24,7 @@ type Ptr = *mut c_void;
 unsafe extern "C" {
     fn mfrp_pipeline_arg_resource(pipeline: Ptr, stage: c_int, i: u32, out: &mut Argument)
     -> c_int;
-    fn pectin_fixture_stages(
+    pub(super) fn pectin_fixture_stages(
         pipeline: Ptr,
         vs: &mut *const Info,
         fs: &mut *const Info,

@@ -73,6 +73,11 @@ pub(crate) enum FixtureInput<'a> {
     Vertices(&'a [u8], u32),
     #[cfg(native_shared_jobs)]
     Shared(&'a [[f32; 5]; 3], [u32; 4]),
+    #[cfg(native_split_pass)]
+    Split {
+        buffers: Vec<(usize, usize, super::Buffer)>,
+        textures: Option<&'a [crate::pass::Texture; 4]>,
+    },
 }
 
 /// # Safety
@@ -101,7 +106,31 @@ pub(crate) unsafe fn fixture_draw(
     state.pipeline = pipeline;
     state.viewport = viewport;
     state.depth_compare = 7;
+    draw.primitive = 3;
+    draw.vertex_count = 3;
+    draw.instance_count = 1;
     match input {
+        #[cfg(native_split_pass)]
+        FixtureInput::Split { buffers, textures } => {
+            let stages = [&mut state.vs, &mut state.fs];
+            for (stage, slot, binding) in buffers {
+                stages[stage].buffers[slot].write(binding);
+            }
+            if let Some(textures) = textures {
+                for (slot, texture) in state.fs.textures.iter_mut().zip(textures) {
+                    slot.write(*texture);
+                }
+                state.stencil_enabled = 1;
+                state.stencil_front.write(MetalStencil::split_face());
+                state.stencil_back.write(MetalStencil::split_face());
+                draw.primitive = 4;
+                draw.vertex_count = 4;
+            } else {
+                state.depth_compare = 1;
+                state.depth_write = 1;
+                draw.instance_count = 3;
+            }
+        }
         FixtureInput::Texture(texture) => {
             state.fs.textures[0].write(*texture);
         }
@@ -132,9 +161,6 @@ pub(crate) unsafe fn fixture_draw(
             });
         }
     }
-    draw.primitive = 3;
-    draw.vertex_count = 3;
-    draw.instance_count = 1;
     // SAFETY: The pass owns the draw and the caller retains the bindings.
     unsafe { mfrp_draw(pass, &state, &draw, error.as_mut_ptr(), error.len()) != 0 }
 }
