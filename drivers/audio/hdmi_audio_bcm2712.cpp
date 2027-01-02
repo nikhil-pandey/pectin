@@ -42,10 +42,6 @@ Running g_running{};
 static_assert(pectin::packet::words_per_group == 9);
 Session g_session{};
 
-uint32_t current_generation() noexcept {
-    return __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
-}
-
 // Keep the native IOLog and UART templates at their original argument types.
 void log_message(bool uart, const char *format, LogShape shape, const uint32_t *words,
                  const char *text) noexcept {
@@ -145,7 +141,7 @@ static void setup_dma10_irq() noexcept {}
 bool irq_active() noexcept { return g_dma_irq_enabled; }
 
 bool prepare() noexcept {
-    const auto channel = pectin_audio_channel(current_generation());
+    const auto channel = pectin_audio_channel(&link_io);
     if (channel == UINT32_MAX) return false;
     uint32_t dma_request = 0;
     g_controller_compatible = bootdev::hdmi_audio_route(g_boot.port, channel, dma_request);

@@ -197,7 +197,7 @@ Deadline pectin_audio_poll(const LinkIo *, const Running *, const uint64_t *base
                            Watchdog *, const TimerTick *, const bool *irq) noexcept;
 bool pectin_audio_offered_rates(const LinkIo *, LpcmRates *) noexcept;
 void pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state) noexcept;
-uint32_t pectin_audio_channel(uint32_t state) noexcept;
+uint32_t pectin_audio_channel(const LinkIo *) noexcept;
 bool pectin_audio_prepare(const LinkIo *, DmaRoute *, platform::UncachedDmaRegion *,
                           const platform::StorageOps *, uint32_t revision, const PortRegisters *,
                           uint32_t request, bool (*setup_irq)() noexcept) noexcept;

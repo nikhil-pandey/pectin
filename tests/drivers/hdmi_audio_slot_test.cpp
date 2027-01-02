@@ -27,12 +27,12 @@ using namespace pectin;
 using namespace pectin::hdmi_audio;
 namespace {
 // Independent offsets from the original BCM2712 register trace.
-constexpr uint32_t kDvpGateReg = 0x08, kMaiCtl = 0x00;
+constexpr uint32_t kDvpGateReg = 0x08;
 constexpr uint32_t kScheduler = 0xe8, kHorizontalA = 0xec, kHorizontalB = 0xf0, kHotplug = 0x1c8;
 constexpr uint32_t kPacketStatus = 0xcc, kAudioSlotMask = 1u << 4;
 constexpr uint32_t kPacketConfig = 0xc4, kPacketEnable = 1u << 16;
 constexpr uint32_t kDmaCs = 0x00, kDmaCb = 0x04, kDmaDebug = 0x0c;
-constexpr uint32_t kDmaActive = 1u, kDmaError = 1u << 10, kDmaOutstanding = 1u << 25;
+constexpr uint32_t kDmaActive = 1u, kDmaError = 1u << 10;
 constexpr uint32_t kDmaReset = 1u << 23, kDmaProtection = 0x300;
 constexpr uint32_t kPhyRef = 0x1c, kPhyPost = 0x28;
 constexpr uint32_t kPhyVco = 0x2c, kRmOffset = 0x18, kAudioSlotOffset = 0x90;
@@ -41,28 +41,12 @@ constexpr uint32_t kPhyVco = 0x2c, kRmOffset = 0x18, kAudioSlotOffset = 0x90;
 bool start(uint32_t hz) { return start(StreamFormat{hz, 2, 16}); }
 constexpr LpcmRates kEverything{{{0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}}};
 constexpr uint64_t expected_dma_base = 0x1000010a00ULL;
-enum class Event { none, activate, fault };
 std::map<uint64_t, uint32_t> regs;
 struct Trial {
-    Event change;
-    unsigned occurrence;
-    bool reconnect;
-    unsigned hits{}, words{}, starts{}, stale{}, sleeps{}, busy{}, polls{};
-    bool changed{}, transient{}, fail_dma{};
+    unsigned reads{}, words{}, starts{}, sleeps{}, busy{}, polls{};
+    bool transient{}, fail_dma{};
     unsigned dma_reads{}, pauses{}, resets{}, shutdown_writes{};
-    bool stuck{}, after_reset_busy{};
 } trial{};
-
-void signal(Event event) {
-    if (trial.change != event || ++trial.hits != trial.occurrence) return;
-    trial.changed = true;
-    // Each script begins at ready generation 1. Inject the interrupted
-    // state directly during MMIO, without calling the driver recursively.
-    // link/tests/ring.rs covers notification delivery after reconnect.
-    __atomic_store_n(&g_sink_state, 3u, __ATOMIC_RELEASE);
-    if (trial.reconnect) __atomic_store_n(&g_sink_state, 5u, __ATOMIC_RELEASE);
-    assert(current_generation() != g_running.state);
-}
 
 void prepare_case(unsigned port, unsigned chip, bool armed) {
     const auto &h = port ? banks::hdmi1 : banks::hdmi0;
@@ -79,7 +63,6 @@ void prepare_case(unsigned port, unsigned chip, bool armed) {
     regs[h.hdmi.base + kHorizontalB] = 148u << 16 | 44;
     for (unsigned i = 0; i < 9; ++i) regs[h.packet.base + kAudioSlotOffset + 4*i] = 123 + i;
     g_sink_state = 1u;
-    g_boot.length = 128;
     g_boot.port = port;
     g_boot.revision = chip;
     g_boot.rates = kEverything;
@@ -92,7 +75,6 @@ void prepare_case(unsigned port, unsigned chip, bool armed) {
 
 uint32_t IoMapping::rd32(uint32_t offset) const noexcept {
     assert(offset % 4 == 0 && offset + 4 <= bytes);
-    if (trial.changed && this != &g_dma) ++trial.stale;
     uint32_t value = regs[base + offset];
     if (this == &g_dma && trial.transient) {
         ++trial.dma_reads;
@@ -108,13 +90,12 @@ uint32_t IoMapping::rd32(uint32_t offset) const noexcept {
             value |= kAudioSlotMask;
         }
     }
-    signal(Event::fault);
+    ++trial.reads;
     return value;
 }
 
 void IoMapping::wr32(uint32_t offset, uint32_t value) const noexcept {
     assert(offset % 4 == 0 && offset + 4 <= bytes);
-    if (trial.changed && this != &g_dma) ++trial.stale;
     assert(mock_lock.held);
     if (this == &g_packet) {
         assert(!(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask));
@@ -123,12 +104,9 @@ void IoMapping::wr32(uint32_t offset, uint32_t value) const noexcept {
     }
     regs[base + offset] = value;
     if (this != &g_dma) return;
-    if (offset == kDmaCb) {
-        assert(!trial.changed);
-    } else if (offset == kDmaCs && (value & kDmaActive)) {
-        assert(!trial.changed);
+    if (offset == kDmaCb) return;
+    if (offset == kDmaCs && (value & kDmaActive)) {
         ++trial.starts;
-        signal(Event::activate);
     } else if (offset == kDmaCs) {
         assert(value == (trial.shutdown_writes == 0 ? g_route.config : kDmaProtection));
         ++trial.shutdown_writes;
@@ -136,8 +114,7 @@ void IoMapping::wr32(uint32_t offset, uint32_t value) const noexcept {
         assert(offset == kDmaDebug && (value & kDmaReset) && trial.shutdown_writes == 2);
         ++trial.resets;
         if (trial.fail_dma) trial.busy = 0;
-        if (!trial.stuck) regs[base + kDmaCb] = 0;
-        if (trial.after_reset_busy) regs[base + kDmaCs] |= kDmaOutstanding;
+        regs[base + kDmaCb] = 0;
     }
 }
 
@@ -189,42 +166,14 @@ int main() {
     for (bool armed : {false, true}) for (uint32_t hz : {48000u, 44100u, 32000u, 96000u, 88200u, 192000u, 176400u}) {
         if (scenario++ % shards != shard) continue;
         const auto init = [&] { prepare_case(port, chip, armed); };
-        for (bool reconnect : {false, true}) {
-            // Keep the native pinned-buffer and restart guards at activation.
-            // link/tests/events.rs injects all four DMA interruptions.
-            for (unsigned failure : {0, 1, 2}) {
-                init();
-                trial = {Event::activate, 1, reconnect};
-                trial.stuck = failure == 1;
-                trial.after_reset_busy = failure == 2;
-                assert(!start(hz) && trial.changed && !trial.stale);
-                assert(trial.starts == 1);
-                assert(trial.resets == 1 && trial.shutdown_writes == 2);
-                assert(trial.pauses == (trial.stuck ? 100u : 0u));
-                assert(g_buffer.valid());
-                assert(bool(regs[expected_dma_base + kDmaCb]) == trial.stuck);
-                // A failed DMA cleanup blocks retry even if MAI has since become idle.
-                // A retained MAI enable also prevents a new start on a healthy channel.
-                if (!reconnect) reconnect_sink(port, g_boot.edid, g_boot.length);
-                if (failure) regs[g_mai.base + kMaiCtl] = 0;
-                trial = {};
-                assert(!start(hz) && !trial.starts && !trial.resets && !trial.words);
-                if (!failure) {
-                    // Simulate the interface returning to idle, with no reset by the old stream.
-                    regs[g_mai.base + kMaiCtl] = 0;
-                    assert(start(hz) && trial.starts == 1 && stop());
-                }
-                ++cases;
-            }
-        }
         // link/tests/events.rs interrupts all fifteen reads. Keep both
         // completed log shapes at the native printf boundary.
         for (bool active : {false, true}) {
             init();
             assert(start(hz));
-            trial = {Event::fault, 16, false};
+            trial = {};
             log_transport_state(active);
-            assert(!trial.changed && trial.hits == (active ? 15u : 8u));
+            assert(trial.reads == (active ? 15u : 8u));
             assert(log_line[0] == log_line[1]);
             assert(log_line[0].find(active ? "fault MAI_CTL=" : "DMA10 fault") != std::string::npos);
             trial = {};

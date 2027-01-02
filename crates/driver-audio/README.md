@@ -210,8 +210,10 @@ reconnecting the saved EDID without reentering Rust through a register callback.
 The DMA and restoration rows at `b836665d` interrupt descriptor publication, activation, confirmation and
 the first DMA delay. Each event covers a successful reset, a retained descriptor and a busy channel after
 reset. The retry cases change each of the nine words, replace the link owner and exhaust the stop and
-restart polls before one successful return. The [sink cases](src/link/tests/ring.rs) check short
-blanking, hot-plug and callback counts before and after invalidation. The native slot fixture keeps
-pinned-buffer and restart checks at activation, locking and both diagnostic outputs.
+restart polls before one successful return. The [activation cases](src/link/tests/events.rs)
+at `4c99a0bf` retain the scripted pin's physical address and buffer identity, reconnect the
+saved EDID after cancellation and verify the restart guards. The [sink cases](src/link/tests/ring.rs)
+check short blanking, hot-plug and callback counts before and after invalidation. The native slot
+fixture keeps locking and both formatted diagnostic outputs.
 Check live rate changes and teardown during the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

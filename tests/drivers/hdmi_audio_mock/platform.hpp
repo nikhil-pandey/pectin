@@ -44,7 +44,6 @@ struct StorageOps {
 inline constexpr StorageOps kStorageOps{ring, sizeof(ring), kHostPageSize, 0x200000};
 struct UncachedDmaRegion {
     uint64_t phys{}, uncached_va{};
-    bool valid() const noexcept { return phys != 0; }
 };
 static_assert(sizeof(StorageOps) == 32 && alignof(StorageOps) == 8);
 static_assert(offsetof(StorageOps, address) == 0 && offsetof(StorageOps, bytes) == 8);

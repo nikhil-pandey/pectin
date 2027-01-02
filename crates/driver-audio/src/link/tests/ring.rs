@@ -8,7 +8,6 @@ use crate::ffi::mapped;
 use crate::link::{dma, notifications};
 use crate::transport::RING_FRAMES;
 use core::cell::Cell;
-use core::sync::atomic::AtomicU32;
 
 const FRAMES: usize = 64 * 192;
 const _: () = assert!(RING_FRAMES as usize == FRAMES);
@@ -239,24 +238,12 @@ fn check_sink_capabilities() {
     let changes = Cell::new(0);
     let callback = Callback::new();
     callback.register(Some(&REFRESH), core::ptr::null_mut());
-    let state = AtomicU32::new(case.io.generation());
-    let edid = [0; 128];
-    let reconnect = || {
-        notifications::reconnect(
-            &case.io,
-            &state,
-            0,
-            || Some(&edid),
-            |bytes| bytes == edid,
-            |_, _| unreachable!(),
-            || callback.deliver(|handler, _| handler(&changes)),
-        );
-    };
-    reconnect();
+    let notify = || callback.deliver(|handler, _| handler(&changes));
+    case.reconnect_sink(notify);
     assert_eq!(changes.get(), 0);
-    notifications::invalidate(&case.io, &state);
+    notifications::invalidate(&case.io, &case.io.borrow().state);
     assert_eq!(changes.get(), 0);
-    reconnect();
+    case.reconnect_sink(notify);
     assert_eq!(changes.get(), 1);
     callback.register(None, core::ptr::null_mut());
 

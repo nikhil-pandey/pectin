@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Cancellation rows from tests/drivers/hdmi_audio_slot_test.cpp at 2f070245.
 //! DMA notification and reset cases at b836665d. Fault reports at e2cc3ae1.
-use super::{Bank, Case, Event, Report, Trial, each_configuration};
+use super::{Bank, Case, Event, Registers, Report, Trial, each_configuration};
 use crate::link::diagnostics::{self, Shape};
 
 impl Case {
@@ -149,12 +149,15 @@ fn cancel_dma(case: &mut Case, reconnect: bool) {
             );
             assert!(!case.session.owned && case.session.dma_stuck == (failure != 0));
             assert!(!case.buffer.is_empty() && case.buffer.as_ptr() == pinned);
+            // UncachedDmaRegion::valid from the activation cases at 4c99a0bf.
+            assert_ne!(case.physical, 0);
             assert_eq!(*case.word(Bank::Dma, 4) != 0, failure == 1);
 
             // An outstanding reset blocks restart even after MAI is idle.
             // A healthy channel must also wait for the old MAI enable to drop.
             if !reconnect {
-                case.io.get_mut().reconnect();
+                case.reconnect_sink(|| {});
+                assert_eq!(case.io.generation(), 5);
             }
             if failure != 0 {
                 *case.word(Bank::Mai, 0) = 0;

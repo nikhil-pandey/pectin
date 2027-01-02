@@ -103,7 +103,8 @@ struct Board {
     running: u32,
     locked: bool,
     regs: BTreeMap<u64, u32>,
-    lines: [Option<Line>; 2],
+    // Reconnection borrows the generation while reporting both log lines.
+    lines: RefCell<[Option<Line>; 2]>,
     trial: Trial,
 }
 
@@ -161,7 +162,7 @@ impl Board {
             running: 0,
             locked: false,
             regs: BTreeMap::new(),
-            lines: [None, None],
+            lines: RefCell::new([None, None]),
             trial: Trial::default(),
         };
         *board.word(Bank::Hdmi, HPD) = 1;
@@ -343,7 +344,7 @@ impl Registers for RefCell<Board> {
 
     fn log(&self, uart: bool, message: Message<'_>) {
         let (format, shape, words) = message.parts();
-        self.borrow_mut().lines[usize::from(uart)] = Some(Line {
+        self.borrow().lines.borrow_mut()[usize::from(uart)] = Some(Line {
             format,
             shape,
             words: words.to_vec(),
@@ -385,6 +386,7 @@ struct Case {
     route: Route,
     ring: Ring,
     buffer: std::vec::Vec<u32>,
+    physical: u64,
 }
 
 impl Case {
@@ -410,6 +412,7 @@ impl Case {
             },
             ring: Ring::new(),
             buffer: std::vec![0; 8 * 64 * 192 + 8],
+            physical: 0,
         }
     }
 
@@ -419,6 +422,7 @@ impl Case {
         self.session = empty_session();
         self.rates = [[0x7f; 3]; 3];
         assert_eq!(self.io.generation(), 1);
+        assert_eq!(dma::channel(self.io.generation()), Some(10));
         let request = self.request();
         let setup = dma::Setup {
             revision: self.chip,
@@ -433,10 +437,11 @@ impl Case {
                 assert_ne!(*self.io.borrow_mut().word(Bank::Hdmi, CONFIG) & ENABLE, 0);
                 // The original scripted pin checks in hdmi_audio_mock/platform.hpp.
                 assert!(bytes <= size_of_val(self.buffer.as_slice()) && alignment == 16384);
+                self.physical = PHYSICAL;
                 Some(dma::Pinned {
-                    physical: PHYSICAL,
+                    physical: self.physical,
                     describe: |dma| describe(&mut self.ring, &mut self.buffer, dma),
-                    release: || {},
+                    release: || self.physical = 0,
                 })
             },
             || false,
@@ -445,7 +450,7 @@ impl Case {
     }
 
     fn paired_line(&mut self) -> &Line {
-        let lines = &self.io.get_mut().lines;
+        let lines = self.io.get_mut().lines.get_mut();
         assert_eq!(lines[0], lines[1]);
         lines[0].as_ref().unwrap()
     }
@@ -470,6 +475,20 @@ impl Case {
         notifications::mark_invalid(&self.io.get_mut().state);
     }
 
+    fn reconnect_sink(&self, notify: impl FnOnce()) {
+        // The activation and callback scripts reconnect the same saved EDID.
+        let edid = [0; 128];
+        notifications::reconnect(
+            &self.io,
+            &self.io.borrow().state,
+            self.port,
+            || Some(&edid),
+            |bytes| bytes == edid,
+            |_, _| unreachable!(),
+            notify,
+        );
+    }
+
     fn snapshot(&self) -> BTreeMap<u64, u32> {
         self.io.borrow().regs.clone()
     }
@@ -488,11 +507,11 @@ impl Case {
             gate_mask: 8 << self.port,
             config: self.route.config,
             format: self.format,
-            physical: PHYSICAL,
+            physical: self.physical,
             fifo: 0x0010_7c72_001c + u64::from(self.port) * 0x20,
             dreq: self.route.dreq,
             interrupt: false,
-            ring_valid: !self.buffer.is_empty(),
+            ring_valid: self.physical != 0 && !self.buffer.is_empty(),
         }
     }
 

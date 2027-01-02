@@ -385,11 +385,13 @@ unsafe extern "C" fn pectin_audio_fault(io: &LinkIo, active: bool, state: *const
     diagnostics::fault(io, active, || unsafe { state.read() });
 }
 
-// SAFETY: The driver passes the acquired sink state by value. UINT32_MAX
-// stops preparation before the firmware lookup or any mapping.
+/// # Safety
+/// Supply the initialized link and its shared generation word.
+// SAFETY: The driver retains the generation throughout preparation.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_audio_channel(state: u32) -> u32 {
-    dma::channel(state).unwrap_or(u32::MAX)
+unsafe extern "C" fn pectin_audio_channel(io: &LinkIo) -> u32 {
+    // UINT32_MAX stops preparation before the firmware lookup or mapping.
+    dma::channel(io.generation()).unwrap_or(u32::MAX)
 }
 
 /// # Safety
