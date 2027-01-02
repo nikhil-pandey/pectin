@@ -1,6 +1,6 @@
 // Port of tests/graphics/offline_parity.c at 8b9bac3b.
 use super::{
-    Buffer, MAX_SUBMITS, Offline, SubmitCl, SubmitCsd, SubmitTfu, initialize, mf_offline_ops,
+    Buffer, MAX_SUBMITS, OFFLINE_OPS, Offline, SubmitCl, SubmitCsd, SubmitTfu, initialize,
 };
 use core::mem::{offset_of, size_of_val};
 use core::{ptr, slice};
@@ -202,7 +202,7 @@ pub(super) fn run() {
     macro_rules! callback {
         ($field:ident) => {
             assert_eq!(
-                mf_offline_ops.$field.unwrap() as *const (),
+                OFFLINE_OPS.$field.unwrap() as *const (),
                 super::$field as *const ()
             );
         };
@@ -210,7 +210,7 @@ pub(super) fn run() {
     callback!(bo_alloc);
     callback!(bo_alloc_ex);
     callback!(bo_free);
-    assert!(mf_offline_ops.bo_sync.is_none());
+    assert!(OFFLINE_OPS.bo_sync.is_none());
     callback!(submit_cl);
     callback!(submit_tfu);
     callback!(submit_csd);

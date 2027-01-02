@@ -64,10 +64,10 @@ pub(crate) struct Identity {
 }
 
 #[cfg(any(
-    not(feature = "hosted"),
+    native_failure_test,
     test,
     feature = "diagnostic",
-    feature = "compiler-test",
+    all(feature = "compiler-test", feature = "hosted"),
     native_byte_dot,
     native_command_list,
     native_prepared_test

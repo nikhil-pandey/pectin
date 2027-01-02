@@ -24,9 +24,6 @@ struct mf_offline {
    uint32_t core_ident0, core_ident1, hub_ident3;
 };
 
-extern const struct mf_backend_ops mf_offline_ops;
-void mf_offline_init(struct mf_offline *o);
-
 #ifdef __cplusplus
 }
 #endif

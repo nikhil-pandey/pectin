@@ -1,6 +1,6 @@
 //! The V3D device workload from tests/graphics/device_parity.c. Mesa probes
 //! the simulated hardware, including the optional GET_PARAM requests.
-use super::{Offline, allocate_request, initialize, mf_offline_ops, read_parameter};
+use super::{OFFLINE_OPS, Offline, allocate_request, initialize, read_parameter};
 use crate::abi::{Buffer, Device};
 use crate::device_ffi::{self as device, compiler::state};
 use core::cell::Cell;
@@ -119,7 +119,7 @@ impl Offline {
 }
 
 fn probe_worker(ready: &AtomicU32) {
-    let mut ops = mf_offline_ops;
+    let mut ops = OFFLINE_OPS;
     ops.get_param = Some(check_backend);
     let mut gpu = gpu();
     gpu.identity.core_ident0 = 4 << 24;
@@ -147,7 +147,7 @@ fn probe_worker(ready: &AtomicU32) {
 fn device_lifetime(gpu: &mut Offline) {
     let mut storage = MaybeUninit::<Device>::uninit();
     let dev = storage.as_mut_ptr();
-    let mut ops = mf_offline_ops;
+    let mut ops = OFFLINE_OPS;
     let gpu = ptr::from_mut(gpu);
     let backend = gpu.cast();
     state(|compiler| *compiler = Default::default());
@@ -159,7 +159,7 @@ fn device_lifetime(gpu: &mut Offline) {
         assert!(!device::initialize(dev, &ops, backend));
         assert!((*dev).devinfo.is_null());
         assert_eq!(*errno_slot(), 25);
-        ops = mf_offline_ops;
+        ops = OFFLINE_OPS;
         (*gpu).identity.core_ident0 = 4 << 24;
         (*gpu).identity.core_ident1 = 2;
         assert!(!device::initialize(dev, &ops, backend));

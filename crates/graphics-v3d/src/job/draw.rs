@@ -379,7 +379,6 @@ impl Inputs<'_> {
         (self.ubo)(slot as usize)
     }
 
-    #[cfg(any(not(test), native_device_test))]
     pub(crate) fn new_buffers(&self, buffers: &Buffers) -> u32 {
         // The preflight list is larger than the job's. Preserve the original
         // 160-entry limit on deduplication, including oversize draws.

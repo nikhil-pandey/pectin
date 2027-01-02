@@ -111,12 +111,6 @@ struct mf_device {
    struct mf_bo *csd_shared_bo;   /* reusable grow-only CSD shared-memory scratch BO */
 };
 
-bool mf_device_init(struct mf_device *dev, const struct mf_backend_ops *ops, void *backend);
-void mf_device_finish(struct mf_device *dev);
-
-struct mf_bo *mf_bo_create(struct mf_device *dev, uint32_t size, const char *name);
-void mf_bo_destroy(struct mf_device *dev, struct mf_bo *bo);
-
 /* ------------------------------------------------------------------------ */
 /* Shaders                                                                  */
 /* ------------------------------------------------------------------------ */
@@ -198,7 +192,7 @@ enum mf_format {
    MF_FORMAT_D32F,
    MF_FORMAT_D24S8,
    MF_FORMAT_D16,
-   /* general render targets (mf_job_begin_targets) */
+   /* general render targets */
    MF_FORMAT_RG16F,
    MF_FORMAT_R16F,
    MF_FORMAT_RGBA32F,
@@ -268,14 +262,6 @@ enum mf_format {
    MF_FORMAT_ASTC_4X4_SRGB,
    MF_FORMAT_ASTC_12X12_SRGB = MF_FORMAT_ASTC_4X4_SRGB + 13,
 };
-
-/* Bytes per stored element (one block for compressed textures). */
-uint32_t mf_format_cpp(enum mf_format fmt);
-/* Texels per stored element: the block of a compressed texture, else 1 x 1. */
-struct mf_block {
-   uint8_t width, height;
-};
-struct mf_block mf_format_block(enum mf_format fmt);
 
 /* Compare functions (match V3D_COMPARE_FUNC_* 0..7). */
 enum mf_compare_func {
@@ -382,14 +368,6 @@ struct mf_miptree {
    } slice[MF_MAX_LEVELS];
 };
 
-/* Lay out a single-level UIF texture in caller-allocated storage.
- * mf_surface_uif_size computes the allocation for RGBA8. */
-uint32_t mf_surface_uif_size(uint32_t width, uint32_t height);
-void mf_surface_init_uif(struct mf_surface *s, struct mf_bo *bo, uint32_t offset,
-                         uint32_t width, uint32_t height, enum mf_format fmt);
-void mf_surface_init_raster(struct mf_surface *s, struct mf_bo *bo, uint32_t offset,
-                            uint32_t width, uint32_t height, uint32_t stride, enum mf_format fmt);
-
 /* ------------------------------------------------------------------------ */
 /* Render pass encoder                                                      */
 /* ------------------------------------------------------------------------ */
@@ -410,7 +388,7 @@ struct mf_rt_target {
    enum mf_load_action load;
    bool store;
    double clear[4];
-   /* 4x multisampled passes (mf_job_begin_targets samples 4): 'surf' holds the samples, as V3D
+   /* 4x multisampled passes: 'surf' holds the samples, as V3D
     * lays them out (v3d_nir_lower_txf_ms.c): an image twice as wide and as tall, sample s of
     * pixel (x, y) at (2x + (s & 1), 2y + (s >> 1)) - surf.width / height are the pixels', the
     * stride the 2x-wide rows'. With resolve.bo the tile buffer is also stored averaged (the
@@ -466,18 +444,18 @@ struct mf_job {
     * covers supertiles touching it (the rest of the target is not loaded or
     * stored, so it keeps its memory contents - right for MF_LOAD_LOAD) */
    bool render_bbox_only;
-   /* set by mf_job_end (perf): bytes of CPU-mapped BOs the submit cache-syncs, and skips */
+   /* set during job finalization (perf): bytes of CPU-mapped BOs the submit cache-syncs, and skips */
    uint64_t perf_sync_bytes, perf_skip_bytes;
    /* SUPERTILE_COORDINATES packets emitted vs the complete grid, all layers. */
    uint32_t perf_st_emit, perf_st_grid;
    uint32_t bb_x0, bb_y0, bb_x1, bb_y1;
-   /* tilecover: with 'tile_cover', the encoder records each draw's rectangles, and mf_job_end
+   /* tilecover: with 'tile_cover', the encoder records each draw's rectangles, and job finalization
     * leaves out the supertiles no draw touches and does not load the ones a draw overwrites entirely.
     * One bit per supertile, row by row. Used only when every draw was reported. */
    bool tile_cover;
    uint32_t cover_draws;
    uint32_t cover_touch[8], cover_full[8];
-   /* general pass (mf_job_begin_targets): up to MF_MAX_RTS targets of any
+   /* general pass: up to MF_MAX_RTS targets of any
     * supported format, each with its own load/store/clear */
    bool general;
    uint32_t nrt;                  /* slots 0..nrt-1 (some may be empty) */
@@ -496,22 +474,11 @@ struct mf_job {
    uint32_t layers;
 };
 
-/* General render pass: colour targets 'rts[0..nrt-1]' (empty slots allowed)
- * of 'width' x 'height', 'samples' (1 or 4) per pixel. Depth/stencil via mf_job_set_zs. */
-bool mf_job_begin_targets(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
-                          const struct mf_rt_target *rts, uint32_t nrt, uint32_t width, uint32_t height,
-                          uint32_t samples);
 /* Single-sample layered passes allocate separate tile lists and tile state per layer. */
 #define MF_MAX_LAYERS 256
-bool mf_job_begin(struct mf_device *dev, struct mf_job *job, const struct mf_surface *color,
-                  enum mf_load_action load, const float clear_color[4]);
 /* What a job's submission tells the owner of a part: 0 not submitted yet, a queue number, or one of these. */
 #define MF_PART_DONE 1ull
 #define MF_PART_FAILED UINT64_MAX
-void mf_job_set_zs(struct mf_job *job, const struct mf_surface *zs, enum mf_format zs_format,
-                   enum mf_load_action zs_load, bool zs_store,
-                   float clear_depth, uint8_t clear_stencil);
-
 /* A pool owns the command and tile BOs through completion of every job that uses it. */
 struct mf_job_pool {
    struct mf_bo *bcl, *rcl, *indirect, *tile_alloc, *tile_state;
@@ -656,13 +623,6 @@ struct mf_draw_rt {
    uint8_t write_mask;            /* bit 0 = r ... bit 3 = a (written channels) */
 };
 
-bool mf_job_draw(struct mf_job *job, const struct mf_draw *draw);
-
-/* Finish BCL + RCL and fill the submit descriptor (does not submit). */
-bool mf_job_end(struct mf_job *job, struct mf_submit_cl *submit);
-/* Free the per-job BOs. */
-void mf_job_destroy(struct mf_job *job);
-
 /* ------------------------------------------------------------------------ */
 /* Compute shader dispatch (V3D 7.1 CSD)                                    */
 /* ------------------------------------------------------------------------ */
@@ -762,10 +722,7 @@ void mf_perf_trace(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 enum mf_perf_kcall { MF_PERF_K_CL_SUBMIT, MF_PERF_K_WAIT, MF_PERF_K_CL_SYNC, MF_PERF_K_TFU, MF_PERF_K_CSD,
                      MF_PERF_K_BUSY };
 
-uint64_t mf_perf_now_ns(void);
-void mf_perf_record_setup(uint64_t air_ns, uint64_t variant_ns);
 enum mf_rp_end { MF_RP_FINAL, MF_RP_LIST, MF_RP_RESOURCE, MF_RP_BARRIER };
-void mf_perf_take_reset(struct mf_perf_counters *out);
 
 #ifdef __cplusplus
 }

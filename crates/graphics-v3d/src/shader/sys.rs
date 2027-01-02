@@ -214,12 +214,7 @@ unsafe extern "C" {
         arg: *mut c_void,
         callback: unsafe extern "C" fn(*mut c_void),
     );
-    #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_shader_drain")]
-    fn dispatch_sync_f(
-        queue: *mut c_void,
-        arg: *mut c_void,
-        callback: unsafe extern "C" fn(*mut c_void),
-    );
+
 }
 
 pub(super) struct Storage {
@@ -346,7 +341,23 @@ impl Published<'_> {
 /// # Safety
 /// The device is exclusively being torn down after the final compiler
 /// returns. The calling thread must not be its own dispatch queue.
+#[cfg(any(
+    all(feature = "compiler-test", feature = "hosted"),
+    feature = "diagnostic",
+    native_byte_dot,
+    native_command_list,
+    native_prepared_test
+))]
 pub(crate) unsafe fn free_cache(dev: *mut Device) {
+    // SAFETY: The serial queue outlives the synchronous drain.
+    unsafe extern "C" {
+        #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_shader_drain")]
+        fn dispatch_sync_f(
+            queue: *mut c_void,
+            arg: *mut c_void,
+            callback: unsafe extern "C" fn(*mut c_void),
+        );
+    }
     extern "C" fn drained(_: *mut c_void) {}
 
     // SAFETY: Compilers are quiescent. The queue only borrows the cache

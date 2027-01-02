@@ -56,6 +56,7 @@ impl GpuInfo {
 }
 
 const QUEUE_WORDS: usize = 7;
+#[cfg(not(test))]
 const QUEUE_PAIRED: u32 = 5;
 const QUEUE_FAULT: usize = 6;
 const FAULT_OTHER: u32 = 4;

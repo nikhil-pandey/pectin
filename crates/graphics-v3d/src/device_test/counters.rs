@@ -1,5 +1,5 @@
 //! Independent expected counter bytes, trace text and truncation limits.
-use super::{Buffer, Device, Offline, device, mf_offline_ops};
+use super::{Buffer, Device, OFFLINE_OPS, Offline, device};
 use crate::device::Counters;
 use crate::job::render::Job;
 use core::ffi::{c_char, c_int};
@@ -37,7 +37,7 @@ impl SharedDevice {
 
 fn parallel_allocations(gpu: &mut Offline) {
     let dev = SharedDevice(Device {
-        ops: &mf_offline_ops,
+        ops: &OFFLINE_OPS,
         backend: ptr::from_mut(gpu).cast(),
         devinfo: null_mut(),
         compiler: null(),

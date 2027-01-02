@@ -105,42 +105,8 @@ pub(crate) unsafe fn set_zs_targets(
 }
 
 /// # Safety
-/// Supply an exclusive, initialized job. If present, zs describes a live
-/// surface whose BO the caller retains through GPU completion.
-// SAFETY: Unique mfv3d.h attachment entry point.
-#[cfg(any(test, not(feature = "hosted"), feature = "compiler-test"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_set_zs(
-    job: *mut Job,
-    zs: *const Surface,
-    format: u32,
-    load: u32,
-    store: bool,
-    clear_depth: f32,
-    clear_stencil: u8,
-) {
-    // SAFETY: Keep the caller’s surface borrowed only until the job copies it.
-    unsafe {
-        set_zs(
-            job,
-            zs.as_ref(),
-            format,
-            load,
-            store,
-            clear_depth,
-            clear_stencil,
-        )
-    }
-}
-
-/// # Safety
 /// Lend an initialized job exclusively. Retain the surface BO through completion.
-#[cfg(any(
-    test,
-    not(feature = "hosted"),
-    feature = "compiler-test",
-    feature = "diagnostic"
-))]
+#[cfg(any(native_device_test, all(feature = "diagnostic", not(test))))]
 pub(crate) unsafe fn set_zs(
     job: *mut Job,
     zs: Option<&Surface>,
@@ -162,17 +128,6 @@ pub(crate) unsafe fn set_zs(
     }
     // SAFETY: Targets are local initialized records copied during this call.
     unsafe { set_zs_targets(&mut *job, targets, format, clear_depth, clear_stencil) }
-}
-
-/// # Safety
-/// Supply an initialized job, with all pending GPU uses retired. Non-pooled
-/// control lists and tile BOs are exclusively owned by this job and must
-/// belong to its device. Pooled BOs remain the pool owner's responsibility.
-// SAFETY: Unique mfv3d.h job cleanup entry point.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_destroy(job: *mut Job) {
-    // SAFETY: The caller owns the job through completion of cleanup.
-    unsafe { destroy(&mut *job) }
 }
 
 /// # Safety

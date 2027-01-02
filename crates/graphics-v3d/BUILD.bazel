@@ -45,6 +45,9 @@ DEVICE_SRCS = [
     "src/device.rs",
     "src/device/report.rs",
     "src/device_ffi.rs",
+]
+
+JOB_SRCS = [
     "src/job.rs",
     "src/job/draw.rs",
     "src/job/draw/binning.rs",
@@ -69,7 +72,6 @@ DEVICE_SRCS = [
 
 IOKIT_SRCS = [
     "src/iokit.rs",
-    "src/iokit/compiler.rs",
     "src/iokit/ffi.rs",
     "src/iokit/sys.rs",
 ]
@@ -85,9 +87,10 @@ BACKEND_SRCS = DEVICE_SRCS + [
     "src/offline_ffi.rs",
 ]
 
-V3D_SRCS = BACKEND_SRCS + COMPUTE_SRCS + IOKIT_SRCS + [
+V3D_SRCS = BACKEND_SRCS + JOB_SRCS + COMPUTE_SRCS + IOKIT_SRCS + [
     "src/compositor.rs",
     "src/compositor/target.rs",
+    "src/iokit/compiler.rs",
     "src/qpu.rs",
     "src/shader/builder.rs",
     "src/shader/cache.rs",
@@ -315,7 +318,7 @@ genrule(
 rust_test(
     name = "device_test",
     size = "small",
-    srcs = BACKEND_SRCS + COMPUTE_SRCS + TEST_COMPILER + [
+    srcs = BACKEND_SRCS + JOB_SRCS + COMPUTE_SRCS + TEST_COMPILER + [
         "src/device_test.rs",
         "src/device_test/commands.rs",
         "src/device_test/compute.rs",

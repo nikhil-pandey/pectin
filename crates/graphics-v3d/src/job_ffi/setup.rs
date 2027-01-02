@@ -5,15 +5,12 @@ use super::render::add_buffer;
 use crate::abi::{Buffer, Device};
 use crate::device_ffi::{allocate_buffer, release_buffer};
 use crate::job::Surface;
-#[cfg(any(not(test), native_device_test, not(feature = "hosted")))]
 use crate::job::render::Target;
 use crate::job::render::{ControlList, Job, Pool};
 use crate::job::setup::{Storage, Tiles};
 use core::ffi::CStr;
 #[cfg(not(test))]
 use core::ffi::c_void;
-use core::ptr::{null, null_mut};
-#[cfg(any(not(test), native_device_test, not(feature = "hosted")))]
 use pectin_graphics_layout::image::blends;
 
 // SAFETY: Mesa 26.3.2 v3d_util.h. The checked device info is live until device teardown.
@@ -168,22 +165,6 @@ unsafe fn begin(raw: *mut Job, pool: *mut Pool, config: Tiles) -> bool {
 }
 
 /// # Safety
-/// Supply a live device, exclusive stationary job output, and an initialized
-/// surface with a BO retained through completion. Clear may be null or four floats.
-// SAFETY: Unique mfv3d.h entry point for an unpooled single target.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_begin(
-    dev: *mut Device,
-    job: *mut Job,
-    color: *const Surface,
-    load: u32,
-    clear: *const [f32; 4],
-) -> bool {
-    // SAFETY: Forward the caller's arguments without pooling or a second target.
-    unsafe { begin_color(dev, job, null_mut(), color, null(), load, clear) }
-}
-
-/// # Safety
 /// Supply a live device, stationary job output, optional idle pool, and
 /// readable surface and clear records with BOs retained through completion.
 pub(crate) unsafe fn begin_color(
@@ -265,26 +246,6 @@ pub(crate) unsafe fn begin_depth(
     }
 }
 
-/// # Safety
-/// Lend a live device, stationary job output, optional idle pool and count
-/// initialized render targets. Keep the targets' buffers live through completion.
-// SAFETY: Unique mfv3d.h general-pass entry point.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_begin_targets(
-    dev: *mut Device,
-    raw: *mut Job,
-    pool: *mut Pool,
-    rts: *const Target,
-    count: u32,
-    width: u32,
-    height: u32,
-    samples: u32,
-) -> bool {
-    // SAFETY: All borrowed inputs and output lifetimes are unchanged.
-    unsafe { begin_targets(dev, raw, pool, (rts, count), [width, height], samples, 1) }
-}
-
 #[cfg(not(test))]
 pub struct RenderConfig {
     pub targets: u32,
@@ -332,7 +293,6 @@ pub unsafe fn begin_compiler_job(
 /// # Safety
 /// Lend the same job and pool as begin_color and retain the validated
 /// target prefix with all attachments through completion.
-#[cfg(any(not(test), native_device_test, not(feature = "hosted")))]
 pub(crate) unsafe fn begin_targets(
     dev: *mut Device,
     raw: *mut Job,

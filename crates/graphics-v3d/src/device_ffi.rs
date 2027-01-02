@@ -13,10 +13,9 @@
 
 use crate::abi::{BackendOps, Buffer, Device, DeviceInfo};
 use crate::device::report::TimedEvent;
-use crate::device::{Counters, Pass, Trace, copy_name, page_aligned, report};
-use crate::job::render::Job;
-#[cfg(not(test))]
-use crate::shader::free_cache;
+use crate::device::{Counters, Trace, copy_name, page_aligned, report};
+#[cfg(any(not(test), native_device_test))]
+use crate::{device::Pass, job::render::Job};
 use core::ffi::{CStr, c_char, c_int, c_ulong, c_void};
 use core::mem::{offset_of, size_of, zeroed};
 use core::ptr::null_mut;
@@ -75,9 +74,7 @@ unsafe extern "C" {
 #[cfg(not(test))]
 unsafe extern "C" {
     fn glsl_type_singleton_init_or_ref();
-    fn glsl_type_singleton_decref();
     fn v3d_compiler_init(info: *const DeviceInfo, max_inline_buffers: u32) -> *const c_void;
-    fn v3d_compiler_free(compiler: *const c_void);
 }
 
 #[cfg(test)]
@@ -140,7 +137,7 @@ pub(crate) unsafe fn device_ioctl(_fd: c_int, request: c_ulong, arg: *mut c_void
     if request != unsafe { pectin_v3d_get_param } || dev.is_null() {
         return pectin_v3d_ioctl_error(true);
     }
-    // SAFETY: mf_device_init keeps the table and backend alive during the probe.
+    // SAFETY: Device initialization keeps the table and backend alive during the probe.
     let (ops, backend) = unsafe { (&*(*dev).ops, (*dev).backend) };
     let query = arg.cast::<GetParam>();
     let value = if let Some(builtin) = ops.builtin() {
@@ -167,23 +164,9 @@ pub(crate) unsafe fn device_ioctl(_fd: c_int, request: c_ulong, arg: *mut c_void
 }
 
 /// # Safety
-/// Supply exclusive aligned device storage and
-/// keep the immutable operations table and its backend alive until finish.
-/// Callbacks must honor mfv3d.h and may not reenter device initialization.
-// SAFETY: Sole implementation of mfv3d.h's device constructor.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_device_init(
-    dev: *mut Device,
-    ops: *const BackendOps,
-    backend: *mut c_void,
-) -> bool {
-    // SAFETY: The caller lends the device and its backend through finish.
-    unsafe { initialize(dev, ops, backend) }
-}
-
-/// # Safety
-/// As for mf_device_init, lend exclusive device storage and a matching
-/// immutable operations table and live backend through device teardown.
+/// Supply aligned exclusive device storage, a matching immutable operations
+/// table and a live backend through teardown. Callbacks must honor mfv3d.h
+/// and may not reenter device initialization.
 pub(crate) unsafe fn initialize(
     dev: *mut Device,
     ops: *const BackendOps,
@@ -230,20 +213,28 @@ pub(crate) unsafe fn initialize(
 }
 
 /// # Safety
-/// Finish a device with a successful probe and matching GLSL reference
-/// exactly once. The backend must remain live, GPU use and compiler calls
-/// must have ended, and this thread must not be the cache's dispatch queue.
-// SAFETY: Sole implementation of the mfv3d.h destructor.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_device_finish(dev: *mut Device) {
-    // SAFETY: The caller returns the initialized device after its last use.
-    unsafe { finish(dev) }
-}
-
-/// # Safety
-/// Finish one successfully initialized device under the mf_device_finish
-/// contract, after all jobs retire and before closing the backend.
+/// Finish a successfully initialized device and its GLSL reference exactly
+/// once, after all jobs retire and before closing the backend. All compiler
+/// use must have ended. Do not call on the cache's dispatch queue.
+#[cfg(any(
+    test,
+    all(feature = "compiler-test", feature = "hosted"),
+    feature = "diagnostic",
+    native_byte_dot,
+    native_command_list,
+    native_prepared_test
+))]
 pub(crate) unsafe fn finish(dev: *mut Device) {
+    #[cfg(not(test))]
+    use crate::shader::free_cache;
+
+    // SAFETY: Mesa's compiler and GLSL references belong to this device.
+    #[cfg(not(test))]
+    unsafe extern "C" {
+        fn glsl_type_singleton_decref();
+        fn v3d_compiler_free(compiler: *const c_void);
+    }
+
     // SAFETY: The device owns the scratch buffers and cache. Neither the
     // compiler nor its device info may be freed before these are released.
     unsafe {
@@ -305,15 +296,6 @@ pub(crate) unsafe fn allocate_buffer(
 }
 
 /// # Safety
-/// Same lifetime and callback contract as allocate_buffer.
-// SAFETY: mfv3d.h's original allocator always requests a CPU mapping.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_bo_create(dev: *mut Device, size: u32, name: *const c_char) -> *mut Buffer {
-    // SAFETY: Forward the caller's device and name unchanged.
-    unsafe { allocate_buffer(dev, size, name, true) }
-}
-
-/// # Safety
 /// Supply null or return a live BO to its originating device with a bo_free
 /// callback. All CPU, backend and GPU uses must have completed.
 pub(crate) unsafe fn release_buffer(dev: *mut Device, bo: *mut Buffer) {
@@ -338,29 +320,12 @@ pub(crate) unsafe fn release_buffer(dev: *mut Device, bo: *mut Buffer) {
     unsafe { free(bo.cast()) };
 }
 
-/// # Safety
-/// Return a retired BO to its originating device as required by release_buffer.
-// SAFETY: This is the unique mfv3d.h release operation for caller-owned BOs.
-#[cfg(any(test, not(feature = "hosted"), feature = "compiler-test"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_bo_destroy(dev: *mut Device, bo: *mut Buffer) {
-    // SAFETY: Transfer exclusive ownership under the caller's contract.
-    unsafe { release_buffer(dev, bo) }
-}
-
 #[cfg(not(target_os = "macos"))]
 #[repr(C)]
 #[derive(Default)]
 struct Timespec {
     sec: core::ffi::c_long,
     nsec: core::ffi::c_long,
-}
-
-// SAFETY: mfv3d.h declares this process-wide monotonic timer.
-#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
-#[unsafe(no_mangle)]
-extern "C" fn mf_perf_now_ns() -> u64 {
-    now_ns()
 }
 
 pub fn now_ns() -> u64 {
@@ -422,13 +387,6 @@ recorder!(record_mfws(ns: u64) => mfws);
 recorder!(record_latency(ns: u64) => latency);
 recorder!(record_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32) => sync);
 recorder!(record_scanout(ns: u64, slot: c_int, flags: [c_int; 7]) => scanout);
-
-// SAFETY: The native compiler comparison supplies two value-only durations.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-extern "C" fn mf_perf_record_setup(air: u64, variant: u64) {
-    record_setup(air, variant);
-}
 
 // SAFETY: mfcs.h exposes the same counters to Metal.
 #[unsafe(no_mangle)]
@@ -512,6 +470,7 @@ pub unsafe fn job_tiles(job: *const c_void) -> (u32, u32, u32) {
 /// # Safety
 /// Lend null or a retained mf_job. A pending job keeps its first target
 /// live, and a successful job has initialized command lists.
+#[cfg(any(not(test), native_device_test))]
 pub unsafe fn record_render_pass(ns: u64, job: *const c_void, reason: u32, pending: u32) {
     let job = job.cast::<Job>();
     with_frame(|frame| {
@@ -598,16 +557,6 @@ pub(crate) unsafe fn take_trace(out: *mut u8, cap: usize) -> usize {
         }
         bytes.len()
     })
-}
-
-/// # Safety
-/// Supply null to discard or one aligned writable mf_perf_counters record.
-// SAFETY: mfv3d.h permits uninitialized output and transfers no ownership.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_perf_take_reset(out: *mut Counters) {
-    // SAFETY: Forward the native caller's optional output unchanged.
-    unsafe { take_counters(out) }
 }
 
 /// # Safety

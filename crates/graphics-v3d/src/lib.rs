@@ -88,7 +88,9 @@ mod device_ffi;
 pub mod diagnostic;
 #[cfg(not(test))]
 mod iokit;
+#[cfg(any(not(test), native_device_test))]
 mod job;
+#[cfg(any(not(test), native_device_test))]
 mod job_ffi;
 #[cfg(native_device_test)]
 #[path = "device_test/packets.rs"]
@@ -111,6 +113,7 @@ mod reference_commands;
 mod tiling;
 #[cfg(native_failure_test)]
 pub use offline_ffi::failures;
+#[cfg(any(not(test), native_device_test))]
 #[cfg_attr(
     test,
     allow(

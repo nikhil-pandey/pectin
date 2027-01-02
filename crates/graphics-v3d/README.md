@@ -210,9 +210,8 @@ allocator with an independent pairwise overlap check. Both use separate configur
 [Mesa fixture](native/fixture_abi.c) for inline builders, private records and file-local
 allocator functions. Neither configuration is linked into the driver.
 
-The hosted renderer omits the standalone C calls for buffer destruction, compute submission, opening
-and closing the IOKit client, depth-only setup, single depth attachment and 3D compilation. The
-diagnostic uses the Rust operations. The standalone and comparison targets retain their native interfaces.
-The shared renderer archive also serves seven native AIR workloads. Their imports and Mesa's
-[DRM compatibility header](../../third_party/mesa/compat/include/xf86drm.h) account for the additional
-archive symbols in the [interface inventory](../../docs/rust-ffi.md#current-interfaces).
+The renderer, GPU diagnostic and comparison workloads call the Rust device, queue and job operations
+directly. The [native device adapter](native/mfv3d_device_abi.c) checks the shared layouts and formats
+variadic trace events from the Metal plug-in. The Rust archive exposes the trace callbacks, the
+compiler and plug-in frame counters and the ioctl hook for Mesa's
+[DRM compatibility header](../../third_party/mesa/compat/include/xf86drm.h).

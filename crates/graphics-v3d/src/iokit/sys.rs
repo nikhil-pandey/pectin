@@ -4,7 +4,9 @@
     reason = "IOKitLib.h, pthread.h and time.h require native pointers and process-owned resources"
 )]
 
-use super::{Client, GpuInfo, QUEUE_WORDS, Request, Writes};
+#[cfg(not(test))]
+use super::GpuInfo;
+use super::{Client, QUEUE_WORDS, Request, Writes};
 use core::ffi::{c_int, c_long, c_void};
 use core::ptr::{null, null_mut};
 
@@ -22,6 +24,7 @@ mod tests;
 use tests::{call_method as IOConnectCallMethod, call_scalar_method as IOConnectCallScalarMethod};
 
 // drivers/gpu/jobs.h, enum PectinV3DMethod and the optional WAIT_SEQNO argument.
+#[cfg(not(test))]
 const GPU_INFO: u32 = 0;
 const CREATE_BUFFER: u32 = 2;
 const RELEASE_BUFFER: u32 = 3;
@@ -40,8 +43,11 @@ const WAIT_RELEASE: u64 = 1;
 // and 64-bit Mach VM addresses and sizes. mach/mach_init.h defines
 // mach_task_self() as libSystem's current task port. All calls are synchronous.
 unsafe extern "C" {
+    #[cfg(not(test))]
     static mut mach_task_self_: u32;
+    #[cfg(not(test))]
     fn IOObjectRelease(service: u32) -> i32;
+    #[cfg(not(test))]
     fn IOServiceClose(conn: u32) -> i32;
     #[cfg(not(any(test, native_shared_jobs)))]
     fn IOConnectCallScalarMethod(
@@ -52,6 +58,7 @@ unsafe extern "C" {
         output: *mut u64,
         outputs: *mut u32,
     ) -> i32;
+    #[cfg(not(test))]
     fn IOConnectCallStructMethod(
         conn: u32,
         method: u32,
@@ -87,12 +94,7 @@ unsafe extern "C" {
 }
 
 impl Client {
-    #[cfg(any(
-        not(feature = "hosted"),
-        native_mfcs_test,
-        native_window_test,
-        feature = "diagnostic"
-    ))]
+    #[cfg(any(native_mfcs_test, native_window_test, feature = "diagnostic"))]
     pub(super) fn open(&mut self, report: impl FnOnce(Option<u32>)) -> bool {
         use core::ffi::c_char;
 
@@ -133,6 +135,7 @@ impl Client {
     /// # Safety
     /// Release only the service and connection acquired by this client. End
     /// all pending operations and mapping use before closing an owned port.
+    #[cfg(not(test))]
     pub(crate) unsafe fn close(&mut self) {
         if self.conn != 0 && !self.borrowed {
             // SAFETY: The owned connection is idle and has not yet been closed.
@@ -146,6 +149,7 @@ impl Client {
         self.service = 0;
     }
 
+    #[cfg(not(test))]
     pub(crate) fn get_info(&mut self) -> (u32, usize) {
         let mut size = size_of::<GpuInfo>();
         // SAFETY: GET_INFO takes no input and writes at most the supplied

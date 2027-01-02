@@ -71,7 +71,6 @@ FIELD(mf_job, rt, 1128);
 FIELD(mf_job, counting, 2152);
 FIELD(mf_job, layers, 2156);
 
-LAYOUT(mf_block, 2, 1);
 LAYOUT(mf_surface, 40, 8);
 FIELD(mf_surface, offset, 8);
 FIELD(mf_surface, tiling, 28);

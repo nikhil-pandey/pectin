@@ -3,7 +3,6 @@
 //! v3dvx_formats.c and v3d_job.c. See third_party/licenses/mesa.txt.
 
 use super::format::*;
-#[cfg(any(not(test), native_device_test, not(feature = "hosted")))]
 use super::render::Target;
 use super::render::{Job, Pool};
 use super::{Surface, align, blocks};
@@ -41,7 +40,6 @@ impl Tiles {
         }
     }
 
-    #[cfg(any(not(test), native_device_test, not(feature = "hosted")))]
     pub(crate) fn valid(targets: u32, width: u32, height: u32, samples: u32, layers: u32) -> bool {
         targets <= MAX_TARGETS as u32
             && width > 0
@@ -51,7 +49,6 @@ impl Tiles {
             && (layers <= 1 || samples == 1)
     }
 
-    #[cfg(any(not(test), native_device_test, not(feature = "hosted")))]
     pub(crate) fn general(targets: &[Target], samples: u32) -> Self {
         let mut config = Self {
             targets: 0,

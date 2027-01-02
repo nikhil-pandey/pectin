@@ -1,78 +1,17 @@
-//! Native entry points for the job encoder in graphics/v3d/mfv3d.h.
+//! Job encoding and transfers using the layouts in graphics/v3d/mfv3d.h.
 
 #![allow(
     unsafe_code,
-    reason = "C lends descriptors and uninitialized output storage to the job encoder"
+    reason = "The job encoder uses borrowed descriptors and uninitialized GPU storage"
 )]
 
-use crate::abi::Buffer;
 #[cfg(not(test))]
 use crate::abi::Device;
-#[cfg(any(not(test), native_device_test))]
 use crate::abi::SubmitTfu;
-use crate::job::{self, Surface};
+#[cfg(any(native_device_test, native_command_list))]
+use crate::job::Surface;
 #[cfg(native_device_test)]
 use pectin_graphics_layout::image::Miptree;
-
-// The standalone archive exposes individual format queries.
-// SAFETY: Each symbol below uniquely implements the same-named mfv3d.h
-// function. Format and tiling enums use the native 32-bit integer ABI.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-extern "C" fn mf_format_cpp(format: u32) -> u32 {
-    pectin_graphics_layout::image::cpp(format)
-}
-
-// The standalone archive exposes the block dimensions alongside the byte count.
-// SAFETY: mfv3d.h returns the two-byte repr(C) mf_block by value.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-extern "C" fn mf_format_block(format: u32) -> pectin_graphics_layout::image::Block {
-    pectin_graphics_layout::image::block(format)
-}
-
-// SAFETY: Unique mfv3d.h export with scalar arguments.
-#[unsafe(no_mangle)]
-extern "C" fn mf_surface_uif_size(width: u32, height: u32) -> u32 {
-    job::uif_size(width, height, job::format::RGBA8_UNORM)
-}
-
-/// # Safety
-/// Lend an exclusive, aligned mf_surface output. The buffer token is copied,
-/// and its owner must keep it alive for the surface's subsequent uses.
-// SAFETY: Unique mfv3d.h export with the native descriptor layout.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_surface_init_uif(
-    out: *mut Surface,
-    bo: *mut Buffer,
-    offset: u32,
-    width: u32,
-    height: u32,
-    format: u32,
-) {
-    let surface = job::uif_surface(bo, offset, width, height, format);
-    // SAFETY: The caller lends a writable slot without promising initialization.
-    unsafe { out.write(surface) }
-}
-
-/// # Safety
-/// Lend an exclusive, aligned mf_surface output. Keep the buffer alive for
-/// all subsequent accesses through this surface.
-// SAFETY: Unique mfv3d.h export with the native descriptor layout.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_surface_init_raster(
-    out: *mut Surface,
-    bo: *mut Buffer,
-    offset: u32,
-    width: u32,
-    height: u32,
-    stride: u32,
-    format: u32,
-) {
-    let surface = job::raster_surface(bo, offset, width, height, stride, format);
-    // SAFETY: As in mf_surface_init_uif, out may be uninitialized.
-    unsafe { out.write(surface) }
-}
 
 #[cfg(native_device_test)]
 pub(crate) fn write_miptree(

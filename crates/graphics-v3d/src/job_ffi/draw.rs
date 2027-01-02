@@ -235,7 +235,6 @@ mod tests;
 /// # Safety
 /// Retain the active draw bindings, compiled pipeline and job buffers
 /// immutably through this preflight.
-#[cfg(any(not(test), native_device_test))]
 unsafe fn new_bos(job: &Job, draw: &Draw) -> u32 {
     // SAFETY: The caller retains the initialized pipeline.
     let pipeline = unsafe { &*draw.pipeline };
@@ -276,19 +275,6 @@ pub unsafe fn encode_compiler_draw(job: *mut c_void, draw: *const c_void) -> Opt
         let job = &mut *job.cast::<Job>();
         encode(job, &*draw.cast::<Draw>()).then_some(job.draw_count)
     }
-}
-
-/// # Safety
-/// Exclusively lend a stationary, initialized job with disjoint, CPU-owned BCL and
-/// indirect mappings until this call returns. No GPU work may still be
-/// accessing them. The job retains a live device. The caller retains all
-/// active draw inputs as in with_inputs, the optional nrt blend states,
-/// and each referenced BO until GPU completion. Synchronize before submit.
-// SAFETY: Unique mfv3d.h draw entry point. The encoder never submits work.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_draw(raw: *mut Job, draw: *const Draw) -> bool {
-    // SAFETY: The native caller supplies a complete immutable draw.
-    unsafe { encode(&mut *raw, &*draw) }
 }
 
 /// # Safety

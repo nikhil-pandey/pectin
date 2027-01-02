@@ -1,6 +1,6 @@
 //! Lifetime of the compiler's offline test device. The caller provides native
 //! mf_device storage. Keep the large command log on the heap.
-use super::{Offline, initialize, mf_offline_ops};
+use super::{OFFLINE_OPS, Offline, initialize};
 use crate::abi::{Buffer, Device, FragmentData, SubmitCl};
 use crate::device_ffi;
 use crate::job::render::{Job, Target};
@@ -56,10 +56,7 @@ fn backend() -> Box<MaybeUninit<Offline>> {
 /// of the process, as with the original static mf_offline.
 pub fn offline_backend() -> (*const c_void, *mut c_void) {
     let state = Box::leak(backend());
-    (
-        (&raw const mf_offline_ops).cast(),
-        state.as_mut_ptr().cast(),
-    )
+    ((&raw const OFFLINE_OPS).cast(), state.as_mut_ptr().cast())
 }
 
 /// # Safety
@@ -150,11 +147,7 @@ impl OfflineDevice {
         // SAFETY: The box is exclusive, initialized before dispatch and
         // remains stationary through device teardown.
         unsafe {
-            if !device_ffi::initialize(
-                device.as_ptr(),
-                &mf_offline_ops,
-                backend.as_mut_ptr().cast(),
-            ) {
+            if !device_ffi::initialize(device.as_ptr(), &OFFLINE_OPS, backend.as_mut_ptr().cast()) {
                 return None;
             }
         }

@@ -18,7 +18,16 @@ pub(crate) mod serialization;
 #[cfg(not(test))]
 mod sys;
 
-#[cfg(not(test))]
+#[cfg(all(
+    not(test),
+    any(
+        all(feature = "compiler-test", feature = "hosted"),
+        feature = "diagnostic",
+        native_byte_dot,
+        native_command_list,
+        native_prepared_test
+    )
+))]
 pub(crate) use sys::free_cache;
 
 use crate::abi::Buffer;

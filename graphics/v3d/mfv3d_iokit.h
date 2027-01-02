@@ -28,18 +28,9 @@ struct mf_iokit {
    bool has_v2;
    bool queued_compute;       /* extended queue statistics and CSD2 */
    unsigned render_pending;   /* retained AIR passes on this connection */
-   bool borrowed;              /* conn belongs to someone else (mf_iokit_attach) */
+   bool borrowed;              /* the caller owns this connection */
    uint32_t wait_timeout_us;   /* WAIT_SEQNO timeout for synchronous submits (default 2 s) */
 };
-
-/* Use a user client someone else opened (e.g. the Metal stand-in's), so BO
- * handles are shared with it; close does not close the connection. */
-bool mf_iokit_attach(struct mf_iokit *k, uint32_t conn, FILE *log);
-
-/* Find PectinV3DAccelerator, open a user client and read GET_INFO. */
-bool mf_iokit_open(struct mf_iokit *k, FILE *log);
-/* Close the user client; the kernel frees any BO this client still owns. */
-void mf_iokit_close(struct mf_iokit *k);
 
 #ifdef __cplusplus
 }

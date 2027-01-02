@@ -150,7 +150,7 @@ unsafe extern "C" fn bo_free(ctx: *mut c_void, bo: *mut Buffer) {
 /// # Safety
 /// Lend the serialized backend and return the exclusive BO after all uses.
 unsafe fn release(ctx: *mut c_void, bo: *mut Buffer) {
-    // SAFETY: mf_bo_destroy holds the allocation lock. Only the table is borrowed.
+    // SAFETY: Buffer release holds the allocation lock. Only the table is borrowed.
     unsafe { &mut (*ctx.cast::<Offline>()).buffers }.remove(bo);
     // SAFETY: The mapping has no remaining users. POSIX free accepts null and
     // the pointer from posix_memalign. C retains ownership of the mf_bo itself.
@@ -238,14 +238,9 @@ use {
     read_parameter as get_param, release as bo_free,
 };
 
-// SAFETY: mfv3d_offline.h declares this unique, immutable callback table.
-// The device workload supplies a private table with Rust callbacks.
-#[cfg_attr(
-    all(not(native_device_test), not(feature = "hosted")),
-    unsafe(no_mangle)
-)]
-#[allow(non_upper_case_globals, reason = "same table name as the native ABI")]
-static mf_offline_ops: BackendOps = BackendOps {
+// The device workload supplies private operations. Other callers use
+// this table to identify the built-in offline backend by address.
+static OFFLINE_OPS: BackendOps = BackendOps {
     bo_alloc: Some(bo_alloc),
     bo_alloc_ex: Some(bo_alloc_ex),
     bo_free: Some(bo_free),
@@ -258,7 +253,7 @@ static mf_offline_ops: BackendOps = BackendOps {
 };
 
 pub(crate) const OFFLINE: Builtin = Builtin {
-    table: &mf_offline_ops,
+    table: &OFFLINE_OPS,
     allocate,
     release,
     param: query,
@@ -275,23 +270,12 @@ pub(crate) const OFFLINE: Builtin = Builtin {
 };
 
 /// # Safety
-/// Lend aligned, exclusive storage for one mf_offline, possibly uninitialized.
-/// Release all live mappings before reinitializing it.
-// SAFETY: Export the sole constructor declared by mfv3d_offline.h.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_offline_init(state: *mut Offline) {
-    // SAFETY: The caller lends exclusive, idle backend storage.
-    unsafe { initialize(state) }
-}
-
-/// # Safety
 /// Lend one aligned writable backend without outstanding mappings.
 #[cfg(any(
-    not(feature = "hosted"),
+    native_failure_test,
     test,
     feature = "diagnostic",
-    feature = "compiler-test",
+    all(feature = "compiler-test", feature = "hosted"),
     native_byte_dot,
     native_command_list,
     native_prepared_test

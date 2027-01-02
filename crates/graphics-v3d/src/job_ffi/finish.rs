@@ -27,21 +27,6 @@ fn xr_scale(value: f64) -> f64 {
 }
 
 /// # Safety
-/// Exclusively lend an initialized, stationary job and disjoint submission
-/// storage. Command buffer allocation must have succeeded, even if the job
-/// has since failed. The BCL, RCL and indirect mappings are disjoint and
-/// CPU-owned, with exclusive access to the BO upload fields. All retained
-/// BOs and active attachments, including late resolves, have stable metadata
-/// and stay live through GPU completion. The backend synchronizes writes
-/// before submission.
-// SAFETY: Unique mfv3d.h entry point for the final control-list packets.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_end(raw: *mut Job, submit: *mut SubmitCl) -> bool {
-    // SAFETY: The native call lends the entire job and separate output.
-    unsafe { end(raw, submit) }
-}
-
-/// # Safety
 /// Exclusively lend a stationary, initialized mf_job, its CPU-owned command
 /// mappings and a separate writable mf_submit_cl. Retain all buffers through
 /// GPU completion. A failed intermediate job does not write the output.
@@ -57,7 +42,7 @@ pub unsafe fn finish_compiler_job(
 }
 
 /// # Safety
-/// As for mf_job_end, own the initialized job and its writable command
+/// Own the stationary initialized job and its writable command
 /// mappings exclusively. Retain all its BOs through completion.
 pub(crate) unsafe fn end(raw: *mut Job, submit: *mut SubmitCl) -> bool {
     // SAFETY: This output is independent of the input and zero is a valid

@@ -100,7 +100,7 @@ impl Jobs for Driver<'_> {
         let native = self.0;
         // SAFETY: order.h requires disjoint initialized globals under g_lock.
         // The exclusive borrow of this driver ends before any native callback.
-        // mf_job_begin and mfws_clear initialize all four clear components for
+        // begin_color and mfws_clear initialize all four clear components for
         // MF_LOAD_CLEAR (2). Never inspect an inactive job's load or color.
         unsafe {
             // Both native variants start with the recording at offset zero.

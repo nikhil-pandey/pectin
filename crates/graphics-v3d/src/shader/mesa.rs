@@ -235,7 +235,7 @@ impl<'a> Compiler<'a> {
     }
 
     pub fn info(&self) -> &[u8] {
-        // SAFETY: mf_device_init zero-initializes all 36 bytes before Mesa
+        // SAFETY: Device initialization clears all 36 bytes before Mesa
         // fills the immutable device_info fields. The C bridge checks its size.
         unsafe { slice::from_raw_parts((*self.device).devinfo.cast(), size_of::<DeviceInfo>()) }
     }
