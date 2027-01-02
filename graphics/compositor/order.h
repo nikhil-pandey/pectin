@@ -18,7 +18,7 @@ struct pectin_order {
    const enum mf_load_action *load;
    const float (*color)[4]; /* initialized when the open job clears */
    struct pectin_switches *switches;
-   void (*read)(uint8_t *, size_t);
+   const char *switch_file; /* NULL unless diagnostics are enabled */
    const struct pectin_pool *pool;
    const struct pectin_finish *finish;
 };
@@ -40,7 +40,7 @@ CHECK_FIELD(pectin_order, color, 48);
 CHECK_FIELD(pectin_order, pool, 72);
 CHECK_FIELD(pectin_order, finish, 80);
 CHECK_FIELD(pectin_order, switches, 56);
-CHECK_FIELD(pectin_order, read, 64);
+CHECK_FIELD(pectin_order, switch_file, 64);
 CHECK_LAYOUT(pectin_order, 88, 8);
 #undef CHECK_LAYOUT
 #undef CHECK_FIELD

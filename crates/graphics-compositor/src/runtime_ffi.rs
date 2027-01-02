@@ -1,7 +1,7 @@
 //! runtime.h ABI. Probe the pause deadline again after acquiring the compositor lock.
 #![allow(
     unsafe_code,
-    reason = "Compositor runtime state and native I/O callbacks"
+    reason = "Compositor runtime state, pthread lock and native file access"
 )]
 
 use crate::rings::{PAGE, PARAM_CAPACITY, VERTEX_CAPACITY};
@@ -11,13 +11,30 @@ use crate::submission::{Recovery, Slots};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-// SAFETY: The adapter owns the file and the native mutex. The logger uses
-// no queue storage. pthread.h and stdlib.h lend their pointers synchronously.
+// SAFETY: The adapter owns the native mutex and variadic logger. Keep
+// pthread_mutex_t and FILE opaque and pass stdio.h its original handles.
 unsafe extern "C" {
-    fn pectin_ws_log_line(line: *const c_char);
+    fn mfws_log(format: *const c_char, ...);
+    // Darwin's _stdio.h selects the extension entry in the native renderer.
+    #[cfg_attr(target_os = "macos", link_name = "fopen$DARWIN_EXTSN")]
+    fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+    fn fread(bytes: *mut u8, size: usize, count: usize, file: *mut c_void) -> usize;
+    fn fclose(file: *mut c_void) -> c_int;
     fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
     fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
     fn getenv(name: *const c_char) -> *const c_char;
+}
+
+pub(crate) fn read_switches(path: &CStr, bytes: &mut [u8]) {
+    // SAFETY: Both strings are terminated. The file is private to this
+    // refresh and fread writes at most the supplied slice length.
+    unsafe {
+        let file = fopen(path.as_ptr(), c"r".as_ptr());
+        if !file.is_null() {
+            fread(bytes.as_mut_ptr(), 1, bytes.len(), file);
+            fclose(file);
+        }
+    }
 }
 
 fn gpu_environment() -> u8 {
@@ -32,8 +49,15 @@ fn gpu_environment() -> u8 {
 /// # Safety
 /// Hold g_lock for the duration of the write to the current log.
 pub(crate) unsafe fn log(message: Report) {
-    // SAFETY: The message is terminated and the logger returns before it expires.
-    unsafe { pectin_ws_log_line(message.text().as_ptr()) };
+    // SAFETY: The caller holds the log lock through formatting.
+    unsafe { log_line(message.text()) };
+}
+
+/// # Safety
+/// Hold g_lock for the duration of the write to the current log.
+pub(crate) unsafe fn log_line(message: &CStr) {
+    // SAFETY: The sole %s argument is terminated and lives through the call.
+    unsafe { mfws_log(c"%s".as_ptr(), message.as_ptr()) };
 }
 
 /// # Safety
@@ -124,8 +148,7 @@ pub(crate) struct Setup {
     client: *mut c_void,
     initialized: &'static AtomicBool,
     slots: *mut Slots,
-    open_log: unsafe extern "C" fn(u32) -> *mut c_void,
-    backend_log: unsafe extern "C" fn(*const c_char),
+    log: *mut *mut c_void,
     streams: *const crate::storage_ffi::StreamStorage,
 }
 
@@ -138,8 +161,8 @@ const _: () = {
     assert!(align_of::<Setup>() == 8);
     assert!(offset_of!(Setup, device) == 0 && offset_of!(Setup, client) == 8);
     assert!(offset_of!(Setup, initialized) == 16 && offset_of!(Setup, slots) == 24);
-    assert!(offset_of!(Setup, open_log) == 32 && offset_of!(Setup, backend_log) == 40);
-    assert!(offset_of!(Setup, streams) == 48 && size_of::<Setup>() == 56);
+    assert!(offset_of!(Setup, log) == 32 && offset_of!(Setup, streams) == 40);
+    assert!(size_of::<Setup>() == 48);
 };
 
 impl Setup {
@@ -194,8 +217,16 @@ impl Setup {
         }
         // Publish the first attempt before opening the log, even on failure.
         self.mark_started();
-        // SAFETY: The native owner retains the optional file and lends it to IOKit.
-        let file = unsafe { (self.open_log)(connection) };
+        // SAFETY: Publish the optional file under g_lock before logging.
+        // Both the variadic logger and IOKit retain it for process life.
+        let file = unsafe {
+            let file = fopen(c"/private/tmp/mfws.log".as_ptr(), c"a".as_ptr());
+            self.log.write(file);
+            log(Report::new(format_args!(
+                "mfws: init (conn 0x{connection:x})"
+            )));
+            file
+        };
         runtime::initialize(
             // SAFETY: Neither the backend nor a logger accesses slot indices.
             unsafe { &mut *self.slots },
@@ -234,8 +265,15 @@ pub(crate) unsafe fn install_backend(
 ) -> bool {
     setup.mark_started();
     runtime::force_backend();
-    // SAFETY: The native logger opens the optional file before device setup.
-    unsafe { (setup.backend_log)(log) };
+    // SAFETY: The fixture supplies an optional terminated path and owns the
+    // logger exclusively. As in production the file outlives device setup.
+    unsafe {
+        setup.log.write(if log.is_null() {
+            core::ptr::null_mut()
+        } else {
+            fopen(log, c"w".as_ptr())
+        });
+    }
     runtime::initialize(
         // SAFETY: No backend callback accesses the queue's slot indices.
         unsafe { &mut *setup.slots },

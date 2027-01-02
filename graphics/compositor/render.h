@@ -18,7 +18,6 @@ struct pectin_render_ops {
    const struct pectin_blur_ops *blur;
    /* The two initialized scratch arrays are exclusive under g_lock. */
    struct mf_rect (*touch)[512], (*full)[256];
-   void (*trace)(const struct mfws_draw *, struct mf_rect clip, struct blur_region, bool tiled, int reach);
 };
 
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_blur_ops, field) == offset, "blur " #field)
@@ -36,7 +35,6 @@ CHECK_OP(job, 16);
 CHECK_OP(blur, 24);
 CHECK_OP(touch, 32);
 CHECK_OP(full, 40);
-CHECK_OP(trace, 48);
-_Static_assert(sizeof(struct pectin_render_ops) == 56, "render operations");
+_Static_assert(sizeof(struct pectin_render_ops) == 48, "render operations");
 #undef CHECK_OP
 #endif

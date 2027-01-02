@@ -92,7 +92,8 @@ unsafe extern "C" fn mfws_enabled() -> i32 {
 }
 
 /// # Safety
-/// Enter unlocked with a live draw. Retain client buffers through completion.
+/// Enter unlocked with a live draw, including the diagnostic metadata for
+/// both texture slots. Retain client buffers through completion.
 // SAFETY: Sole batch draw entry declared in mfws.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfws_draw(connection: u32, draw: *const c_void) -> i32 {

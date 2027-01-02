@@ -92,8 +92,9 @@ or submission before releasing receipts. Synchronous failures read the original 
 failures and waits read the active backend. [Display completion](src/entry_ffi.rs) waits without the
 compositor lock and reports the fault returned by that wait, even if another job updates the shared status.
 [Statistics](src/runtime/report.rs) sample the counters before checking availability. Rust retains the static
-result buffer and 255-byte text limit. The adapter keeps the variadic log and trace calls, file access,
-native storage and pthread initializer. Rust locks that same mutex and reads `CLOCK_MONOTONIC` for
+result buffer and 255-byte text limit. Rust opens the log, reads diagnostic switches and formats the decline
+and blur messages. The adapter keeps the variadic logger, native storage and pthread initializer. Rust
+locks that same mutex and reads `CLOCK_MONOTONIC` for
 microsecond timings. V3D's nanosecond performance clock uses `CLOCK_UPTIME_RAW` on macOS.
 
 The [surface adapter](src/drawing_ffi/surface.rs) reads both complete layouts only after

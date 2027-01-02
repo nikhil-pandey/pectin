@@ -79,7 +79,6 @@ pub(super) struct Commands<'a> {
     blur: &'a Blur,
     touch: *mut [Rect; crate::geometry::MAX_TRIANGLES],
     full: *mut [Rect; crate::geometry::MAX_TRIANGLES / 2],
-    trace: unsafe extern "C" fn(Draw, Rect, Crop, bool, i32),
 }
 
 // Only a nonempty emission can be tiled or encoded. Keep raw addresses,
@@ -344,11 +343,31 @@ impl Renderer for Encoder<'_> {
     }
 
     fn trace(&self, clip: Rect, crop: Crop, tiled: bool) {
-        // SAFETY: This blur has a validated tap prefix. The native formatter
-        // retains no pointer to the client draw or the crop.
+        let draw = self.draw.cast::<ClientDraw>();
+        let layout = if tiled { 'T' } else { 'R' };
+        // SAFETY: The first recorded blur has a validated tap prefix and
+        // initialized first-texture metadata. Only this encoder can update
+        // the locked open batch's trace. Leave bytes after the NUL untouched.
         unsafe {
             let reach = self.fields.blur_reach();
-            (self.ops.trace)(self.draw, clip, crop, tiled, reach)
+            let src = self.fields.textures[0];
+            let line = crate::runtime::report::Report::<80>::new(format_args!(
+                "/b{}x{}:{}x{}:{}x{}:{reach}/{layout}{}x{}-g{}-l{}-f{}",
+                (*draw).blur_taps,
+                (*draw).blur_sym,
+                (*src).width,
+                (*src).height,
+                clip.x1.wrapping_sub(clip.x0),
+                clip.y1.wrapping_sub(clip.y0),
+                crop.width,
+                crop.height,
+                (*src).clean,
+                (*src).linear as u32,
+                (*src).fmt as u32
+            ));
+            let text = line.text().to_bytes_with_nul();
+            let out = &raw mut (*self.ops.textures.order.open).blur;
+            text.as_ptr().copy_to_nonoverlapping(out.cast(), text.len());
         }
     }
 }
@@ -444,11 +463,8 @@ const _: () = {
     assert!(offset_of!(Blur, streams) == 8);
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, textures) == 0);
-    {
-        assert!(offset_of!(Ops, pipelines) == 8 && offset_of!(Ops, job) == 16);
-        assert!(offset_of!(Ops, blur) == 24 && offset_of!(Ops, touch) == 32);
-        assert!(offset_of!(Ops, full) == 40 && offset_of!(Ops, trace) == 48);
-        assert!(size_of::<Ops>() == 56);
-        assert!(size_of::<Blur>() == 16);
-    }
+    assert!(offset_of!(Ops, pipelines) == 8 && offset_of!(Ops, job) == 16);
+    assert!(offset_of!(Ops, blur) == 24 && offset_of!(Ops, touch) == 32);
+    assert!(offset_of!(Ops, full) == 40 && size_of::<Ops>() == 48);
+    assert!(size_of::<Blur>() == 16);
 };

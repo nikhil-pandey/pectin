@@ -28,7 +28,7 @@ use crate::order_ffi::Native;
 use crate::recording::MAX_UPLOADS;
 use crate::storage::{Binding, Client, Foreign, Handle, Snapshot, Storage, UploadPool, UploadSlot};
 use crate::storage_ffi::UploadOps;
-use core::ffi::c_char;
+use core::ffi::CStr;
 use core::ptr::NonNull;
 pub(crate) use descriptor::Source;
 use descriptor::{ClientDraw, Draw};
@@ -141,12 +141,55 @@ impl Textures for SourceDraw<'_> {
 pub(crate) struct DrawOps<'a> {
     pub(crate) setup: &'a crate::runtime_ffi::Setup,
     render: &'a render::Commands<'a>,
-    log: unsafe extern "C" fn(u32, *const c_char, Draw),
     pub(crate) session: &'a crate::runtime_ffi::Session,
 }
 
 /// # Safety
+/// Hold g_lock. Supply the stage identifiers, destination metadata and
+/// both texture summaries, including the CPU pointer of each texture.
+unsafe fn log_decline(number: u32, reason: &CStr, draw: Draw) {
+    let draw = draw.cast::<ClientDraw>();
+    let why = reason.to_str().expect("internal ASCII decline reason");
+    // SAFETY: WindowServer clears both texture slots before filling the
+    // selected ones. Read only the original diagnostic fields, without
+    // following the texture pointers or borrowing the whole draw.
+    let line = unsafe {
+        let dst = &raw const (*draw).dst;
+        let first = &raw const (*draw).textures[0];
+        let second = &raw const (*draw).textures[1];
+        // The longest static reason and all 32-bit fields fit in 512 bytes.
+        crate::runtime::report::Report::<512>::new(format_args!(
+            "mfws: declined #{number} ({why}): fs={} op={} in=[{},{}] dst={}x{} fmt={} h={} len={} \
+             t0={}x{} fmt={} h={} cpu={} len={} t1={}x{} fmt={} h={} cpu={}",
+            (*draw).fs,
+            (*draw).op,
+            (*draw).inputs[0],
+            (*draw).inputs[1],
+            (*dst).width,
+            (*dst).height,
+            (*dst).fmt,
+            (*dst).reference.handle,
+            (*dst).len,
+            (*first).width,
+            (*first).height,
+            (*first).fmt,
+            (*first).reference.handle,
+            u8::from(!(*first).cpu.is_null()),
+            (*first).len,
+            (*second).width,
+            (*second).height,
+            (*second).fmt,
+            (*second).reference.handle,
+            u8::from(!(*second).cpu.is_null())
+        ))
+    };
+    // SAFETY: The caller owns the log until the draw returns.
+    unsafe { crate::runtime_ffi::log_line(line.text()) };
+}
+
+/// # Safety
 /// Enter unlocked with a live client draw and the operations in drawing.h.
+/// Initialize the diagnostic metadata for both texture slots, even if unused.
 /// A non-null sequence output must stay writable until the call returns.
 pub(crate) unsafe fn submit(
     ops: &DrawOps<'_>,
@@ -196,8 +239,8 @@ unsafe fn submit_locked(ops: &DrawOps<'_>, connection: u32, draw: Draw, alone: b
             let target = Source::target(draw.cast());
             render::record(ops.render, draw, stages, target)
         },
-        // SAFETY: The draw and static reason remain live through logging.
-        |number, reason| unsafe { (ops.log)(number, reason.as_ptr(), draw) },
+        // SAFETY: The diagnostic metadata and static reason remain live under g_lock.
+        |number, reason| unsafe { log_decline(number, reason, draw) },
     )
 }
 
@@ -205,10 +248,8 @@ const _: () = {
     use core::mem::offset_of;
     type Request = DrawOps<'static>;
     assert!(offset_of!(Request, setup) == 0 && align_of::<Request>() == 8);
-    {
-        assert!(size_of::<Request>() == 32 && offset_of!(Request, render) == 8);
-        assert!(offset_of!(Request, log) == 16 && offset_of!(Request, session) == 24);
-    }
+    assert!(size_of::<Request>() == 24 && offset_of!(Request, render) == 8);
+    assert!(offset_of!(Request, session) == 16);
     type Ops = Operations<'static>;
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, foreign) == 8);

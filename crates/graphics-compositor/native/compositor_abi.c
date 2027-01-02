@@ -202,41 +202,10 @@ static const struct pectin_session g_session = {
    .lock = &g_lock, .recovery = &g_recovery,
 };
 
-static FILE *
-open_log(uint32_t conn)
-{
-   g_log = fopen("/private/tmp/mfws.log", "a");
-   mfws_log("mfws: init (conn 0x%x)", conn);
-   return g_log;
-}
-
-static void
-backend_log(const char *path)
-{
-   g_log = path ? fopen(path, "w") : NULL;
-}
-
-void
-pectin_ws_log_line(const char *line)
-{
-   mfws_log("%s", line);
-}
-
 static const struct pectin_setup g_setup = {
    .device = &g_dev, .client = &g_kio, .initialized = &g_inited, .slots = &g_queue.slots,
-   .open_log = open_log, .backend_log = backend_log,
-   .streams = &g_streams,
+   .log = &g_log, .streams = &g_streams,
 };
-
-static void
-read_switches(uint8_t *bytes, size_t capacity)
-{
-   FILE *file = fopen("/private/tmp/pectin_off", "r");
-   if (file) {
-      (void)fread(bytes, 1, capacity, file);
-      fclose(file);
-   }
-}
 
 static struct pectin_switches g_switches;
 
@@ -302,7 +271,7 @@ static const struct pectin_pool g_pool;
 static const struct pectin_order g_order = {
    .queue = &g_queue, .held = &g_pclear,
    .cache = &g_big_cache.used_in_batch, .load = &g_batch.job.load, .color = &g_batch.job.clear_color,
-   .switches = &g_switches, .read = PECTIN_GRAPHICS_DIAGNOSTICS ? read_switches : NULL,
+   .switches = &g_switches, .switch_file = PECTIN_GRAPHICS_DIAGNOSTICS ? "/private/tmp/pectin_off" : NULL,
    .open = &g_batch, .parked = &g_parked,
    .pool = &g_pool, .finish = &g_finish,
 };
@@ -322,17 +291,6 @@ static const struct pectin_texture_ops g_textures = {
    .cache = &g_big_cache.snapshot, .pool = &g_uploads, .allocator = &g_allocator,
 };
 
-static void
-log_decline(uint32_t number, const char *why, const struct mfws_draw *d)
-{
-   mfws_log("mfws: declined #%u (%s): fs=%d op=%d in=[%d,%d] dst=%ux%u fmt=%d h=%u len=%u "
-            "t0=%ux%u fmt=%d h=%u cpu=%d len=%u t1=%ux%u fmt=%d h=%u cpu=%d",
-            number, why, d->fs, d->op, d->in[0], d->in[1],
-            d->dst.width, d->dst.height, d->dst.fmt, d->dst.handle, d->dst.len,
-            d->tex[0].width, d->tex[0].height, d->tex[0].fmt, d->tex[0].handle, d->tex[0].cpu != NULL, d->tex[0].len,
-            d->tex[1].width, d->tex[1].height, d->tex[1].fmt, d->tex[1].handle, d->tex[1].cpu != NULL);
-}
-
 #include "geometry.h"
 
 static const struct pectin_draw_job g_draw_job = {
@@ -346,27 +304,16 @@ static const struct pectin_blur_ops g_blur = {
    .streams = &g_streams,
 };
 
-static void
-trace_blur(const struct mfws_draw *d, struct mf_rect clip, struct blur_region crop, bool tiled, int reach)
-{
-   const struct mfws_surface *s = &d->tex[0];
-   snprintf(g_batch.blur, sizeof(g_batch.blur), "/b%dx%d:%ux%u:%dx%d:%d/%c%ux%u-g%u-l%u-f%u",
-            d->blur_taps, d->blur_sym, s->width, s->height, clip.x1 - clip.x0, clip.y1 - clip.y0,
-            reach, tiled ? 'T' : 'R', crop.w, crop.h, (unsigned)s->gpu_clean,
-            (unsigned)s->linear, (unsigned)s->fmt);
-}
-
 static struct mf_rect g_touch[512], g_full[256]; /* under g_lock */
 
 static const struct pectin_render_ops g_render = {
    .textures = &g_textures, .job = &g_draw_job,
    .blur = &g_blur,
    .pipelines = &g_pipelines, .touch = &g_touch, .full = &g_full,
-   .trace = trace_blur,
 };
 
 static const struct pectin_draw_ops g_draw = {
-   .setup = &g_setup, .render = &g_render, .log = log_decline, .session = &g_session,
+   .setup = &g_setup, .render = &g_render, .session = &g_session,
 };
 
 static const struct pectin_scanout_ops g_scanout = {

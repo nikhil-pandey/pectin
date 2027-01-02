@@ -16,7 +16,7 @@ use crate::runtime_ffi::Session;
 use crate::schedule::HeldClear;
 use crate::storage::Buffer;
 use access::{Buffers, Incoming};
-use core::ffi::{CStr, c_void};
+use core::ffi::{CStr, c_char, c_void};
 
 // The parked batch is a byte copy of the open batch. Its embedded BO
 // addresses still refer to the original. Never borrow this whole record.
@@ -51,7 +51,7 @@ pub(crate) struct Native {
     pub(crate) load: *const u32,
     pub(crate) color: *const [f32; 4],
     switches: *mut crate::runtime::Switches,
-    read: Option<unsafe extern "C" fn(*mut u8, usize)>,
+    switch_file: *const c_char,
     pool: *const crate::pool_ffi::Operations<'static>,
     pub(crate) finish: *const crate::flight_ffi::Finish<'static>,
 }
@@ -124,17 +124,16 @@ impl Jobs for Driver<'_> {
     }
 
     fn off(&self, word: &CStr) -> bool {
-        {
-            let Some(read) = self.0.read else {
-                return false;
-            };
-            // SAFETY: The diagnostic cache is exclusively available under
-            // g_lock. The reader cannot reenter the compositor or retain bytes.
-            unsafe {
-                (*self.0.switches).off(self.clock(), word.to_bytes(), |bytes| {
-                    read(bytes.as_mut_ptr(), bytes.len())
-                })
-            }
+        let path = self.0.switch_file;
+        if path.is_null() {
+            return false;
+        }
+        // SAFETY: The diagnostic build supplies a static terminated path.
+        // The cache is exclusively available under g_lock through the read.
+        unsafe {
+            (*self.0.switches).off(self.clock(), word.to_bytes(), |bytes| {
+                crate::runtime_ffi::read_switches(CStr::from_ptr(path), bytes)
+            })
         }
     }
 
@@ -394,7 +393,7 @@ const _: () = {
     assert!(offset_of!(Native, color) == 48);
     {
         assert!(offset_of!(Native, pool) == 72 && offset_of!(Native, finish) == 80);
-        assert!(offset_of!(Native, switches) == 56 && offset_of!(Native, read) == 64);
+        assert!(offset_of!(Native, switches) == 56 && offset_of!(Native, switch_file) == 64);
         assert!(size_of::<Native>() == 88);
     }
 };

@@ -18,15 +18,13 @@ struct pectin_session {
 /* Setup runs under g_lock. The device, IOKit client, initialized flag,
  * indices and stream pointers are disjoint. The production flag is a
  * process-lifetime atomic byte. Keep the device and backend
- * alive through teardown. Synchronous callbacks never access the indices
- * or reenter setup. The optional log and directory paths are terminated. */
+ * alive through teardown. Rust publishes the optional log before setup. */
 struct pectin_setup {
    struct mf_device *device;
    struct mf_iokit *client;
    _Atomic bool *initialized;
    struct pectin_slots *slots;
-   FILE *(*open_log)(uint32_t conn);
-   void (*backend_log)(const char *path);
+   FILE **log;
    const struct pectin_stream_storage *streams;
 };
 /* The immutable table and nested operation tables live for the process.
@@ -38,7 +36,6 @@ struct pectin_context {
    const struct pectin_scanout_ops *scanout;
 };
 extern const struct pectin_context pectin_ws_context;
-void pectin_ws_log_line(const char *line);
 void pectin_flush(const struct pectin_context *, uintptr_t caller);
 /* A disabled selective flush releases the diagnostic lock before returning
  * false so mfws_flush can recapture the native caller. */
@@ -56,14 +53,13 @@ CHECK_FIELD(pectin_context, draw, 0);
 CHECK_FIELD(pectin_context, pool, 8);
 CHECK_FIELD(pectin_context, scanout, 16);
 _Static_assert(sizeof(_Atomic bool) == 1 && _Alignof(_Atomic bool) == 1, "Rust AtomicBool");
-CHECK_LAYOUT(pectin_setup, 56, 8);
-CHECK_FIELD(pectin_setup, streams, 48);
+CHECK_LAYOUT(pectin_setup, 48, 8);
+CHECK_FIELD(pectin_setup, streams, 40);
 CHECK_FIELD(pectin_setup, device, 0);
 CHECK_FIELD(pectin_setup, client, 8);
 CHECK_FIELD(pectin_setup, initialized, 16);
 CHECK_FIELD(pectin_setup, slots, 24);
-CHECK_FIELD(pectin_setup, open_log, 32);
-CHECK_FIELD(pectin_setup, backend_log, 40);
+CHECK_FIELD(pectin_setup, log, 32);
 CHECK_LAYOUT(pectin_ws_failure, 16, 8);
 CHECK_FIELD(pectin_ws_failure, number, 0);
 CHECK_FIELD(pectin_ws_failure, seconds, 8);

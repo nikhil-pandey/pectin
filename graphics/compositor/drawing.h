@@ -39,7 +39,6 @@ struct pectin_blur_copy { uint32_t offset; bool ready, allocate; };
 struct pectin_draw_ops {
    const struct pectin_setup *setup;
    const struct pectin_render_ops *render;
-   void (*log)(uint32_t number, const char *reason, const struct mfws_draw *);
    const struct pectin_session *session;
 };
 
@@ -128,10 +127,9 @@ CHECK_FIELD(mfws_draw, strip, 1340);
 _Static_assert(MFWS_OP_COLOR == 0 && MFWS_BLEND_NONE == 0 && MFWS_BLEND_STATE == 2 && MF_LOAD_CLEAR == 2,
                "draw and clear state");
 CHECK_FIELD(pectin_draw_ops, setup, 0);
-CHECK_LAYOUT(pectin_draw_ops, 32, 8);
+CHECK_LAYOUT(pectin_draw_ops, 24, 8);
 CHECK_FIELD(pectin_draw_ops, render, 8);
-CHECK_FIELD(pectin_draw_ops, log, 16);
-CHECK_FIELD(pectin_draw_ops, session, 24);
+CHECK_FIELD(pectin_draw_ops, session, 16);
 CHECK_LAYOUT(pectin_texture_fields, 136, 8);
 CHECK_FIELD(pectin_texture_fields, surface, 0);
 CHECK_FIELD(pectin_texture_fields, source, 88);
