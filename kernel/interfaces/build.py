@@ -729,6 +729,22 @@ SKYWALK_IMPORTS = frozenset({
     "kpi_SkywalkTxQueue_completePackets",
     "kpi_SkywalkTxQueue_enqueuePackets",
 })
+# Every archive sending property requests uses the same mailbox state.
+# Audit the direct Rust transport in each owner, including its wait path.
+MAILBOX_IO_IMPORTS = frozenset({
+    "kpi_IOLockLock",
+    "kpi_IOLockUnlock",
+    "kpi_IOLog",
+    "kpi_IOSimpleLockLock",
+    "kpi_IOSimpleLockUnlock",
+    "kpi_absolutetime_to_nanoseconds",
+    "kpi_assert_wait_deadline",
+    "kpi_clock_get_uptime",
+    "kpi_mach_absolute_time",
+    "kpi_ml_set_interrupts_enabled",
+    "kpi_nanoseconds_to_absolutetime",
+    "kpi_thread_block",
+})
 KERNEL_IMPORTS = {
     "driver-storage": frozenset({
         "kpi_IOBSDNameMatching",
@@ -763,7 +779,8 @@ KERNEL_IMPORTS = {
         "kpi_gIOServicePlane",
         "kpi_uuid_parse",
     }),
-    "driver-display": frozenset({
+    "platform-mailbox": MAILBOX_IO_IMPORTS,
+    "driver-display": MAILBOX_IO_IMPORTS | frozenset({
         "kpi_IOLog",
         "kpi_IOMallocData",
         "kpi_IOSleep",
@@ -772,7 +789,7 @@ KERNEL_IMPORTS = {
         "kpi_clock_get_uptime",
         "kpi_ml_io_map",
     }),
-    "kernel-keystore": IOKIT_IMPORTS | STORAGE_IMPORTS | frozenset({
+    "kernel-keystore": MAILBOX_IO_IMPORTS | IOKIT_IMPORTS | STORAGE_IMPORTS | frozenset({
         "kpi_IOCreateThread",
         "kpi_IOFreeData",
         "kpi_IOLockAlloc",
@@ -835,16 +852,16 @@ KERNEL_IMPORTS = {
         "kpi_proc_selfname",
         "kpi_sysctl_handle_int",
     }),
-    "driver-bluetooth": BLUETOOTH_IMPORTS,
+    "driver-bluetooth": MAILBOX_IO_IMPORTS | BLUETOOTH_IMPORTS,
     "driver-ethernet": ETHERNET_IMPORTS,
     "driver-gpio": GPIO_IMPORTS,
     "driver-serial": SERIAL_IMPORTS,
     "driver-wifi": WIFI_BOOT_IMPORTS,
-    "driver-rtc": RTC_IMPORTS,
+    "driver-rtc": MAILBOX_IO_IMPORTS | RTC_IMPORTS,
     "driver-nvram": NVRAM_IMPORTS,
-    "driver-sensors": SENSOR_IMPORTS,
+    "driver-sensors": MAILBOX_IO_IMPORTS | SENSOR_IMPORTS,
     "kernel-iokit": IOKIT_IMPORTS,
-    "platform-bcm2712": frozenset({
+    "platform-bcm2712": MAILBOX_IO_IMPORTS | frozenset({
         "kpi_IOLog",
         "kpi_IORegistryEntry_fromPath",
         "kpi_IORegistryEntry_getPlane",
@@ -857,7 +874,7 @@ KERNEL_IMPORTS = {
     }),
     "platform-rp1": RP1_IMPORTS,
     "driver-gpu": GPU_IMPORTS,
-    "driver-power": POWER_IMPORTS,
+    "driver-power": MAILBOX_IO_IMPORTS | POWER_IMPORTS,
 }
 
 

@@ -22,7 +22,7 @@ pub(crate) trait Transfer {
 }
 
 const TIMEOUT_US: u64 = 200_000;
-const EMPTY: u32 = 0x4000_0000;
+pub(crate) const EMPTY: u32 = 0x4000_0000;
 const FULL: u32 = 0x8000_0000;
 const PROPERTY_CHANNEL: u32 = 8;
 

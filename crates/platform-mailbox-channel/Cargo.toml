@@ -7,3 +7,6 @@ publish.workspace = true
 
 [features]
 simulation = []
+
+[dependencies]
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }

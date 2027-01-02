@@ -8,6 +8,7 @@ exports_files(
 
 CHANNEL_SRCS = [
     "src/channel.rs",
+    "src/channel/device.rs",
     "src/clock.rs",
     "src/display.rs",
     "src/lib.rs",
@@ -32,6 +33,7 @@ rust_library(
         "//crates/platform-bcm2712:__pkg__",
         "//crates/platform-mailbox:__pkg__",
     ],
+    deps = ["//crates/kernel-iokit:registration"],
 )
 
 rust_library(
@@ -47,6 +49,7 @@ rust_library(
         "//crates/kernel-keystore:__pkg__",
         "//crates/platform-mailbox:__pkg__",
     ],
+    deps = ["//crates/kernel-iokit:registration"],
 )
 
 rust_clippy_test(

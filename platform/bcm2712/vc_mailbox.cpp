@@ -23,13 +23,8 @@ inline constexpr uint64_t kVcMboxPhys  = 0x107c013880ULL;
 inline constexpr uint64_t kMboxDmaPhys = 0x06000000ULL;
 inline constexpr uint32_t kMboxDmaBytes = 0x1000u;   /* mapped DMA arena; bounds one property call */
 
-inline constexpr uint32_t kMboxRegRead   = 0x00u;
-inline constexpr uint32_t kMboxRegStatus = 0x18u;
 inline constexpr uint32_t kMboxRegConfig = 0x1cu;
-inline constexpr uint32_t kMboxRegWrite  = 0x20u;
-inline constexpr uint32_t kMboxIrqData   = 0x00000001u; /* ARM_MC_IHAVEDATAIRQEN */
 inline constexpr unsigned kMboxIntId     = 65u;         /* BCM2712 GIC SPI 33 */
-inline constexpr uint32_t kMboxEmpty     = 0x40000000u;
 
 inline constexpr uint32_t kTagGetBoardRev      = 0x00010002u;
 inline constexpr uint32_t kTagGetBoardMac      = 0x00010003u;
@@ -54,52 +49,20 @@ inline constexpr uint32_t kGencmdMaxString     = 1024u;   /* vcgencmd's MAX_STRI
 inline constexpr uint32_t kClkIsp = 7u, kClkHevc = 11u;
 
 struct State {
-    bool ready;
     bool initialized;
-    bool hevc_claimed; // The decoder owns both clocks for this boot. Written under g.lock.
-    IOLock *lock;
-    MmioRegion reg;
-    MmioRegion dma;
     MmioRegion avs_tmon;
     uint32_t board_rev;
-    clock_policy::Policy clocks; // g.lock covers a policy change and both firmware calls
+    clock_policy::Policy clocks; // channel.lock covers a policy change and both firmware calls
     uint32_t arm_ceiling;        // read by governor and diagnostics without the mailbox
     uint32_t core_max_hz;
     bool thermal_throttled;
     bool arm_governed;
-    bool irq_enabled;
-    uint32_t irq_chan;
-    IOSimpleLock *irq_lock;
     IOService *irq_nub;
 };
 
 State g{};
 
-/* Property-channel call.
- *
- * The old version polled a fixed 500000 status reads for the reply and gave up
- * silently. A reply that arrives after that (a slow firmware call such as
- * wait_vsync, or firmware busy) stays in the read FIFO. The next call then took
- * that stale reply as its own, copied the shared DMA buffer before the firmware
- * had processed the new request (words[1] still 0 -> false), and left its own
- * reply queued for the call after: every later call failed. Symptoms on the
- * Pi (2026-12-09): GET_INFO telemetry reads 0 MHz / 0.0 C after the first few
- * minutes of uptime, and the thermal watchdog's get_temperature() fails
- * silently, so it can no longer throttle.
- *
- * Now: (1) before sending, wait for a reply still owed by a timed-out call and
- * drain anything left in the read FIFO; (2) accept only a reply that carries
- * our buffer address and channel; (3) time out on the clock (kReplyTimeoutUs),
- * not on an iteration count; (4) log the first failures, with the reason. */
-uint32_t g_owed_replies = 0u;                     /* replies a timed-out call left behind */
-uint32_t g_fail_logs = 0u;
-
-void log_failure(const char *why, uint32_t tag, uint32_t status) noexcept {
-    if (g_fail_logs >= 16u) return;
-    ++g_fail_logs;
-    klog("[pectin:mailbox] property call tag=0x%08x failed: %s (status=0x%08x owed=%u)\n",
-         tag, why, status, g_owed_replies);
-}
+constinit property::Channel channel{};
 
 int64_t mbox_relay(bool enable) noexcept {
     register uint64_t x0 __asm__("x0") = 0x77770008ULL;
@@ -110,17 +73,17 @@ int64_t mbox_relay(bool enable) noexcept {
 }
 
 void mbox_irq_handler(OSObject *, void *, IOService *, int) noexcept {
-    if (!g.irq_lock) return;
-    kpi_IOSimpleLockLock(g.irq_lock);
-    g.reg.wr32(kMboxRegConfig, 0u);
-    (void)kpi_thread_wakeup_prim(&g.irq_chan, false, 0);
-    kpi_IOSimpleLockUnlock(g.irq_lock);
+    if (!channel.irq_lock) return;
+    kpi_IOSimpleLockLock(channel.irq_lock);
+    channel.reg.wr32(kMboxRegConfig, 0u);
+    (void)kpi_thread_wakeup_prim(&channel.irq_chan, false, 0);
+    kpi_IOSimpleLockUnlock(channel.irq_lock);
 }
 
 void setup_mbox_irq() noexcept {
-    if (g.irq_enabled || !g.initialized) return;
-    g.irq_lock = kpi_IOSimpleLockAlloc();
-    if (!g.irq_lock) return;
+    if (__atomic_load_n(&channel.irq_enabled, __ATOMIC_ACQUIRE) || !g.initialized) return;
+    channel.irq_lock = kpi_IOSimpleLockAlloc();
+    if (!channel.irq_lock) return;
     IORegistryEntry *entry = kpi_IOBSDRegistryEntryForDeviceTree("/arm-io/mailbox");
     if (!entry) return;
     g.irq_nub = static_cast<IOService *>(kpi_OSMetaClassBase_metaCast(entry, "IOService"));
@@ -134,67 +97,15 @@ void setup_mbox_irq() noexcept {
         (void)kpi_IOService_unregisterInterrupt(g.irq_nub, 0);
         return;
     }
-    g.reg.wr32(kMboxRegConfig, 0u);
-    g.irq_enabled = true;
+    channel.reg.wr32(kMboxRegConfig, 0u);
+    __atomic_store_n(&channel.irq_enabled, true, __ATOMIC_RELEASE);
     klog("[pectin:mbox] VideoCore mailbox interrupt enabled (GIC INTID=%u)\n", kMboxIntId);
 }
 
-void wait_mbox_data(uint64_t end_us) noexcept {
-    if (!g.irq_enabled || !g.irq_lock) {
-        udelay(1u);
-        return;
-    }
-    const uint64_t now = now_usec();
-    if (now >= end_us) return;
-    uint64_t delta = 0;
-    kpi_nanoseconds_to_absolutetime((end_us - now) * 1000ULL, &delta);
-    const uint64_t abs_dl = kpi_mach_absolute_time() + delta;
-
-    const bool irq = kpi_ml_set_interrupts_enabled(false);
-    kpi_IOSimpleLockLock(g.irq_lock);
-    int ws = 0;
-    if ((g.reg.rd32(kMboxRegStatus) & kMboxEmpty) != 0u) {
-        g.reg.wr32(kMboxRegConfig, kMboxIrqData);
-        if ((g.reg.rd32(kMboxRegStatus) & kMboxEmpty) == 0u) {
-            g.reg.wr32(kMboxRegConfig, 0u);
-        } else {
-            ws = kpi_assert_wait_deadline(&g.irq_chan, 0u, abs_dl);
-        }
-    }
-    kpi_IOSimpleLockUnlock(g.irq_lock);
-    kpi_ml_set_interrupts_enabled(irq);
-    if (ws == kThreadWaiting) (void)kpi_thread_block(nullptr);
-}
-
-static_assert(kMboxDmaBytes == 4096 && kClkIsp == 7 && kClkHevc == 11);
+static_assert(kMboxDmaPhys == 0x06000000 && kMboxDmaBytes == 4096 && kClkIsp == 7 && kClkHevc == 11);
 static_assert(kTagSetClockState == 0x38001 && kTagSetClockRate == 0x38002);
-constexpr property::Channel kChannel{
-    []() noexcept { return g.ready; },
-    []() noexcept { kpi_IOLockLock(g.lock); return g.hevc_claimed; },
-    []() noexcept { kpi_IOLockUnlock(g.lock); },
-    now_usec,
-    []() noexcept { return g.reg.rd32(kMboxRegStatus); },
-    []() noexcept { return g.reg.rd32(kMboxRegRead); },
-    [](uint32_t message) noexcept { g.reg.wr32(kMboxRegWrite, message); },
-    []() noexcept { udelay(1u); },
-    wait_mbox_data,
-    &g_owed_replies,
-    [](const uint32_t *words, uint32_t count) noexcept {
-        auto *dst = reinterpret_cast<volatile uint32_t *>(g.dma.raw());
-        for (uint32_t i = 0; i < count; ++i) dst[i] = words[i];
-        __asm__ volatile("dsb sy" ::: "memory");
-        return static_cast<uint32_t>(kMboxDmaPhys);
-    },
-    []() noexcept { __asm__ volatile("dsb sy" ::: "memory"); },
-    [](uint32_t *words, uint32_t count) noexcept {
-        auto *src = reinterpret_cast<volatile uint32_t *>(g.dma.raw());
-        for (uint32_t i = 0; i < count; ++i) words[i] = src[i];
-    },
-    log_failure,
-};
-
-constexpr property::Sender call_property{&kChannel, false};
-constexpr property::Sender call_property_locked{&kChannel, true};
+constexpr property::Sender call_property{&channel, false};
+constexpr property::Sender call_property_locked{&channel, true};
 
 using clock_policy::Rates;
 
@@ -255,11 +166,11 @@ void thermal_watchdog_thread(void *) {
         bool hot;
         if (!property::pectin_mailbox_thermal_transition(call_property, avs_sample(), &g.thermal_throttled,
                                                         &temp, &hot)) continue;
-        kpi_IOLockLock(g.lock);
+        kpi_IOLockLock(channel.lock);
         __atomic_store_n(&g.thermal_throttled, hot, __ATOMIC_RELEASE);
         const Rates cap = g.clocks.limits(hot);
         apply_locked(true, true, false);
-        kpi_IOLockUnlock(g.lock);
+        kpi_IOLockUnlock(channel.lock);
         klog("[pectin:thermal] %u mC, ARM/V3D limits %u/%u MHz\n",
              temp, cap.arm / 1000000u, cap.v3d / 1000000u);
     }
@@ -268,16 +179,16 @@ void thermal_watchdog_thread(void *) {
 }  // namespace
 
 bool prepare() noexcept {
-    if (g.ready) return true;
-    g.lock = kpi_IOLockAlloc();
-    if (!g.lock) return false;
-    if (!g.reg.map(kVcMboxPhys, 0x1000u) || !g.dma.map(kMboxDmaPhys, 0x1000u)) {
+    if (is_ready()) return true;
+    channel.lock = kpi_IOLockAlloc();
+    if (!channel.lock) return false;
+    if (!channel.reg.map(kVcMboxPhys, 0x1000u) || !channel.dma.map(kMboxDmaPhys, kMboxDmaBytes)) {
         klog("[pectin:mailbox] failed to map VideoCore mailbox MMIO/DMA\n");
-        kpi_IOLockFree(g.lock);
-        g.lock = nullptr;
+        kpi_IOLockFree(channel.lock);
+        channel.lock = nullptr;
         return false;
     }
-    g.ready = true;
+    __atomic_store_n(&channel.ready, true, __ATOMIC_RELEASE);
     return true;
 }
 
@@ -303,10 +214,10 @@ bool init() noexcept {
     kpi_PE_parse_boot_argn("pi5_arm_mhz", &req_arm_mhz, sizeof(req_arm_mhz));
     kpi_PE_parse_boot_argn("pi5_v3d_mhz", &req_v3d_mhz, sizeof(req_v3d_mhz));
 
-    kpi_IOLockLock(g.lock);
+    kpi_IOLockLock(channel.lock);
     g.clocks.start({req_arm_mhz, req_v3d_mhz});
     const Rates boot = apply_locked(true, true, false);
-    kpi_IOLockUnlock(g.lock);
+    kpi_IOLockUnlock(channel.lock);
     udelay(2000u);
     klog("[pectin:clock] firmware acknowledged ARM/V3D %u/%u MHz\n",
          boot.arm / 1000000u, boot.v3d / 1000000u);
@@ -319,24 +230,24 @@ bool init() noexcept {
     return true;
 }
 
-bool is_ready() noexcept { return g.ready; }
+bool is_ready() noexcept { return __atomic_load_n(&channel.ready, __ATOMIC_ACQUIRE); }
 uint32_t cached_board_revision() noexcept { return g.board_rev; }
 uint32_t *board_revision_slot() noexcept { return &g.board_rev; }
 
 bool hevc_clocks_owned() noexcept {
     const bool is_bcm2712 = ((g.board_rev & (1u << 23)) != 0u) && (((g.board_rev >> 12) & 0xfu) == 4u);
-    return g.ready && is_bcm2712 && __atomic_load_n(&g.hevc_claimed,__ATOMIC_ACQUIRE);
+    return is_ready() && is_bcm2712 && __atomic_load_n(&channel.hevc_claimed,__ATOMIC_ACQUIRE);
 }
 bool hevc_clocks_live() noexcept {
     return hevc_clocks_owned() && !__atomic_load_n(&g.thermal_throttled,__ATOMIC_ACQUIRE);
 }
 bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept {
-    if (!g.ready) return false;
+    if (!is_ready()) return false;
     // Serialize ownership with any generic setter already on the mailbox.
-    kpi_IOLockLock(g.lock);
-    const bool taken=g.hevc_claimed;
-    __atomic_store_n(&g.hevc_claimed,true,__ATOMIC_RELEASE);
-    kpi_IOLockUnlock(g.lock);
+    kpi_IOLockLock(channel.lock);
+    const bool taken=__atomic_load_n(&channel.hevc_claimed, __ATOMIC_RELAXED);
+    __atomic_store_n(&channel.hevc_claimed,true,__ATOMIC_RELEASE);
+    kpi_IOLockUnlock(channel.lock);
     MmioRegion regs;
     if (taken || !hevc_clocks_live() || !regs.map(hevc::codec_base,65536u)) return false;
     static_assert(kTagGetClockRate == 0x30002 && kTagGetMaxClockRate == 0x30004);
@@ -346,7 +257,7 @@ bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept {
         klog("[pectin:hevc] clock %u result=%u state=%u/%u/%u rate=%u/%u hz=%u\n", r->clock, r->result,
              r->initial, r->enabled, r->last, r->initial_rate, r->last_rate, r->measured);
     };
-    if (!property::pectin_mailbox_decoder_clocks(&kChannel, &g.thermal_throttled, report)) return false;
+    if (!property::pectin_mailbox_decoder_clocks(&channel, &g.thermal_throttled, report)) return false;
     version=regs.rd32(hevc::version_offset);
     mapping=reinterpret_cast<volatile uint32_t *>(regs.raw());
     return true;
@@ -370,35 +281,35 @@ bool get_temperature(uint32_t *out_millic) noexcept {
 
 bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept {
     if (tag_response) *tag_response = 0u;
-    if (!g.ready || !out_mac) return false;
+    if (!is_ready() || !out_mac) return false;
     static_assert(kTagGetBoardMac == 0x10003);
     return property::pectin_mailbox_board_mac(call_property, out_mac, tag_response);
 }
 
-const property::Channel *board_channel() noexcept { return &kChannel; }
+const property::Channel *board_channel() noexcept { return &channel; }
 const IoMapping *avs_mapping() noexcept { return &g.avs_tmon.mapping(); }
 
 uint32_t restore_v3d_clock() noexcept {
-    if (!g.ready) return 0;
-    kpi_IOLockLock(g.lock);
+    if (!is_ready()) return 0;
+    kpi_IOLockLock(channel.lock);
     const uint32_t hz = apply_locked(false, true, false).v3d;
-    kpi_IOLockUnlock(g.lock);
+    kpi_IOLockUnlock(channel.lock);
     return hz;
 }
 
 void query_telemetry(Telemetry &out) noexcept {
-    property::pectin_mailbox_telemetry(call_property, g.ready, g.board_rev, g.clocks.arm.high,
+    property::pectin_mailbox_telemetry(call_property, is_ready(), g.board_rev, g.clocks.arm.high,
                                        g.clocks.v3d.high, &out);
 }
 
 void set_target_clocks(uint32_t arm_mhz, uint32_t v3d_mhz,
                        uint32_t *actual_arm_mhz, uint32_t *actual_v3d_mhz) noexcept {
     Rates actual{};
-    if (g.ready) {
-        kpi_IOLockLock(g.lock);
+    if (is_ready()) {
+        kpi_IOLockLock(channel.lock);
         g.clocks.update({arm_mhz, v3d_mhz});
         actual = apply_locked(arm_mhz != 0, v3d_mhz != 0, true);
-        kpi_IOLockUnlock(g.lock);
+        kpi_IOLockUnlock(channel.lock);
     }
     if (actual_arm_mhz) *actual_arm_mhz = actual.arm / 1000000u;
     if (actual_v3d_mhz) *actual_v3d_mhz = actual.v3d / 1000000u;
@@ -523,13 +434,13 @@ void account_time(uint64_t now_ns) noexcept {
  * failure; dvfs_give_up() follows after kDvfsMaxFailures in a row, so a refused level is not
  * re-requested forever. */
 bool dvfs_set_hz(uint32_t hz, uint32_t skip_turbo, uint32_t *ack_out, bool release = false) noexcept {
-    kpi_IOLockLock(g.lock);
+    kpi_IOLockLock(channel.lock);
     // The sample may predate a thermal event or a lower user ceiling.
     const uint32_t ceiling = g.clocks.limits(clock_limited()).arm;
     if (release || (ceiling && hz > ceiling)) hz = ceiling;
     const uint32_t ack = hz ? clock_locked<kClkArm>(hz, skip_turbo) : 0;
     if (release) __atomic_store_n(&g.arm_governed, false, __ATOMIC_RELEASE);
-    kpi_IOLockUnlock(g.lock);
+    kpi_IOLockUnlock(channel.lock);
     const bool called = ack != 0;
     if (ack_out) *ack_out = called ? ack : 0u;
     const auto reply = dv::pectin_dvfs_arm_reply(&gd.table, hz, ack, gd.cur_hz,
@@ -550,13 +461,13 @@ bool dvfs_set_hz(uint32_t hz, uint32_t skip_turbo, uint32_t *ack_out, bool relea
 // A change of ARM turbo state can move V3D as well. Reconcile with the
 // current policy, including any requests arriving since the ARM change.
 bool dvfs_keep_v3d(uint32_t *fw_hz_out) noexcept {
-    kpi_IOLockLock(g.lock);
+    kpi_IOLockLock(channel.lock);
     const uint32_t want = g.clocks.limits(clock_limited()).v3d;
     const uint32_t cur = clock_locked<kClkV3d>(0);
     const auto check = dv::pectin_dvfs_check_v3d(want, cur);
     const bool restore = check.restore;
     const uint32_t ack = restore ? clock_locked<kClkV3d>(want) : cur;
-    kpi_IOLockUnlock(g.lock);
+    kpi_IOLockUnlock(channel.lock);
     if (fw_hz_out) *fw_hz_out = cur;
     if (!restore) return check.satisfied;
     ++gd.v3d_restores;
@@ -591,7 +502,7 @@ void sample_rails() noexcept {
     if (!g_pmic_period_s) return;
     pmic::Rail rails[pmic::kRailCount];
     static_assert(kTagGetGencmdResult == 0x30080 && kGencmdMaxString == 1024 && kMboxDmaBytes == 4096);
-    pmic::pectin_pmic_sample(&kChannel, g_pmic_text, rails, now_nsec(), report_pmic);
+    pmic::pectin_pmic_sample(&channel, g_pmic_text, rails, now_nsec(), report_pmic);
     const auto &core = rails[0]; // VDD_CORE
     const bool paired = core.paired;
     constexpr auto count = pmic::kRailCount;
@@ -679,9 +590,9 @@ void cpu_dvfs_thread(void *) {
     uint64_t now = now_nsec();
     gd.prev_tis_ns = now;
     if (gd.enabled) {
-        kpi_IOLockLock(g.lock);
+        kpi_IOLockLock(channel.lock);
         __atomic_store_n(&g.arm_governed, true, __ATOMIC_RELEASE);
-        kpi_IOLockUnlock(g.lock);
+        kpi_IOLockUnlock(channel.lock);
     }
     if (gd.enabled) {
         set_state_text("ondemand");
@@ -788,7 +699,7 @@ bool latest_pmic(uint64_t *out_uv, uint64_t *out_ua) noexcept {
 
 namespace pectin::keystore {
 const BoardKeys &init() noexcept {
-    return *pectin_keystore_init(&mbox::kChannel, &mbox::g.board_rev, mbox::prepare,
+    return *pectin_keystore_init(&mbox::channel, &mbox::g.board_rev, mbox::prepare,
                                  eth::get_mac_address);
 }
 } // namespace pectin::keystore

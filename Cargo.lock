@@ -497,6 +497,9 @@ dependencies = [
 [[package]]
 name = "pectin-platform-mailbox-channel"
 version = "0.1.0"
+dependencies = [
+ "pectin-kernel-iokit",
+]
 
 [[package]]
 name = "pectin-platform-pcie"

@@ -1,38 +1,27 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "vma2_kpi.hpp"
 
 namespace pectin::mbox::property {
 
-// One channel per physical mailbox. Callbacks must run synchronously on the
-// caller's thread and must neither reenter the channel nor retain any frame.
-// The lock callback acquires the mailbox and returns the HEVC clock claim.
-// All FIFO operations, DMA copies, barriers, failure logs and accesses to
-// the aligned late-reply counter run under that lock.
+// The boot thread publishes the lock and both mappings before ready, then
+// publishes the interrupt lock before irq_enabled. The mailbox lock covers
+// the decoder claim, all property transactions and the two counters.
 struct Channel {
-    bool (*ready)() noexcept;
-    bool (*lock)() noexcept;
-    void (*unlock)() noexcept;
-    uint64_t (*now)() noexcept;
-    uint32_t (*status)() noexcept;
-    uint32_t (*read)() noexcept;
-    void (*write)(uint32_t) noexcept;
-    void (*delay)() noexcept;
-    void (*wait)(uint64_t) noexcept;
-    uint32_t *owed;
-    uint32_t (*publish)(const uint32_t *, uint32_t) noexcept;
-    void (*barrier)() noexcept;
-    void (*collect)(uint32_t *, uint32_t) noexcept;
-    void (*failure)(const char *, uint32_t, uint32_t) noexcept;
+    bool ready, hevc_claimed, irq_enabled;
+    IOLock *lock;
+    MmioRegion reg, dma;
+    IOSimpleLock *irq_lock;
+    uint32_t irq_chan, owed, failures;
 };
 
-static_assert(sizeof(Channel) == 112 && alignof(Channel) == 8);
-static_assert(offsetof(Channel, ready) == 0 && offsetof(Channel, lock) == 8);
-static_assert(offsetof(Channel, unlock) == 16 && offsetof(Channel, now) == 24);
-static_assert(offsetof(Channel, status) == 32 && offsetof(Channel, read) == 40);
-static_assert(offsetof(Channel, write) == 48 && offsetof(Channel, delay) == 56);
-static_assert(offsetof(Channel, wait) == 64 && offsetof(Channel, owed) == 72);
-static_assert(offsetof(Channel, publish) == 80 && offsetof(Channel, barrier) == 88);
-static_assert(offsetof(Channel, collect) == 96 && offsetof(Channel, failure) == 104);
+static_assert(sizeof(MmioRegion) == 16 && alignof(MmioRegion) == 8);
+static_assert(sizeof(Channel) == 72 && alignof(Channel) == 8);
+static_assert(offsetof(Channel, ready) == 0 && offsetof(Channel, hevc_claimed) == 1);
+static_assert(offsetof(Channel, irq_enabled) == 2 && offsetof(Channel, lock) == 8);
+static_assert(offsetof(Channel, reg) == 16 && offsetof(Channel, dma) == 32);
+static_assert(offsetof(Channel, irq_lock) == 48 && offsetof(Channel, irq_chan) == 56);
+static_assert(offsetof(Channel, owed) == 60 && offsetof(Channel, failures) == 64);
 
 } // namespace pectin::mbox::property

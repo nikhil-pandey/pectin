@@ -3,9 +3,10 @@
 The [mailbox](../platform-mailbox/README.md), [RTC](../driver-rtc/README.md),
 [System Information](../platform-bcm2712/README.md), [display](../driver-display/README.md) and
 [power](../driver-power/README.md) drivers link
-this Rust library into their separate kernel archives. Each archive keeps its own native exports and panic
-handler. The channel library has neither. The drivers borrow the same [native table](native/channel.hpp),
-lock, DMA arena and late-reply counter from [vc_mailbox.cpp](../../platform/bcm2712/vc_mailbox.cpp).
+this Rust library into their kernel archives. The shared startup archive and the other drivers all borrow
+one [channel record](native/channel.hpp), lock, DMA arena and late-reply counter from
+[vc_mailbox.cpp](../../platform/bcm2712/vc_mailbox.cpp). The [physical interface](src/channel/device.rs)
+replaces the callback table and mailbox wait routine from that file at `cea01a68`.
 
 The mailbox and display drivers share the [single-tag encoder and indexed display ID request](src/property.rs) and
 [clock requests](src/clock.rs). These preserve the frame and display reply checks from
@@ -31,8 +32,14 @@ different capacity and checks its returned length separately.
 A [channel request](src/channel.rs) acquires the mailbox lock on the calling thread, checks the decoder's
 claim on the ISP and HEVC clocks and releases the lock after the exchange. A locked sender borrows an
 already-held lock across a larger transaction such as display selection. Its caller has checked readiness and
-owns clock arbitration. Callbacks run synchronously and must never retain a frame, reenter the channel or
-unwind. The native adapter owns MMIO, interrupt waits, volatile copies, barriers and logging.
+owns clock arbitration. The startup thread publishes the permanent lock and device windows before marking
+the channel ready. It publishes the interrupt lock separately when interrupts become available.
+
+A waiting sender disables local interrupts, takes the same simple lock as the handler and checks the FIFO.
+When the FIFO is empty the sender enables the interrupt and checks again before enrolling. It releases the
+simple lock and restores the previous interrupt state before blocking. Before interrupt setup, the sender
+keeps the original one-microsecond delay. Each DMA transfer uses volatile 32-bit words with one `dsb sy`
+after publishing the request and one before reading the reply. Only the first sixteen failures are logged.
 
 After the decoder claims both clocks, only its [clock requests](../platform-mailbox/src/decoder.rs) use
 the channel’s dedicated write operation. It checks ownership and the target under the same mailbox lock.
@@ -42,11 +49,15 @@ retains its own separate lock interval.
 The [transport](src/transport.rs) drains stale replies before publishing each request. A full write FIFO
 leaves the request unsent. A timeout after a write requires the completion barrier and records a reply to
 drain next time. A matching reply requires the same barrier before copying back the entire frame, including
-partial firmware errors. The frame and the native DMA arena are distinct throughout.
+partial firmware errors. The frame and the DMA arena are distinct throughout.
+
+On December 9, 2026 a delayed reply on the Pi was consumed by the next request. The old iteration limit left
+subsequent replies out of step and the thermal watchdog could no longer read the temperature. The driver keeps
+the 200 ms deadline, the overdue reply count and the check for both buffer address and property channel.
 
 The [power](../driver-power/src/tests.rs) and [mailbox](../platform-mailbox/src/tests.rs) workloads share
 a [Rust simulation](src/channel/simulation.rs) with one DMA buffer per request and a single FIFO reply on write.
-The `Mailbox` and `Transfer` traits use static dispatch. Only hardware access uses the native callback table.
+The `Mailbox` and `Transfer` traits use static dispatch for both the simulation and the production driver.
 The host targets enable `simulation` through a test dependency. The [native fixture at 7c4949aa](https://github.com/nikhil-pandey/pectin/blob/7c4949aa/tests/drivers/mailbox_fixture.hpp)
 defined the reply conventions, including missing success codes and explicit failures. Real interrupts, DMA and
 timeout behavior remain part of the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

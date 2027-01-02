@@ -60,6 +60,13 @@ impl Mapping {
         self.bytes != 0
     }
 
+    /// Base of a retained device window, like MmioRegion::raw(). A DMA
+    /// frame uses volatile word copies and one barrier for the whole frame.
+    /// The caller must verify the live window and extent before any access.
+    pub fn raw(&self) -> *mut u8 {
+        self.base
+    }
+
     unsafe fn load<T: Copy>(&self, offset: usize) -> T {
         // SAFETY: The caller selects a naturally aligned, readable register
         // within the live device mapping with the specified integer width.
