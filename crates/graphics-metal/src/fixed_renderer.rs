@@ -256,6 +256,8 @@ mod client;
 mod commands;
 #[path = "fixed_desktop.rs"]
 mod desktop;
+#[path = "display_ffi.rs"]
+mod display;
 #[path = "fixed_geometry_ffi.rs"]
 mod geometry;
 #[path = "fixed_packets.rs"]

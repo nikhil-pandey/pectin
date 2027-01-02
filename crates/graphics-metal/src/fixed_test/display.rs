@@ -1,6 +1,6 @@
 //! Display mapping and publication workload from test_display.c.
 use super::*;
-use crate::display::Mode;
+use crate::fixed_draw_ffi::renderer::display::{self, Screen};
 use core::cell::Cell;
 use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
@@ -13,47 +13,16 @@ const BACK: usize = 1;
 const OTHER_FRONT: usize = 2;
 const OTHER_BACK: usize = 3;
 
-#[repr(C)]
-#[derive(Default)]
-struct Screen {
-    index: u32,
-    mode: Mode,
-    cpu: [*mut u8; 2],
-    handle: u32,
-    address: u32,
-    flip: i32,
-    next_check: f64,
-}
-layout!(
-    Screen,
-    80,
-    8,
-    index = 0,
-    mode = 8,
-    cpu = 40,
-    handle = 56,
-    address = 60,
-    flip = 64,
-    next_check = 72
-);
-
-// SAFETY: These are the native publication helpers in native/display.h.
-// fixed.c checks the enclosing Screen layout against PectinDisplay.
-unsafe extern "C" {
-    safe static pectin_test_refresh_display: unsafe extern "C" fn(&mut Screen, u32) -> u32;
-    safe static pectin_test_display_back: unsafe extern "C" fn(&mut Screen, u32);
-}
-
 impl Screen {
     fn refresh(&mut self) -> u32 {
         // SAFETY: The runner owns this record and the client retains all
         // four mappings throughout the synchronous update.
-        unsafe { pectin_test_refresh_display(self, 72) }
+        unsafe { display::refresh(self, 72) as u32 }
     }
 
     fn back(&mut self) {
         // SAFETY: The same client owns both mappings through publication.
-        unsafe { pectin_test_display_back(self, 72) }
+        unsafe { display::back(self, 72) }
     }
 }
 
@@ -188,7 +157,7 @@ static CLIENT: AtomicPtr<Client> = AtomicPtr::new(null_mut());
 
 /// # Safety
 /// Only the runner thread can call the IOKit substitutes. Finish the
-/// borrow before the current synchronous native operation returns.
+/// borrow before the current synchronous operation returns.
 unsafe fn client<'a>() -> &'a Client {
     let pointer = CLIENT.load(Relaxed);
     assert!(!pointer.is_null());
@@ -199,9 +168,7 @@ unsafe fn client<'a>() -> &'a Client {
 /// # Safety
 /// Lend the display index, initialized word count and the corresponding
 /// writable scalar output until return.
-// SAFETY: The native adapter uses IOConnectCallScalarMethod's SDK prototype.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_display_query(
+pub(in crate::fixed_draw_ffi::renderer) unsafe fn query(
     _: u32,
     selector: u32,
     index: &u64,
@@ -209,7 +176,7 @@ unsafe extern "C" fn pectin_test_display_query(
     output: *mut u64,
     count: &mut u32,
 ) -> i32 {
-    // SAFETY: Native display queries are synchronous on the runner thread.
+    // SAFETY: Display queries are synchronous on the runner thread.
     let client = unsafe { client() };
     assert_eq!((n, *index), (1, u64::from(client.expected.get())));
     if selector == 9 {
@@ -234,9 +201,7 @@ unsafe extern "C" fn pectin_test_display_query(
 /// # Safety
 /// Supply separate writable Mach address and size outputs. A published
 /// address is valid only for the life of the simulated client.
-// SAFETY: The adapter declares this substitute with IOConnectMapMemory64's type.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_display_acquire(
+pub(in crate::fixed_draw_ffi::renderer) unsafe fn acquire(
     port: u32,
     kind: u32,
     _: u32,
@@ -262,9 +227,10 @@ unsafe extern "C" fn pectin_test_display_acquire(
 
 /// # Safety
 /// Use only while the runner's simulated display client is active.
-// SAFETY: The native adapter declares IOConnectUnmapMemory64's SDK signature.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_display_release(_: u32, kind: u32, _: u32, _: u64) -> i32 {
+// SAFETY: Only this host executable supplies the SDK unmap symbol.
+// Catch any unmap of a reused buffer, including a rejected mapping.
+#[unsafe(export_name = "IOConnectUnmapMemory64")]
+unsafe extern "C" fn release(_: u32, kind: u32, _: u32, _: u64) -> i32 {
     // SAFETY: A mapping belongs to the current memory type, even when a
     // second request returned the same address to another display owner.
     let client = unsafe { client() };

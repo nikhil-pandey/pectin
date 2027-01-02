@@ -12,7 +12,7 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | `newTextureWithDescriptor:iosurface:plane:`, `rv_x420_layout` and `rv_ycc_describe` | [x420 bounds, plane layout, crop, chroma and alpha geometry, Y′CbCr order, range and matrix](src/texture/iosurface.rs) | Retain and lock the IOSurface, read plane metadata and descriptors, publish CPU pointers, log unknown matrices |
 | `rv_texel`, `composite_texture`, `fill_texture` and diagnostic rows | [Pixel formats and conversion](src/pixels.rs), [CPU composition](src/bitmap.rs) | Own the mappings and diagnostic file |
 | `drawPrimitives:vertexStart:vertexCount:` and render clears | [Compact triangles, lighting, coverage, depth and color](src/raster.rs) | Retain buffers and own the separate depth allocation |
-| [Fixed renderer](../../graphics/metal/renderer/) and `_pectinComposite2D:count:` | [Pass decisions](src/desktop/pass.rs), [draw and compute inputs](#fixed-function-render-lists) | Select resident shaders, pack Mesa records, manage mappings and submit through IOKit |
+| [Fixed renderer](../../graphics/metal/renderer/) and `_pectinComposite2D:count:` | [Pass decisions](src/desktop/pass.rs), [draw and compute inputs, command recording and submission](#fixed-function-render-lists) | Retain Metal resources and supply generated Mesa packers |
 | `choose_texture`, `_pectinComposite2D:count:` and `pectin_desktop_input` | [Sample counts and binding ranking](src/texture/choice.rs), [layer geometry and color](src/layer.rs), [desktop action and quad uniforms](src/desktop.rs) | Walk retained bindings, resolve texture handles, collect argument pointers and submit the selected draw |
 | `pectin_tex_level`, `rv_tex_from`, `rv_tex_filter`, `rv_bind_texture` and [`rv_gpu_levels`](../../graphics/compositor/mfws_glue.inc) | [Level lookup, AIR texture bindings, draw scale, sampler filtering and GPU mip offsets](src/sampling.rs) | Retain textures and samplers, map GPU storage, lend immutable level tables and publish surface fields |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
@@ -24,7 +24,7 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | `_rvDraw:` fragment buffer 1 | [Image arguments, glass shape, color matrices and SDF scale](src/uniform.rs) | Locate the active binding and trace raw glass values before color setup |
 | `_rvDraw:` blur and glass | [Blur kernels and glass face](src/blur.rs), [summed-area tables](src/integral.rs) | Locate active fields, synchronize the source, own the table allocation and issue the draw |
 | [`rv_gpu_try` and `rv_gpu_describe`](../../graphics/compositor/mfws_glue.inc) | [Source and target formats, aliases, plane geometry, backing selection and offsets](src/surface.rs) | Inspect objects, import IOSurfaces, refresh generations and wait for prior work |
-| [`pectin_refresh_display`, `pectin_display_back`](../../graphics/metal/renderer/display.h) and `pectin_present_fit_rect` | [Display snapshots, mapping sizes, buffer selection and aspect fit](src/display.rs) | Query IOKit, map scanout memory and publish accepted changes |
+| [Display queries and publication](src/display_ffi.rs) | [Display snapshots, mapping sizes, buffer selection and aspect fit](src/display.rs) | Retain the display record and present the selected mapping |
 | `rv_tint_read` and [display and video colors](../../graphics/compositor/mfws.h) | [Fixed-point display reply, SDR and HDR10 programs and Y′CbCr matrices](../graphics-compositor/src/color/display.rs) | Supply the scanout reply, hold the tint and bind the parameter array |
 | [`rv_gpu_blit_tex`, `rv_gpu_copy_quad_ex` and `rv_gpu_copy_same_place`](../../graphics/compositor/mfws_glue.inc) | [Blit clipping, raw copies and display damage geometry](src/copy.rs) | Bind the destination first, submit the copy or independent job, update the destination generation |
 | `rvFlushForDispatch`, `rvDispatchAir:`, `dispatchThreads:` and `dispatchThreadgroups:` | [Flush selection, grids, AIR texture actions and built-in launches](src/kernel/dispatch.rs) | Read retained objects, map GPU resources, issue commands and apply texture actions in order |
@@ -108,12 +108,13 @@ address on replacement. A failed CPU map or changed second snapshot leaves all e
 to desktop white alone keeps both buffers. Presentation centers the image and rounds the scaled dimension
 to the nearest pixel before clipping it to the display.
 
-The [native adapter](native/display.h) supplies synchronous IOKit callbacks by value. The [Rust boundary](src/display_ffi.rs)
-passes back the CPU pointer without accessing its contents. The kernel can reuse an existing mapping for the same
+The [Rust boundary](src/display_ffi.rs) queries IOKit and publishes the CPU pointer without accessing
+its contents. The [display header](native/display.h) checks the record and SDK signatures.
+The kernel can reuse an existing mapping for the same
 memory type. Unmapping a rejected result could revoke a buffer another presenter still uses.
 The [display workload](src/fixed_test/display.rs) supplies IOKit substitutes for the
 [original mapping cases](https://github.com/nikhil-pandey/pectin/blob/56068412/tests/graphics/test_display.c).
-It checks native publication of mode and mapping changes, including short replies, a mode change during
+It checks publication of mode and mapping changes, including short replies, a mode change during
 acquisition, retained buffers and the second display. Live changes remain open for Pi verification.
 
 ### Device capabilities and pipeline creation

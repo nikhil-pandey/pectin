@@ -41,7 +41,6 @@ mod diagnostics;
 #[cfg(not(test))]
 mod diagnostics_ffi;
 mod display;
-mod display_ffi;
 mod draw;
 mod draw_ffi;
 mod encoder;

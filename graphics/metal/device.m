@@ -110,7 +110,7 @@ extern uint32_t IOSurfaceGetPixelFormat(void *buffer);
 
 #include "../../crates/graphics-metal/native/desktop.h"
 #include "../../crates/graphics-metal/native/fixed_texture.h"
-#include "renderer/display.h"
+#include "../../crates/graphics-metal/native/display.h"
 #include "../../crates/graphics-metal/native/texture_choice.h"
 #include "../../crates/graphics-metal/native/layer.h"
 #include "../../kernel/runtime/addon_slot.h"

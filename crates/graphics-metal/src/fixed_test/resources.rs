@@ -67,7 +67,7 @@ pub(in crate::fixed_draw_ffi::renderer) unsafe fn pectin_test_scalar(
     method: u32,
     input: &u64,
     n: u32,
-    output: *mut [u64; 3],
+    output: *mut u64,
     count: *mut u32,
 ) -> i32 {
     // SAFETY: Only the renderer calls this mock on the runner thread.
@@ -91,7 +91,11 @@ pub(in crate::fixed_draw_ffi::renderer) unsafe fn pectin_test_scalar(
             }
             let handle = u64::from(handle);
             // SAFETY: The checked output covers all three returned words.
-            unsafe { output.write([handle, handle << 24, *input]) };
+            unsafe {
+                output
+                    .cast::<[u64; 3]>()
+                    .write([handle, handle << 24, *input])
+            };
         }
         3 => client.freed.set(*input as u32),
         7 => {
@@ -105,7 +109,7 @@ pub(in crate::fixed_draw_ffi::renderer) unsafe fn pectin_test_scalar(
             // SAFETY: The import method supplies the same output as create.
             unsafe {
                 assert_eq!(*count, 3);
-                output.write([51, 0x5000000, 4096]);
+                output.cast::<[u64; 3]>().write([51, 0x5000000, 4096]);
             }
             if *input != 15 {
                 return -1;

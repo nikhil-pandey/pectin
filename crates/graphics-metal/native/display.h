@@ -1,19 +1,22 @@
 #pragma once
-
-// Included by graphics/metal/renderer/display.h after its native display records.
-// IOKit writes only the requested words and completes before the callback returns.
-typedef struct {
-    uint32_t connection, index;
-    bool (*query)(uint32_t, uint32_t, bool gpu, uint64_t (*)[6]);
-    uint8_t *(*map)(uint32_t, uint32_t, bool back, uint64_t *size);
-} PectinDisplaySource;
+#include "../../../graphics/metal/renderer/context.h"
 
 typedef struct {
+    uint64_t generation;
+    uint32_t width, height, pitch, size;
+    uint32_t white;  // nits of the desktop's white in HDR10, 0 in SDR
+} PectinDisplayMode;
+
+typedef struct {
+    unsigned index;  // 0 or 1
     PectinDisplayMode mode;
-    uint8_t *cpu;
-    uint32_t handle, address;
-    PectinDisplayChange change;
-} PectinDisplayUpdate;
+    uint8_t *cpu[2];
+    uint32_t handle, gpuVa;
+    int flipState;  // 0 before negotiation, 1 while flipping, -1 for a single buffer
+    double nextCheck;
+} PectinDisplay;
+
+typedef enum { PectinDisplayRetry, PectinDisplayCurrent, PectinDisplayReplaced } PectinDisplayChange;
 
 typedef struct {
     uint32_t x, y, width, height;
@@ -25,71 +28,34 @@ _Static_assert(sizeof(PectinDisplayMode) == 32 && _Alignof(PectinDisplayMode) ==
                offsetof(PectinDisplayMode, height) == 12 && offsetof(PectinDisplayMode, pitch) == 16 &&
                offsetof(PectinDisplayMode, size) == 20 && offsetof(PectinDisplayMode, white) == 24,
                "Display mode");
-_Static_assert(sizeof(PectinDisplaySource) == 24 && _Alignof(PectinDisplaySource) == 8 &&
-               offsetof(PectinDisplaySource, connection) == 0 && offsetof(PectinDisplaySource, index) == 4 &&
-               offsetof(PectinDisplaySource, query) == 8 && offsetof(PectinDisplaySource, map) == 16,
-               "Display callbacks");
-_Static_assert(sizeof(PectinDisplayUpdate) == 56 && _Alignof(PectinDisplayUpdate) == 8 &&
-               offsetof(PectinDisplayUpdate, mode) == 0 && offsetof(PectinDisplayUpdate, cpu) == 32 &&
-               offsetof(PectinDisplayUpdate, handle) == 40 && offsetof(PectinDisplayUpdate, address) == 44 &&
-               offsetof(PectinDisplayUpdate, change) == 48, "Display update");
+_Static_assert(sizeof(PectinDisplay) == 80 && _Alignof(PectinDisplay) == 8 &&
+               offsetof(PectinDisplay, index) == 0 && offsetof(PectinDisplay, mode) == 8 &&
+               offsetof(PectinDisplay, cpu) == 40 && offsetof(PectinDisplay, handle) == 56 &&
+               offsetof(PectinDisplay, gpuVa) == 60 && offsetof(PectinDisplay, flipState) == 64 &&
+               offsetof(PectinDisplay, nextCheck) == 72, "Display record");
+_Static_assert(PectinDisplayRetry == 0 && PectinDisplayCurrent == 1 && PectinDisplayReplaced == 2,
+               "Display change");
+_Static_assert(PECTIN_FRAMEBUFFER_INFO == 9 && PECTIN_FRAMEBUFFER_VA == 10 &&
+               PECTIN_FB_PRIMARY == 0xfb00 && PECTIN_FB_BACK == PECTIN_FB_PRIMARY + 1 &&
+               PECTIN_FB_SECOND == PECTIN_FB_PRIMARY + 2 && PECTIN_FB_SECOND_BACK == PECTIN_FB_PRIMARY + 3,
+               "Display memory types");
+_Static_assert(sizeof(mach_vm_address_t) == 8 && sizeof(mach_vm_size_t) == 8 &&
+               sizeof(kern_return_t) == 4 && kIOMapAnywhere == 1, "Display mapping ABI");
+_Static_assert(_Generic(&IOConnectCallScalarMethod,
+               kern_return_t (*)(mach_port_t, uint32_t, const uint64_t *, uint32_t, uint64_t *, uint32_t *): 1,
+               default: 0), "Framebuffer query ABI");
+_Static_assert(_Generic(&IOConnectMapMemory64,
+               kern_return_t (*)(mach_port_t, uint32_t, mach_port_t, mach_vm_address_t *, mach_vm_size_t *, uint32_t): 1,
+               default: 0), "Framebuffer map ABI");
 _Static_assert(sizeof(PectinDisplayRect) == 16 && _Alignof(PectinDisplayRect) == 4 &&
                offsetof(PectinDisplayRect, x) == 0 && offsetof(PectinDisplayRect, y) == 4 &&
                offsetof(PectinDisplayRect, width) == 8 && offsetof(PectinDisplayRect, height) == 12,
                "Display rectangle");
 
-bool pectin_metal_display_same(PectinDisplayMode, PectinDisplayMode);
-uint8_t *pectin_metal_display_back(PectinDisplaySource, PectinDisplayMode, bool frontMapped, bool backMapped);
-PectinDisplayUpdate pectin_metal_display_refresh(PectinDisplaySource, PectinDisplayMode, bool frontMapped);
+bool pectin_same_mode(PectinDisplayMode, PectinDisplayMode);
+void pectin_display_back(PectinDisplay *, mach_port_t connection);
+PectinDisplayChange pectin_refresh_display(PectinDisplay *, mach_port_t connection);
 PectinDisplayRect pectin_metal_display_fit(size_t w, size_t h, uint32_t width, uint32_t height);
-
-static inline bool pectin_display_query(uint32_t connection, uint32_t index, bool gpu, uint64_t (*words)[6]) {
-    const uint64_t which = index;
-    const uint32_t method = gpu ? PECTIN_FRAMEBUFFER_VA : PECTIN_FRAMEBUFFER_INFO;
-    const uint32_t expectedCount = gpu ? 3 : 6;
-    uint32_t count = expectedCount;
-    return IOConnectCallScalarMethod(connection, method, &which, 1, *words, &count) == KERN_SUCCESS &&
-           count == expectedCount;
-}
-
-static inline uint8_t *pectin_display_map(uint32_t connection, uint32_t index, bool back, uint64_t *size) {
-    mach_vm_address_t address = 0;
-    mach_vm_size_t length = 0;
-    if (IOConnectMapMemory64(connection, PECTIN_FB_PRIMARY + 2 * index + back,
-                             mach_task_self(), &address, &length, kIOMapAnywhere) != KERN_SUCCESS) return NULL;
-    *size = length;
-    return (uint8_t *)(uintptr_t)address;
-}
-
-static inline PectinDisplaySource pectin_display_source(mach_port_t connection, unsigned index) {
-    return (PectinDisplaySource){connection, index, pectin_display_query, pectin_display_map};
-}
-
-static inline bool pectin_same_mode(PectinDisplayMode a, PectinDisplayMode b) {
-    return pectin_metal_display_same(a, b);
-}
-
-static inline void pectin_display_back(PectinDisplay *display, mach_port_t connection) {
-    const PectinDisplaySource source = pectin_display_source(connection, display->index);
-    uint8_t *back = pectin_metal_display_back(source, display->mode, display->cpu[0] != NULL, display->cpu[1] != NULL);
-    if (back) display->cpu[1] = back;
-}
-
-static inline PectinDisplayChange pectin_refresh_display(PectinDisplay *display, mach_port_t connection) {
-    const PectinDisplaySource source = pectin_display_source(connection, display->index);
-    const PectinDisplayUpdate update = pectin_metal_display_refresh(source, display->mode, display->cpu[0] != NULL);
-    if (update.change == PectinDisplayCurrent) {
-        display->mode.white = update.mode.white;
-    } else if (update.change == PectinDisplayReplaced) {
-        display->cpu[0] = update.cpu;
-        display->cpu[1] = NULL;
-        display->mode = update.mode;
-        display->flipState = 0;
-        display->handle = update.handle;
-        display->gpuVa = update.address;
-    }
-    return update.change;
-}
 
 // Metal and render-pass stores share the compositor's process-lifetime damage table.
 // Enter without its lock. A negative take requests conversion of the whole surface.

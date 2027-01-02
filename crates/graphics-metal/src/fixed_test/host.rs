@@ -17,7 +17,7 @@ mod draw;
 mod encoders;
 
 #[path = "display.rs"]
-mod display;
+pub(in crate::fixed_draw_ffi::renderer) mod display;
 #[path = "resources.rs"]
 pub(in crate::fixed_draw_ffi::renderer) mod resources;
 

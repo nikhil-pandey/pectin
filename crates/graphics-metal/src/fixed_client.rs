@@ -35,7 +35,7 @@ unsafe extern "C" {
     safe static pectin_fixed_fill: &'static Program;
     safe static pectin_fixed_uniforms: *const Uniform;
     safe static pectin_fixed_entries: usize;
-    static mut mach_task_self_: u32;
+    pub(super) static mut mach_task_self_: u32;
 }
 
 #[cfg(feature = "fixed-test")]
@@ -48,16 +48,16 @@ use super::fixed_test::host::resources::{
 #[cfg(not(feature = "fixed-test"))]
 unsafe extern "C" {
     #[link_name = "IOConnectCallScalarMethod"]
-    fn scalar(
+    pub(super) fn scalar(
         connection: u32,
         selector: u32,
         input: &u64,
         count: u32,
-        output: *mut [u64; 3],
+        output: *mut u64,
         outputs: *mut u32,
     ) -> i32;
     #[link_name = "IOConnectMapMemory64"]
-    fn map_memory(
+    pub(super) fn map_memory(
         connection: u32,
         handle: u32,
         task: u32,
@@ -86,7 +86,17 @@ pub(super) unsafe fn buffer(connection: u32, selector: u32, value: u64) -> Optio
     let mut info = [0; 3];
     let mut count = 3;
     // SAFETY: Both selectors accept one input and return at most three words.
-    if unsafe { scalar(connection, selector, &value, 1, &mut info, &mut count) } != 0 {
+    if unsafe {
+        scalar(
+            connection,
+            selector,
+            &value,
+            1,
+            info.as_mut_ptr(),
+            &mut count,
+        )
+    } != 0
+    {
         return None;
     }
     Some(Buffer {
