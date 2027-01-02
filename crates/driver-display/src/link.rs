@@ -338,8 +338,9 @@ pub const fn prefetch(cursor: bool, port: u32) -> u32 {
     (slot << 24) | (id << 10)
 }
 
-const PLANE_WORDS: usize = 10;
-const LIST_CAPACITY: u32 = 4096;
+pub(crate) const PLANE_WORDS: usize = 10;
+pub(crate) const LIST_BASE: u32 = 0x4000;
+pub(crate) const LIST_CAPACITY: u32 = 4096;
 const PITCH_MASK: u32 = 0x1ffff;
 const HIGH_MASK: u32 = 0xff;
 const _: () = assert!((prefetch(false, 0) | prefetch(false, 1)) & HIGH_MASK == 0);

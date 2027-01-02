@@ -70,6 +70,8 @@ pub struct Plane {
 
 // Firmware may leave the HVS pitch field zero. The returned scanout uses
 // the validated firmware pitch in either case. Keep the output untouched on failure.
+// Build in place to avoid the freestanding memcpy that clobbers XNU's x18.
+#[inline(always)]
 pub fn firmware_scanout(
     settings: &Settings,
     plane: &Plane,

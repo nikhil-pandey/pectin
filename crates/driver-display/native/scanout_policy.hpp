@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 struct PE_Video;
-namespace pectin { struct IOService; }
+namespace pectin { struct IOService; struct IoMapping; }
 
 // C ABI shared by the display headers. Buffers and state are borrowed only
 // for one call. The native caller keeps ownership of all mappings and locks.
@@ -15,7 +15,6 @@ struct Raster;
 struct SwapReceipts;
 struct AwaitedSwaps;
 struct SurfaceDisplays;
-struct ScanoutOutput { uint32_t width, height, port, filter; };
 enum class Latch : uint8_t { pending, uncertain, confirmed };
 struct ScanoutArm { uint64_t address; uint32_t ptr0, ptr1; };
 static_assert(sizeof(ScanoutArm) == 16 && alignof(ScanoutArm) == 8);
@@ -30,7 +29,6 @@ enum class CopyResult : uint8_t;
 struct CopyTiming;
 static_assert(sizeof(ConversionEvent) == 4 && sizeof(ConversionState) == 2 && alignof(ConversionState) == 1);
 static_assert(offsetof(ConversionState, early_swap) == 1);
-static_assert(sizeof(ScanoutOutput) == 16 && alignof(ScanoutOutput) == 4);
 
 namespace scanout {
 struct Rect;
@@ -39,8 +37,7 @@ struct Image;
 struct SoftwareFrame;
 struct SoftwarePlane;
 }
-namespace hvs { struct Plane; }
-namespace cursor { struct Update; struct Shape; }
+namespace cursor { struct Update; struct Shape; struct Frame; struct Bitmap; struct Storage; }
 namespace tint {
 struct Matrix;
 enum class Request : uint32_t { bad, zero, set };
@@ -90,24 +87,20 @@ void pectin_scanout_inset(scanout::Rect area, uint32_t width, uint32_t height, s
 void pectin_scanout_layout(uint32_t w, uint32_t h, Raster output, uint32_t capacity, bool direct, Raster *out) noexcept;
 bool pectin_scanout_scaled(Raster raster, Raster output) noexcept;
 void pectin_scanout_destination(const uint32_t *record, uint32_t layer, scanout::Rect *out) noexcept;
-Latch pectin_scanout_latch(bool later, uint32_t channel, uint32_t list_base, uint64_t address,
-                           uint32_t armed_frame, uint32_t (*read)(uint32_t) noexcept) noexcept;
+Latch pectin_scanout_latch(const IoMapping *hvs, bool later, uint32_t channel, uint64_t address,
+                           uint32_t armed_frame) noexcept;
 ScanoutArm pectin_scanout_arm(uint32_t index, uint64_t firmware, uint64_t second, uint32_t ptr0) noexcept;
-uint32_t pectin_scanout_coefficient(uint32_t i) noexcept;
-void pectin_scanout_desktop(
-    hvs::Plane *plane, const uint32_t *base, Raster source, ScanoutOutput output, scanout::Rect area) noexcept;
-void pectin_scanout_cursor_plane(
-    hvs::Plane *plane, scanout::Rect rect, scanout::Rect source, ScanoutOutput output,
-    uint64_t address, uint32_t control) noexcept;
+uint32_t pectin_scanout_list_base(bool secondary) noexcept;
+void pectin_scanout_load_filter(const IoMapping *hvs, bool secondary) noexcept;
+uint32_t pectin_scanout_publish(const IoMapping *hvs, const uint32_t *primary, const cursor::Frame *frame,
+                                 const cursor::Shape *shape, const cursor::Bitmap *bitmap,
+                                 cursor::Storage *storage) noexcept;
 uint32_t pectin_scanout_row_bytes(uint32_t width) noexcept;
-void pectin_scanout_cursor_upload(const cursor::Shape *shape, const uint32_t *shadow, volatile uint32_t *bank,
-                                  uint32_t white, const tint::Light *tint) noexcept;
 void pectin_scanout_cursor_read(const uint32_t *words, cursor::Update *out) noexcept;
 bool pectin_scanout_accepts(const cursor::Update *cursor, Raster image, uint64_t bytes, uint32_t format) noexcept;
 uint32_t pectin_scanout_cursor_refresh(cursor::Shape *shape, uint32_t *shadow, const cursor::Update *cursor,
                                       const uint8_t *pixels, uint32_t pitch,
                                       uint32_t (*read)(const uint8_t *, uint64_t) noexcept) noexcept;
-uint32_t pectin_scanout_available(const uint32_t *images, uint32_t live, uint32_t pending) noexcept;
 uint64_t pectin_scanout_observe(uint64_t armed, uint64_t *confirmed, uint64_t *uncertain,
                                  bool arm, bool observed) noexcept;
 void pectin_scanout_snapshot(const PresentationStats *stats, PresentationStats *out) noexcept;

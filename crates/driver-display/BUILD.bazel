@@ -41,9 +41,11 @@ DISPLAY_SRCS = [
     "src/scanout.rs",
     "src/scanout/direct.rs",
     "src/scanout/frame.rs",
+    "src/scanout/publication.rs",
     "src/scanout/stats.rs",
     "src/scanout_ffi.rs",
     "src/scanout_ffi/frame.rs",
+    "src/scanout_ffi/publication.rs",
 ]
 
 rust_library(

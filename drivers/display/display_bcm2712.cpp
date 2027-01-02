@@ -11,8 +11,7 @@
 #include "addon_slot.h"
 #include "swap.hpp"
 #include "cursor.hpp"
-#include "hvs_plane.hpp"
-#include "board_planes.hpp"
+#include "hvs_layout.hpp"
 #include "../../crates/driver-display/native/edid_modes.hpp"
 #include "../../crates/kernel-iokit/native/storage.hpp"
 #include "scanout.hpp"
@@ -102,7 +101,6 @@ static_assert([] {
 static_assert(device::hd.size == 0x100 && device::hdmi0.packet.size == 0x200 &&
               device::hdmi1.packet.size == 0x200 && device::hdmi0.hdmi.size == device::hdmi1.hdmi.size);
 static_assert(mbox::kClkM2mc == 13 && mbox::kClkPixelBvb == 14 && mbox::kClkDisp == 16);
-static_assert(display::hvs::context == 0xc0c0c0c0u);
 
 static void report(uint32_t port, const mbox::EdidTiming *timing, uint8_t chip,
                    const ModeSetResult *result, bool high, bool acknowledged) noexcept {
@@ -295,24 +293,7 @@ DisplayState &mfb_display(const void *self) noexcept {
 // and can also reference a premultiplied BGRA cursor.
 inline constexpr uint64_t kHvs6PhysBase   = bcm2712_resources::hvs.base;
 inline constexpr uint32_t kHvs6MmioSize   = bcm2712_resources::hvs.size;
-inline constexpr uint32_t kHvs6DlistOff   = scanout_image::list_base_bytes;
-// Three lists and one immutable filter per output. Each list must hold
-// two independently scaled planes plus the final list terminator.
-constexpr unsigned kListBase = 0x600u;
-constexpr unsigned kListWords = 0x30u;
-constexpr unsigned kOutputWords = 0xa0u;
-constexpr unsigned list_base(bool secondary) noexcept {
-    return kListBase + (secondary ? kOutputWords : 0u);
-}
-constexpr unsigned filter_address(bool secondary) noexcept {
-    return list_base(secondary) + cursor::banks * kListWords;
-}
-// Both native modeset slots must contain the complete unscaled list.
-static_assert(scanout_image::fits(list_base(false)) && scanout_image::fits(list_base(true)));
-static_assert(sizeof(scanout_image::Image::words) <= kListWords * sizeof(uint32_t));
-static_assert(2 * hvs::Plane::limit + 1 <= kListWords);
-static_assert(filter_address(false) + hvs::filter_words <= list_base(true));
-static_assert(filter_address(true) + hvs::filter_words <= 4096);
+inline constexpr uint32_t kHvs6DlistOff   = hvs_layout::list_base_bytes;
 
 MmioRegion g_hvs{};
 bool g_hvs_d0 = false;
@@ -445,73 +426,33 @@ ScanoutStorage g_kms_fb1{};
 ScanoutStorage g_kms_fb1_retired{};
 
 inline uint32_t hvs_ctrl0_reg(uint32_t ch) noexcept {
-    return scanout_image::channel(g_hvs_d0, ch).control0;
+    return hvs_layout::channel(g_hvs_d0, ch).control0;
 }
 inline uint32_t hvs_lptrs_reg(uint32_t ch) noexcept {
-    return scanout_image::channel(g_hvs_d0, ch).head;
+    return hvs_layout::channel(g_hvs_d0, ch).head;
 }
 inline uint32_t hvs_status_reg(uint32_t ch) noexcept {
-    return scanout_image::channel(g_hvs_d0, ch).status;
+    return hvs_layout::channel(g_hvs_d0, ch).status;
 }
 inline uint32_t hvs_dl_reg(uint32_t ch) noexcept {
-    return scanout_image::channel(g_hvs_d0, ch).active;
-}
-
-[[gnu::noinline]] void upload_pointer(DisplayState &d) noexcept {
-    d.pointer.upload(d.cursor_memory.as<volatile uint32_t>() +
-                     d.cursor_storage.current * cursor::bank_bytes / sizeof(uint32_t), d.fb.hdr_white,
-                     d.pointer_tint);
+    return hvs_layout::channel(g_hvs_d0, ch).active;
 }
 
 void commit_planes_locked(DisplayState &d, bool upload = false) noexcept {
-    if (d.blocked()) return;
-    if (!d.cursor_memory.valid()) return;
-    if (!d.hvs_cursor_ready) { // no output here, but an add-on may show the pointer
-        if (upload) upload_pointer(d);
-        return;
+    if (d.blocked() || !d.cursor_memory.valid()) return;
+    const bool ready = d.hvs_cursor_ready;
+    if (!ready && !upload) return;
+    // An add-on may still show the cursor when this output has no HVS list.
+    cursor::Frame frame{};
+    if (ready) {
+        frame = {d.scan_layout, d.desktop_area, d.fb.width, d.fb.height, d.port, d.hvs_ch,
+                 g_hvs_d0, d.secondary, d.blanked};
     }
-    // Do not write either the active list or the next list armed for vblank.
-    const uint32_t lact = g_hvs.rd32(hvs_dl_reg(d.hvs_ch)) & 0xfffu;
-    const uint32_t armed = g_hvs.rd32(hvs_lptrs_reg(d.hvs_ch)) & 0xfffu;
-    const uint32_t slot_a = list_base(d.secondary);
-    const uint32_t slot_b = slot_a + kListWords;
-    const uint32_t slot_c = slot_b + kListWords;
-    const uint32_t slot = (slot_a != lact && slot_a != armed) ? slot_a
-                        : (slot_b != lact && slot_b != armed) ? slot_b
-                        : slot_c;
-    const uint32_t base = kHvs6DlistOff + slot * 4u;
-    if (d.blanked) {
-        g_hvs.wr32(base, hvs::end);
-    } else {
-        const unsigned filter = filter_address(d.secondary);
-        const hvs::Desktop desktop(d.hvs_primary, d.scan_layout, d.fb.width, d.fb.height, d.port, filter,
-                                   d.desktop_area);
-        for (unsigned i = 0; i < desktop.size; ++i) g_hvs.wr32(base + 4 * i, desktop.words[i]);
-
-        auto &storage = d.cursor_storage;
-        if (upload) {
-            storage.current = storage.available((lact - slot_a) / kListWords, (armed - slot_a) / kListWords);
-            upload_pointer(d);
-        }
-        storage.images[(slot - slot_a) / kListWords] = storage.current;
-        const auto address = d.cursor_memory.phys + storage.current * cursor::bank_bytes;
-        const cursor::Plane pointer(d.pointer, d.fb.width, d.fb.height, address, d.hvs_primary[0], d.port, filter);
-        const uint32_t overlay = base + 4 * desktop.size;
-        for (unsigned i = 0; i < pointer.size; ++i) g_hvs.wr32(overlay + 4 * i, pointer.words[i]);
-        g_hvs.wr32(overlay + 4 * pointer.size, hvs::end);
-    }
-
-    asm volatile("dsb sy" ::: "memory");
-    /* SCALER6_DISPX_LPTRS is the writable dlist head pointer (bits 11:0);
-     * SCALER6_DISPX_DL is the read-only hardware-latched LACT status! */
-    g_hvs.wr32(hvs_lptrs_reg(d.hvs_ch), slot & 0xfffu);
-    d.hvs_active_slot = slot;
-}
-
-// Cursor swaps can precede publication of the second display.
-[[gnu::noinline, clang::minsize]] void load_filter(const DisplayState &d) noexcept {
-    for (unsigned i = 0; i < hvs::filter_words; ++i)
-        g_hvs.wr32(kHvs6DlistOff + 4 * (filter_address(d.secondary) + i), hvs::coefficient_word(i));
+    const cursor::Bitmap bitmap{d.pointer.pixels, d.cursor_memory.as<volatile uint32_t>(), &d.pointer_tint,
+                                d.cursor_memory.phys, d.fb.hdr_white, upload};
+    const auto slot = pectin_scanout_publish(ready ? &g_hvs.mapping() : nullptr, d.hvs_primary, &frame,
+                                             &d.pointer.shape, &bitmap, &d.cursor_storage);
+    if (ready) d.hvs_active_slot = slot;
 }
 
 /* Runs at boot and again after every hot-plug framebuffer change (the HVS6 is mapped and the
@@ -605,7 +546,7 @@ void commit_planes_locked(DisplayState &d, bool upload = false) noexcept {
              static_cast<unsigned long long>(d.fb.phys_addr));
         return;
     }
-    load_filter(d);
+    pectin_scanout_load_filter(&g_hvs.mapping(), d.secondary);
     if (again) {
         /* hot-plug re-init: same cursor buffer and image, new channel / primary plane */
         if (d.fb_lock) kpi_IOLockLock(d.fb_lock);
@@ -1165,7 +1106,7 @@ bool kms_apply_mode(DisplayState &d, const mbox::EdidTiming &requested,
         kpi_IOLockUnlock(d.fb_lock);
     }
 
-    const uint32_t dlist_slot = list_base(d.secondary);
+    const uint32_t dlist_slot = pectin_scanout_list_base(d.secondary);
     hdmi_kms::ModeSetResult res{};
     // A rejected request leaves the previous picture and primary link usable.
     const bool keeps_picture = d.fb.phys_addr == target_pa && d.fb.width == timing.width &&
@@ -1265,7 +1206,7 @@ bool kms_apply_mode(DisplayState &d, const mbox::EdidTiming &requested,
     tint_shown(d, 0u, 0u);
 
     if (d.cursor_memory.valid()) {
-        load_filter(d); // the first output after a start without a monitor
+        pectin_scanout_load_filter(&g_hvs.mapping(), d.secondary); // the first output after a start without a monitor
         // A power-off refused while nothing was plugged in is still noted here, and macOS never undoes it.
         if (change == ModeChange::Hotplug) d.blanked = false;
         d.hvs_cursor_ready = true;
@@ -1744,7 +1685,9 @@ static void place_desktop(DisplayState &d, scanout::Rect area) noexcept {
     kpi_IOLockLock(d.fb_lock);
     // The rectangle is in pixels of the mode, which firmware modes do not scan out 1:1.
     const bool native = d.logical_w == d.fb.width && d.logical_h == d.fb.height;
-    area = native ? hvs::inset(area, d.fb.width, d.fb.height) : scanout::Rect{};
+    scanout::Rect inset{};
+    if (native) pectin_scanout_inset(area, d.fb.width, d.fb.height, &inset);
+    area = inset;
     const auto &old = d.desktop_area;
     if (area.x != old.x || area.y != old.y || area.width != old.width || area.height != old.height) {
         d.desktop_area = area;
@@ -2500,7 +2443,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         if (!d.fb_lock) d.fb_lock = kpi_IOLockAlloc();
         if (!d.fb_lock) return false;
         timings[i] = t;
-        targets[i] = {{}, storage.phys, stride, list_base(i != 0),
+        targets[i] = {{}, storage.phys, stride, pectin_scanout_list_base(i != 0),
                       d.edid_mode.is_hdmi, d.edid_mode.scdc_supported};
     }
     if (copy_console && !g_text_boot) {
@@ -2973,10 +2916,7 @@ bool scanout_latched_locked(DisplayState &d) noexcept {
         d.scan_pending = false;
         return true;
     };
-    const auto latch = pectin_scanout_latch(g_hvs_d0, d.hvs_ch, kHvs6DlistOff, d.scan_address,
-                                            d.scan_arm_frcnt, [](uint32_t offset) noexcept {
-        return g_hvs.rd32(offset);
-    });
+    const auto latch = pectin_scanout_latch(&g_hvs.mapping(), g_hvs_d0, d.hvs_ch, d.scan_address, d.scan_arm_frcnt);
     return latch != Latch::pending && retire(latch == Latch::confirmed);
 }
 
@@ -3497,9 +3437,7 @@ IOReturn present_display_swap(MfbUcState *st, uint32_t sid) noexcept {
 namespace {
 
 [[gnu::cold, clang::minsize]] bool secondary_cursor_slots_free() noexcept {
-    constexpr uint32_t first = list_base(true);
-    constexpr uint32_t end = filter_address(true) + hvs::filter_words;
-    return pectin_display_cursor_slots_free(&g_hvs.mapping(), g_secondary.fb_dram, g_secondary.port, first, end);
+    return pectin_display_cursor_slots_free(&g_hvs.mapping(), g_secondary.fb_dram, g_secondary.port);
 }
 
 [[gnu::cold, clang::minsize]] bool publish_secondary_display_node() noexcept {

@@ -5,11 +5,10 @@
 
 use super::{Mode, Plane, Settings, disjoint, firmware_scanout};
 use crate::hotplug::port_for_display_id;
-use crate::link::channel;
+use crate::link::{LIST_BASE, channel};
 use crate::scanout::direct::Framebuffer;
 use pectin_platform_mailbox_channel::{Mailbox, Reply, property};
 
-const LIST_BASE: u32 = 0x4000;
 const LIST_MASK: u32 = 0xfff;
 const END: u32 = 1 << 31;
 const VALID: u32 = 1 << 30;

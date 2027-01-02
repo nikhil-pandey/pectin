@@ -7,6 +7,7 @@
 )]
 
 mod frame;
+mod publication;
 
 use crate::scanout::direct::{Command, Framebuffer, Request, ScanoutBuffer};
 use crate::scanout::stats::{
@@ -243,25 +244,6 @@ pub unsafe extern "C" fn pectin_scanout_destination(
     out.write(scanout::destination(record, layer));
 }
 
-/// # Safety
-/// Supply the mapped channel, list base and a live non-throwing HVS word reader under fb_lock.
-// SAFETY: The native display owner keeps the HVS mapping live for the synchronous call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_latch(
-    later: bool,
-    channel: u32,
-    list_base: u32,
-    address: u64,
-    armed_frame: u32,
-    read: unsafe extern "C" fn(u32) -> u32,
-) -> Latch {
-    scanout::latch(later, channel, list_base, address, armed_frame, |offset| {
-        // SAFETY: The driver supplies the channel and list window. The active
-        // head is masked to 12 bits and the furthest plane read is word 7.
-        unsafe { read(offset) }
-    })
-}
-
 // SAFETY: The caller copies the two physical addresses and the existing pointer word.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_scanout_arm(
@@ -271,41 +253,6 @@ pub extern "C" fn pectin_scanout_arm(
     ptr0: u32,
 ) -> ScanoutArm {
     scanout::arm(index, firmware, second, ptr0)
-}
-
-// SAFETY: The filter index is passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_coefficient(i: u32) -> u32 {
-    coefficient_word(i)
-}
-
-/// # Safety
-/// Supply an immutable eight-word base and an exclusive disjoint plane.
-// SAFETY: Desktop borrows a base image and its own initialized output storage.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_desktop(
-    plane: &mut Plane,
-    base: &[u32; 8],
-    source: Raster,
-    output: Output,
-    area: Rect,
-) {
-    plane.desktop(base, source, output, area);
-}
-
-/// # Safety
-/// Supply an initialized, exclusively borrowed state for the call.
-// SAFETY: The DMA address is numeric. Cursor geometry is passed by value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_cursor_plane(
-    plane: &mut Plane,
-    rect: Rect,
-    source: Rect,
-    output: Output,
-    address: u64,
-    control: u32,
-) {
-    plane.cursor(rect, source, output, address, control);
 }
 
 // SAFETY: The cursor width is passed by value.
@@ -379,23 +326,6 @@ unsafe fn upload_cursor(
     });
 }
 
-/// # Safety
-/// Keep the initialized shadow, geometry and tint stable under fb_lock.
-/// Provide an aligned, disjoint 64 KiB cursor bank and publish it only after
-/// all stores complete.
-// SAFETY: upload_pointer passes the selected bank within cursor_memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_cursor_upload(
-    shape: &CursorShape,
-    shadow: &CursorPixels,
-    bank: *mut u32,
-    white: u32,
-    tint: &Light,
-) {
-    // SAFETY: The selected bank and cached shadow obey the contract above.
-    unsafe { upload_cursor(shape, shadow, bank, white, tint) }
-}
-
 #[cfg(test)]
 pub(crate) fn upload_to_array(
     shape: &CursorShape,
@@ -406,18 +336,6 @@ pub(crate) fn upload_to_array(
 ) {
     // SAFETY: The exclusive array has the same alignment and size as one bank.
     unsafe { upload_cursor(shape, shadow, bank.as_mut_ptr(), white, tint) }
-}
-
-/// # Safety
-/// Supply initialized immutable state for the call.
-// SAFETY: Storage owns exactly three initialized image indices.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_available(
-    images: &[u32; 3],
-    live: u32,
-    pending: u32,
-) -> u32 {
-    scanout::available(images, live, pending)
 }
 
 /// # Safety

@@ -215,8 +215,7 @@ BootReport pectin_display_boot_scanouts(const IoMapping *, const mbox::property:
                                          BootHdmiScanout *outputs) noexcept;
 HvsChannelSnapshot pectin_display_c0_snapshot(const IoMapping *, uint32_t port) noexcept;
 bool pectin_display_c0_plane(const IoMapping *, uint32_t port, const HvsChannelSnapshot *, HvsPlane *) noexcept;
-bool pectin_display_cursor_slots_free(const IoMapping *, bool secondary_dram, uint32_t secondary_port,
-                                      uint32_t first, uint32_t end) noexcept;
+bool pectin_display_cursor_slots_free(const IoMapping *, bool secondary_dram, uint32_t secondary_port) noexcept;
 uint32_t pectin_display_dpi(uint32_t, uint32_t) noexcept;
 uint32_t pectin_display_float_bits(uint32_t) noexcept;
 hotplug::Mode pectin_display_boot_mode(const char *) noexcept;

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "hvs_plane.hpp"
 #include "scanout.hpp"
 #include "tint.hpp"
 
@@ -24,7 +23,6 @@ inline unsigned row_bytes(unsigned width) noexcept {
 static_assert(banks * bank_bytes == 192 * 1024 && source_bytes == 65536);
 static_assert(0x9c + 4 * (layer + 1) == 0xac && 0x10c + 16 * (layer + 1) == 0x14c);
 static_assert(source_side * sizeof(uint32_t) % 64 == 0 && source_bytes <= bank_bytes);
-static_assert(hvs::desktop_lines + source_side * 4 * 4 / 128 <= hvs::port_lines);
 
 struct Update {
     uint32_t surface;
@@ -70,33 +68,40 @@ struct Snapshot {
                 return *reinterpret_cast<const uint32_t *>(base + offset);
             }));
     }
-
-    // White is the desktop white in nits, or zero for SDR.
-    void upload(volatile uint32_t *dst, uint32_t white, const tint::Light &tint) const noexcept {
-        pectin_scanout_cursor_upload(&shape, pixels, dst, white, &tint);
-    }
 };
 static_assert(sizeof(Snapshot) == 32 && alignof(Snapshot) == 8 && offsetof(Snapshot, shape) == 8);
 static_assert(Snapshot::unchanged == 0 && Snapshot::geometry == 1 && Snapshot::bitmap == 2);
 
-struct Plane : hvs::Plane {
-    Plane(const Snapshot &image, uint32_t width, uint32_t height, uint64_t address,
-          uint32_t control, unsigned port, unsigned filter_address) noexcept {
-        pectin_scanout_cursor_plane(this, image.shape.rect, {0, 0, image.shape.width, image.shape.height},
-                                    {width, height, port, filter_address}, address, control);
-    }
+struct Frame {
+    Raster layout;
+    scanout::Rect area;
+    uint32_t width, height, port, channel;
+    bool later, secondary, blanked;
 };
+static_assert(sizeof(Frame) == 48 && alignof(Frame) == 4);
+static_assert(offsetof(Frame, layout) == 0 && offsetof(Frame, area) == 12);
+static_assert(offsetof(Frame, width) == 28 && offsetof(Frame, height) == 32);
+static_assert(offsetof(Frame, port) == 36 && offsetof(Frame, channel) == 40);
+static_assert(offsetof(Frame, later) == 44 && offsetof(Frame, secondary) == 45 && offsetof(Frame, blanked) == 46);
 
-// A desktop-only flip may reuse the image from an earlier display list.
-// Keep track of which image the live and pending lists still reference.
+struct Bitmap {
+    const uint32_t *shadow;
+    volatile uint32_t *banks;
+    const tint::Light *tint;
+    uint64_t address;
+    uint32_t white; // desktop white in nits, or zero for SDR
+    bool upload;
+};
+static_assert(sizeof(Bitmap) == 40 && alignof(Bitmap) == 8);
+static_assert(offsetof(Bitmap, shadow) == 0 && offsetof(Bitmap, banks) == 8 && offsetof(Bitmap, tint) == 16);
+static_assert(offsetof(Bitmap, address) == 24 && offsetof(Bitmap, white) == 32 && offsetof(Bitmap, upload) == 36);
+
 struct Storage {
     unsigned images[banks]{};
     unsigned current{};
-
-    unsigned available(unsigned live, unsigned pending) const noexcept {
-        return pectin_scanout_available(images, live, pending);
-    }
 };
+static_assert(sizeof(Storage) == 16 && alignof(Storage) == 4);
+static_assert(offsetof(Storage, images) == 0 && offsetof(Storage, current) == 12);
 
 static_assert(sizeof(Update) == 36 && alignof(Update) == 4 && offsetof(Update, destination) == 20);
 

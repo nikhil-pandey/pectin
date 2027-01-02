@@ -9,6 +9,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 pub mod direct;
 pub mod frame;
+pub mod publication;
 pub mod stats;
 #[cfg(test)]
 mod tests;
@@ -322,6 +323,8 @@ pub fn arm(index: u32, firmware: u64, second: u64, ptr0: u32) -> ScanoutArm {
     }
 }
 
+// Eight subpixel phases sampled at phase centers. Each has four 9-bit taps
+// normalized to 256. The second half mirrors the first around a padding tap.
 pub const fn coefficient_word(i: u32) -> u32 {
     if i == 5 {
         return 240 | (240 << 9);
@@ -464,12 +467,15 @@ fn span(input: u32, output: u32, skip: u32, visible: u32) -> Span {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Plane {
-    words: [u32; 19],
+    words: [u32; Self::LIMIT],
     size: u32,
 }
 
 impl Plane {
+    const LIMIT: usize = 19;
+
     fn push(&mut self, word: u32) {
         if let Some(slot) = self.words.get_mut(self.size as usize) {
             *slot = word;
@@ -648,6 +654,7 @@ impl Plane {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Output {
     width: u32,
     height: u32,

@@ -3,6 +3,7 @@
 use crate::modes::Plane;
 use crate::modes::hvs::{self, BootScanout, Failure, Snapshot};
 use crate::scanout::direct::Framebuffer;
+use crate::scanout::publication;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use pectin_kernel_iokit::Mapping;
 use pectin_platform_mailbox_channel::Channel;
@@ -103,15 +104,19 @@ unsafe extern "C" fn pectin_display_c0_plane(
 }
 
 /// # Safety
-/// Supply the live HVS mapping with the secondary output's slot bounds.
+/// Supply the live HVS mapping and the secondary HDMI port (0 or 1).
 // SAFETY: The board checks the bank before registering a second display.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_display_cursor_slots_free(
     hvs: &Mapping,
     secondary_dram: bool,
     secondary_port: u32,
-    first: u32,
-    end: u32,
 ) -> bool {
-    hvs::slots_free(&registers(hvs), secondary_dram, secondary_port, first, end)
+    hvs::slots_free(
+        &registers(hvs),
+        secondary_dram,
+        secondary_port,
+        publication::first(true),
+        publication::end(true),
+    )
 }

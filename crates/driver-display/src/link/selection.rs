@@ -7,9 +7,8 @@
 
 use super::completion::Bus;
 use super::pipeline::Region;
-use super::{LIST_CAPACITY, PLANE_WORDS, Plane, channel};
+use super::{LIST_BASE, LIST_CAPACITY, PLANE_WORDS, Plane, channel};
 
-const LIST_BASE: u32 = 0x4000;
 const GLOBAL: u32 = 0x20;
 const ENABLED: u32 = 1 << 31;
 const RESET: u32 = 1 << 30;

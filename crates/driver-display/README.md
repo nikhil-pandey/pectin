@@ -59,6 +59,13 @@ outputs on rejection, image reuse and volatile cursor uploads. The driver reads 
 native callback. Rust compares it with the private 128-by-128 shadow and writes the selected DMA bank one word
 at a time.
 
+The [list publisher](src/scanout/publication.rs) takes over cursor bank selection, plane emission, filter
+loading and list arming from `display_bcm2712.cpp`, `cursor.hpp`, `hvs_plane.hpp` and `board_planes.hpp`
+at `58257865`. It skips the active and pending lists, keeps their bitmaps available for scanout and emits
+only a terminator when blanked. The [HVS adapter](src/scanout_ffi/publication.rs) orders the list and DMA
+stores before the LPTRS write and reads latch status directly. With no active HDMI output an add-on can
+still receive an updated cursor in the current bank.
+
 The [software-frame cases](src/scanout/tests/frame.rs) preserve the final canvas and legacy swap checks in
 `tests/drivers/scanout_host_test.cpp` at `bffb5666`. [Rust](src/scanout/frame.rs) selects aligned pixel spans,
 blends layers, clears odd-width frames and centers the boot image. The
