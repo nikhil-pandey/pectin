@@ -66,7 +66,7 @@ impl Shader {
 
     fn builder(&self) -> Alu<'_> {
         // SAFETY: No traversal starts until construction finishes. The
-        // stationary builder and its table belong to this job.
+        // stationary builder belongs to this job.
         unsafe { pectin_attribute_builder(self.0) }
     }
 

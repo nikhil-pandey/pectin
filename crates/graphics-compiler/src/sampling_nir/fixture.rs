@@ -3,18 +3,15 @@
 pub(crate) mod workgroup;
 
 use super::{Alu, Def, Ptr};
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char};
 
-// Receive the two pointers of pectin_nir_alu without manufacturing an
-// unbounded shader lifetime. Borrow the table only through Fixture::alu.
-#[repr(C)]
+// Bind the shader lifetime only when the stationary builder is borrowed.
+#[repr(transparent)]
 pub(crate) struct Fixture {
     pub(crate) nir: Ptr,
-    ops: *const c_void,
 }
 
-// SAFETY: compiler_abi.c supplies the private builder with the exact layout
-// checked in mfcs_sample.h.
+// SAFETY: compiler_abi.c supplies the fixture's builder as a single pointer.
 unsafe extern "C" {
     pub(crate) fn pectin_fixture_device() -> Ptr;
     fn pectin_texture_fixture_create(name: *const c_char, fragment: bool) -> Fixture;
@@ -62,8 +59,7 @@ impl Fixture {
     pub(crate) fn alu(&self) -> Alu<'_> {
         Alu {
             nir: self.nir,
-            // SAFETY: The native ALU table is immutable for the shader's lifetime.
-            ops: unsafe { &*self.ops.cast() },
+            shader: core::marker::PhantomData,
         }
     }
 

@@ -3,7 +3,7 @@
 use super::{Alu, Def, OfflineDevice, Ptr};
 use crate::coarsen_ffi::passes::workload::hoist;
 use crate::sampling_nir::imageblock::{
-    Jump, nir_pop_if, nir_pop_loop, nir_push_loop, pectin_ib_jump,
+    Jump, nir_pop_if, nir_pop_loop, nir_push_if, nir_push_loop, pectin_ib_jump,
 };
 use crate::sampling_nir::{Pred, fixture::*};
 
@@ -182,13 +182,13 @@ impl Probe {
         unsafe {
             if shape == UniformOuter {
                 let group = pectin_fixture_group_id(b.nir);
-                (b.ops.push_if)(b.nir, b.ieq_imm(b.channel(group, 1), 0));
+                nir_push_if(b.nir, b.ieq_imm(b.channel(group, 1), 0));
             }
             if shape == InLoop {
                 nir_push_loop(b.nir);
             }
             let other = (shape == PredefinedMerge).then(|| b.iadd_imm(base, 2));
-            let guard = (b.ops.push_if)(b.nir, test);
+            let guard = nir_push_if(b.nir, test);
             if shape == OtherSide {
                 nir_push_else(b.nir, guard);
             }
@@ -196,7 +196,7 @@ impl Probe {
                 side_effect(b, base);
             }
             if shape == Nested {
-                (b.ops.push_if)(b.nir, b.ieq_imm(base, 0));
+                nir_push_if(b.nir, b.ieq_imm(base, 0));
             }
             if shape == BarrierInside {
                 pectin_fixture_barrier(b.nir);

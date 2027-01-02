@@ -338,8 +338,11 @@ render mip masks against an [independent memory reference](src/texture/format/re
 fetches, multisample reads, stores, direct imageblock writes and size and level queries before optimization.
 
 The [texture opcode decoder](src/texture/tmu.rs) supplies the resource scan, TMU planner and
-[memory sampler](src/texture/sampling.rs). The [native source reader](../../graphics/compiler/mfcs_sample.h)
+[memory sampler](src/texture/sampling.rs). The [Mesa source reader](../../graphics/compiler/mfcs_tmu.h)
 looks up the comparator only for shadow operations and the level or bias only for the matching opcode.
+The [Rust builders](src/sampling_nir/primitives.rs) emit ALU operations, parameter reads, tile loads
+and texture loads and stores. The [native adapter](native/compiler_abi.c) supplies Mesa's generated
+opcodes and inline addresses and checks the layouts of the load and store indices.
 The [detached sampling workload](src/sampling_nir/lower/workload/sample.rs) uses the same decoder as the
 full texture pass. It checks the shader and mip mask against the [sampling reference](src/texture/format/reference/sample.rs)
 across address modes, filtering, cube edges, gathers and LOD queries.

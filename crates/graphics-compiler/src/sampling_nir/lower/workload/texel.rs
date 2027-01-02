@@ -101,7 +101,7 @@ impl Probe {
         let lod = (self.op != Levels && self.variant != 5).then_some(lod);
         let capacity = u32::from(read) + u32::from(lod.is_some());
         // SAFETY: The dimension, opcode and operand tags are checked in
-        // mfcs_sample.h and compiler_abi.c. Fill exactly capacity sources
+        // mfcs_tmu.h and compiler_abi.c. Fill exactly capacity sources
         // from this shader before linking the instruction and its use.
         unsafe {
             let tex = pectin_texture_fixture_tex(

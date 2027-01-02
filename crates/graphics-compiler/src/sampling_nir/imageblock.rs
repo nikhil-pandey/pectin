@@ -44,9 +44,6 @@ unsafe extern "C" {
     pub(crate) fn nir_pop_loop(b: Ptr, node: Ptr);
     pub(crate) fn nir_push_if(b: Ptr, condition: Pred<'_>) -> Ptr;
     pub(crate) fn nir_pop_if(b: Ptr, node: Ptr);
-    fn nir_build_alu2<'a>(b: Ptr, op: u32, x: Def<'a>, y: Def<'a>) -> Option<Def<'a>>;
-    safe static pectin_ib_uge: u32;
-    safe static pectin_ib_udiv: u32;
     safe static pectin_ib_load_local_invocation_index:
         unsafe extern "C" fn(Ptr) -> Option<core::ptr::NonNull<c_void>>;
     safe static pectin_ib_load:
@@ -101,14 +98,6 @@ impl<'a> Alu<'a> {
         }
     }
 
-    pub(crate) fn unsigned_ge(self, x: Def<'a>, y: Def<'a>) -> Pred<'a> {
-        // SAFETY: Both inputs are scalar unsigned loop operands. Mesa's uge
-        // result is a one-bit predicate belonging to this builder.
-        let result = unsafe { nir_build_alu2(self.nir, pectin_ib_uge, x, y) }
-            .expect("Mesa could not begin the imageblock loop");
-        Pred(result.0, result.1)
-    }
-
     pub(crate) fn local_index(self) -> Def<'a> {
         // SAFETY: The imageblock builder or fixture is emitting a compute shader.
         let index = unsafe { pectin_ib_load_local_invocation_index(self.nir) }
@@ -118,8 +107,8 @@ impl<'a> Alu<'a> {
 }
 
 #[repr(C)]
-pub(crate) struct Flush<'a> {
-    pub(crate) builder: Builder<'a>,
+pub(crate) struct Input<'a> {
+    alu: Alu<'a>,
     scalars: &'a ScalarOps<Def<'a>>,
     pub(crate) dst_size: Def<'a>,
     pub(crate) member: Def<'a>,
@@ -141,20 +130,49 @@ const _: () = {
     assert!(offset_of!(SharedIndices, access) == 8 && offset_of!(SharedIndices, align_mul) == 12);
     assert!(offset_of!(SharedIndices, align_offset) == 16);
     assert!(size_of::<Jump>() == 4);
-    assert!(size_of::<Flush>() == 128 && align_of::<Flush>() == 8);
-    assert!(offset_of!(Flush, builder) == 0);
-    assert!(offset_of!(Flush, scalars) == 64);
-    assert!(offset_of!(Flush, dst_size) == 72);
-    assert!(offset_of!(Flush, member) == 80);
-    assert!(offset_of!(Flush, origin) == 88);
-    assert!(offset_of!(Flush, lod) == 96);
-    assert!(offset_of!(Flush, format) == 104);
-    assert!(offset_of!(Flush, physical) == 108);
-    assert!(offset_of!(Flush, width) == 112);
-    assert!(offset_of!(Flush, base) == 116);
-    assert!(offset_of!(Flush, pixel_bytes) == 120);
-    assert!(offset_of!(Flush, coherent) == 124);
+    assert!(size_of::<Input>() == 72 && align_of::<Input>() == 8);
+    assert!(offset_of!(Input, alu) == 0);
+    assert!(offset_of!(Input, scalars) == 8);
+    assert!(offset_of!(Input, dst_size) == 16);
+    assert!(offset_of!(Input, member) == 24);
+    assert!(offset_of!(Input, origin) == 32);
+    assert!(offset_of!(Input, lod) == 40);
+    assert!(offset_of!(Input, format) == 48);
+    assert!(offset_of!(Input, physical) == 52);
+    assert!(offset_of!(Input, width) == 56);
+    assert!(offset_of!(Input, base) == 60);
+    assert!(offset_of!(Input, pixel_bytes) == 64);
+    assert!(offset_of!(Input, coherent) == 68);
 };
+
+// The native cursor lends only its NIR handles and shader metadata. Bind
+// the selected format through the same table as ordinary texture stores.
+pub(crate) struct Flush<'a> {
+    pub(crate) builder: Builder<'a>,
+    input: Input<'a>,
+}
+
+impl<'a> Input<'a> {
+    pub(crate) fn bind(
+        self,
+        ctx: &'a super::lower::Lower<'a>,
+        slot: u32,
+        format: &'a super::Format,
+    ) -> Flush<'a> {
+        Flush {
+            builder: ctx.bind_format(self.alu, slot, Some(format)),
+            input: self,
+        }
+    }
+}
+
+impl<'a> core::ops::Deref for Flush<'a> {
+    type Target = Input<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.input
+    }
+}
 
 impl<'a> Flush<'a> {
     pub(crate) fn constant(&self, value: Def<'a>, channel: u32) -> Option<u32> {
@@ -170,9 +188,7 @@ impl<'a> Flush<'a> {
     }
 
     pub(crate) fn udiv(&self, x: Def<'a>, y: Def<'a>) -> Def<'a> {
-        // SAFETY: Both definitions are 32-bit operands in this shader.
-        unsafe { nir_build_alu2(self.builder.nir, pectin_ib_udiv, x, y) }
-            .expect("Mesa returned null for udiv")
+        self.builder.udiv(x, y)
     }
 
     pub(crate) fn shared(

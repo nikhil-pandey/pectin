@@ -46,16 +46,16 @@ struct pectin_nir_ops {
 struct pectin_nir_pass {
    struct pectin_nir_cursor *cursor;
    const struct pectin_nir_ops *ops;
-   struct pectin_nir_alu alu;
+   nir_builder *alu;
    const void *context;
 };
 
 _Static_assert(sizeof(struct pectin_nir_ops) == 24 && _Alignof(struct pectin_nir_ops) == 8 &&
                offsetof(struct pectin_nir_ops, next) == 0 && offsetof(struct pectin_nir_ops, finish) == 8 &&
                offsetof(struct pectin_nir_ops, textures) == 16, "pectin_nir_ops");
-_Static_assert(sizeof(struct pectin_nir_pass) == 40 && _Alignof(struct pectin_nir_pass) == 8 &&
+_Static_assert(sizeof(struct pectin_nir_pass) == 32 && _Alignof(struct pectin_nir_pass) == 8 &&
                offsetof(struct pectin_nir_pass, cursor) == 0 && offsetof(struct pectin_nir_pass, ops) == 8 &&
-               offsetof(struct pectin_nir_pass, alu) == 16 && offsetof(struct pectin_nir_pass, context) == 32,
+               offsetof(struct pectin_nir_pass, alu) == 16 && offsetof(struct pectin_nir_pass, context) == 24,
                "pectin_nir_pass");
 
 static void
@@ -72,7 +72,7 @@ pectin_nir_begin(struct pectin_nir_pass *out, struct pectin_nir_cursor *pass, ni
       .next = pectin_nir_next, .finish = pectin_nir_finish, .textures = &texture_ops,
    };
    pectin_nir_start(pass, s, intrinsics, preserved, when);
-   *out = (struct pectin_nir_pass){pass, &ops, nir_alu_builder(&pass->builder), context};
+   *out = (struct pectin_nir_pass){pass, &ops, &pass->builder, context};
 }
 
 #define PECTIN_NIR_PASS(out, cursor, shader, intrinsics, preserved, context) \

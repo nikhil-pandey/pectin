@@ -356,14 +356,6 @@ param(nir_builder *b, unsigned byte_off, unsigned ncomp)
                        .align_mul = 16, .align_offset = byte_off % 16, .range_base = 0, .range = ~0u);
 }
 
-static bool
-def_is_const_zero(const nir_def *d)
-{
-   if (!d || nir_def_instr(d)->type != nir_instr_type_load_const)
-      return false;
-   return nir_instr_as_load_const(nir_def_instr(d))->value[0].u32 == 0;
-}
-
 /* Render stages' mip table: after the parameter slots, per table slot 16
  * entries of 16 bytes - levels 0..14 as kernels have them (width, height, pitch, offset from
  * level 0; levels past the texture's last repeat it) and in entry 15 the last level. Filled by
@@ -371,7 +363,128 @@ def_is_const_zero(const nir_def *d)
 #define RP_MIP_TABLE 768
 #define RP_MIP_SLOT_BYTES 256
 
-#include "mfcs_sample.h"
+/* Mesa 26.3.2 generated opcodes and addresses of static inline operations
+ * for src/sampling_nir/primitives.rs. */
+_Static_assert(sizeof(nir_op) == 4 && sizeof(nir_instr_type) == 1 && nir_instr_type_load_const == 5,
+               "sampling operations");
+_Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 && offsetof(nir_def, num_components) == 20 &&
+               offsetof(nir_def, bit_size) == 21 && offsetof(nir_instr, type) == 24 &&
+               offsetof(nir_load_const_instr, instr) == 0 && offsetof(nir_load_const_instr, value) == 56 &&
+               offsetof(nir_const_value, u32) == 0, "sample definitions");
+#define SAMPLE_OP(name) const uint32_t pectin_sample_op_##name = nir_op_##name
+SAMPLE_OP(fabs);
+SAMPLE_OP(fneg);
+SAMPLE_OP(flog2);
+SAMPLE_OP(f2i32);
+SAMPLE_OP(f2u32);
+SAMPLE_OP(i2f32);
+SAMPLE_OP(u2f32);
+SAMPLE_OP(ffloor);
+SAMPLE_OP(fceil);
+SAMPLE_OP(fround_even);
+SAMPLE_OP(b2f32);
+SAMPLE_OP(inot);
+SAMPLE_OP(mov);
+SAMPLE_OP(unpack_unorm_4x8);
+SAMPLE_OP(unpack_half_2x16);
+SAMPLE_OP(unpack_unorm_2x16);
+SAMPLE_OP(fsat);
+SAMPLE_OP(pack_unorm_4x8);
+SAMPLE_OP(pack_unorm_2x16);
+SAMPLE_OP(frcp);
+SAMPLE_OP(vec2);
+SAMPLE_OP(iand);
+SAMPLE_OP(ior);
+SAMPLE_OP(fmin);
+SAMPLE_OP(fmax);
+SAMPLE_OP(fmul);
+SAMPLE_OP(fdiv);
+SAMPLE_OP(fadd);
+SAMPLE_OP(fsub);
+SAMPLE_OP(iadd);
+SAMPLE_OP(isub);
+SAMPLE_OP(imin);
+SAMPLE_OP(imax);
+SAMPLE_OP(umin);
+SAMPLE_OP(umax);
+SAMPLE_OP(irem);
+SAMPLE_OP(flt);
+SAMPLE_OP(feq);
+SAMPLE_OP(fge);
+SAMPLE_OP(fneu);
+SAMPLE_OP(ige);
+SAMPLE_OP(ilt);
+SAMPLE_OP(imul);
+SAMPLE_OP(ushr);
+SAMPLE_OP(ixor);
+const uint32_t pectin_sample_op_bit_and = nir_op_iand;
+const uint32_t pectin_sample_op_bit_or = nir_op_ior;
+SAMPLE_OP(ult);
+SAMPLE_OP(pack_half_2x16_split);
+SAMPLE_OP(ishr);
+const uint32_t pectin_sample_op_unsigned_ge = nir_op_uge;
+SAMPLE_OP(udiv);
+SAMPLE_OP(vec3);
+SAMPLE_OP(bcsel);
+SAMPLE_OP(flrp);
+SAMPLE_OP(vec4);
+#undef SAMPLE_OP
+#define SAMPLE_INLINE(name) __typeof__(&nir_##name) const pectin_sample_inline_##name = nir_##name
+SAMPLE_INLINE(channel);
+SAMPLE_INLINE(trim_vector);
+SAMPLE_INLINE(u2u8);
+SAMPLE_INLINE(u2u16);
+SAMPLE_INLINE(imm_float);
+SAMPLE_INLINE(imm_int);
+SAMPLE_INLINE(imm_bool);
+SAMPLE_INLINE(imm_ivec4);
+SAMPLE_INLINE(imm_vec4);
+SAMPLE_INLINE(imm_vec3);
+SAMPLE_INLINE(ddx);
+SAMPLE_INLINE(ddy);
+SAMPLE_INLINE(fdot);
+SAMPLE_INLINE(fadd_imm);
+SAMPLE_INLINE(fmul_imm);
+SAMPLE_INLINE(iadd_imm);
+SAMPLE_INLINE(imul_imm);
+SAMPLE_INLINE(udiv_imm);
+SAMPLE_INLINE(ishl_imm);
+SAMPLE_INLINE(ige_imm);
+SAMPLE_INLINE(ilt_imm);
+SAMPLE_INLINE(ieq_imm);
+SAMPLE_INLINE(ult_imm);
+SAMPLE_INLINE(fge_imm);
+SAMPLE_INLINE(ushr_imm);
+SAMPLE_INLINE(iand_imm);
+SAMPLE_INLINE(umin_imm);
+SAMPLE_INLINE(ubitfield_extract_imm);
+SAMPLE_INLINE(ibitfield_extract_imm);
+SAMPLE_INLINE(ishr_imm);
+SAMPLE_INLINE(fsub_imm);
+#undef SAMPLE_INLINE
+
+typedef struct _nir_load_tlb_color_brcm_indices sample_tile;
+typedef struct _nir_load_ubo_indices sample_ubo;
+typedef struct _nir_load_ssbo_indices sample_ssbo;
+typedef struct _nir_store_ssbo_indices sample_store;
+_Static_assert(sizeof(sample_tile) == 12 && _Alignof(sample_tile) == 4 && offsetof(sample_tile, _) == 0 &&
+               offsetof(sample_tile, base) == 4 && offsetof(sample_tile, component) == 8, "tile indices");
+_Static_assert(sizeof(sample_ubo) == 24 && _Alignof(sample_ubo) == 4 && offsetof(sample_ubo, _) == 0 &&
+               offsetof(sample_ubo, access) == 4 && offsetof(sample_ubo, align_mul) == 8 &&
+               offsetof(sample_ubo, align_offset) == 12 && offsetof(sample_ubo, range_base) == 16 &&
+               offsetof(sample_ubo, range) == 20, "UBO indices");
+_Static_assert(sizeof(sample_ssbo) == 20 && _Alignof(sample_ssbo) == 4 && offsetof(sample_ssbo, _) == 0 &&
+               offsetof(sample_ssbo, access) == 4 && offsetof(sample_ssbo, align_mul) == 8 &&
+               offsetof(sample_ssbo, align_offset) == 12 && offsetof(sample_ssbo, offset_shift) == 16,
+               "SSBO load indices");
+_Static_assert(sizeof(sample_store) == 24 && _Alignof(sample_store) == 4 && offsetof(sample_store, _) == 0 &&
+               offsetof(sample_store, write_mask) == 4 && offsetof(sample_store, access) == 8 &&
+               offsetof(sample_store, align_mul) == 12 && offsetof(sample_store, align_offset) == 16 &&
+               offsetof(sample_store, offset_shift) == 20, "SSBO store indices");
+__typeof__(&_nir_build_load_tlb_color_brcm) const pectin_sample_tile = _nir_build_load_tlb_color_brcm;
+__typeof__(&_nir_build_load_ubo) const pectin_sample_ubo = _nir_build_load_ubo;
+__typeof__(&_nir_build_load_ssbo) const pectin_sample_ssbo = _nir_build_load_ssbo;
+__typeof__(&_nir_build_store_ssbo) const pectin_sample_store = _nir_build_store_ssbo;
 
 _Static_assert(MF_AIR_TEX_2D == 0 && MF_AIR_TEX_1D == 1 && MF_AIR_TEX_1D_ARRAY == 2 &&
                MF_AIR_TEX_CUBE == 3 && MF_AIR_TEX_2D_ARRAY == 4 && MF_AIR_TEX_3D == 5 &&
@@ -400,7 +513,7 @@ _Static_assert(nir_tex_src_coord == 0 && nir_tex_src_comparator == 2 && nir_tex_
 _Static_assert(GLSL_SAMPLER_DIM_MS == 8 && nir_type_float16 == 144 && nir_texop_texture_samples == 12,
                "TMU probe fields");
 
-struct pectin_nir_alu
+nir_builder *
 pectin_texture_fixture_create(const char *name, bool fragment)
 {
    struct pectin_texture_fixture *fixture = calloc(1, sizeof(*fixture));
@@ -408,7 +521,7 @@ pectin_texture_fixture_create(const char *name, bool fragment)
       abort();
    fixture->builder = nir_builder_init_simple_shader(fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_COMPUTE,
                                                       mf_nir_options(&g_dev), "%s", name);
-   return nir_alu_builder(&fixture->builder);
+   return &fixture->builder;
 }
 
 nir_shader *
@@ -510,7 +623,7 @@ pectin_texture_fixture_begin(nir_builder *b, struct pectin_nir_pass *pass)
       .next = pectin_nir_next, .finish = texture_fixture_finish, .textures = &texture_ops,
    };
    fixture->cursor = (struct pectin_nir_cursor){.shader = b->shader, .preserved = nir_metadata_none};
-   *pass = (struct pectin_nir_pass){&fixture->cursor, &ops, nir_alu_builder(&fixture->cursor.builder), &texture_ops};
+   *pass = (struct pectin_nir_pass){&fixture->cursor, &ops, &fixture->cursor.builder, &texture_ops};
 }
 
 void
@@ -701,7 +814,7 @@ pectin_fixture_job_free(void *job)
 #endif
 
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-struct pectin_nir_alu
+nir_builder *
 pectin_fixture_clone(nir_builder *source)
 {
    struct pectin_texture_fixture *fixture = calloc(1, sizeof(*fixture));
@@ -709,7 +822,7 @@ pectin_fixture_clone(nir_builder *source)
       abort();
    nir_shader *s = nir_shader_clone(NULL, source->shader);
    fixture->builder = nir_builder_create(nir_shader_get_entrypoint(s));
-   return nir_alu_builder(&fixture->builder);
+   return &fixture->builder;
 }
 
 /* Independent Mesa names for the sixteen AIR tags and the unsupported format. */
@@ -2585,10 +2698,10 @@ pectin_attribute_create(const char *name, bool fragment)
    return pair;
 }
 
-struct pectin_nir_alu
+nir_builder *
 pectin_attribute_builder(struct pectin_attribute_pair *pair)
 {
-   return nir_alu_builder(&pair->original.attributes);
+   return &pair->original.attributes;
 }
 
 struct pectin_attribute_graphs

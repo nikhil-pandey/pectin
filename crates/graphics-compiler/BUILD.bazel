@@ -78,6 +78,7 @@ COMPILER_SRCS = [
     "src/sampling_nir.rs",
     "src/sampling_nir/imageblock.rs",
     "src/sampling_nir/lower.rs",
+    "src/sampling_nir/primitives.rs",
     "src/schedule.rs",
     "src/schedule/compile.rs",
     "src/schedule_ffi.rs",

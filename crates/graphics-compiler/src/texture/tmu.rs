@@ -16,7 +16,7 @@ pub(crate) const DRAW_UNITS: usize = 24;
 const FETCH_SAMPLER: u8 = 0xff;
 const TWO_D: u8 = 2;
 
-// Mesa tags checked by mfcs_sample.h and mfcs_tmu.h. The resource scan,
+// Mesa tags checked by mfcs_tmu.h. The resource scan,
 // TMU planner and memory sampler consume the same opcode.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Operation {

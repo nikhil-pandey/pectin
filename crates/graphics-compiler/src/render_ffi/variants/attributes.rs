@@ -56,8 +56,8 @@ pub(super) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Input<'_>>() == 24 && align_of::<Input<'_>>() == 8);
-    assert!(offset_of!(Input<'_>, alu) == 0 && offset_of!(Input<'_>, value) == 16);
+    assert!(size_of::<Input<'_>>() == 16 && align_of::<Input<'_>>() == 8);
+    assert!(offset_of!(Input<'_>, alu) == 0 && offset_of!(Input<'_>, value) == 8);
     assert!(size_of::<Ops>() == 96 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, find) == 0 && offset_of!(Ops, scalar) == 8);
     assert!(offset_of!(Ops, components) == 16 && offset_of!(Ops, bits) == 24);

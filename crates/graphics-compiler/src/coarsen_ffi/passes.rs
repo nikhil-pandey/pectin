@@ -4,9 +4,8 @@
 use super::{Builder, Ctx, Def, Emit, apply_coarsening, hoist};
 use crate::compiler::prepare::{FlushResult, flushes};
 use crate::compiler::variant::{self, CleanupPass};
-use crate::sampling_nir::imageblock::Flush;
+use crate::sampling_nir::imageblock::Input;
 use crate::sampling_nir::lower::Lower;
-use crate::texture::format::Format;
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
@@ -37,14 +36,7 @@ pub(crate) struct Ops {
     flushes: unsafe extern "C" fn(Job) -> *const c_void,
     next: unsafe extern "C" fn(Job) -> Option<Store>,
     slot: unsafe extern "C" fn(Store) -> u32,
-    input: for<'a> unsafe extern "C" fn(
-        Job,
-        Store,
-        &'static Format,
-        u32,
-        u32,
-        &mut MaybeUninit<Flush<'a>>,
-    ),
+    input: for<'a> unsafe extern "C" fn(Job, Store, u32, &mut MaybeUninit<Input<'a>>),
     remove: unsafe extern "C" fn(Store),
     finish_flushes: unsafe extern "C" fn(Job),
 }
@@ -211,7 +203,7 @@ impl Ops {
     /// # Safety
     /// Keep the private job, its immutable variant key and all original
     /// stores live until each is lowered or the scan finishes. The input
-    /// callback must fill a complete Flush with live slice-store sources,
+    /// callback must fill a complete input with live slice-store sources,
     /// the native sample and imageblock tables and an exclusive builder.
     /// The lowering context retains the stage's format and sampler tables
     /// and an exclusive, writable diagnostic span through the final edit.
@@ -238,10 +230,13 @@ impl Ops {
                 let mut input = MaybeUninit::uninit();
                 // SAFETY: The selected store is still linked. The descriptor
                 // is static and the cursor is private to this replacement.
-                unsafe { (self.input)(job, store, format, slot, physical, &mut input) };
+                unsafe { (self.input)(job, store, physical, &mut input) };
                 // SAFETY: The callback initialized the entire input. All
                 // handles expire before removal changes the instruction list.
-                if !unsafe { input.assume_init() }.lower() {
+                if !unsafe { input.assume_init() }
+                    .bind(ctx, slot, format)
+                    .lower()
+                {
                     return false;
                 }
                 // SAFETY: Each original store is replaced at most once.

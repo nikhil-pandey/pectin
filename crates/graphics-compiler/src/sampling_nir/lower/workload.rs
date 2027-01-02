@@ -55,15 +55,15 @@ impl<'a> Alu<'a> {
 impl<'a> Builder<'a> {
     pub(crate) fn reference_load(self, address: Def<'a>, words: u32) -> Def<'a> {
         assert!(matches!(words, 1 | 2 | 4));
-        let (load, base) = if self.render {
-            (self.ops.load_ubo, self.memory_base)
-        } else {
-            (self.ops.load_ssbo, 32)
-        };
+        let base = if self.render { self.memory_base } else { 32 };
         let index = self.imm_int((base + self.slot) as i32);
-        // SAFETY: Both operands belong to this shader. Use the original
-        // tex_mem_load alignment for each supported word count.
-        unsafe { load(self.nir, words, index, address, words * 4) }.expect("memory texture load")
+        // Keep the original tex_mem_load binding and alignment independent
+        // of the production texture selection.
+        if self.render {
+            self.ubo(words, index, address, words * 4, 0)
+        } else {
+            self.ssbo(words, index, address, words * 4)
+        }
     }
 }
 

@@ -87,7 +87,6 @@ struct Write<'a> {
 #[repr(C)]
 struct Ops<'a> {
     sample: SampleReader<'a>,
-    shape: unsafe extern "C" fn(Def<'a>) -> Shape,
     bind: unsafe extern "C" fn(
         Ptr,
         Ptr,
@@ -148,13 +147,13 @@ const _: () = {
     assert!(offset_of!(Write, value) == 16 && offset_of!(Write, dimension) == 24);
     assert!(offset_of!(Write, base) == 28 && offset_of!(Write, bits) == 32);
     assert!(offset_of!(Write, array) == 33);
-    assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, sample) == 0 && offset_of!(Ops, shape) == 8);
-    assert!(offset_of!(Ops, bind) == 16 && offset_of!(Ops, rewrite) == 24);
-    assert!(offset_of!(Ops, size) == 32 && offset_of!(Ops, replace) == 40);
-    assert!(offset_of!(Ops, write) == 48 && offset_of!(Ops, convert) == 56);
-    assert!(offset_of!(Ops, dimensions) == 64);
-    assert!(offset_of!(Ops, project) == 72 && offset_of!(Ops, remove) == 80);
+    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, sample) == 0);
+    assert!(offset_of!(Ops, bind) == 8 && offset_of!(Ops, rewrite) == 16);
+    assert!(offset_of!(Ops, size) == 24 && offset_of!(Ops, replace) == 32);
+    assert!(offset_of!(Ops, write) == 40 && offset_of!(Ops, convert) == 48);
+    assert!(offset_of!(Ops, dimensions) == 56);
+    assert!(offset_of!(Ops, project) == 64 && offset_of!(Ops, remove) == 72);
 };
 
 impl<'a> Lower<'a> {
@@ -172,7 +171,15 @@ impl<'a> Lower<'a> {
     }
 
     fn builder(&'a self, alu: Alu<'a>, slot: u32) -> Builder<'a> {
-        let format = self.format(slot);
+        self.bind_format(alu, slot, self.format(slot))
+    }
+
+    pub(super) fn bind_format(
+        &'a self,
+        alu: Alu<'a>,
+        slot: u32,
+        format: Option<&'a format::Format>,
+    ) -> Builder<'a> {
         let swizzle = self
             .swizzles
             .and_then(|values| values.get(slot as usize))
@@ -235,20 +242,15 @@ impl<'a> Load<'a> {
         plan: Plan,
         op: Instruction,
     ) {
-        let shape = |value| {
-            // SAFETY: All definitions passed here are live in this instruction's shader.
-            unsafe { (ops.shape)(value) }
-        };
         ctx.bind(&plan, op.texture, || {
             op.fetch()
-                && self.lod.is_some_and(|lod| {
-                    let s = shape(lod);
-                    s.components == 1 && s.bits == 32 && b.is_zero(lod)
-                })
+                && self
+                    .lod
+                    .is_some_and(|lod| lod.shape() == (1, 32) && b.is_zero(lod))
         });
         let xy = if plan.rect {
             let coord = self.coord.expect("missing rectangle coordinate");
-            (shape(coord).components > 2).then(|| b.trim(coord, 2))
+            (coord.shape().0 > 2).then(|| b.trim(coord, 2))
         } else {
             None
         };
@@ -277,11 +279,11 @@ impl<'a> Load<'a> {
         let Some(coord) = xy.or(self.coord).filter(|_| plan.round) else {
             return;
         };
-        let s = shape(coord);
-        if s.components < 2 || s.bits != 32 {
+        let (components, bits) = coord.shape();
+        if components < 2 || bits != 32 {
             return;
         }
-        if s.components > 4 {
+        if components > 4 {
             ctx.fail(format_args!("unsupported texture vector shape"));
             return;
         }
@@ -290,7 +292,7 @@ impl<'a> Load<'a> {
             // before inserting the size query and restoring the cursor.
             unsafe { (ops.size)(b.nir, self.tex) }.expect("Mesa returned null for texture size")
         });
-        let rounded = b.tmu_coord(key, coord, s.components, size, lod);
+        let rounded = b.tmu_coord(key, coord, components, size, lod);
         // SAFETY: The instruction still has the coordinate inspected above.
         unsafe { (ops.rewrite)(self.tex, false, rounded) };
     }
@@ -334,11 +336,7 @@ fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Op
                     unsafe { (ops.sample)(builder.nir, load.tex, comparison, level, bias) }
                 })
         },
-        |value| {
-            // SAFETY: The definition was just emitted into this shader.
-            let shape = unsafe { (ops.shape)(value) };
-            (shape.components, shape.bits)
-        },
+        Def::shape,
     );
     let resize = match plan.action {
         Action::Tmu => {

@@ -53,9 +53,9 @@ const _: () = {
     assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, finish) == 8);
     assert!(offset_of!(Ops, textures) == 16);
-    assert!(size_of::<Pass>() == 40 && align_of::<Pass>() == 8);
+    assert!(size_of::<Pass>() == 32 && align_of::<Pass>() == 8);
     assert!(offset_of!(Pass, cursor) == 0 && offset_of!(Pass, ops) == 8);
-    assert!(offset_of!(Pass, alu) == 16 && offset_of!(Pass, context) == 32);
+    assert!(offset_of!(Pass, alu) == 16 && offset_of!(Pass, context) == 24);
 };
 
 impl Pass<'_> {

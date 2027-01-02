@@ -2,6 +2,70 @@
 #ifndef PECTIN_MFCS_TMU_H
 #define PECTIN_MFCS_TMU_H
 
+_Static_assert(MFCS_TEX_SSBO_BASE == 32 && MFCS_MAX_LEVELS == 15 && PARAM_TEX == 16 &&
+               CS_PARAM_TEX_MIP == 288 && CS_PARAM_TEX_LAYERS == 4128, "texture parameter layout");
+
+/* Mirror Mesa's raw tags. Leave unrecognized operations intact for diagnostics. */
+_Static_assert(GLSL_SAMPLER_DIM_1D == 0 && GLSL_SAMPLER_DIM_2D == 1 && GLSL_SAMPLER_DIM_3D == 2 &&
+               GLSL_SAMPLER_DIM_CUBE == 3, "sampler dimensions");
+_Static_assert(nir_texop_tex == 0 && nir_texop_txb == 1 && nir_texop_txl == 2 && nir_texop_txd == 3 &&
+               nir_texop_txf == 4 && nir_texop_txf_ms == 5 && nir_texop_txs == 8 && nir_texop_lod == 9 &&
+               nir_texop_tg4 == 10 && nir_texop_query_levels == 11, "texture operations");
+
+struct pectin_sample_info {
+   uint32_t opcode, dimension;
+   bool array, shadow;
+};
+
+struct pectin_sample_sources {
+   nir_def *offset, *comparison, *lod, *bias, *minimum;
+   uint8_t coord_components, component, offset_channels;
+   bool fragment;
+};
+
+typedef struct pectin_sample_sources (*pectin_sample_reader)(nir_builder *, nir_tex_instr *, bool, bool, bool);
+
+_Static_assert(MFCS_ADDR_CLAMP_EDGE == 0 && MFCS_ADDR_MIRROR_CLAMP_EDGE == 1 && MFCS_ADDR_REPEAT == 2 &&
+               MFCS_ADDR_MIRROR_REPEAT == 3 && MFCS_ADDR_CLAMP_ZERO == 4 && MFCS_ADDR_CLAMP_BORDER == 5,
+               "sampler address modes");
+_Static_assert(MFCS_BORDER_OPAQUE_BLACK == 1 && MFCS_BORDER_OPAQUE_WHITE == 2, "sampler border colours");
+_Static_assert(SMP_LOD_ONE == 256 && SMP_LOD_TOP == 4095, "sampler LOD encoding");
+_Static_assert(sizeof(struct pectin_sample_info) == 12 && _Alignof(struct pectin_sample_info) == 4 &&
+               offsetof(struct pectin_sample_info, opcode) == 0 && offsetof(struct pectin_sample_info, dimension) == 4 &&
+               offsetof(struct pectin_sample_info, array) == 8 && offsetof(struct pectin_sample_info, shadow) == 9,
+               "pectin_sample_info");
+_Static_assert(sizeof(struct pectin_sample_sources) == 48 && _Alignof(struct pectin_sample_sources) == 8 &&
+               offsetof(struct pectin_sample_sources, offset) == 0 && offsetof(struct pectin_sample_sources, comparison) == 8 &&
+               offsetof(struct pectin_sample_sources, lod) == 16 && offsetof(struct pectin_sample_sources, bias) == 24 &&
+               offsetof(struct pectin_sample_sources, minimum) == 32 &&
+               offsetof(struct pectin_sample_sources, coord_components) == 40 &&
+               offsetof(struct pectin_sample_sources, component) == 41 &&
+               offsetof(struct pectin_sample_sources, offset_channels) == 42 &&
+               offsetof(struct pectin_sample_sources, fragment) == 43, "pectin_sample_sources");
+
+static struct pectin_sample_info
+sample_info(const nir_tex_instr *tex)
+{
+   return (struct pectin_sample_info){tex->op, tex->sampler_dim, tex->is_array, tex->is_shadow};
+}
+
+static struct pectin_sample_sources
+sample_sources(nir_builder *b, nir_tex_instr *tex, bool comparison, bool level, bool bias)
+{
+   nir_def *off = nir_get_tex_src(tex, nir_tex_src_offset);
+   return (struct pectin_sample_sources){
+      .offset = off,
+      .comparison = comparison ? nir_get_tex_src(tex, nir_tex_src_comparator) : NULL,
+      .lod = level ? nir_get_tex_src(tex, nir_tex_src_lod) : NULL,
+      .bias = bias ? nir_get_tex_src(tex, nir_tex_src_bias) : NULL,
+      .minimum = nir_get_tex_src(tex, nir_tex_src_min_lod),
+      .coord_components = tex->is_array ? tex->coord_components : 0,
+      .component = tex->component,
+      .offset_channels = off ? off->num_components : 0,
+      .fragment = b->shader->info.stage == MESA_SHADER_FRAGMENT,
+   };
+}
+
 struct pectin_texture_op {
    uint32_t texture, sampler, result;
    struct pectin_sample_info sample;
@@ -116,7 +180,6 @@ struct pectin_texture_write {
 
 struct pectin_texture_ops {
    pectin_sample_reader sample;
-   struct pectin_texture_shape (*shape)(nir_def *);
    nir_def *(*bind)(nir_builder *, nir_tex_instr *, uint8_t, bool, nir_def *, nir_def *, bool);
    void (*rewrite)(nir_tex_instr *, bool, nir_def *);
    nir_def *(*size)(nir_builder *, nir_tex_instr *);
@@ -264,7 +327,7 @@ texture_remove(nir_instr *instr)
 }
 
 static const struct pectin_texture_ops texture_ops = {
-   .sample = sample_sources, .shape = texture_shape, .bind = texture_bind, .rewrite = texture_rewrite,
+   .sample = sample_sources, .bind = texture_bind, .rewrite = texture_rewrite,
    .size = texture_size, .replace = texture_replace, .write = texture_write, .convert = texture_convert,
    .dimensions = texture_dimensions,
    .project = texture_project, .remove = texture_remove,
@@ -301,13 +364,13 @@ _Static_assert(sizeof(struct pectin_texture_write) == 40 && _Alignof(struct pect
                offsetof(struct pectin_texture_write, value) == 16 && offsetof(struct pectin_texture_write, dimension) == 24 &&
                offsetof(struct pectin_texture_write, base) == 28 && offsetof(struct pectin_texture_write, bits) == 32 &&
                offsetof(struct pectin_texture_write, array) == 33, "pectin_texture_write");
-_Static_assert(sizeof(struct pectin_texture_ops) == 88 && _Alignof(struct pectin_texture_ops) == 8 &&
-               offsetof(struct pectin_texture_ops, sample) == 0 && offsetof(struct pectin_texture_ops, shape) == 8 &&
-               offsetof(struct pectin_texture_ops, bind) == 16 && offsetof(struct pectin_texture_ops, rewrite) == 24 &&
-               offsetof(struct pectin_texture_ops, size) == 32 && offsetof(struct pectin_texture_ops, replace) == 40 &&
-               offsetof(struct pectin_texture_ops, write) == 48 && offsetof(struct pectin_texture_ops, convert) == 56 &&
-               offsetof(struct pectin_texture_ops, dimensions) == 64 && offsetof(struct pectin_texture_ops, project) == 72 &&
-               offsetof(struct pectin_texture_ops, remove) == 80, "pectin_texture_ops");
+_Static_assert(sizeof(struct pectin_texture_ops) == 80 && _Alignof(struct pectin_texture_ops) == 8 &&
+               offsetof(struct pectin_texture_ops, sample) == 0 &&
+               offsetof(struct pectin_texture_ops, bind) == 8 && offsetof(struct pectin_texture_ops, rewrite) == 16 &&
+               offsetof(struct pectin_texture_ops, size) == 24 && offsetof(struct pectin_texture_ops, replace) == 32 &&
+               offsetof(struct pectin_texture_ops, write) == 40 && offsetof(struct pectin_texture_ops, convert) == 48 &&
+               offsetof(struct pectin_texture_ops, dimensions) == 56 && offsetof(struct pectin_texture_ops, project) == 64 &&
+               offsetof(struct pectin_texture_ops, remove) == 72, "pectin_texture_ops");
 _Static_assert(MFCS_PARAM_UBO == 31, "texture parameter UBO");
 
 #endif

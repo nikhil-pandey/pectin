@@ -4,12 +4,12 @@
 #define PECTIN_ATTRIBUTE_PASS_H
 
 struct rp_attribute_input {
-   struct pectin_nir_alu alu;
+   nir_builder *alu;
    nir_def *value;
 };
 
-_Static_assert(sizeof(struct rp_attribute_input) == 24 && _Alignof(struct rp_attribute_input) == 8 &&
-               offsetof(struct rp_attribute_input, alu) == 0 && offsetof(struct rp_attribute_input, value) == 16,
+_Static_assert(sizeof(struct rp_attribute_input) == 16 && _Alignof(struct rp_attribute_input) == 8 &&
+               offsetof(struct rp_attribute_input, alu) == 0 && offsetof(struct rp_attribute_input, value) == 8,
                "rp_attribute_input");
 _Static_assert(VARYING_SLOT_POS == 0 && VARYING_SLOT_PSIZ == 12 && FRAG_RESULT_STENCIL == 1 &&
                FRAG_RESULT_SAMPLE_MASK == 3, "Mesa output locations");
@@ -49,7 +49,7 @@ rp_begin_attribute(void *storage, bool fragment, nir_variable *out, struct rp_at
    nir_def *value = nir_load_var(b, out);
    if (!value)
       abort();
-   *input = (struct rp_attribute_input){ nir_alu_builder(b), value };
+   *input = (struct rp_attribute_input){ b, value };
    return value->bit_size;
 }
 

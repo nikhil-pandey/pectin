@@ -82,11 +82,14 @@ impl Config<'_> {
         let ops = Ops::fixture();
         // SAFETY: The fixture retains this private clone and the real variant
         // context. Complete folding before retaining any instruction handles.
-        let stores = unsafe {
+        let (ctx, stores) = unsafe {
             Ops::cleanup(shader, ConstantFolding);
             Ops::cleanup(shader, Algebraic);
-            (ops.flushes)(job);
-            core::iter::from_fn(|| (ops.next)(job)).collect::<Vec<_>>()
+            let ctx = &*(ops.flushes)(job).cast::<super::Lower<'_>>();
+            (
+                ctx,
+                core::iter::from_fn(|| (ops.next)(job)).collect::<Vec<_>>(),
+            )
         };
         if !stores.is_empty() {
             for store in stores {
@@ -103,8 +106,8 @@ impl Config<'_> {
                 // SAFETY: The native projection fills all fields while the
                 // five original operands are still live in this private shader.
                 let valid = unsafe {
-                    (ops.input)(job, store, format, slot, self.physical, &mut input);
-                    flush::emit(&input.assume_init(), self.named)
+                    (ops.input)(job, store, self.physical, &mut input);
+                    flush::emit(&input.assume_init().bind(ctx, slot, format), self.named)
                 };
                 if !valid {
                     return Status::error("imageblock flush: unsupported slice format");

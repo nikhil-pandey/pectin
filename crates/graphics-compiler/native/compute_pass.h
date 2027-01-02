@@ -88,26 +88,26 @@ cs_finish_guard(void *storage, nir_def *predicate)
 }
 
 struct pectin_ib_flush {
-   struct pectin_sample_builder builder;
+   nir_builder *alu;
    const struct ib_scalar_ops *scalars;
    nir_def *dst_size, *member, *origin, *lod;
    uint32_t format, physical, width, base, pixel_bytes;
    bool coherent;
 };
 
-_Static_assert(sizeof(struct pectin_ib_flush) == 128 && _Alignof(struct pectin_ib_flush) == 8, "pectin_ib_flush");
-_Static_assert(offsetof(struct pectin_ib_flush, builder) == 0, "builder");
-_Static_assert(offsetof(struct pectin_ib_flush, scalars) == 64, "scalars");
-_Static_assert(offsetof(struct pectin_ib_flush, dst_size) == 72, "dst_size");
-_Static_assert(offsetof(struct pectin_ib_flush, member) == 80, "member");
-_Static_assert(offsetof(struct pectin_ib_flush, origin) == 88, "origin");
-_Static_assert(offsetof(struct pectin_ib_flush, lod) == 96, "lod");
-_Static_assert(offsetof(struct pectin_ib_flush, format) == 104, "format");
-_Static_assert(offsetof(struct pectin_ib_flush, physical) == 108, "physical");
-_Static_assert(offsetof(struct pectin_ib_flush, width) == 112, "width");
-_Static_assert(offsetof(struct pectin_ib_flush, base) == 116, "base");
-_Static_assert(offsetof(struct pectin_ib_flush, pixel_bytes) == 120, "pixel_bytes");
-_Static_assert(offsetof(struct pectin_ib_flush, coherent) == 124, "coherent");
+_Static_assert(sizeof(struct pectin_ib_flush) == 72 && _Alignof(struct pectin_ib_flush) == 8, "pectin_ib_flush");
+_Static_assert(offsetof(struct pectin_ib_flush, alu) == 0, "alu");
+_Static_assert(offsetof(struct pectin_ib_flush, scalars) == 8, "scalars");
+_Static_assert(offsetof(struct pectin_ib_flush, dst_size) == 16, "dst_size");
+_Static_assert(offsetof(struct pectin_ib_flush, member) == 24, "member");
+_Static_assert(offsetof(struct pectin_ib_flush, origin) == 32, "origin");
+_Static_assert(offsetof(struct pectin_ib_flush, lod) == 40, "lod");
+_Static_assert(offsetof(struct pectin_ib_flush, format) == 48, "format");
+_Static_assert(offsetof(struct pectin_ib_flush, physical) == 52, "physical");
+_Static_assert(offsetof(struct pectin_ib_flush, width) == 56, "width");
+_Static_assert(offsetof(struct pectin_ib_flush, base) == 60, "base");
+_Static_assert(offsetof(struct pectin_ib_flush, pixel_bytes) == 64, "pixel_bytes");
+_Static_assert(offsetof(struct pectin_ib_flush, coherent) == 68, "coherent");
 
 /* Mesa exposes these operations inline. The Rust flush builder owns the
  * widening decision, pixel loop and all control flow. */
@@ -120,8 +120,6 @@ _Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8 && offset
                "imageblock builder");
 _Static_assert(sizeof(nir_jump_type) == 4 && nir_jump_break == 3 && nir_jump_return == 0 && sizeof(nir_op) == 4,
                "imageblock operations");
-const uint32_t pectin_ib_udiv = nir_op_udiv;
-const uint32_t pectin_ib_uge = nir_op_uge;
 __typeof__(&_nir_build_load_shared) const pectin_ib_load = _nir_build_load_shared;
 #define IB_INLINE(name) __typeof__(&nir_##name) const pectin_ib_##name = nir_##name
 IB_INLINE(load_local_invocation_index);
@@ -162,14 +160,13 @@ cs_flush_slot(nir_intrinsic_instr *in)
 }
 
 static void
-cs_flush_input(void *storage, nir_intrinsic_instr *in, const struct fmt_desc *format, uint32_t slot,
-               uint32_t physical, struct pectin_ib_flush *out)
+cs_flush_input(void *storage, nir_intrinsic_instr *in, uint32_t physical, struct pectin_ib_flush *out)
 {
    struct variant_context *ctx = storage;
    nir_builder *b = &ctx->scan.workgroup.at;
    *b = nir_builder_at(nir_before_instr(&in->instr));
    *out = (struct pectin_ib_flush){
-      .builder = sample_builder(b, &ctx->lc, format, slot),
+      .alu = b,
       .scalars = &ib_scalars,
       .dst_size = in->src[1].ssa, .member = in->src[2].ssa,
       .origin = in->src[3].ssa, .lod = in->src[4].ssa,
@@ -204,7 +201,7 @@ struct pectin_cs_passes {
    const struct lower_ctx *(*flushes)(void *);
    nir_intrinsic_instr *(*next)(void *);
    uint32_t (*slot)(nir_intrinsic_instr *);
-   void (*input)(void *, nir_intrinsic_instr *, const struct fmt_desc *, uint32_t, uint32_t, struct pectin_ib_flush *);
+   void (*input)(void *, nir_intrinsic_instr *, uint32_t, struct pectin_ib_flush *);
    void (*remove)(nir_intrinsic_instr *);
    void (*finish_flushes)(void *);
 };
