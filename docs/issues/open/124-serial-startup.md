@@ -6,11 +6,11 @@
 | --- | --- |
 | Inspected | Pending |
 
-[Port publication](../../../drivers/serial/pl011.cpp) checks that the UART is idle with interrupts masked.
-It then [enables the vector](../../../drivers/gpio/header.cpp) before calling `stop()` without the port lock.
-The interrupt handler takes the lock and reads the active flag that `stop()` updates. A pending interrupt
-delivered during that window could overlap the access. The port starts zeroed. Both pump implementations
-return on an inactive port before accessing either queue.
+The [Rust port](../../../crates/driver-serial/src/service.rs) checks that the UART is idle with interrupts
+masked. It then [enables the vector](../../../crates/driver-gpio/src/interrupts.rs) before the
+[initial reset](../../../crates/driver-serial/src/service/device.rs) outside the port lock.
+At `a31741f9` the initial flag accesses use relaxed atomics. An inactive interrupt avoids borrowing the
+queues. Whether the first interrupt can overlap the device clear is still unverified.
 
 ## Next check
 

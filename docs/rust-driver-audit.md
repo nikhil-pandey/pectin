@@ -46,6 +46,23 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Serial and disk provider ownership
+
+At `29bbbd5f` the [I²C and SPI owner](../crates/driver-gpio/src/bus.rs) supplies the mapping, lock and pending
+flag directly to the handlers. Inspection confirmed vectors 9 and 10, mask offsets 0x30 and 0x2c and RP1
+acknowledgment before wakeup. The GPIO and serial objects passed separate 17 and 40 import checks.
+
+The [serial service](../crates/driver-serial/src/service.rs) at `a31741f9` uses the same 16 method slots
+as the existing serial superclass profile. The two synthetic builds produced identical serial owner objects
+with 40 imports. Inspection confirmed the interrupt status read and clear, active check, pump, RP1 acknowledgment
+and wakeup inside the lock. Waiters enroll before unlocking and reacquire the lock after interruption.
+[First-interrupt timing](issues/open/124-serial-startup.md) still needs hardware verification.
+
+The [EAN probe](../crates/kernel-keystore/src/ffi/store/registry.rs) at `1bee1c16` preserves recorded UUID
+precedence, explicit BSD partition validation, unique parent matching and the bounded wait for a single media
+object. Both synthetic links checked 37 imports for this owner, including eight native controller methods.
+The fixture calls its registry, clock and raw storage methods directly.
+
 ## Direct startup and journal ownership
 
 At `5b434c1a` [services](../crates/kernel-runtime/src/services.rs) call Bluetooth, Ethernet, NVRAM, power,
@@ -721,7 +738,7 @@ cover both diagnostic settings. Reference board checks remain open.
 | [Power](../drivers/power/) | 8 | 28 | 33 | 0 |
 | [RTC](https://github.com/nikhil-pandey/pectin/tree/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc) | 3 | 19 | 31 | 0 |
 | [Sensors](../drivers/sensors/) | 6 | 36 | 21 | 0 |
-| [Serial](../drivers/serial/) | 4 | 37 | 6 | 0 |
+| [Serial](https://github.com/nikhil-pandey/pectin/tree/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial) | 4 | 37 | 6 | 0 |
 | [SPI](https://github.com/nikhil-pandey/pectin/tree/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/spi) | 1 | 0 | 3 | 0 |
 | [Storage, top level](../drivers/storage/) | 10 | 68 | 8 | 0 |
 | [NVMe](../drivers/storage/nvme/) | 8 | 88 | 44 | 0 |
@@ -751,7 +768,7 @@ this audit. No test result or hardware milestone is implied.
 | Rust owner and source | Function-level change | Existing check and boundary |
 | --- | --- | --- |
 | `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](../drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
-| `driver-serial` · [queue.hpp](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) and [pl011.cpp](../drivers/serial/pl011.cpp) | Move `Queue::clear`, `push`, `pop`, `Port::receive` and `transmitting` as a unit with the existing Rust event and watermark decisions. Preserve 16-bit samples, byte returns, wrap and XON/XOFF. | [Header workload](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_test.cpp) exercises the queue. Keep the simple lock, interrupt masking and FIFO reads and writes in `pump`. Check flow control and interrupt-driven loopback on the Pi. |
+| `driver-serial` · [queue.hpp](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) and [pl011.cpp](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial/pl011.cpp) | Move `Queue::clear`, `push`, `pop`, `Port::receive` and `transmitting` as a unit with the existing Rust event and watermark decisions. Preserve 16-bit samples, byte returns, wrap and XON/XOFF. | [Header workload](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_test.cpp) exercises the queue. Keep the simple lock, interrupt masking and FIFO reads and writes in `pump`. Check flow control and interrupt-driven loopback on the Pi. |
 | `driver-wifi` · [wifi_native_skywalk.hpp](../drivers/wifi/wifi_native_skywalk.hpp) | Move the index changes in `PacketRing::push`, `front`, `pop` and the category selection in `PacketRings::waiting`, `next`. Preserve the empty slot and priority of unblocked traffic. | [Skywalk workload](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/tests/wifi/test_wifi_native_skywalk.cpp) covers full queues, blocking and retry. Keep packet pointers, ownership transfer and completion in [Skywalk](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/wifi/wifi_native_skywalk.cpp) and [`service_tx_ring`](../drivers/wifi/wifi_native_boot.cpp). |
 | `driver-storage` · [boot_device.cpp](../drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](../crates/driver-sdhci/src/bootdev_host/driver.rs) and [header trees](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
 | `kernel-keystore` · [nvstore_ean.cpp](../kernel/runtime/nvstore_ean.cpp) | Extend the existing journal plans with the read length and padding in `ean_read_locked`, key reassignment in `ean_swap_locked` and slot removal in `ean_erase_locked`. Preserve the distinct missing-key results and the two output forms. | The [journal workload](../crates/kernel-keystore/src/nvstore_host.rs) exercises reads and swaps but stubs descriptor I/O. Keep `commit_locked`, copies, write ordering and freeing the old image under the current owner. Publish the new set only after a successful commit. |
@@ -793,7 +810,7 @@ The table already counts these functions.
   [`collect`](../drivers/gpio/header.cpp) still own clearing, interrupt acknowledgement, record storage,
   wait registration and wakeups under the existing locks. Check competing edges and timeout on a wired loopback.
   [I²C header transfers](../crates/driver-i2c/src/transaction.rs) call `timing::compute` directly in Rust.
-  The [callback record](../crates/driver-i2c/native/transaction.hpp) shrank from 48 to 40 bytes. The
+  The [callback record](https://github.com/nikhil-pandey/pectin/blob/e41c679f664c777546f410b1e15c24f3cb9585fd/crates/driver-i2c/native/transaction.hpp) shrank from 48 to 40 bytes. The
   [camera](../crates/driver-camera/native/rp1.hpp) now receives the controller clock and calls
   [the same Rust library](../crates/driver-i2c-timing/README.md) during initialization and recovery.
   Both optimized and native sanitizer runs matched 4,786 transfers and 3,332,165 ordered events. The legacy

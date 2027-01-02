@@ -49,7 +49,7 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `9c0f78a4`](#shared-startup-and-storage) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `29bbbd5f`](#storage-providers-and-serial-publication) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -58,10 +58,10 @@ and fresh runtime receipts.
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Three remain from this set. EL1, AIR primitives, the V3D job, device and IOKit adapters and the compositor stream adapter have moved to Rust. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 1,364 Rust files, including tests |
-| Local builds | At `7e46ede7` [Linux ARM64](#shared-startup-and-storage) built 350 targets per profile, 327 with nightly Rust ASan and 39 freestanding. Both synthetic configurations linked again at `5b434c1a`. |
+| Rust workspace | 55 packages and 1,379 Rust files, including tests |
+| Local builds | At `7fc1ac74` [Linux ARM64](#storage-providers-and-serial-publication) built 354 targets per profile, 331 with nightly Rust ASan and 39 freestanding. Both synthetic configurations linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | At `5b434c1a` the 17 archives shared [362 names](rust-ffi.md#current-interfaces). The freestanding runtime also contains nine startup owners. Both synthetic configurations selected 424 names. Native Wi-Fi still needs the kernelcache. |
+| Driver interfaces | At `7fc1ac74` the 16 archives exposed [347 hosted and 468 freestanding names](rust-ffi.md#current-interfaces). Both synthetic links retained 420 functions. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -195,6 +195,17 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `9c0f78a4` · outside `tests/` | 9 | 29 | 227 | 1 | 1,364 |
 | `9c0f78a4` · under `tests/` | 0 | 1 | 16 | 71 | 0 |
 | `9c0f78a4` · all paths | 9 | 30 | 243 | 72 | 1,364 |
+| `e41c679f` · outside `tests/` | 9 | 28 | 225 | 1 | 1,379 |
+| `e41c679f` · under `tests/` | 0 | 1 | 16 | 71 | 0 |
+| `e41c679f` · all paths | 9 | 29 | 241 | 72 | 1,379 |
+| `29bbbd5f` · outside `tests/` | 9 | 28 | 223 | 1 | 1,379 |
+| `29bbbd5f` · under `tests/` | 0 | 1 | 16 | 71 | 0 |
+| `29bbbd5f` · all paths | 9 | 29 | 239 | 72 | 1,379 |
+
+Through `29bbbd5f` the five extensions fell by 146,825 lines relative to `8b9bac3b`.
+
+Through `e41c679f` the tree lost 277 C and C++ files and 355 headers and fragments relative to `8b9bac3b`.
+The five extensions fell by 146,653 lines. The Wi-Fi fixture still owns the last C++ test translation unit.
 
 Through `9c0f78a4` the tree lost 276 C and C++ files and 353 headers and fragments relative to `8b9bac3b`.
 The five extensions fell by 145,178 lines. The remaining Objective-C files include the Metal device and
@@ -397,8 +408,11 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Move [Darwin storage and startup fixtures and the Wi-Fi workload](#darwin-storage-startup-and-radio-fixtures) to Rust.
 - [x] Share [startup, system information, journal transactions and graphics locks](#shared-startup-and-storage).
 - [x] Port Wi-Fi transfers, command polling, station setup and receive delivery.
+- [x] Port [EAN disk discovery, the serial service and header IRQ routing](#storage-providers-and-serial-publication).
+- [x] Move Wi-Fi scans, DAT1 waits, firmware events, metrics, key installation and disconnect into Rust.
 - [ ] Replace the remaining Wi-Fi class boundary after the controller and its owners move.
-      Move EAN disk discovery, service publication and the remaining interrupt registration to Rust.
+      Port EAN service publication and the remaining expansion header callers.
+- [x] Move I²C and SPI interrupts and transfers into the [GPIO owner](../crates/driver-gpio/src/bus.rs).
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
@@ -880,7 +894,8 @@ flowchart TD
     RadioImage --> BoardCache["22 · Board identity, en0, RP1, WPA2 and EDID<br/>AIR operations and compositor storage"]
     BoardCache --> DarwinHost["22 · Boot media, startup slots, file-backed EAN and radio scripts<br/>V3D passes and QPU reads"]
     DarwinHost --> SharedStartup["22 · Direct Rust startup, board publication, EAN transactions<br/>Wi-Fi command and delivery, graphics locks and tracing"]
-    SharedStartup --> Coverage["Remaining workloads and FFI review"]
+    SharedStartup --> Providers["22 · EAN discovery, USB transfers, GPIO, PL011, I²C and SPI<br/>Wi-Fi events, Mesa unpacking and tiling"]
+    Providers --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -3287,13 +3302,13 @@ wrapper checks for an empty queue before calling `receiveEvent`.
 **Driver interfaces.** The [RP1 driver](../drivers/gpio/header.cpp) checks the IOKit argument sizes before
 calling the [GPIO adapter](../crates/driver-gpio/native/requests.hpp). Rust checks the controller and user
 permissions, then borrows the 40-byte [request header](../drivers/gpio/RP1IO.h) to validate the fields.
-C++ retains pin ownership. The [UART driver](../drivers/serial/pl011.cpp) lends both queues under its port
-lock through the [line adapter](../crates/driver-serial/native/line.hpp). The [Rust pump](../crates/driver-serial/src/pump.rs)
+C++ retains pin ownership. The [UART driver](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial/pl011.cpp) lends both queues under its port
+lock through the [line adapter](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/crates/driver-serial/native/line.hpp). The [Rust pump](../crates/driver-serial/src/pump.rs)
 services the FIFOs, handles XON/XOFF and receive throttling and selects the interrupt mask. The driver
 keeps register access, wakeups and the inactive check. The [port](../crates/driver-serial/src/port.rs)
 handles line programming, request status and progress until the next native wait.
 
-The [I²C](../crates/driver-i2c/native/transaction.hpp) and [SPI](../crates/driver-spi/native/ssi.hpp)
+The [I²C](https://github.com/nikhil-pandey/pectin/blob/e41c679f664c777546f410b1e15c24f3cb9585fd/crates/driver-i2c/native/transaction.hpp) and [SPI](https://github.com/nikhil-pandey/pectin/blob/e41c679f664c777546f410b1e15c24f3cb9585fd/crates/driver-spi/native/ssi.hpp)
 adapters lend Rust separate request and reply buffers for one transaction under the bus lock. Rust sequences
 the transfer. Synchronous C++ callbacks access registers, wait for interrupts and drive the SPI chip select.
 The clock callback adds timeout offsets at the caller's clock width. Rust then adds the SPI transfer
@@ -3581,7 +3596,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 12 | [PCIe](../platform/bcm2712/pcie.hpp), `rp1_endpoint.hpp`, `rp1_msi.hpp`, `rp1_msi.cpp`, `rp1_interrupts.hpp`, `rp1_targets.hpp` and `header_config.hpp` | [platform-pcie](../crates/platform-pcie/src/lib.rs) and [platform-rp1](../crates/platform-rp1/src/) · `endpoint.rs`, `msi.rs`, `firmware.rs` and [header discovery](../crates/platform-rp1/src/firmware/header.rs) | ✓ | ✓ | ✓ | — | — |
 | 12 | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp), `properties.hpp`, `property_frame.hpp`, fixed `property_pair.hpp` requests, `display_properties.hpp` and `clock_policy.hpp` | [platform-mailbox](../crates/platform-mailbox/src/) · properties, display, [decoder clocks](../crates/platform-mailbox/src/decoder.rs) and [telemetry](../crates/platform-mailbox/src/telemetry.rs). [Shared channel](../crates/platform-mailbox-channel/src/) · transport and clock arbitration | ✓ | ✓ | ✓ | — | — |
 | 13 | [GPIO claims and mux](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/drivers/gpio/pins.hpp) and [DesignWare timing](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/drivers/i2c/designware.hpp) | [driver-gpio](../crates/driver-gpio/src/pins.rs) and [driver-i2c-timing](../crates/driver-i2c-timing/src/lib.rs), shared with the camera | ✓ | ✓ | ✓ | — | — |
-| 13, 15 | [IOSerialFamily](../drivers/serial/stream.hpp) and [RS-232 events](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/line.hpp) | [driver-serial-stream](../crates/driver-serial-stream/src/lib.rs) · PL011 and CYW43455 | ✓ | ✓ | ✓ | — | — |
+| 13, 15 | [IOSerialFamily](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial/stream.hpp) and [RS-232 events](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/line.hpp) | [driver-serial-stream](../crates/driver-serial-stream/src/lib.rs) · PL011 and CYW43455 | ✓ | ✓ | ✓ | — | — |
 | 14 | [Native process matching](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/kernel/runtime/vmm_identity.hpp) | [kernel-runtime](../crates/kernel-runtime/src/vmm_identity.rs) | ✓ | ✓ | ✓ | — | — |
 | 14 | [Board identity](https://github.com/nikhil-pandey/pectin/blob/d80e0da6c32e43a00eb50856c12c8e110236c158/kernel/runtime/keystore_identity.hpp) and [journal recovery and write planning](../kernel/runtime/nvstore_ean.cpp) | [kernel-keystore](../crates/kernel-keystore/src/) · `identity.rs`, `sha256.rs`, `erase.rs` and `journal.rs` | ✓ | ✓ | ✓ | — | — |
 | 15 | [PCI bridge](../drivers/usb/apple_usb_bridge.hpp) · shared window offsets | [driver-usb](../crates/driver-usb/src/bridge.rs) · configuration storage, mask and byte access | ✓ | ✓ | ✓ | — | — |
@@ -3704,9 +3719,9 @@ separately from the hardware behavior they exercise.
 | Phase and change | Source operation | Rust owner | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 5, 20 · `2ffd76c` | [Supertile selection](../graphics/v3d/grid.h) | [graphics-v3d](../crates/graphics-v3d/src/job/render.rs) | ✓ | ✓ | ✓ | — | — |
-| 13 · `2479df0` | [Queue cursors](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp), [XON/XOFF and transmit gating](../drivers/serial/pl011.cpp) | [driver-serial](../crates/driver-serial/src/queue.rs) | ✓ | ✓ | ✓ | — | — |
-| 13 · `e9b4180` | [PL011 pump](../drivers/serial/pl011.cpp) | [driver-serial](../crates/driver-serial/src/pump.rs) · FIFO budgets, XON/XOFF, queue writes and interrupt masks | ✓ | ✓ | ✓ | — | — |
-| 13 · `1df7a85a` | [Port sessions](../drivers/serial/pl011.cpp) and [queue](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) | [driver-serial](../crates/driver-serial/src/port.rs) · line events, waits and transfers | ✓ | ✓ | ✓ | — | — |
+| 13 · `2479df0` | [Queue cursors](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp), [XON/XOFF and transmit gating](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial/pl011.cpp) | [driver-serial](../crates/driver-serial/src/queue.rs) | ✓ | ✓ | ✓ | — | — |
+| 13 · `e9b4180` | [PL011 pump](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial/pl011.cpp) | [driver-serial](../crates/driver-serial/src/pump.rs) · FIFO budgets, XON/XOFF, queue writes and interrupt masks | ✓ | ✓ | ✓ | — | — |
+| 13 · `1df7a85a` | [Port sessions](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial/pl011.cpp) and [queue](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) | [driver-serial](../crates/driver-serial/src/port.rs) · line events, waits and transfers | ✓ | ✓ | ✓ | — | — |
 | 15 · `cd6a404` | [PCI reads and writes](../drivers/usb/apple_usb_bridge.hpp), [controller lookup](../drivers/usb/apple_usb.cpp) | [driver-usb](../crates/driver-usb/src/bridge.rs) | ✓ | ✓ | ✓ | — | — |
 | 15, 19 · `85255df`, `d43c94f` | [Radio descriptor, word extraction and firmware CRC32](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/platform/bcm2712/radio_boot_data.hpp) | [driver-bluetooth](../crates/driver-bluetooth/src/hcd.rs) and [platform-firmware](../crates/platform-firmware/src/radio.rs) | ✓ | ✓ | ✓ | — | — |
 | 16 · `0067f93` | [UVC conversion inputs and destinations](../drivers/camera/cam_uvc_bridge.cpp) | [driver-camera](../crates/driver-camera/src/ffi.rs) | ✓ | ✓ | ✓ | — | — |
@@ -4162,7 +4177,7 @@ uses each interface. A retired test bridge does not sign off the driver or devic
   At `75a45bc`, a [Rust slice case](../crates/graphics-metal/src/slice/tests.rs) replaced three test exports.
   The [C++ SDK check](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/metal/test_slice.cpp) validated 11 shared words. Both converters produced
   identical 32,090,352-byte outputs. The [old test header](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/metal/slice_rust.hpp) is dormant.
-- **Drivers.** Removing the I²C timing callback reduced the [callback record](../crates/driver-i2c/native/transaction.hpp)
+- **Drivers.** Removing the I²C timing callback reduced the [callback record](https://github.com/nikhil-pandey/pectin/blob/e41c679f664c777546f410b1e15c24f3cb9585fd/crates/driver-i2c/native/transaction.hpp)
   from 48 to 40 bytes. Optimized and native sanitizer comparisons each matched 4,786 transfers and 3,332,165
   ordered events. At `2ee8a6b`, [power](../crates/driver-power/src/tests.rs), [RTC](../crates/driver-rtc/src/tests.rs)
   and [sensor](../crates/driver-sensors/src/fan/tests.rs) workloads dropped 15 helper exports and the RTC
@@ -7107,6 +7122,24 @@ TF-A and the plain, static and dynamic Stage 1 links succeeded at 18,476, 19,492
 The station change linked both Wi-Fi profiles with Linux sanitizer coverage. Shader synchronization linked
 on Linux ARM64 and both Darwin architectures. These checks cover builds and static inspection only. The private
 26B131 kernelcache, complete macOS integration, signatures and reference-board workloads remain open.
+
+### Storage providers and serial publication
+
+| Previous owner | Current Rust owner | Scope |
+| --- | --- | --- |
+| `drivers/gpio/header.cpp` bus helpers and `transaction.hpp` and `ssi.hpp` | [GPIO buses](../crates/driver-gpio/src/bus.rs) | `29bbbd5f` removes the separate I²C and SPI archives. Both synthetic links and 29 hosted and eight freestanding targets built. |
+| `nvstore_ean.cpp` startup provider and GPT reads | [Selection and transfer](../crates/kernel-keystore/src/ffi/store/provider.rs) and [registry walk](../crates/kernel-keystore/src/ffi/store/registry.rs) | `7fc1ac74` and `1bee1c16` use direct Rust for USB and the file-backed fixture. NVMe and SD still implement their raw controller operations in C++. |
+| `drivers/gpio/header.cpp` routing, `drivers/serial/pl011.cpp`, `stream.hpp` and `line.hpp` | [IRQ routing](../crates/driver-gpio/src/interrupts.rs) and [serial publication](../crates/driver-serial/src/service.rs) | `f5c9d2c5` and `a31741f9` share the RP1 acknowledgment and remove twelve serial exports. Keep [P124](issues/open/124-serial-startup.md) open. |
+| `cyw43455_link.cpp` and station helpers | [Scan waits](../crates/driver-wifi/src/link_ffi/scan.rs), [events](../crates/driver-wifi/src/link_ffi/station/events.rs), [metrics](../crates/driver-wifi/src/link_ffi/station/metrics.rs) and [keys](../crates/driver-wifi/src/link_ffi/station/keys.rs) | `0b6a3ac8` through `e41c679f` retire the event callback and move the station state machine into Rust. The host fixture retains independent reference records. |
+| V3D and compiler adapters | [Decoder](../crates/graphics-v3d/src/decoder/unpack.rs), [shader metadata](../crates/graphics-v3d/src/shader/files.rs) and [tiling](../crates/graphics-v3d/src/tiling.rs) | `ac685db8` through `72ed3a90` use direct libc metadata queries, Mesa unpackers and transfers. Layout checks remain native. |
+
+At `7fc1ac74` all three standard build profiles compiled 354 targets each. Nightly Rust ASan compiled 331,
+freestanding compiled 39 and both synthetic driver configurations linked. All four ARM64 Darwin fixtures,
+EL1, EL2, TF-A and three Stage 1 variants linked. The sizes of the boot stages matched `5b434c1a`.
+The subsequent registry port built 17 storage targets and linked both synthetic drivers and four Darwin
+fixtures. The serial port built 25 hosted and six freestanding targets and linked both diagnostic modes.
+The compiler warns about the reserve-x18 option. The kernel object inspection continues to reject x18
+use independently. No test programs or hardware workloads ran.
 
 ### Remaining native work and hardware gates
 

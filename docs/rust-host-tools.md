@@ -378,6 +378,9 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `e41c679f` all 58 roots, 493 exclusions and 22 fixed inputs resolve. The independent Wi-Fi record builder
+and V3D decoder projection are fixture inputs. Metal now uses `graphics-v3d/src/tiling.rs` in production.
+
 At `9c0f78a4` all 58 roots, 492 exclusions and 22 fixed inputs resolve. The separate freeze diagnostic
 replaces its C++ source and header in the exclusion list. The Wi-Fi frame workload is excluded individually.
 

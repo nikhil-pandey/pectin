@@ -1,5 +1,10 @@
 # Native code in graphics, media, tools and crate adapters
 
+At `72ed3a90` the [tiling operations](../crates/graphics-v3d/src/tiling.rs) serve Metal and diagnostics.
+The [decoder](../crates/graphics-v3d/src/decoder/unpack.rs) reads 19 independent generated Mesa records
+using checked layouts. The compiler fixtures read clip and variant fields directly. Shader file operations
+retained all nine platform-specific libc imports in Linux ARM64 and both Darwin objects.
+
 At `9c0f78a4` Rust owns the [V3D trace records](../crates/graphics-v3d/src/device_ffi.rs),
 [writer lifetime](../crates/graphics-v3d/src/shader/sys.rs) and
 [compositor locks](../crates/graphics-compositor/src/locks.rs). The V3D fixture ports at `2d04d93a`

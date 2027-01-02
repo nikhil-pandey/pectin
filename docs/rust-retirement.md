@@ -54,6 +54,13 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
+**January 2, 2027 · [through `29bbbd5f`](rust-migration.md#storage-providers-and-serial-publication).**
+Removed PL011, both serial headers, the old serial ABI module, the standalone kernel serial link and
+the separate GPIO link. Removed the I²C and SPI callback adapters, headers and standalone links.
+Dropped the USB block exports, twelve file-backed provider exports and the
+registry fixture aliases no longer needed after EAN discovery moved to Rust. The Wi-Fi fixture and
+graphics header checks remain. P124 and the 36 original Pi retirement gates stay open.
+
 **January 2, 2027 · [through `9c0f78a4`](rust-migration.md#shared-startup-and-storage).**
 Deleted the BSD root and board publication translation units and their helper headers, the unused native
 heartbeat and the V3D device, IOKit and stream adapters. Removed the Wi-Fi control header and ten journal
@@ -787,7 +794,7 @@ constant evaluation separately. Tests can use a different source list from the i
 | [Power](../drivers/power/), `driver-power` | Trace LED and button timing, clock residency and rail sampling through the mailbox. Preserve timers, HID events and clock requests. | Governor, PMIC, button and LED tree cases. | Check load and cooldown, 14 rails, LED and button events. |
 | [Clock](https://github.com/nikhil-pandey/pectin/tree/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc), `driver-rtc` | Compare write limiting and calendar conversion. Preserve mailbox serialization, IORTC callbacks and history updates after accepted writes. | RTC pair and direct cases, including null arguments through the ABI. | Check correction, alarms and persistence with and without a backup cell. |
 | [GPIO and bus handlers](../drivers/gpio/header.cpp), `driver-gpio`, `driver-i2c`, `driver-spi` | Separate edge counts and request decisions from locks, wakeups and interrupt acknowledgement. `transaction.hpp` and `ssi.hpp` are comparisons. Controller callbacks remain live in the header driver. | Header, RP1 and tree cases. Trace shared I²C timing into camera setup. | Check GPIO17 edges and timeout, I²C1 NACK and SPI0 exchange. |
-| [UART](../drivers/serial/pl011.cpp), `driver-serial` | Check queue wrap, flow control and event delivery. Keep FIFO access, masking and locks native. | Header and direct queue cases. | Run UART0 loopback and check interrupts. |
+| [UART](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial/pl011.cpp), `driver-serial` | Check queue wrap, flow control and event delivery. Keep FIFO access, masking and locks native. | Header and direct queue cases. | Run UART0 loopback and check interrupts. |
 | [Ethernet](../drivers/ethernet/), `driver-ethernet` | Review DMA and mbuf effects after the [Rust ring port](../crates/driver-ethernet/README.md). Preserve native mbuf retirement, mappings and packet delivery. | Ethernet host and interface pairs. | Check link recovery, bidirectional transfers and SSH. |
 | [Bluetooth](https://github.com/nikhil-pandey/pectin/tree/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth) and [radio data](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/platform/bcm2712/radio_boot_data.hpp), `driver-bluetooth` and `driver-wifi` | Trace both firmware readers, HCD records, H4 responses and baud changes. Keep aligned device loads, UART timing and native registration. | Bluetooth host and port pairs plus SDIO descriptor cases. | Verify cold upload, pairing and reconnect with Wi-Fi active. |
 | [Wi-Fi](../drivers/wifi/), `driver-wifi` | Trace SDIO, firmware, station selection, scan, join, registry records and Skywalk retry. Preserve private framework layouts, DAT1, packet and key lifetimes. | Run both driver configurations and [Wi-Fi suite](../tests/wifi.sh). The [WCL verifier](../tests/wifi/verify_wifi_native_wcl.py) also feeds the [linker generator](../kernel/interfaces/gen_wifi_native_boot.py). | Verify first association, reconnect, concurrent transmit, retry and roaming. |

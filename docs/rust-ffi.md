@@ -5,6 +5,19 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Storage and serial](rust-migration.md#storage-providers-and-serial-publication).**
+At `7fc1ac74` the 16 archive targets exposed 347 hosted and 468 kernel names. Both synthetic configurations
+selected 422 names and retained 420 functions at 994 branch sites. Ten of 64 literal callback roots could
+reenter Rust through native services. The later `6384fd56` port removes the native station event callback.
+
+The default and all-feature scans each covered 55 packages and 179 Linux ARM64, 179 Intel Darwin and 184
+ARM64 Darwin units. Each Darwin build linked 74 executables. Name matching returned zero pairs on the
+first two platforms and 158 on ARM64 Darwin. All 158 paired XNU imports with separately built fixture
+doubles. Splitting the scan by fixture eliminated the matches. Disassembly of boot media, EAN and both
+startup fixtures showed native callers of the doubles. Four additional indirect matches on Linux pass
+the address of `image_uuid` to `dladdr`. The VideoToolbox mock still supplies the four-byte `YES` value.
+Live callback verification remains open.
+
 **January 2, 2027 · [Shared startup](rust-migration.md#shared-startup-and-storage).**
 At `5b434c1a` the 17 driver archives exposed 362 hosted and 470 freestanding names. Nine owners build
 into the freestanding runtime only. Each owner still has its imports checked independently. Both synthetic
@@ -1141,7 +1154,7 @@ archives showed no C imports satisfied by another Rust archive. This check canno
 
 At `2e7bbfa`, the 27 hosted and freestanding driver archives each defined the same **504** distinct `pectin_*`
 and `hfe_*` names. The [camera](../crates/driver-camera/README.md)
-defines 22 and [header I²C](../crates/driver-i2c/src/ffi.rs) defines one. The
+defines 22 and [header I²C](https://github.com/nikhil-pandey/pectin/blob/e41c679f664c777546f410b1e15c24f3cb9585fd/crates/driver-i2c/src/ffi.rs) defines one. The
 [two fixture-only exports](rust-retirement.md#remaining-hosted-driver-helpers) and the production timing
 export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) call Rust directly.
 
@@ -1704,7 +1717,7 @@ decisions that can move together from native side effects the current caller mus
 
 | Unit | Path at `9c4c52b` | Action and constraint |
 | --- | --- | --- |
-| [Header I²C](rust-retirement.md#drivers-and-platform) | [Rust transfer](../crates/driver-i2c/src/transaction.rs) → [timing callback](../crates/driver-i2c/native/transaction.hpp) → [`compute_dw_i2c_timing`](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/drivers/i2c/designware.hpp) → [`pectin_i2c_timing`](../crates/driver-i2c/src/ffi.rs) | Call `timing::compute` in Rust. Check both callback layouts and header transactions. [Camera initialization](../crates/driver-camera/native/rp1.hpp) independently requests standard and fast timings. Keep that ABI while it does. |
+| [Header I²C](rust-retirement.md#drivers-and-platform) | [Rust transfer](../crates/driver-i2c/src/transaction.rs) → [timing callback](https://github.com/nikhil-pandey/pectin/blob/e41c679f664c777546f410b1e15c24f3cb9585fd/crates/driver-i2c/native/transaction.hpp) → [`compute_dw_i2c_timing`](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/drivers/i2c/designware.hpp) → [`pectin_i2c_timing`](https://github.com/nikhil-pandey/pectin/blob/e41c679f664c777546f410b1e15c24f3cb9585fd/crates/driver-i2c/src/ffi.rs) | Call `timing::compute` in Rust. Check both callback layouts and header transactions. [Camera initialization](../crates/driver-camera/native/rp1.hpp) independently requests standard and fast timings. Keep that ABI while it does. |
 | [Clock and mailbox](rust-retirement.md#drivers-and-platform) | [Rust controller](../crates/driver-rtc/src/controller.rs) → [clock](../crates/driver-rtc/src/clock.rs) → [shared channel](../crates/platform-mailbox-channel/src/channel.rs) | At `2012a447` all six RTC policy exports were removed. Keep the lock, DMA copies, interrupt wait and failure logging in order. Commit clock history only after a successful write. |
 | [GPU submission](rust-retirement.md#drivers-and-platform) | `pectin_gpu_command_spans` → [locked endpoint lookup](../drivers/gpu/v3d71_hw.cpp) → [`pectin_gpu_lookup` and `pectin_gpu_contains`](../crates/driver-gpu/native/memory.hpp) | Keep containment separate from authorization. Compare direct and queued submissions, implicit endpoints, pin counts and rejection paths before combining lookups. |
 | [EL1](rust-retirement.md#cpu-and-rosetta) | [Rust memory access](../crates/kernel-el1/src/memory.rs) → [`el1_scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) → [`scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) → Rust `resolve` | Compare split accesses and faults. Resolve both parts before writing. Keep address translation, interrupt masking and fault recovery inside their hardware boundaries. |
