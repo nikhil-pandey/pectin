@@ -1,12 +1,10 @@
 # CYW43455 Bluetooth
 
-The [native bring-up thread](../../drivers/bluetooth/bluetooth_cyw43455.cpp) lends the HCD property to Rust
-and releases it before mapping. The [handoff check](src/hcd.rs) accepts only the fixed boot reservation.
-Rust calculates its [page coverage](../kernel-io-pages/src/lib.rs) and verifies the exact image length with
-the shared radio CRC reader. Native code maps the pages and performs aligned device reads.
-The thread then configures the pins and power cycles the controller. It can make two attempts before registering
-the serial port.
-During each attempt, [Rust](src/boot.rs) runs the synchronous H4 exchange before the UART interrupt is enabled.
+The [bring-up thread](../../drivers/bluetooth/bluetooth_cyw43455.cpp) starts the
+[Rust firmware loader](src/ffi/boot.rs) before enabling UART interrupts. It checks the retained
+[HCD property](src/hcd.rs), releases it and maps only the fixed Stage 1 reservation with the
+[IOKit page mapper](../kernel-iokit/src/mmio.rs). The shared radio CRC reader verifies exactly 63,806 bytes.
+The loader selects the C0 or D0 pin layout once and power cycles GPIO 29 before each of up to two attempts.
 
 Rust starts at 115,200 baud, tries the 3 Mbps ROM download rate and enters the minidriver. It checks each record
 before requesting its payload through the [shared radio reader](../platform-firmware/src/radio.rs). Each read uses
@@ -16,7 +14,8 @@ and reads the running firmware version.
 The driver then asks the board mailbox for the address and falls back to Ethernet if necessary. This happens
 between the two [Rust calls](src/ffi/boot.rs) because the mailbox uses its own Rust transport. Rust applies the
 original address adjustment when lookup succeeded, programs the address in little-endian order and verifies
-the operational 3 Mbps link. Native callbacks provide register access, uptime, short delays, sleeps and logging.
+the operational 3 Mbps link. Rust accesses UARTA directly and shares the
+[ARM timer delay](../kernel-iokit/src/timer.rs) with the fan driver. XNU provides uptime, sleeps and logging.
 
 The receive loop drains each event and keeps the prefix that fits the caller's 16 or 32 scratch bytes. This avoids
 a freestanding copy that used XNU's reserved x18 register. Every caller can inspect the four-byte completion header.

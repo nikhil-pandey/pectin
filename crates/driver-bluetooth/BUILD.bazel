@@ -23,7 +23,6 @@ rust_static_library(
     edition = "2024",
     deps = [
         "//crates/driver-serial-stream",
-        "//crates/kernel-io-pages",
         "//crates/kernel-iokit:registration",
         "//crates/platform-firmware",
     ],
@@ -45,7 +44,6 @@ rust_test(
     edition = "2024",
     deps = [
         "//crates/driver-serial-stream",
-        "//crates/kernel-io-pages",
         "//crates/kernel-iokit:registration",
         "//crates/platform-firmware",
     ],

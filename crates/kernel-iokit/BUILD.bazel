@@ -19,6 +19,7 @@ DMA_SRCS = [
     "src/storage.rs",
     "src/storage_ffi.rs",
     "src/table.rs",
+    "src/timer.rs",
 ]
 
 rust_library(

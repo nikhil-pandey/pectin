@@ -7,11 +7,6 @@ namespace pectin::boot {
 
 inline constexpr uint32_t kRadioStart = 0x42e00000u;
 inline constexpr uint32_t kBluetoothHcdPa = 0x42ef0000u;
-inline constexpr uint32_t kRadioEnd = 0x42f00000u;
-inline constexpr uint32_t kBluetoothHcdBytes = 63806;
-inline constexpr uint32_t kBluetoothHcdCrc32 = 0x4e8b3271u;
-inline constexpr size_t kBluetoothHcdDescriptorBytes = 24;
-static_assert(kBluetoothHcdBytes <= kRadioEnd - kBluetoothHcdPa);
 
 constexpr uint32_t load_le32(const uint8_t *bytes) noexcept {
     return bytes[0] | (static_cast<uint32_t>(bytes[1]) << 8) |

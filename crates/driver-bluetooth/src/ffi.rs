@@ -22,7 +22,6 @@ mod uart;
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::h4::{ChipReports, H4Commands, H4Data, H4Receive, Publication};
-use crate::hcd;
 
 const _: () = {
     assert!(size_of::<H4Data>() == 6 && align_of::<H4Data>() == 2);
@@ -51,20 +50,6 @@ const _: () = {
     assert!(Publication::Unchanged as u8 == 0 && Publication::Counters as u8 == 1);
     assert!(Publication::WithChip as u8 == 2);
 };
-
-/// # Safety
-/// Lend exactly 24 initialized property bytes immutably for this call.
-// SAFETY: The radio adapter checks the pointer and exact length while map_hcd
-// retains the OSData. No mapped firmware bytes are passed here.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_bluetooth_hcd_descriptor(
-    data: &[u8; 24],
-    address: u32,
-    size: u32,
-    crc32: u32,
-) -> bool {
-    hcd::valid_descriptor(data, address, size, crc32)
-}
 
 #[cfg(target_os = "none")]
 #[panic_handler]

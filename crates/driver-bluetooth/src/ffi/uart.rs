@@ -51,9 +51,9 @@ unsafe extern "C" {
 pub(super) struct Service {
     base: [MaybeUninit<u8>; 256],
     lock: Object,
-    pinctrl: Mapping,
-    gpio: Mapping,
-    uart: Mapping,
+    pub(super) pinctrl: Mapping,
+    pub(super) gpio: Mapping,
+    pub(super) uart: Mapping,
     rx: *mut [MaybeUninit<u8>; RX],
     rx_head: u32,
     rx_tail: u32,
@@ -140,6 +140,17 @@ impl Uart {
             result
         }
     }
+}
+
+pub(super) fn uptime_us() -> u64 {
+    let mut now = 0;
+    let mut ns = 0;
+    // SAFETY: Both synchronous outputs are initialized stack words.
+    unsafe {
+        kpi_clock_get_uptime(&mut now);
+        kpi_absolutetime_to_nanoseconds(now, &mut ns);
+    }
+    ns / 1000
 }
 
 fn deadline(ns: u64) -> u64 {
@@ -246,14 +257,7 @@ impl Effects for Uart {
     }
 
     fn now(&self) -> u64 {
-        let mut now = 0;
-        let mut ns = 0;
-        // SAFETY: Both synchronous outputs are initialized stack words.
-        unsafe {
-            kpi_clock_get_uptime(&mut now);
-            kpi_absolutetime_to_nanoseconds(now, &mut ns);
-        }
-        ns / 1000
+        uptime_us()
     }
 
     fn wake(&self, channel: Channel) {

@@ -19,7 +19,6 @@ const ROM_BAUD: u32 = 115_200;
 const HIGH_BAUD: u32 = 3_000_000;
 const BYTE_TIMEOUT_US: u64 = 200_000;
 
-#[repr(u8)]
 pub enum Failure {
     RomReset,
     Minidriver,

@@ -10,11 +10,11 @@ fn bluetooth_handoff() {
     data[..4].copy_from_slice(&ADDRESS.to_le_bytes());
     data[8..12].copy_from_slice(&SIZE.to_le_bytes());
     data[16..20].copy_from_slice(&CRC32.to_le_bytes());
-    assert!(valid_descriptor(&data, ADDRESS, SIZE, CRC32));
-    assert!(!valid_descriptor(&data[..23], ADDRESS, SIZE, CRC32));
+    assert!(valid_descriptor(&data));
+    assert!(!valid_descriptor(&data[..23]));
     for byte in [0, 4, 8, 12, 16, 20] {
         let mut wrong = data;
         wrong[byte] ^= 0x80;
-        assert!(!valid_descriptor(&wrong, ADDRESS, SIZE, CRC32));
+        assert!(!valid_descriptor(&wrong));
     }
 }

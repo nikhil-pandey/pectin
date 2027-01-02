@@ -5,19 +5,11 @@ namespace pectin::boot {
 using ReadWord = uint32_t (*)(void *, uint32_t) noexcept;
 
 extern "C" {
-bool pectin_bluetooth_hcd_descriptor(const uint8_t *, uint32_t, uint32_t, uint32_t) noexcept;
 void pectin_radio_copy_bytes(void *, ReadWord, uint32_t, uint8_t *, uint32_t) noexcept;
 uint32_t pectin_radio_firmware_crc32(void *, ReadWord, uint32_t) noexcept;
 }
 
-static_assert(kBluetoothHcdDescriptorBytes == 24);
-
-inline bool valid_bluetooth_hcd_descriptor(const uint8_t *bytes, size_t length) noexcept {
-    return bytes && length == kBluetoothHcdDescriptorBytes &&
-           pectin_bluetooth_hcd_descriptor(bytes, kBluetoothHcdPa, kBluetoothHcdBytes, kBluetoothHcdCrc32);
-}
-
-// Both radio drivers retain the mapping and perform the aligned rd32 themselves.
+// The Wi-Fi driver retains the mapping and performs aligned rd32 reads.
 template <typename WordReader>
 uint32_t read_radio_word(void *context, uint32_t offset) noexcept {
     return (*static_cast<WordReader *>(context))(offset);

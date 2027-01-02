@@ -1,148 +1,251 @@
-//! Borrowed UART, aligned HCD word reader, timing and diagnostics during boot.
-
+//! CYW43455 pin setup, firmware mapping and 16550A I/O during cold startup.
+//! Matches drivers/bluetooth/bluetooth_cyw43455.cpp at 6f63e730.
+use super::uart::{Service, uptime_us};
 use crate::boot::{self, Failure};
-use crate::hcd::Reservation;
-use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of};
-use pectin_kernel_io_pages::IoPages;
+use crate::hcd;
+use core::ffi::{c_char, c_void};
+use pectin_kernel_iokit::Mapping;
 
-type Region = *const c_void;
+type Object = *mut c_void;
 
-#[repr(C)]
-struct Controller {
-    uart: Region,
-    read: unsafe extern "C" fn(Region, u32) -> u32,
-    write: unsafe extern "C" fn(Region, u32, u32),
-    now: extern "C" fn() -> u64,
-    delay_us: extern "C" fn(u32),
-    sleep_ms: extern "C" fn(u32),
-    failed: unsafe extern "C" fn(Region, Failure),
-    ready: extern "C" fn(u32),
-    truncated: extern "C" fn(u32, u32),
-    rejected: extern "C" fn(u32, u16, u8),
-    version: extern "C" fn(u32, u8, u16, u16, u16),
-    address: unsafe extern "C" fn(*const u8),
+// SAFETY: These declarations match the 26B131 bindings in darwin_abi.hpp.
+unsafe extern "C" {
+    fn kpi_IOBSDRegistryEntryForDeviceTree(path: *const c_char) -> Object;
+    fn kpi_IORegistryEntry_copyProperty(entry: Object, name: *const c_char) -> Object;
+    fn kpi_OSMetaClassBase_metaCast(object: Object, name: *const c_char) -> Object;
+    fn kpi_OSData_getLength(data: Object) -> u32;
+    fn kpi_OSData_getBytesNoCopy(data: Object) -> *const u8;
+    fn kpi_OSObject_release(object: Object);
+    fn kpi_ml_io_map(physical: u64, bytes: u64) -> usize;
+    fn kpi_IOSleep(ms: u32);
 }
 
-const _: () = {
-    assert!(size_of::<Reservation>() == 24 && align_of::<Reservation>() == 8);
-    assert!(offset_of!(Reservation, address) == 0 && offset_of!(Reservation, size) == 4);
-    assert!(offset_of!(Reservation, crc32) == 8 && offset_of!(Reservation, valid) == 12);
-    assert!(offset_of!(Reservation, page_mask) == 16);
-    assert!(size_of::<Failure>() == 1 && align_of::<Failure>() == 1);
-    assert!(Failure::RomReset as u8 == 0 && Failure::Minidriver as u8 == 1);
-    assert!(Failure::FirmwareReset as u8 == 2 && Failure::OperationalBaud as u8 == 3);
-    assert!(Failure::Verification as u8 == 4);
-    assert!(size_of::<Controller>() == 96 && align_of::<Controller>() == 8);
-    assert!(offset_of!(Controller, uart) == 0 && offset_of!(Controller, read) == 8);
-    assert!(offset_of!(Controller, write) == 16 && offset_of!(Controller, now) == 24);
-    assert!(offset_of!(Controller, delay_us) == 32 && offset_of!(Controller, sleep_ms) == 40);
-    assert!(offset_of!(Controller, failed) == 48 && offset_of!(Controller, ready) == 56);
-    assert!(offset_of!(Controller, truncated) == 64 && offset_of!(Controller, rejected) == 72);
-    assert!(offset_of!(Controller, version) == 80 && offset_of!(Controller, address) == 88);
-};
-
-impl boot::Controller for Controller {
-    fn read(&self, offset: u32) -> u32 {
-        // SAFETY: Only the mapped UART data and status registers are polled.
-        unsafe { (self.read)(self.uart, offset) }
-    }
-
-    fn write(&self, offset: u32, value: u32) {
-        // SAFETY: The bring-up thread owns UARTA before its IRQ is enabled.
-        unsafe { (self.write)(self.uart, offset, value) }
-    }
-
-    fn now(&self) -> u64 {
-        (self.now)()
-    }
-
-    fn delay_us(&self, us: u32) {
-        (self.delay_us)(us)
-    }
-
-    fn sleep_ms(&self, ms: u32) {
-        (self.sleep_ms)(ms)
-    }
-
-    fn failed(&self, error: Failure) {
-        // SAFETY: The native ROM reset diagnostic reads the same live UART.
-        unsafe { (self.failed)(self.uart, error) }
-    }
-
-    fn ready(&self, baud: u32) {
-        (self.ready)(baud)
-    }
-
-    fn truncated(&self, record: u32, offset: u32) {
-        (self.truncated)(record, offset)
-    }
-
-    fn rejected(&self, record: u32, opcode: u16, length: u8) {
-        (self.rejected)(record, opcode, length)
-    }
-
-    fn version(&self, record_count: u32, hci: u8, revision: u16, manufacturer: u16, lmp: u16) {
-        (self.version)(record_count, hci, revision, manufacturer, lmp)
-    }
-
-    fn address(&self, bytes: &[u8; 6]) {
-        // SAFETY: The native logger reads the six bytes synchronously.
-        unsafe { (self.address)(bytes.as_ptr()) }
+fn valid_handoff() -> bool {
+    // SAFETY: Both lookups return retained objects. Release the entry as
+    // soon as the property is retained. The checked OSData bytes remain
+    // borrowed only during validation, before the matching release.
+    unsafe {
+        let entry = kpi_IOBSDRegistryEntryForDeviceTree(c"/chosen".as_ptr());
+        if entry.is_null() {
+            return false;
+        }
+        let data = kpi_IORegistryEntry_copyProperty(entry, c"pi5-bluetooth-hcd".as_ptr());
+        kpi_OSObject_release(entry);
+        if data.is_null() {
+            return false;
+        }
+        let valid = if kpi_OSMetaClassBase_metaCast(data, c"OSData".as_ptr()).is_null() {
+            false
+        } else {
+            let bytes = kpi_OSData_getBytesNoCopy(data);
+            kpi_OSData_getLength(data) == 24
+                && !bytes.is_null()
+                && hcd::valid_descriptor(&*bytes.cast::<[u8; 24]>())
+        };
+        kpi_OSObject_release(data);
+        valid
     }
 }
 
-/// # Safety
-/// Supply the fixed boot reservation, the platform page mask and an exclusive
-/// native region on the bring-up thread. A successful mapping must cover all
-/// aligned words through the final byte. The synchronous callbacks must not
-/// retain the page descriptor or unwind. Lend a separate writable CRC slot.
-// SAFETY: map_hcd releases OSData before mapping and retains the region for upload.
+// SAFETY: The bring-up thread supplies its own initialized IoMapping. It
+// only lends the result to upload after this function validates the CRC.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_map_hcd(
-    image: Reservation,
-    region: *mut c_void,
-    map: unsafe extern "C" fn(*mut c_void, &IoPages, usize) -> bool,
-    read: unsafe extern "C" fn(Region, u32) -> u32,
-    crc: &mut MaybeUninit<u32>,
-) -> bool {
-    let verified = image.verify(
-        // SAFETY: The native owner exclusively lends the region during setup.
-        |pages, bytes| unsafe { map(region, pages, bytes) },
-        // SAFETY: Only called after mapping. The shared reader requests
-        // aligned words within the page-rounded device reservation.
-        |offset| unsafe { read(region, offset) },
-    );
-    let Some(observed) = verified else {
+unsafe extern "C" fn pectin_bluetooth_map_hcd(image: &mut Mapping) -> bool {
+    if !valid_handoff()
+        || !image.map(hcd::ADDRESS.into(), hcd::SIZE as usize, |start, length| {
+            // SAFETY: The page plan covers only the fixed Stage 1 reservation.
+            unsafe { kpi_ml_io_map(start, length) }
+        })
+    {
         return false;
+    }
+    // SAFETY: The mapped pages cover the entire padded last word. Both
+    // the CRC and firmware readers use aligned offsets within this image.
+    let crc = pectin_platform_firmware::radio::firmware_crc32(
+        |off| unsafe { image.read32(off as usize) },
+        hcd::SIZE,
+    );
+    if crc != hcd::CRC32 {
+        return false;
+    }
+    // SAFETY: Two 32-bit unsigned arguments match the verified handoff log.
+    unsafe {
+        log!(
+            c"[pectin:bluetooth] HCD handoff verified (bytes=%u crc32=%08x)\n",
+            hcd::SIZE,
+            crc
+        )
     };
-    crc.write(observed);
     true
 }
 
-/// # Safety
-/// Keep the controller, mapped UART and verified HCD mapping live for the
-/// whole call. The latter covers size bytes rounded up to the next word.
-/// Run exclusively on the bring-up thread before enabling interrupts.
-// SAFETY: The caller owns both mappings and supplies synchronous operations.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_upload(io: &Controller, hcd: Region, size: u32) -> bool {
-    boot::upload(
-        io,
-        |offset| {
-            // SAFETY: Each header and payload fits the remaining image.
-            // The shared radio reader aligns offsets down to whole words.
-            unsafe { (io.read)(hcd, offset) }
-        },
-        size,
-    )
+struct Controller<'a>(&'a Mapping);
+
+impl boot::Controller for Controller<'_> {
+    fn read(&self, offset: u32) -> u32 {
+        // SAFETY: Only the boot transport constructs this controller and
+        // selects aligned 16550A words in its live 64-byte register window.
+        unsafe { self.0.read32(offset as usize) }
+    }
+
+    fn write(&self, offset: u32, value: u32) {
+        // SAFETY: UARTA is mapped and the startup thread still owns it.
+        unsafe { self.0.write32(offset as usize, value) }
+    }
+
+    fn now(&self) -> u64 {
+        uptime_us()
+    }
+
+    fn delay_us(&self, us: u32) {
+        pectin_kernel_iokit::delay_us(us)
+    }
+
+    fn sleep_ms(&self, ms: u32) {
+        // SAFETY: Firmware upload always runs on the sleepable bring-up thread.
+        unsafe { kpi_IOSleep(ms) }
+    }
+
+    fn failed(&self, error: Failure) {
+        // SAFETY: Only the ROM failure takes arguments, both register words.
+        unsafe {
+            match error {
+                Failure::RomReset => log!(
+                    c"[pectin:bluetooth] CYW43455 ROM HCI_Reset failed (LSR=0x%x MSR=0x%x)\n",
+                    self.read(0x14),
+                    self.read(0x18)
+                ),
+                Failure::Minidriver => {
+                    log!(c"[pectin:bluetooth] BCM_DOWNLOAD_MINIDRIVER (0xfc2e) failed\n")
+                }
+                Failure::FirmwareReset => {
+                    log!(c"[pectin:bluetooth] Post-firmware HCI_Reset failed at 115200\n")
+                }
+                Failure::OperationalBaud => log!(
+                    c"[pectin:bluetooth] Failed to switch CYW43455 operational baud to 3000000\n"
+                ),
+                Failure::Verification => {
+                    log!(c"[pectin:bluetooth] HCI_Reset verification failed at 3000000 baud\n")
+                }
+            }
+        }
+    }
+
+    fn ready(&self, baud: u32) {
+        // SAFETY: One unsigned baud rate matches the format.
+        unsafe {
+            log!(
+                c"[pectin:bluetooth] CYW43455 ROM ready (download baud=%u)\n",
+                baud
+            )
+        };
+    }
+
+    fn truncated(&self, record: u32, offset: u32) {
+        // SAFETY: Both arguments are unsigned words.
+        unsafe {
+            log!(
+                c"[pectin:bluetooth] HCD truncated at rec=%u off=%u\n",
+                record,
+                offset
+            )
+        };
+    }
+
+    fn rejected(&self, record: u32, opcode: u16, length: u8) {
+        // SAFETY: Promote opcode and length to words for the variadic call.
+        unsafe {
+            log!(
+                c"[pectin:bluetooth] HCD record %u (op=0x%04x len=%u) failed\n",
+                record,
+                u32::from(opcode),
+                u32::from(length)
+            )
+        };
+    }
+
+    fn version(&self, record_count: u32, hci: u8, revision: u16, manufacturer: u16, lmp: u16) {
+        // SAFETY: The fixed format receives six promoted unsigned words.
+        unsafe {
+            log!(c"[pectin:bluetooth] CYW43455 firmware live (%u records, %u B): HCI=0x%02x rev=0x%04x mfr=0x%04x LMP_sub=0x%04x\n",
+            record_count, hcd::SIZE, u32::from(hci), u32::from(revision), u32::from(manufacturer), u32::from(lmp))
+        };
+    }
+
+    fn address(&self, bytes: &[u8; 6]) {
+        let [a, b, c, d, e, f] = bytes.map(u32::from);
+        // SAFETY: Six promoted octets match the address format in wire order.
+        unsafe {
+            log!(
+                c"[pectin:bluetooth] BD_ADDR=%02x:%02x:%02x:%02x:%02x:%02x\n",
+                a,
+                b,
+                c,
+                d,
+                e,
+                f
+            )
+        };
+    }
 }
 
-/// # Safety
-/// Retain the UART and controller as for upload. Lend the six initialized
-/// MAC bytes immutably after both native address sources finish.
-// SAFETY: Native code retains the address on the bring-up thread's stack.
+unsafe fn replace(region: &Mapping, offset: usize, mask: u32, value: u32) {
+    // SAFETY: The boot thread selects aligned pinctrl or GIO words within
+    // each mapped window. Preserve all bits belonging to the other pins.
+    unsafe {
+        let old = region.read32(offset);
+        region.write32(offset, (old & !mask) | (value & mask));
+    }
+}
+
+// SAFETY: The native thread lends permanent initialized mappings before
+// interrupt registration. GPIOs 24–27 select UARTA, GPIO 29 remains GPIO.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_finish(io: &Controller, mac: &[u8; 6], found: bool) -> bool {
-    boot::finish(io, *mac, found)
+unsafe extern "C" fn pectin_bluetooth_pins(service: *const Service, d0: bool) {
+    // SAFETY: Both revisions map 64 bytes. Only RX and CTS get pull-ups.
+    unsafe {
+        let pins = &(*service).pinctrl;
+        if d0 {
+            replace(pins, 0x08, 0x00f0_ffff, 0x4444);
+            replace(pins, 0x14, 0x000f_f000, (2 << 14) | (2 << 18));
+        } else {
+            replace(pins, 0x0c, 0x00f0_ffff, 0x4443);
+            replace(pins, 0x24, 0x0000_03fc, (2 << 4) | (2 << 8));
+        }
+    }
+}
+
+// SAFETY: The bring-up thread owns the mapped GIO and UART and supplies
+// the verified HCD from pectin_bluetooth_map_hcd through both attempts.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bluetooth_upload(service: *const Service, image: &Mapping) -> bool {
+    const BT_ON: u32 = 1 << 29;
+    // SAFETY: GIO bank 0 controls BT_ON. Select push-pull, drive low for
+    // 50 ms and let the controller start for 150 ms after asserting power.
+    unsafe {
+        let gpio = &(*service).gpio;
+        replace(gpio, 0, BT_ON, 0);
+        replace(gpio, 4, BT_ON, 0);
+        replace(gpio, 8, BT_ON, 0);
+        kpi_IOSleep(50);
+        replace(gpio, 4, BT_ON, BT_ON);
+        kpi_IOSleep(150);
+        boot::upload(
+            &Controller(&(*service).uart),
+            |off| image.read32(off as usize),
+            hcd::SIZE,
+        )
+    }
+}
+
+// SAFETY: The same thread lends its six initialized address bytes after
+// mailbox and Ethernet lookup, still before UART interrupt registration.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bluetooth_finish(
+    service: *const Service,
+    mac: &[u8; 6],
+    found: bool,
+) -> bool {
+    // SAFETY: The initialized UART window remains exclusively owned here.
+    unsafe { boot::finish(&Controller(&(*service).uart), *mac, found) }
 }

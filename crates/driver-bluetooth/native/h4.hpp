@@ -2,57 +2,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace pectin { struct IoPages; }
+namespace pectin { struct IoMapping; }
 namespace pectin::bt {
 
-struct HcdReservation {
-    uint32_t address, size, crc32;
-    bool valid;
-    uint64_t page_mask;
-};
-static_assert(sizeof(HcdReservation) == 24 && alignof(HcdReservation) == 8);
-static_assert(offsetof(HcdReservation, address) == 0 && offsetof(HcdReservation, size) == 4);
-static_assert(offsetof(HcdReservation, crc32) == 8 && offsetof(HcdReservation, valid) == 12);
-static_assert(offsetof(HcdReservation, page_mask) == 16);
-
-// The asynchronous bring-up thread lends the UART and verified firmware
-// mappings only until the synchronous operation returns.
-enum class BootFailure : uint8_t { romReset, minidriver, firmwareReset, operationalBaud, verification };
-
-struct BootController {
-    const void *uart;
-    uint32_t (*read)(const void *, uint32_t) noexcept;
-    void (*write)(const void *, uint32_t, uint32_t) noexcept;
-    uint64_t (*now)() noexcept;
-    void (*delay_us)(uint32_t) noexcept;
-    void (*sleep_ms)(uint32_t) noexcept;
-    void (*failed)(const void *, BootFailure) noexcept;
-    void (*ready)(uint32_t) noexcept;
-    void (*truncated)(uint32_t, uint32_t) noexcept;
-    void (*rejected)(uint32_t, uint16_t, uint8_t) noexcept;
-    void (*version)(uint32_t, uint8_t, uint16_t, uint16_t, uint16_t) noexcept;
-    void (*address)(const uint8_t *) noexcept;
-};
-
 extern "C" {
-bool pectin_bluetooth_map_hcd(HcdReservation, void *region,
-                              bool (*map)(void *, const IoPages *, size_t) noexcept,
-                              uint32_t (*read)(const void *, uint32_t) noexcept, uint32_t *crc) noexcept;
-bool pectin_bluetooth_upload(const BootController *, const void *hcd, uint32_t size) noexcept;
-bool pectin_bluetooth_finish(const BootController *, const uint8_t (*mac)[6], bool found) noexcept;
+bool pectin_bluetooth_map_hcd(IoMapping *) noexcept;
+void pectin_bluetooth_pins(const void *, bool d0) noexcept;
+bool pectin_bluetooth_upload(const void *, const IoMapping *) noexcept;
+bool pectin_bluetooth_finish(const void *, const uint8_t (*)[6], bool found) noexcept;
 }
-
-static_assert(sizeof(BootFailure) == 1 && alignof(BootFailure) == 1);
-static_assert(uint8_t(BootFailure::romReset) == 0 && uint8_t(BootFailure::minidriver) == 1);
-static_assert(uint8_t(BootFailure::firmwareReset) == 2 && uint8_t(BootFailure::operationalBaud) == 3);
-static_assert(uint8_t(BootFailure::verification) == 4);
-static_assert(sizeof(BootController) == 96 && alignof(BootController) == 8);
-static_assert(offsetof(BootController, uart) == 0 && offsetof(BootController, read) == 8);
-static_assert(offsetof(BootController, write) == 16 && offsetof(BootController, now) == 24);
-static_assert(offsetof(BootController, delay_us) == 32 && offsetof(BootController, sleep_ms) == 40);
-static_assert(offsetof(BootController, failed) == 48 && offsetof(BootController, ready) == 56);
-static_assert(offsetof(BootController, truncated) == 64 && offsetof(BootController, rejected) == 72);
-static_assert(offsetof(BootController, version) == 80 && offsetof(BootController, address) == 88);
 
 struct H4Data {
     uint16_t remaining;

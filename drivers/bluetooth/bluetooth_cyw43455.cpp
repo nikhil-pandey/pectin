@@ -8,7 +8,6 @@
 #include "../serial/stream.hpp"
 #include "eth_rp1_macb.hpp"
 #include "platform.hpp"
-#include "radio_boot_data.hpp"
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
 
@@ -23,17 +22,7 @@ inline constexpr uint64_t kPinctrlPhys = 0x107d504100ULL;
 inline constexpr uint64_t kGioPhys     = 0x107d508500ULL;
 inline constexpr uint64_t kUartaPhys   = 0x107d50c000ULL;
 
-/* brcmstb-gpio bank 0 registers (BT_ON = GPIO 29, active HIGH) */
-inline constexpr uint32_t kGioOden  = 0x00u;
-inline constexpr uint32_t kGioData  = 0x04u;
-inline constexpr uint32_t kGioIodir = 0x08u; /* 0 = output, 1 = input */
-inline constexpr uint32_t kBtOnBit  = 1u << 29;
-
-/* BCM7271 / 16550A UART registers (reg-shift = 2, 32-bit access) */
-inline constexpr uint32_t kUartIerDlh    = 0x04u;
-inline constexpr uint32_t kUartLsr       = 0x14u;
-inline constexpr uint32_t kUartMsr       = 0x18u;
-
+inline constexpr uint32_t kUartIerDlh = 0x04u;
 inline constexpr uint32_t kLsrDr         = 0x01u;
 inline constexpr uint32_t kLsrThre       = 0x20u;
 [[maybe_unused]] inline constexpr uint32_t kLsrTemt       = 0x40u;
@@ -104,131 +93,18 @@ CustomMetaClass g_bt_meta{};
 uint64_t *g_bt_vptr = nullptr;
 BtUartService *g_bt = nullptr;
 
-/* --------------------------------------------------------------------------
- * Low-level BCM2712 pinctrl, GIO, and 16550A uarta helpers
- * -------------------------------------------------------------------------- */
-void rwm32(const MmioRegion &r, uint32_t off, uint32_t mask, uint32_t val) noexcept {
-    const uint32_t cur = r.rd32(off);
-    r.wr32(off, (cur & ~mask) | (val & mask));
-}
-
-void configure_pinctrl(const MmioRegion &pinctrl, bool is_d0) noexcept {
-    if (is_d0) {
-        /* BCM2712 D0 (Pi 5 rev 1.1+):
-         *   mux reg 2 (+0x08): GPIO 24..27 (bits 0..15) -> fsel=4 (uart0); GPIO 29 (bits 20..23) -> 0 (gpio)
-         *   pad reg 5 (+0x14): GPIO 24 (12..13)=NONE(0), 25 (14..15)=UP(2), 26 (16..17)=NONE(0), 27 (18..19)=UP(2) */
-        rwm32(pinctrl, 0x08u, 0x00f0ffffu, 0x00004444u);
-        rwm32(pinctrl, 0x14u, 0x000ff000u, (0u << 12) | (2u << 14) | (0u << 16) | (2u << 18));
-    } else {
-        /* BCM2712 C0 (Pi 5 rev 1.0):
-         *   mux reg 3 (+0x0c): GPIO 24 (0..3)=3 (uart0), 25..27 (4..15)=4 (uart0), 29 (20..23)=0 (gpio)
-         *   pad reg 9 (+0x24): GPIO 24 (2..3)=NONE(0), 25 (4..5)=UP(2), 26 (6..7)=NONE(0), 27 (8..9)=UP(2) */
-        rwm32(pinctrl, 0x0cu, 0x00f0ffffu, 0x00004443u);
-        rwm32(pinctrl, 0x24u, 0x000003fcu, (0u << 2) | (2u << 4) | (0u << 6) | (2u << 8));
-    }
-}
-
-void power_cycle_cyw43455(const MmioRegion &gio) noexcept {
-    /* Push-pull output on GPIO 29 (BT_ON, active HIGH): LOW 50 ms -> HIGH 150 ms */
-    rwm32(gio, kGioOden, kBtOnBit, 0u);
-    rwm32(gio, kGioData, kBtOnBit, 0u);
-    rwm32(gio, kGioIodir, kBtOnBit, 0u);
-    kpi_IOSleep(50u);
-    rwm32(gio, kGioData, kBtOnBit, kBtOnBit);
-    kpi_IOSleep(150u);
-}
-
-uint32_t boot_word(const void *ctx, uint32_t offset) noexcept {
-    return static_cast<const MmioRegion *>(ctx)->rd32(offset);
-}
-
-bool map_hcd(MmioRegion &hcd) noexcept {
-    IORegistryEntry *chosen = kpi_IOBSDRegistryEntryForDeviceTree("/chosen");
-    if (!chosen) return false;
-    OSObject *property = kpi_IORegistryEntry_copyProperty(chosen, "pi5-bluetooth-hcd");
-    kpi_OSObject_release(reinterpret_cast<const OSObject *>(chosen));
-    if (!property) return false;
-    bool valid = false;
-    if (kpi_OSMetaClassBase_metaCast(property, "OSData")) {
-        const auto *data = reinterpret_cast<const OSData *>(property);
-        valid = boot::valid_bluetooth_hcd_descriptor(
-            static_cast<const uint8_t *>(kpi_OSData_getBytesNoCopy(data)), kpi_OSData_getLength(data));
-    }
-    kpi_OSObject_release(property);
-    const HcdReservation image{boot::kBluetoothHcdPa, boot::kBluetoothHcdBytes, boot::kBluetoothHcdCrc32,
-                               valid, kHostPageSize - 1};
-    uint32_t crc;
-    const auto map = [](void *ctx, const IoPages *pages, size_t bytes) noexcept {
-        return static_cast<MmioRegion *>(ctx)->map_pages(*pages, bytes);
-    };
-    if (!pectin_bluetooth_map_hcd(image, &hcd, map, boot_word, &crc)) return false;
-    klog("[pectin:bluetooth] HCD handoff verified (bytes=%u crc32=%08x)\n", boot::kBluetoothHcdBytes, crc);
-    return true;
-}
-
-bool upload_cyw43455_firmware(const MmioRegion &uarta, const MmioRegion &hcd) noexcept {
-    const BootController controller{
-        &uarta,
-        boot_word,
-        [](const void *ctx, uint32_t offset, uint32_t value) noexcept {
-            static_cast<const MmioRegion *>(ctx)->wr32(offset, value);
-        },
-        []() noexcept { return now_usec(); },
-        [](uint32_t us) noexcept { udelay(us); },
-        [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
-        [](const void *ctx, BootFailure failure) noexcept {
-            const auto &uart = *static_cast<const MmioRegion *>(ctx);
-            switch (failure) {
-            case BootFailure::romReset:
-                klog("[pectin:bluetooth] CYW43455 ROM HCI_Reset failed (LSR=0x%x MSR=0x%x)\n",
-                     uart.rd32(kUartLsr), uart.rd32(kUartMsr));
-                break;
-            case BootFailure::minidriver:
-                klog("[pectin:bluetooth] BCM_DOWNLOAD_MINIDRIVER (0xfc2e) failed\n");
-                break;
-            case BootFailure::firmwareReset:
-                klog("[pectin:bluetooth] Post-firmware HCI_Reset failed at 115200\n");
-                break;
-            case BootFailure::operationalBaud:
-                klog("[pectin:bluetooth] Failed to switch CYW43455 operational baud to 3000000\n");
-                break;
-            case BootFailure::verification:
-                klog("[pectin:bluetooth] HCI_Reset verification failed at 3000000 baud\n");
-                break;
-            }
-        },
-        [](uint32_t baud) noexcept {
-            klog("[pectin:bluetooth] CYW43455 ROM ready (download baud=%u)\n", baud);
-        },
-        [](uint32_t rec, uint32_t off) noexcept {
-            klog("[pectin:bluetooth] HCD truncated at rec=%u off=%u\n", rec, off);
-        },
-        [](uint32_t rec, uint16_t op, uint8_t plen) noexcept {
-            klog("[pectin:bluetooth] HCD record %u (op=0x%04x len=%u) failed\n", rec, op, plen);
-        },
-        [](uint32_t rec, uint8_t version, uint16_t rev, uint16_t mfr, uint16_t sub) noexcept {
-            klog("[pectin:bluetooth] CYW43455 firmware live (%u records, %u B): HCI=0x%02x rev=0x%04x mfr=0x%04x LMP_sub=0x%04x\n",
-                 rec, boot::kBluetoothHcdBytes, version, rev, mfr, sub);
-        },
-        [](const uint8_t *mac) noexcept {
-            klog("[pectin:bluetooth] BD_ADDR=%02x:%02x:%02x:%02x:%02x:%02x\n",
-                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-        },
-    };
-    if (!pectin_bluetooth_upload(&controller, &hcd, boot::kBluetoothHcdBytes)) return false;
+bool upload_cyw43455_firmware(BtUartService *s, const IoMapping &hcd) noexcept {
+    if (!pectin_bluetooth_upload(s, &hcd)) return false;
 
     // Resolve board identity outside either Rust call. Mailbox transport has
     // its own Rust owner and may also fall through to the Ethernet driver.
     uint8_t mac[6] = {0x02u, 0x27u, 0x12u, 0x43u, 0x45u, 0x55u};
     const bool found = mbox::get_board_mac(mac) || eth::get_mac_address(mac);
-    if (!pectin_bluetooth_finish(&controller, &mac, found)) return false;
+    if (!pectin_bluetooth_finish(s, &mac, found)) return false;
     klog("[pectin:bluetooth] Operational 3,000,000 baud H4 link verified\n");
     return true;
 }
 
-/* --------------------------------------------------------------------------
- * Ring buffer helpers (caller holds g_bt->lock)
- * -------------------------------------------------------------------------- */
 static_assert(kRxRingSize == 16384 && kTxRingSize == 8192);
 static_assert(kLsrDr == 1 && kLsrThre == 32 && kIerErbi == 1 && kIerEtbei == 2);
 static_assert(kPdSRxqEmpty == 0x00080000 && kPdSRxqHighWater == 0x00020000);
@@ -309,8 +185,8 @@ OSObject *bt_meta_alloc(const OSMetaClass *) { return reinterpret_cast<OSObject 
  * -------------------------------------------------------------------------- */
 void bt_bringup_thread(void *arg) {
     auto *s = static_cast<BtUartService *>(arg);
-    MmioRegion hcd;
-    if (!map_hcd(hcd)) {
+    IoMapping hcd;
+    if (!pectin_bluetooth_map_hcd(&hcd)) {
         klog("[pectin:bluetooth] HCD handoff missing or invalid\n");
         return;
     }
@@ -321,11 +197,10 @@ void bt_bringup_thread(void *arg) {
     klog("[pectin:bluetooth] Bringing up CYW43455 Bluetooth (BCM2712 %s, board_rev=0x%x)\n",
          is_d0 ? "D0" : "C0", tel.board_rev);
 
-    configure_pinctrl(s->pinctrl, is_d0);
+    pectin_bluetooth_pins(s, is_d0);
     bool fw_ok = false;
     for (unsigned attempt = 0; attempt < 2u && !fw_ok; ++attempt) {
-        power_cycle_cyw43455(s->gio);
-        fw_ok = upload_cyw43455_firmware(s->uarta, hcd);
+        fw_ok = upload_cyw43455_firmware(s, hcd);
     }
     if (!fw_ok) {
         klog("[pectin:bluetooth] CYW43455 bringup failed; BLTH serial port not registered\n");
