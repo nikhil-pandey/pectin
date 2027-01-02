@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#device-and-reflection-workloads)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#hdmi-and-shader-comparisons)
 
 ## Non-negotiable rules
 
@@ -49,17 +49,17 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `3d3f516f`](#device-and-reflection-workloads) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `948b6424`](#hdmi-and-shader-comparisons) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
 | Rust integration | [38/38 original C paths](#migration-order-and-file-map) have Rust implementations wired and host verified. |
-| Host deprecation | [38/38 original C files](#baseline-and-counting-rules) have no production source consumers. 33 have been deleted. Comparisons still use five. |
+| Host deprecation | [38/38 original C files](#baseline-and-counting-rules) have no production source consumers. 36 have been deleted. Comparisons still use two. |
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Eight still supply native interfaces. Rust and the CPU probes now cover the removed EL1 adapter. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 921 Rust files, including tests |
-| Local builds | At `11621787` [Linux ARM64](#device-and-reflection-workloads) built 350 targets per profile, 307 with nightly Rust ASan and 39 freestanding. Both synthetic drivers, EL1, EL2, TF-A and eight ARM64 Darwin driver executables linked. Later ports have focused build checks. |
+| Rust workspace | 55 packages and 941 Rust files, including tests |
+| Local builds | At `3df2a8e0` [Linux ARM64](#hdmi-and-shader-comparisons) built 347 targets per profile, 307 with nightly Rust ASan and 39 freestanding. Both synthetic drivers, EL1, EL2, TF-A and eight ARM64 Darwin driver executables linked. Later ports have focused build checks. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [499 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 453. No extra hosted driver exports remain. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
@@ -120,6 +120,12 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `820cc334` · outside `tests/` | 20 | 60 | 386 | 1 | 921 |
 | `820cc334` · under `tests/` | 58 | 29 | 70 | 71 | 0 |
 | `820cc334` · all paths | 78 | 89 | 456 | 72 | 921 |
+| `948b6424` · outside `tests/` | 17 | 60 | 362 | 1 | 941 |
+| `948b6424` · under `tests/` | 56 | 29 | 69 | 71 | 0 |
+| `948b6424` · all paths | 73 | 89 | 431 | 72 | 941 |
+
+Through `948b6424`, 153 fewer C and C++ files and 165 fewer headers and fragments remain than at
+`8b9bac3b`. Those five extensions fell by 72,320 lines. Of 162 remaining C and C++ files, 85 are under `tests/`.
 
 At `820cc334` the tree contained 148 fewer C and C++ files and 140 fewer headers and fragments than at
 `8b9bac3b`. These five extensions fell by 63,073 lines. Of 167 remaining C and C++ files, 87 live under `tests/`.
@@ -188,6 +194,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] [Port AIR reflection, V3D device and shader keys](#device-and-reflection-workloads) and retire their C originals.
 - [x] Move the HEVC provider mock, Metal logging, drawing, texture access and failure injection workloads to Rust.
 - [x] Check NVMe firmware window reuse and display hot-plug transitions in Rust.
+- [x] Move scanout, KMS and V3D compute and draw comparisons to Rust. Retire the display selector.
+- [x] Port the AIR arithmetic reference, compositor color driver and vertex reference.
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
@@ -453,9 +461,9 @@ mixed implementations that still call LLVM, Mesa or shared C headers.
 **Host deprecation** counts original files with no production consumers. The [graphics build](../graphics/build.sh)
 selects [AIR](../crates/graphics-air/native/air_entry_abi.c), [compiler](../crates/graphics-compiler/native/compiler_abi.c)
 and [compositor](../crates/graphics-compositor/native/compositor_abi.c) adapters. Of the 38 original C paths,
-33 have been removed. The [installer](../crates/tools-installer/src/source_key.rs) excludes the remaining
-four in its source roots. The [standalone GPU diagnostic](../tools/graphics/gpu_test/gpu_test.c) sits outside
-those roots. The [dependency ledger](rust-retirement.md#dependency-changes) lists the five comparison paths.
+36 have been removed. The [installer](../crates/tools-installer/src/source_key.rs) excludes the remaining
+[compiler comparison](../graphics/compiler/mfcs.c) in its source roots. The [standalone GPU diagnostic](../tools/graphics/gpu_test/gpu_test.c) sits outside
+those roots. The [dependency ledger](rust-retirement.md#dependency-changes) lists both comparison paths.
 
 **Two of 38 paths are retired.** [`host.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/host.c) converted a stream on the build host.
 [`mfv3d_offline.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/v3d/mfv3d_offline.c) recorded simulated jobs without using a GPU. Neither
@@ -490,7 +498,7 @@ flowchart TD
     Deprecate --> Inventory["22 · Check actual imports, tests and installer inputs"]
     Inventory --> Cleanup["Move test workloads to Rust<br/>Remove obsolete dependencies and code"]
     Pectin --> C["1–9 · C implementations<br/>38 of 38 wired and host verified"]
-    Inventory --> HostReview["22 · 38 originals outside production<br/>33 originals removed and five comparison files"]
+    Inventory --> HostReview["22 · 38 originals outside production<br/>36 originals removed and two comparison files"]
     HostReview --> Workloads["Direct Rust workloads for HEVC, CPU, graphics and drivers"]
     Workloads --> Mixed["Reduce portable work in crate adapters<br/>Verify the signed Metal bundle"]
     Mixed --> Code
@@ -637,7 +645,9 @@ flowchart TD
     BcChecks --> ScanoutChecks["22 · PCIe limits and DMA<br/>Scanout recovery and damage"]
     ScanoutChecks --> TraceChecks["22 · BAR7 and hot-plug policy<br/>Metal logging and HEVC provider mocks"]
     TraceChecks --> DeviceChecks["22 · AIR reflection, device and shader keys<br/>Drawing, failure and texture access checks"]
-    DeviceChecks --> Coverage["Remaining workloads and FFI review"]
+    DeviceChecks --> DisplayChecks["22 · Rust scanout and KMS cases<br/>Retire C++ display selector"]
+    DisplayChecks --> DrawChecks["22 · Compute, draw and AIR math<br/>Color workload and vertex shader"]
+    DrawChecks --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -1459,6 +1469,8 @@ flowchart TD
     BuiltinOps --> Offline
     Device --> DeviceCases[Device probe, frame records and fragment key comparisons in Rust]
     AIR --> ReflectionCases[Scripted LLVM and assembled AIR reflection comparisons]
+    Device --> DrawRecords[Compute packets, draw records and binning limits]
+    AIR --> ArithmeticCases[Serialized shader arithmetic and control flow]
     Device --> TimedEvents[Compute, shadow TFU and flush timing]
     TimedEvents --> FrameReport
     GpuCli[Diagnostic CLI and watchdog] --> GPU[GPU workloads]
@@ -1567,7 +1579,7 @@ flowchart TD
     class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,EncoderCases,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
-    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases comparison
+    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases comparison
     classDef moved fill:#1f6feb,color:#fff
     class El1Native comparison
     class AirNative,CompilerAbi,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
@@ -1650,18 +1662,18 @@ Document any boundary change before implementing it.
 | 4 | `media/hevc/plugin/hook.c` · removed `23f21195` | `hevc-videotoolbox/src/hook.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_offline.c` · removed `3ed2fff8` | `graphics-v3d/src/offline.rs` and `offline_ffi.rs` | ✓ | ✓ | ✓ | N/A | [✓](#host-comparisons-and-retired-dependencies) |
 | 5 | `graphics/v3d/mfv3d_device.c` · removed `db575946` | `graphics-v3d/src/device.rs`, `device/report.rs`, `abi.rs` and `device_ffi.rs` | ✓ | ✓ | ✓ | — | — |
-| 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs`, `job_ffi/setup.rs`, `job_ffi/render.rs`, [program records](../crates/graphics-v3d/src/abi.rs), [XR clear math](../crates/graphics-v3d/src/job_ffi/finish.rs), `graphics-layout/src/lib.rs`, `image.rs` and `transfer.rs` | ✓ | ✓ | ✓ | — | — |
+| 5 | `graphics/v3d/mfv3d_job.c` · removed `948b6424` | `graphics-v3d/src/job.rs`, `job_ffi/setup.rs`, `job_ffi/render.rs`, [program records](../crates/graphics-v3d/src/abi.rs), [XR clear math](../crates/graphics-v3d/src/job_ffi/finish.rs), `graphics-layout/src/lib.rs`, `image.rs` and `transfer.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_shader.c` · removed `820cc334` | `graphics-v3d/src/shader.rs`, `shader/nir.rs`, [reports](../crates/graphics-v3d/src/shader/mesa/report.rs), [file policy](../crates/graphics-v3d/src/shader/files.rs), [synchronization](../crates/graphics-v3d/src/shader/sys.rs), [shared cursor](../crates/graphics-v3d/native/nir_cursor.h) and [Mesa adapter](../crates/graphics-v3d/native/mfv3d_shader_abi.c) | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_iokit.c` · removed `3ed2fff8` | `graphics-v3d/src/iokit.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_bc.c` · removed `bde966b2` | `graphics-air/src/bc.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/air_math.c` · removed `3f0d780c` | `graphics-air/src/math.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_reflect.c` · removed `2fb17044` | `graphics-air/src/reflect.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_stitch.c` · removed `e74cdd40` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air2nir.c` · removed `3ed2fff8` | `graphics-air/src/air2nir.rs`, `graphics-air/native/air_entry_abi.c`, `air2nir/interface.rs`, `air2nir/interface/bindings.rs`, `nir/interface.rs`, `air2nir/flow.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `air2nir/constants.rs`, `air2nir/values.rs`, `air2nir/emit.rs`, `air2nir/emit/aggregate.rs`, `air2nir/emit/memory.rs`, `air2nir/emit/calls.rs`, `llvm/ir/entry.rs`, `nir/calls.rs`, `nir/values.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `llvm/translate/link.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` · removed `3ed2fff8` | `graphics-air/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `native/compiler_abi.c`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `compiler_ffi/creation.rs`, [pipeline queries](../crates/graphics-compiler/src/compiler_ffi/metadata.rs), `compiler_ffi/cache.rs`, `compiler_ffi/bindings.rs`, `coarsen_ffi/analysis.rs`, `coarsen_ffi/passes.rs`, `coarsen_ffi/instructions.rs`, `texture/tmu.rs`, `sampling_nir/lower.rs`, `nir_ffi.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass/window.rs`, `pass_ffi/window.rs`, `pass_ffi/start.rs`, `pass_ffi/wrappers.rs`, `pass_ffi/bounds.rs`, `pass_ffi/counters.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `pass_ffi/finish.rs`, `pass_ffi/pending.rs`, `pass/targets.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `shadow_ffi/binding.rs`, `shadow_ffi/storage.rs`, `shadow_ffi/transfer.rs`, `render_ffi/lifetime.rs`, `render_ffi/translation.rs`, `render_ffi/variants.rs`, `render_ffi/variants/fragment.rs`, `render_ffi/variants/instructions.rs`, `render_ffi/variants/attributes.rs`, `render_ffi/variants/lender.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` · removed `88080788` | `graphics-compositor/src/stream.rs`, `stream_ffi/startup.rs`, [priority](../crates/graphics-compositor/src/stream_ffi/startup/priority.rs), `stream_ffi/tint.rs` and [held commits](../crates/graphics-compositor/src/stream_ffi/replay.rs) | ✓ | ✓ | ✓ | — | — |
-| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `runtime/report.rs`, `graphics-compositor/native/compositor_abi.c`, `color/display.rs`, `geometry_ffi.rs`, `entry_ffi.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/client.rs`, `drawing_ffi/frame.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `drawing_ffi/surface.rs`, `pipeline.rs`, `pipeline_ffi.rs`, `color_nir.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `storage_ffi.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs`, `order_ffi.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 7 | `graphics/compositor/mfws.c` · removed `4137c958` | `graphics-compositor/src/compositor.rs`, `runtime/report.rs`, `graphics-compositor/native/compositor_abi.c`, `color/display.rs`, `geometry_ffi.rs`, `entry_ffi.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/client.rs`, `drawing_ffi/frame.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `drawing_ffi/surface.rs`, `pipeline.rs`, `pipeline_ffi.rs`, `color_nir.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `storage_ffi.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs`, `order_ffi.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs`, `ffi/nir/stages.rs`, `graphics-v3d/src/diagnostic/pipeline.rs` and `diagnostic/render.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | `kernel/translation/host.c` · removed `3ed2fff8` | `tools-cpu-translate/src/main.rs`, [libc streams](../crates/tools-cpu-translate/src/ffi.rs) and `kernel-a76/src/lib.rs` | ✓ | ✓ | ✓ | N/A | [✓](#continuous-retirement-and-direct-rust-calls) |
 | 9 | `kernel/translation/controller.c` · removed `3ed2fff8` | `kernel-el1/src/controller.rs`, [GIC](../crates/kernel-el1/src/gic.rs) and `hardware.rs` | ✓ | ✓ | ✓ | — | — |
@@ -3314,7 +3326,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 15 | [GEM rings](../drivers/ethernet/gem.hpp), `packets.hpp`, `queue_memory.hpp`, [PHY polling and transmit decisions](../drivers/ethernet/eth_rp1_macb.cpp) | [Startup](../crates/driver-ethernet/src/ring/queues.rs), [transmit publication and recovery](../crates/driver-ethernet/src/ffi/transmit.rs), [receive](../crates/driver-ethernet/src/ffi/receive.rs), [PHY](../crates/driver-ethernet/src/ffi/phy.rs), [ring operations](../crates/driver-ethernet/src/ring.rs) and [link policy](../crates/driver-ethernet/src/gem.rs) | ✓ | ✓ | ✓ | — | — |
 | 15 | [BlueTool command assembly, firmware records, replies, baud payloads and chip publication](../drivers/bluetooth/bluetooth_cyw43455.cpp) | [Cold startup](../crates/driver-bluetooth/src/boot.rs), [port sessions](../crates/driver-bluetooth/src/session.rs), [queue service](../crates/driver-bluetooth/src/port.rs), [H4](../crates/driver-bluetooth/src/h4.rs) and [HCD mapping and records](../crates/driver-bluetooth/src/hcd.rs) | ✓ | ✓ | ✓ | — | — |
 | 16 | [CSI, IMX219 and D-PHY](../drivers/camera/cam_rp1_regs.hpp), `cam_rp1_csi.cpp`, [UVC](../drivers/camera/cam_uvc_proto.hpp) and gain conversion in `cam_uvc_bridge.cpp` | [driver-camera](../crates/driver-camera/src/) · I²C, sensor, [receiver and capture ring](../crates/driver-camera/src/capture.rs), image, UVC controls, [frame timing and conversion](../crates/driver-camera/src/uvc/pump.rs) and [descriptors](../crates/driver-camera/src/uvc/descriptors.rs) | ✓ | ✓ | ✓ | — | — |
-| 16 | [HDMI sink](../drivers/audio/hdmi_sink.hpp), [packets](../drivers/display/hdmi_packets.hpp), [format checks](../crates/driver-audio/src/format/tests.rs), [loan checks](../crates/driver-audio/src/loan/tests.rs), [IOAudioFamily stream changes](../drivers/audio/hdmi_audio_iokit.cpp), DMA cursor and routing in [HDMI audio](../drivers/audio/hdmi_audio_bcm2712.cpp) | [driver-audio](../crates/driver-audio/src/) · sink, format changes, buffer bounds, speaker counts, transport, clock recovery, volume and loan | ✓ | ✓ | ✓ | — | — |
+| 16 | [HDMI sink](../drivers/audio/hdmi_sink.hpp), [packets](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/hdmi_packets.hpp), [format checks](../crates/driver-audio/src/format/tests.rs), [loan checks](../crates/driver-audio/src/loan/tests.rs), [IOAudioFamily stream changes](../drivers/audio/hdmi_audio_iokit.cpp), DMA cursor and routing in [HDMI audio](../drivers/audio/hdmi_audio_bcm2712.cpp) | [driver-audio](../crates/driver-audio/src/) · sink, format changes, buffer bounds, speaker counts, transport, clock recovery, volume and loan | ✓ | ✓ | ✓ | — | — |
 | 16 | [HEVC probe](../crates/driver-hevc/src/identity.rs), `identity_guard.hpp`, engine health and flush in `hevc_engine.cpp`, address and job checks in [the service](../drivers/video/hevc_service.cpp) | [driver-hevc](../crates/driver-hevc/src/) · probe, identity, engine, two-pass mapping, admission and [register lists](../crates/hevc-registers/src/regs.rs) | ✓ | ✓ | ✓ | — | — |
 | 17 | [Boot selection](../drivers/storage/boot_device.cpp), `partition_map.hpp`, [block checks](../crates/driver-block/src/block/tests.rs), `media.hpp`, `request.hpp` and `apple_block_raw.cpp` range checks | [driver-storage](../crates/driver-storage/src/) · boot arguments and tree walk, [driver-block](../crates/driver-block/) · GPT and [block I/O](../crates/driver-block/src/block.rs), [SD inspection and recovery](../crates/driver-block/src/gpt/card.rs) | ✓ | ✓ | ✓ | — | — |
 | 17 | [NVMe](../drivers/storage/nvme/) · controller, queue, host memory, physical pages, identification, SMART, retry and deallocation policy | [driver-nvme](../crates/driver-nvme/src/) · [startup polling and queue addresses](../crates/driver-nvme/src/controller.rs), [admin queue](../crates/driver-nvme/src/queue.rs), [requests](../crates/driver-nvme/src/request.rs), [completion](../crates/driver-nvme/src/io.rs), [polling](../crates/driver-nvme/src/polled.rs), [host memory](../crates/driver-nvme/src/host_memory.rs), [revision](../crates/driver-nvme/src/identify.rs) and [trim](../crates/driver-nvme/src/trim.rs) | ✓ | ✓ | ✓ | — | — |
@@ -3335,7 +3347,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 20 | [Generic inputs](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/graphics/compositor/fragment_inputs.h) and [blend grammar](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/graphics/compositor/fragment_blend.h) | [Fragment configuration](../crates/graphics-metal/src/fragment.rs) and [draw routing](../crates/graphics-metal/src/window.rs) and [texture binding](../crates/graphics-metal/src/sampling.rs) | ✓ | ✓ | ✓ | — | — |
 | 20 | [WindowServer glue](../graphics/compositor/mfws_glue.inc) and [device](../graphics/metal/device.m) | [Raster bounds and Metal stages](../crates/graphics-metal/src/window.rs), [blur and glass](../crates/graphics-metal/src/blur.rs), [summed-area tables](../crates/graphics-metal/src/integral.rs), [fragment uniforms](../crates/graphics-metal/src/uniform.rs) and [color program packing](../crates/graphics-compositor/src/color.rs) | ✓ | ✓ | ✓ | — | — |
 | 20 | [Arguments](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/arguments.h), [geometry](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/encoder/geometry.h), [inline data](../graphics/metal/encoder/inline_data.h), [textures](../graphics/metal/encoder/textures.h) and [device](../graphics/metal/device.m) | [Compute](../crates/graphics-metal/src/kernel/dispatch.rs), [tile dispatch](../crates/graphics-compiler/src/compiler/tile.rs), [pipeline limits](../crates/graphics-compiler/src/compiler/pipeline.rs), [AIR binding layout](../crates/graphics-air/src/reflect/metal.rs), [reflected field lookup](../crates/graphics-metal/src/encoder_ffi/reflection.rs), [encoder calculations and sampler bindings](../crates/graphics-metal/src/encoder.rs), [buffer bindings and command batches](../crates/graphics-metal/src/recording.rs), [texture bindings, mirrors and color mip chains](../crates/graphics-metal/src/sampling.rs), [stream worker](../crates/graphics-compositor/src/stream_ffi/replay.rs), [resource tracking](../crates/graphics-metal/src/recording_ffi/resources.rs), [listeners](../crates/graphics-metal/src/recording_ffi/events.rs), [queue links](../crates/graphics-metal/src/recording_ffi/queue.rs) and [input selection and vertex reads](../crates/graphics-metal/src/vertex.rs) with [projection and expansion](../crates/graphics-metal/src/vertex/project.rs) | ✓ | ✓ | ✓ | — | — |
-| 5, 6, 20 | [Device texture creation](../graphics/metal/device.m), [render pass pitch](../graphics/compiler/mfcs.c) and [V3D geometry](../graphics/v3d/mfv3d_job.c) | [Shared layout](../crates/graphics-layout/src/lib.rs), [texture](../crates/graphics-metal/src/texture.rs), [mip selection](../crates/graphics-metal/src/sampling.rs) and [pass](../crates/graphics-compiler/src/pass.rs) | ✓ | ✓ | ✓ | — | — |
+| 5, 6, 20 | [Device texture creation](../graphics/metal/device.m), [render pass pitch](../graphics/compiler/mfcs.c) and [V3D geometry](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/v3d/mfv3d_job.c) | [Shared layout](../crates/graphics-layout/src/lib.rs), [texture](../crates/graphics-metal/src/texture.rs), [mip selection](../crates/graphics-metal/src/sampling.rs) and [pass](../crates/graphics-compiler/src/pass.rs) | ✓ | ✓ | ✓ | — | — |
 
 ### Driver and Metal verification
 
@@ -4016,10 +4028,10 @@ Complete migration, host validation and production integration before the [final
 | --- | --- | --- | --- |
 | 6 · `f476de9` | [AIR pointer phi nodes](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | [LLVM control flow](../crates/graphics-air/src/llvm/ir/flow.rs) and [pointer lowering](../crates/graphics-air/src/air2nir/pointer.rs) | Fresh Mesa visited sets, lazy value lookup, registration and loads |
 | 6 · `7c8c501` | [Deferred texture copies](../graphics/compiler/mfcs.c) | [Copy order](../crates/graphics-compiler/src/shadow.rs), [receipts](../crates/graphics-compiler/src/resources/retirement.rs) and [cache publication](../crates/graphics-compiler/src/shadow/cache.rs) | Lock, acquire loads, queue mutation, storage waits and timed TFU fills |
-| 7 · `8858e67` | [Compositor uploads](../graphics/compositor/mfws.c) | [Draw admission](../crates/graphics-compositor/src/drawing.rs), [upload pool](../crates/graphics-compositor/src/storage_ffi.rs) and [slot waits](../crates/graphics-compositor/src/flight_ffi.rs) | Lock, buffer creation and destruction, queue failure recovery and wait callbacks for other pools and blur |
+| 7 · `8858e67` | [Compositor uploads](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) | [Draw admission](../crates/graphics-compositor/src/drawing.rs), [upload pool](../crates/graphics-compositor/src/storage_ffi.rs) and [slot waits](../crates/graphics-compositor/src/flight_ffi.rs) | Lock, buffer creation and destruction, queue failure recovery and wait callbacks for other pools and blur |
 | 9 · `f99f352` | [Kept slots](../kernel/translation/kept_sites.h) and [scalar access](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) | [Slot index](../crates/kernel-el1/src/kept_sites.rs) and [scalar transfers](../crates/kernel-el1/src/scalar.rs) in [EL1 memory handling](../crates/kernel-el1/src/memory.rs) | [Table allocation](../kernel/runtime/root_search.cpp), [assembly lookup](../kernel/translation/fast_path.S), size assertion and faultable access |
 | 12, 17, 19 · `9ab2ad9` | [Mailbox](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/tests/drivers/mailbox_host_test.cpp), [NVMe](../tests/drivers/nvme_host_test.cpp), [SDIO](../tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) workloads | [Mailbox request](../crates/platform-mailbox/src/ffi.rs), direct [NVMe](../crates/driver-nvme/src/tests.rs) and [Wi-Fi](../crates/driver-wifi/src/tests.rs) cases | Clock assertion, startup and retry behavior, CIS callbacks and channel records |
-| 16 · `1c42bd4` | [HDMI packet calculations](../drivers/display/hdmi_packets.hpp) and [stream setup](../drivers/audio/hdmi_audio_bcm2712.cpp) | [Audio format and clock recovery](../crates/driver-audio/src/format.rs) | PCM records, clock reads, stream ownership, register order, waits and DMA |
+| 16 · `1c42bd4` | [HDMI packet calculations](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/hdmi_packets.hpp) and [stream setup](../drivers/audio/hdmi_audio_bcm2712.cpp) | [Audio format and clock recovery](../crates/driver-audio/src/format.rs) | PCM records, clock reads, stream ownership, register order, waits and DMA |
 | 16, 17 · `8c2e527` | [Camera](../tests/drivers/cam_rp1_host_test.cpp), [SDHCI](../tests/drivers/sdhci_host_test.cpp) and [partition](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/partition_host_test.cpp) workloads | [Three camera](../crates/driver-camera/src/tests.rs) and [two SDHCI](../crates/driver-sdhci/src/tests.rs) cases | [BT.601](../drivers/camera/cam_rp1_regs.hpp) and [CRC-32](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/drivers/storage/sdhci/card_layout.hpp) comparisons, record layout, invalid inputs and callback failures |
 | 18 · `35e6f56` | [GPU address lookup](../drivers/gpu/address_index.hpp) and [job validation](../drivers/gpu/v3d71_hw.cpp) | [Memory ranges](../crates/driver-gpu/src/memory.rs) and [submission](../crates/driver-gpu/src/submission.rs) | Bounds reads, ownership checks, locks, pinning, rollback and cache synchronization |
 | 18 · `6201eaf` | [Notification clients](../drivers/display/display_hotplug.hpp) and [scanout](../drivers/display/display_bcm2712.cpp) | [Client actions and release masks](../crates/driver-display/src/hotplug.rs), [latches, job matching and redraws](../crates/driver-display/src/scanout.rs) | Send rights, asynchronous callbacks, locks, GPU waits, register access, barriers and plane publication |
@@ -4148,7 +4160,7 @@ Neither the 36 hardware-dependent rows nor the two host-only retirements changed
 | Phase and revision | Source operation | Rust implementation | Retained boundary |
 | --- | --- | --- | --- |
 | 6 · `f9582e1` | [AIR pointer phi stores](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs), [record](../crates/graphics-air/src/nir/pointer.rs) and [lowering](../crates/graphics-air/src/air2nir/pointer/lower.rs) | Native lookup and NIR builder position. The standalone [pointer fixture](../crates/graphics-air/BUILD.bazel) retains the query and store exports. |
-| 7 · `229e0b4` | [Compositor draws and scanout](../graphics/compositor/mfws.c) | [Capacity snapshot](../crates/graphics-compositor/src/draw_plan.rs), [shared check](../crates/graphics-compositor/src/draw_plan_ffi.rs), [blur allocation and fill order](../crates/graphics-compositor/src/drawing/render.rs) | Native frame and slot storage, command encoding and backend submission. The original blur implementation remains available. |
+| 7 · `229e0b4` | [Compositor draws and scanout](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) | [Capacity snapshot](../crates/graphics-compositor/src/draw_plan.rs), [shared check](../crates/graphics-compositor/src/draw_plan_ffi.rs), [blur allocation and fill order](../crates/graphics-compositor/src/drawing/render.rs) | Native frame and slot storage, command encoding and backend submission. The original blur implementation remains available. |
 | 11 · `e0cfc4c` | [RTC reads and writes](../drivers/rtc/rtc_bcm2712.cpp) | [Exchange and diagnostics](../crates/driver-rtc/src/mailbox.rs), [write decisions and history](../crates/driver-rtc/src/clock.rs) | IORTC lock, calendar and publication. The [mailbox](../platform/bcm2712/vc_mailbox.cpp) retains transport readiness, locking, DMA, waits and logging. |
 | 15 · `0e15e3b` | [Ethernet PHY polling](../drivers/ethernet/eth_rp1_macb.cpp) | [MDIO validity, sample interpretation and link changes](../crates/driver-ethernet/src/gem.rs) | Both status reads, conditional register reads, per-access locks, MAC and baud changes, TimeSync and XNU notifications |
 | 15 · `13f9c66` | [Bluetooth firmware startup](../drivers/bluetooth/bluetooth_cyw43455.cpp) | [HCD opcode, length and truncation](../crates/driver-bluetooth/src/hcd.rs), [command replies and baud payloads](../crates/driver-bluetooth/src/h4.rs) | Short-header guard, aligned reads, UART polling, response copy and length, retries, delays and baud changes |
@@ -4358,7 +4370,7 @@ The following host and link comparisons use `d970067` as the starting point. See
 
 At `9054e2b`, [Rust device calls](../crates/graphics-v3d/src/device_ffi.rs) began formatting compute,
 shadow TFU and flush events [directly in Rust](../crates/graphics-v3d/src/device/report.rs). The
-[compiler](../graphics/compiler/mfcs.c) and [compositor](../graphics/compositor/mfws.c) still use the
+[compiler](../graphics/compiler/mfcs.c) and [compositor](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) still use the
 [variadic C formatter](../crates/graphics-v3d/native/mfv3d_device_abi.c) with the same tracing flag
 and bounded append callbacks. The ARM64 Rust object dropped three branches to `mf_perf_trace`.
 
@@ -4390,7 +4402,7 @@ At `016c216`, [batch closure](../crates/graphics-compositor/src/flight.rs) began
 [picture history](../crates/graphics-compositor/src/recording_ffi.rs) directly. It traces repeated images
 before skipping them. The [submission adapter](../crates/graphics-compositor/src/flight_ffi.rs) writes
 the [five buffer lengths](../crates/graphics-compositor/src/storage.rs) in order before `mf_job_end`,
-skipping absent buffers and mapping zero to one. The [native code](../graphics/compositor/mfws.c)
+skipping absent buffers and mapping zero to one. The [native code](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c)
 retains locking, byte hashing, job measurements, tracing and failure callbacks. At `cea881c` it again
 read the target dimensions before measuring rendered pixels. Both Darwin builds checked
 the private [callback table](../graphics/compositor/flight.h), which grew from 120 bytes to 160.
@@ -4722,7 +4734,7 @@ tests and actual device memory outside the verified scope.
 | Phase | Source and operation | Rust owner | Native work |
 | --- | --- | --- | --- |
 | 6 · `9af5dbc` | [Compiler](../graphics/compiler/mfcs.c) inline sampler and attachment decisions | [Sampling](../crates/graphics-compiler/src/texture_ffi.rs) and [stage creation](../crates/graphics-compiler/src/render/templates.rs) | Mesa half conversion, allocation and diagnostics |
-| 7 · `26f7c84` | [Compositor](../graphics/compositor/mfws.c) draw and scanout pipeline lookup | [Draw inputs](../crates/graphics-compositor/src/drawing_ffi/inputs.rs) and [cache](../crates/graphics-compositor/src/pipeline.rs) | Stable pipeline addresses and native compiler |
+| 7 · `26f7c84` | [Compositor](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) draw and scanout pipeline lookup | [Draw inputs](../crates/graphics-compositor/src/drawing_ffi/inputs.rs) and [cache](../crates/graphics-compositor/src/pipeline.rs) | Stable pipeline addresses and native compiler |
 | 21 · `4bdb1a2` and `ced038d` | [Packer](../kernel/pack.py) startup fragments and payload order | [Generator](../crates/tools-image-builder/src/stage1.rs) and [layout](../crates/tools-image-builder/src/layout.rs) | ARM64 instructions, native helpers, assembly and linking |
 
 All 65,536 render pipeline traces matched across 5,173,676 bytes, including disabled rasterization with a
@@ -6319,6 +6331,25 @@ The [driver audit](rust-driver-audit.md#controller-and-hot-plug-checks) records 
 All six [LLVM scans](rust-ffi.md#current-interfaces) found zero direct Rust calls through C exports.
 [Graphics and media](rust-native-audit.md#device-and-reflection-workloads) track the later focused checks.
 The full signed image still requires the private 26B131 kernelcache. Pi checks stay deferred.
+
+### HDMI and shader comparisons
+
+The last three removed originals are available at `72311229`. Each had comparison consumers only.
+
+| Revision | What moved | Still native or pending |
+| --- | --- | --- |
+| `5466c56a`, `e917dd99` | [Display](rust-driver-audit.md#hdmi-and-scanout-comparisons) checks timing, planes and link plans in Rust. | Register traces, lock and fault injection, reference displays |
+| `4137c958` | Removed the compositor source and extra backend. [Compute dispatch](../crates/graphics-v3d/src/device_test/compute.rs) now uses direct Rust submissions. | Mesa packet packing and offline backend |
+| `3f0d780c` | [AIR math](../crates/graphics-air/src/nir/math/workload.rs) builds 1,586 pairs including quotient and precision checks. | Mesa serialization and execution |
+| `ff327f39`, `ec0c4894` | [Color cases](../crates/graphics-compositor/src/color_nir/test_ffi/cases.rs) and the [vertex reference](../crates/graphics-compositor/src/color_nir/test_ffi/reference.rs) moved into Rust. | Fragment reference builders |
+| `cbfb63c9`, `3df2a8e0`, `948b6424` | [Draw inputs and packet checks](../crates/graphics-v3d/src/device_test/draw.rs) use 69 checked Mesa bindings. | Format, render job and mip comparisons |
+
+At `3df2a8e0`, Linux ARM64 built 347 Bazel targets in each of default, sanitizer and release, 307 with
+nightly Rust ASan and 39 freestanding. Both synthetic drivers, eight ARM64 Darwin driver executables and
+three Stage 1 variants linked. The smallest Stage 1 margin was 4,876 bytes. EL1 retained 388 bytes, EL2 used
+8,721 bytes and TF-A used 32,874 bytes. See the [graphics evidence](rust-native-audit.md#shader-and-packet-comparisons)
+and [six LLVM scans](rust-ffi.md#current-interfaces). These checks did not execute the workloads.
+Signed kernel images still need the private 26B131 kernelcache. Keep Pi checks deferred.
 
 ### Remaining native work and hardware gates
 

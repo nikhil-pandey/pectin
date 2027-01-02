@@ -66,7 +66,7 @@ and `ae766158`. The [supertile calculation](crates/graphics-layout/src/lib.rs) m
 
 The [Rust HDMI audio planner](crates/driver-audio/src/format.rs) translates stream setup from
 [`hdmi_audio_bcm2712.cpp`](drivers/audio/hdmi_audio_bcm2712.cpp) and clock recovery from
-[`hdmi_packets.hpp`](drivers/display/hdmi_packets.hpp) at `3d268fa`. It retains the
+[`hdmi_packets.hpp`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/hdmi_packets.hpp) at `3d268fa`. It retains the
 [format header’s](drivers/audio/hdmi_audio_format.hpp) references to
 [Cam396’s Project Malum](https://github.com/Cam396/ProjectMalum/commit/bf11e5c) and the
 [Raspberry Pi Linux HDMI driver](https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/gpu/drm/vc4/vc4_hdmi.c).
@@ -77,7 +77,7 @@ Thank you to the ravynOS community and the developers of the open-source project
 
 - **Mesa** provides the VideoCore VII compiler. The project adapts Mesa’s
   [V3D submission interface](graphics/v3d/mfv3d.h), [NIR options](graphics/v3d/nir_options.h),
-  [command packing](graphics/v3d/mfv3d_cl.h), [render jobs](graphics/v3d/mfv3d_job.c) and
+  [command packing](graphics/v3d/mfv3d_cl.h), [render jobs](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/v3d/mfv3d_job.c) and
   [BC6H and BC7 tables](graphics/compiler/bc67.h). The [Rust job encoder](crates/graphics-v3d/src/job.rs)
   and [shared texture layout routines](crates/graphics-layout/src/lib.rs) adapt Mesa 26.3.2 Vulkan image
   and format handling and `src/broadcom/common/v3d_tiling.c`. The [Rust device record](crates/graphics-v3d/src/abi.rs)

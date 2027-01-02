@@ -19,5 +19,5 @@ per expiry and that the mutex is released before the actual flush.
 
 ## Code and checks
 
-- [`mfws.c`](../../../graphics/compositor/mfws.c)
+- [`mfws.c`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c)
 - [`runtime.rs`](../../../crates/graphics-compositor/src/runtime.rs)

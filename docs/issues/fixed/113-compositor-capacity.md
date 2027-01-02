@@ -7,7 +7,7 @@
 | Confirmed | Host only |
 
 The production renderer checks job capacity through a direct Rust call. Restricting the old entry to
-Rust unit builds left the [retained compositor](../../../graphics/compositor/mfws.c) with no
+Rust unit builds left the [retained compositor](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) with no
 `mf_job_has_room` for its draw table. The [standalone comparison](../../../tests/graphics.sh)
 includes this source directly. The production renderer link cannot catch that dependency.
 

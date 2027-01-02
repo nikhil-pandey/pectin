@@ -378,6 +378,11 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `948b6424` all 58 roots, 22 fixed entries and 216 exclusions resolve. Only `graphics/compiler/mfcs.c`
+remains among the original C comparison files inside those roots. The installed diagnostic still uses the
+production Rust paths. Keep the [AIR arithmetic](../crates/graphics-air/src/nir/math/workload.rs), KMS,
+color and draw workloads out of the runtime fingerprint.
+
 At `820cc334` the 58 roots, 22 fixed entries and 201 exact exclusions resolve. Only four original C fixtures
 lie within those roots. The GPU diagnostic is outside them. [Diagnostics](../crates/graphics-metal/src/diagnostics.rs),
 [texture access](../crates/graphics-compiler/src/texture/access.rs) and [blur allocation](../crates/graphics-compositor/src/drawing_ffi/blur.rs)
@@ -493,12 +498,12 @@ The [HDR implementation](../crates/driver-display/src/hdr.rs), files with inline
 [decoder](../crates/hevc-bitstream/src/emit.rs) and [table](../crates/hevc-bitstream/src/cabac.rs) remain covered.
 
 Only the [mailbox C++ reference](../platform/bcm2712/vc_mailbox.cpp) includes
-[`sink_caps.hpp`](../drivers/display/sink_caps.hpp). The [Bazel glob](../BUILD.bazel) makes it visible to
+[`sink_caps.hpp`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/sink_caps.hpp). The [Bazel glob](../BUILD.bazel) makes it visible to
 [driver tests](../tests/drivers/BUILD.bazel), but none include it. The production key covers the
 [Rust block parser](../crates/driver-display/src/modes/edid/blocks.rs),
 [`edid_extension.hpp`](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/drivers/display/edid_extension.hpp) in the mailbox and
-[`detailed_timing.hpp`](../drivers/display/detailed_timing.hpp) through the HDMI
-[video plan](../drivers/display/video_plan.hpp).
+[`detailed_timing.hpp`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/detailed_timing.hpp) through the HDMI
+[video plan](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/video_plan.hpp).
 
 EL1 now uses [Rust scalar accesses](../crates/kernel-el1/src/scalar.rs), so the key skips the
 [C comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h). The [allocator](../kernel/runtime/root_search.cpp)

@@ -46,6 +46,18 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## HDMI and scanout comparisons
+
+At `5466c56a` and `e917dd99` the [Rust KMS cases](../crates/driver-display/src/tests/kms.rs) took over clock,
+timing, SCDC, color depth and HVS checks. The last `PECTIN_RUST_DISPLAY` guards and 22 KMS headers are gone.
+The [native fixture](../tests/drivers/hdmi_kms_notify_test.cpp) still records register writes, failures, locks
+and waits. Both ARM64 GCC and Clang linked its regular and injected sanitizer builds.
+
+Against `5466c56a`, display, KMS, GPU, HDMI audio, audio IOKit and mailbox objects, the 111-symbol Rust display
+object and the combined relocatable link matched byte for byte in both diagnostics modes. At `3df2a8e0` both
+synthetic driver links selected 452 Rust functions and one data symbol with 646 branch sites. Executable
+sizes stayed at 534,692 and 534,852 bytes. Native Wi-Fi still needs the private kernelcache.
+
 ## Controller and hot-plug checks
 
 At `938813d3` [Rust](../crates/platform-rp1/src/msi.rs) took over NVMe's firmware BAR7 check.
@@ -430,7 +442,7 @@ The table already counts these functions.
   locks, waits, surface retention and interrupts. Check missed flips, cursor movement and hot-plug on two
   displays in the final Pi pass.
 - **Register sequences.** The plans in [`Setup::apply_checked`](../drivers/display/descriptor_setup.hpp),
-  [`preflight` and `execute`](../drivers/display/ordered_ops.hpp), [`valid` and `run`](../drivers/display/static_program.hpp)
+  [`preflight` and `execute`](../drivers/display/ordered_ops.hpp), [`valid` and `run`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/static_program.hpp)
   and [`start_output` and `stop_output`](../drivers/display/output_engine.hpp) depend on compile-time tables,
   device lifetime and ordered callbacks. First compare validation, first-failure results and the exact write
   trace with the [KMS workload](../tests/drivers/hdmi_kms_notify_test.cpp). Keep register access, waits, fences
