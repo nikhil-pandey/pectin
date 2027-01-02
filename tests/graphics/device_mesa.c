@@ -21,7 +21,6 @@ void pectin_test_live_edges(struct ra_graph *g, unsigned count, int *start, int 
 #elif defined(PECTIN_COMMAND_LIST_TEST)
 #include "mfv3d.h"
 #include "compiler/nir/nir_builder.h"
-#include "texel_fetch.h"
 
 /* The shader builders and instruction layouts are private to Mesa. */
 _Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8, "NIR builder");
@@ -84,11 +83,30 @@ nir_def *pectin_cl_sample(nir_builder *b, nir_def *uv)
     return &tex->def;
 }
 
-bool pectin_cl_base(nir_tex_instr *tex, bool fetch, bool lod, nir_def *source)
+bool pectin_cl_source(nir_tex_instr *tex, bool fetch, bool lod, nir_def *source)
 {
     tex->op = fetch ? nir_texop_txf : nir_texop_txl;
     tex->src[0] = nir_tex_src_for_ssa(lod ? nir_tex_src_lod : nir_tex_src_coord, source);
-    return fetches_base_level(tex);
+    return tex->op == nir_texop_txf;
+}
+
+const nir_src *pectin_cl_lod(const nir_tex_instr *tex, uint32_t shape[2])
+{
+    int i = nir_tex_instr_src_index(tex, nir_tex_src_lod);
+    if (i < 0)
+        return NULL;
+    const nir_src *src = &tex->src[i].src;
+    shape[0] = src->ssa->num_components;
+    shape[1] = src->ssa->bit_size;
+    return src;
+}
+
+bool pectin_cl_constant(const nir_src *src, uint32_t *value)
+{
+    if (!nir_src_is_const(*src))
+        return false;
+    *value = nir_src_as_uint(*src);
+    return true;
 }
 
 #elif defined(PECTIN_PREPARED_TEST)

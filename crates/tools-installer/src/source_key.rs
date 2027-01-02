@@ -488,7 +488,6 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/tools-image-builder/src/logo.rs",
     "crates/tools-image-builder/src/tests.rs",
     "drivers/wifi/wifi_native_scan_worker.cpp",
-    "graphics/compiler/texel_fetch.h",
     "graphics/metal/shaders/link.py",
     "kernel/interfaces/gen_pwrbtn_kpi.py",
     "kernel/runtime/freeze_probe.cpp",

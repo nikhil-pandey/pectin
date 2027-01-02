@@ -28,7 +28,9 @@ unsafe extern "C" {
     ) -> Ptr;
     fn pectin_cl_sample(b: &mut Builder, uv: Ptr) -> Ptr;
     fn nir_tex_instr_create(shader: Ptr, sources: u32) -> Ptr;
-    fn pectin_cl_base(tex: Ptr, fetch: bool, lod: bool, value: Ptr) -> bool;
+    fn pectin_cl_source(tex: Ptr, fetch: bool, lod: bool, value: Ptr) -> bool;
+    fn pectin_cl_lod(tex: Ptr, shape: &mut [u32; 2]) -> Ptr;
+    fn pectin_cl_constant(source: Ptr, value: &mut u32) -> bool;
     safe static pectin_cl_vertex: u32;
     safe static pectin_cl_fragment: u32;
     safe static pectin_cl_compute: u32;
@@ -53,6 +55,28 @@ unsafe extern "C" {
     safe static pectin_cl_vec4: unsafe extern "C" fn(&mut Builder, Ptr, Ptr, Ptr, Ptr) -> Ptr;
 }
 
+// A sampler can select other levels even when its explicit input is zero.
+// Keep the original texel_fetch.h check independent of the lowering pass.
+/// # Safety
+/// Supply an unlinked, single-source texture instruction and a definition
+/// in the same live shader. The borrowed LOD is valid until the next edit.
+unsafe fn base_level(tex: Ptr, fetch: bool, lod: bool, value: Ptr) -> bool {
+    let mut shape = [0; 2];
+    let mut level = 0;
+    // SAFETY: Each access follows the actual Mesa source kind and shape.
+    // Read a constant only after confirming it is a scalar 32-bit LOD.
+    unsafe {
+        if !pectin_cl_source(tex, fetch, lod, value) {
+            return false;
+        }
+        let source = pectin_cl_lod(tex, &mut shape);
+        !source.is_null()
+            && shape == [1, 32]
+            && pectin_cl_constant(source, &mut level)
+            && level == 0
+    }
+}
+
 /// # Safety
 /// Keep the offline device and Mesa types initialized until return.
 pub(crate) unsafe fn texel_fetch(dev: *mut Device) {
@@ -64,17 +88,14 @@ pub(crate) unsafe fn texel_fetch(dev: *mut Device) {
         let _shader = Nir::take(root).unwrap();
         let tex = nir_tex_instr_create(root, 1);
         let coords = pectin_cl_imm_ivec2(b, 0, 0);
-        check!(!pectin_cl_base(tex, true, false, coords), "missing level");
+        check!(!base_level(tex, true, false, coords), "missing level");
         let zero = pectin_cl_imm_int(b, 0);
-        check!(pectin_cl_base(tex, true, true, zero), "constant base");
-        check!(!pectin_cl_base(tex, false, true, zero), "sampled texture");
+        check!(base_level(tex, true, true, zero), "constant base");
+        check!(!base_level(tex, false, true, zero), "sampled texture");
         let two = pectin_cl_imm_int(b, 2);
-        check!(
-            !pectin_cl_base(tex, true, true, two),
-            "constant higher level"
-        );
+        check!(!base_level(tex, true, true, two), "constant higher level");
         let dynamic = pectin_cl_load_local_invocation_index(b);
-        check!(!pectin_cl_base(tex, true, true, dynamic), "dynamic level");
+        check!(!base_level(tex, true, true, dynamic), "dynamic level");
     }
 }
 
