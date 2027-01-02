@@ -13,7 +13,9 @@ use crate::memory::{self, Arena, Bounds, BufferUse, PageRange, PhysicalRun, TOKE
 use crate::performance::{self, BusyTime, ClientUsage, Clients, Utilization};
 use crate::queue::{self, Batch, Counters, Exception, History, MAX_BUFFERS, Outcome, Work};
 use crate::recovery::{self, Overflow, Reserve};
-use crate::submission::{self, CachePlan, Commands, Handles, Job, Mapping, SyncSpan};
+use crate::submission::{
+    self, CachePlan, Commands, DisplayMapping, Handles, Job, Mapping, ScreenBuffer, SyncSpan,
+};
 
 #[repr(C)]
 pub struct BufferTable<'a> {
@@ -101,6 +103,12 @@ const _: () = {
     assert!(offset_of!(Commands, render_end) == 12 && offset_of!(Commands, tiles) == 16);
     assert!(offset_of!(Commands, bytes) == 20 && offset_of!(Commands, state) == 24);
     assert!(size_of::<Mapping>() == 1);
+    assert!(Mapping::Invalid as u8 == 0 && Mapping::Reuse as u8 == 1 && Mapping::Map as u8 == 2);
+    assert!(size_of::<ScreenBuffer>() == 16 && align_of::<ScreenBuffer>() == 8);
+    assert!(offset_of!(ScreenBuffer, handle) == 0 && offset_of!(ScreenBuffer, gpu_va) == 4);
+    assert!(offset_of!(ScreenBuffer, aligned_size) == 8);
+    assert!(size_of::<DisplayMapping>() == 24 && align_of::<DisplayMapping>() == 8);
+    assert!(offset_of!(DisplayMapping, physical) == 0 && offset_of!(DisplayMapping, buffer) == 8);
 };
 
 /// # Safety
@@ -520,6 +528,23 @@ pub extern "C" fn pectin_gpu_mapping(
     size: u64,
 ) -> Mapping {
     submission::mapping(base, bytes, physical, handle, size)
+}
+
+/// # Safety
+/// Pass the original action, physical address and a distinct initialized
+/// buffer result or null. Lend one writable candidate slot exclusively.
+// SAFETY: map_screen_buffer holds the lock until publication and passes only
+// local copies. No reference to the shared screen slots crosses the ABI.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpu_resolve_mapping(
+    action: Mapping,
+    base: u64,
+    mapped: Option<&ScreenBuffer>,
+    candidate: &mut MaybeUninit<DisplayMapping>,
+) -> bool {
+    action.resolve(base, mapped.copied(), |replacement| {
+        candidate.write(replacement);
+    })
 }
 
 // SAFETY: C++ retains IOSurface references and passes layout values.

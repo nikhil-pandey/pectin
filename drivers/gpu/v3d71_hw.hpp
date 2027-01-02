@@ -29,6 +29,28 @@ struct BoCreateResult {
     uint64_t aligned_size;
 };
 
+static_assert(sizeof(BoCreateResult) == 16 && alignof(BoCreateResult) == 8);
+static_assert(offsetof(BoCreateResult, handle) == 0 && offsetof(BoCreateResult, gpu_va) == 4);
+static_assert(offsetof(BoCreateResult, aligned_size) == 8);
+
+// The BO table owns the underlying pages, including any previous generation.
+// Membership checks remain with the native authorization and TFU paths.
+struct DisplayMapping {
+    uint64_t physical;
+    BoCreateResult buffer;
+
+    constexpr bool owns(uint32_t handle) const noexcept {
+        return handle && buffer.handle == handle;
+    }
+
+    constexpr bool contains(uint32_t address) const noexcept {
+        return buffer.handle && address >= buffer.gpu_va &&
+               address - buffer.gpu_va < buffer.aligned_size;
+    }
+};
+static_assert(sizeof(DisplayMapping) == 24 && alignof(DisplayMapping) == 8);
+static_assert(offsetof(DisplayMapping, physical) == 0 && offsetof(DisplayMapping, buffer) == 8);
+
 bool init() noexcept;
 bool is_online() noexcept;
 

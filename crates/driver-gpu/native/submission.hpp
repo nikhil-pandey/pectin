@@ -4,10 +4,16 @@
 
 namespace pectin::v3d {
 
+struct DisplayMapping;
+struct BoCreateResult;
 enum class Mapping : uint8_t { Invalid, Reuse, Map };
+static_assert(sizeof(Mapping) == 1 && uint8_t(Mapping::Invalid) == 0);
+static_assert(uint8_t(Mapping::Reuse) == 1 && uint8_t(Mapping::Map) == 2);
 
 extern "C" Mapping pectin_gpu_mapping(uint64_t base, uint64_t bytes, uint64_t physical,
                                        uint32_t handle, uint64_t size) noexcept;
+extern "C" bool pectin_gpu_resolve_mapping(Mapping, uint64_t base, const BoCreateResult *,
+                                           DisplayMapping *candidate) noexcept;
 extern "C" bool pectin_gpu_conversion(uint32_t pitch, uint64_t size, uint32_t width, uint32_t height) noexcept;
 
 } // namespace pectin::v3d

@@ -5,7 +5,6 @@ exports_files(
         "address_index.hpp",
         "completion.hpp",
         "conversion.hpp",
-        "display_mapping.hpp",
         "recovery.hpp",
         "service_class.hpp",
         "submission.hpp",

@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 use crate::memory::{Arena, PageRange};
-use crate::submission::{Mapping, completion, conversion, mapping, submit_valid};
+use crate::submission::{
+    DisplayMapping, Mapping, ScreenBuffer, completion, conversion, mapping, submit_valid,
+};
 
 const BASE: u32 = 4096;
 const LIMIT: u32 = (1 << 20) - 16;
@@ -89,18 +91,62 @@ fn pages() {
 
 #[test]
 fn displays() {
-    // Physical addresses and aligned sizes reflect the native map callback.
     use Mapping::{Invalid, Map, Reuse};
-    assert!(matches!(mapping(0, 1, 0, 0, 0), Invalid));
-    assert!(matches!(mapping(1, 0, 0, 0, 0), Invalid));
-    assert!(matches!(mapping(1, 12, 0, 0, 0), Map));
-    assert!(matches!(mapping(1, 4096, 1, 1, 4096), Reuse));
-    assert!(matches!(mapping(2, 4097, 0, 0, 0), Map));
-    assert!(matches!(mapping(9, 8, 1, 1, 4096), Map));
-    // Mapping address 9 failed. The old front buffer is still available.
-    assert!(matches!(mapping(1, 8, 1, 1, 4096), Reuse));
-    assert!(matches!(mapping(1, 4097, 1, 1, 4096), Map));
-    assert!(matches!(mapping(3, 8, 1, 4, 8192), Map));
+    use core::cell::Cell;
+
+    // The mock page and two independent slots from gpu_host_test.cpp at
+    // 36682034. Only a new mapping invokes the native physical allocator.
+    let calls = Cell::new(0);
+    let mut front = DisplayMapping::default();
+    let mut back = DisplayMapping::default();
+    let mut out = ScreenBuffer::default();
+    let resolve =
+        |slot: &mut DisplayMapping, base, size, expected: Mapping, out: &mut ScreenBuffer| {
+            let action = mapping(
+                base,
+                size,
+                slot.physical,
+                slot.buffer.handle,
+                slot.buffer.aligned_size,
+            );
+            assert_eq!(action as u8, expected as u8);
+            let mapped = if matches!(action, Map) {
+                calls.set(calls.get() + 1);
+                (base != 9).then_some(ScreenBuffer {
+                    handle: calls.get(),
+                    gpu_va: 0xffff_e000,
+                    aligned_size: (size + 4095) & !4095,
+                })
+            } else {
+                None
+            };
+            if !action.resolve(base, mapped, |replacement| *slot = replacement) {
+                return false;
+            }
+            *out = slot.buffer;
+            true
+        };
+    assert!(!resolve(&mut front, 0, 1, Invalid, &mut out));
+    assert!(!resolve(&mut front, 1, 0, Invalid, &mut out));
+    assert_eq!(calls.get(), 0);
+    assert!(resolve(&mut front, 1, 12, Map, &mut out));
+    assert_eq!((out.handle, out.aligned_size), (1, 4096));
+    assert!(resolve(&mut front, 1, 4096, Reuse, &mut out));
+    assert_eq!(calls.get(), 1);
+    assert!(resolve(&mut back, 2, 4097, Map, &mut out));
+    assert_eq!(calls.get(), 2);
+    assert_eq!(
+        (back.buffer.gpu_va, back.buffer.aligned_size),
+        (0xffff_e000, 8192)
+    );
+    assert!(!resolve(&mut front, 9, 8, Map, &mut out));
+    assert_eq!((out.handle, front.buffer.handle), (2, 1));
+    assert!(resolve(&mut front, 1, 8, Reuse, &mut out));
+    assert_eq!((calls.get(), out.handle), (3, 1));
+    assert!(resolve(&mut front, 1, 4097, Map, &mut out));
+    assert_eq!(front.buffer.handle, 4);
+    assert!(resolve(&mut front, 3, 8, Map, &mut out));
+    assert_eq!((front.buffer.handle, back.buffer.handle), (5, 2));
 
     // Native code checks source identity, ownership and slot order.
     assert!(!conversion(63, 256, 16, 4));

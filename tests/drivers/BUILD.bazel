@@ -255,7 +255,6 @@ cc_test(
         "//drivers/gpu:address_index.hpp",
         "//drivers/gpu:completion.hpp",
         "//drivers/gpu:conversion.hpp",
-        "//drivers/gpu:display_mapping.hpp",
         "//drivers/gpu:recovery.hpp",
         "//drivers/gpu:submission.hpp",
         "//drivers/gpu:v3d71_hw.hpp",

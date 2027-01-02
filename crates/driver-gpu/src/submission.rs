@@ -191,10 +191,26 @@ impl Job<'_> {
 }
 
 #[repr(u8)]
+#[derive(Clone, Copy)]
 pub enum Mapping {
     Invalid,
     Reuse,
     Map,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ScreenBuffer {
+    pub handle: u32,
+    pub gpu_va: u32,
+    pub aligned_size: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DisplayMapping {
+    pub physical: u64,
+    pub buffer: ScreenBuffer,
 }
 
 pub fn mapping(base: u64, bytes: u64, physical: u64, handle: u32, size: u64) -> Mapping {
@@ -204,6 +220,30 @@ pub fn mapping(base: u64, bytes: u64, physical: u64, handle: u32, size: u64) -> 
         Mapping::Map
     } else {
         Mapping::Reuse
+    }
+}
+
+impl Mapping {
+    // The native driver maps a new physical buffer between planning and
+    // resolution. Leave the existing slot untouched on failure or reuse.
+    pub fn resolve(
+        self,
+        base: u64,
+        mapped: Option<ScreenBuffer>,
+        publish: impl FnOnce(DisplayMapping),
+    ) -> bool {
+        match self {
+            Self::Invalid => return false,
+            Self::Reuse => {}
+            Self::Map => {
+                let Some(buffer) = mapped else { return false };
+                publish(DisplayMapping {
+                    physical: base,
+                    buffer,
+                });
+            }
+        }
+        true
     }
 }
 

@@ -1,7 +1,7 @@
 /* Broadcom VideoCore VII (V3D 7.1.7) hardware driver implementation. */
 
 #include "v3d71_hw.hpp"
-#include "display_mapping.hpp"
+#include "../../crates/driver-gpu/native/submission.hpp"
 #include "conversion.hpp"
 #include "address_index.hpp"
 #include "recovery.hpp"
@@ -1371,7 +1371,20 @@ bool import_iosurface(uint32_t surface_id, task_t task, uintptr_t owner, BoCreat
 bool map_screen_buffer(uint32_t display, uint32_t index, uint64_t base, size_t bytes, BoCreateResult &out) noexcept {
     if (!g.online || display > 1u || index > 1u) return false;
     kpi_IOLockLock(g.lock);
-    const bool ok = g.screens[display][index].resolve(base, bytes, out, map_phys_bo_locked);
+    auto &slot = g.screens[display][index];
+    const auto action = pectin_gpu_mapping(base, bytes, slot.physical, slot.buffer.handle, slot.buffer.aligned_size);
+    const auto *bo = action == Mapping::Map ? map_phys_bo_locked(base, bytes) : nullptr;
+    BoCreateResult mapped;
+    if (bo) mapped = {bo->handle, bo->gpu_va, bo->size_bytes};
+    DisplayMapping candidate;
+    const bool ok = pectin_gpu_resolve_mapping(action, base, bo ? &mapped : nullptr, &candidate);
+    if (ok) {
+        if (bo) {
+            slot.physical = candidate.physical;
+            slot.buffer = {candidate.buffer.handle, candidate.buffer.gpu_va, candidate.buffer.aligned_size};
+        }
+        out = slot.buffer;
+    }
     kpi_IOLockUnlock(g.lock);
     return ok;
 }

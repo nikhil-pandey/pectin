@@ -41,6 +41,17 @@ the requested prefix of the seven status words, with the wait result taken from 
 any mapping or wait. The [native adapter](../driver-display/native/direct.hpp) owns the task references,
 mapping, rollback and calls into the display. Rust packs the returned buffer and tint records.
 
+The [screen mapping policy](src/submission.rs) decides whether to reuse a slot or request a physical
+mapping. The driver holds the buffer lock through allocation and publication. A successful replacement
+fills a private candidate before the driver publishes the physical address, handle, GPU address and
+aligned size. A failed allocation preserves the previous slot and caller output.
+
+One synchronization question remains open. At `36682034`, [`map_screen_buffer`](../../drivers/gpu/v3d71_hw.cpp)
+updated the screen slots under `g.lock`. In the same file, `submit_tfu` checked the slots for presentation
+statistics after releasing `g.lock` while still holding `g.hw_lock`. The local lock scopes alone do not
+establish whether callers serialize these paths. Verify whether a replacement can overlap the statistics
+read during the final Pi pass. This port retains both lock scopes and keeps live screen slots in C++.
+
 The [Rust host workloads](src/tests.rs) cover memory, job validation, queue pairing and recovery.
 [Allocation and submission](src/tests/allocation.rs) exercise fragmented arenas, mapping and input checks.
 [Diagnostics](src/tests/diagnostics.rs) build the copy and compute requests and check timing, data patterns

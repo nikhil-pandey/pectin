@@ -1,6 +1,5 @@
 #include "recovery.hpp"
 #include "submission.hpp"
-#include "display_mapping.hpp"
 #include "conversion.hpp"
 #include "address_index.hpp"
 #include <cassert>
@@ -201,29 +200,21 @@ static void jobs() {
            output[2] == 0x100000000ull && output[3] == 96);
 }
 
-static void displays() {
-    using namespace pectin::v3d;
-    DisplayMapping front{}, back{};
-    BoCreateResult out{};
-    struct Page { uint32_t handle, gpu_va; size_t size_bytes; } page{};
-    unsigned calls = 0;
-    auto map = [&](uint64_t base, size_t size) -> Page * {
-        ++calls;
-        if (base == 9) return nullptr;
-        page = {calls, 0xffffe000, (size + 4095) & ~size_t(4095)};
-        return &page;
-    };
-    assert(!front.owns(0) && !front.contains(0));
-    assert(!front.resolve(0, 1, out, map) && !front.resolve(1, 0, out, map) && !calls);
-    assert(front.resolve(1, 12, out, map) && out.handle == 1 && out.aligned_size == 4096);
-    assert(front.contains(0xffffe000) && front.contains(0xffffefff));
-    assert(!front.contains(0xffffdfff) && !front.contains(0xfffff000));
-    assert(front.resolve(1, 4096, out, map) && calls == 1);
-    assert(back.resolve(2, 4097, out, map) && calls == 2 && back.contains(0xffffffff));
-    assert(!front.resolve(9, 8, out, map) && out.handle == 2 && front.owns(1));
-    assert(front.resolve(1, 8, out, map) && calls == 3 && out.handle == 1);
-    assert(front.resolve(1, 4097, out, map) && front.owns(4) && !front.owns(1));
-    assert(front.resolve(3, 8, out, map) && front.owns(5) && back.owns(2));
+// The hardware driver still checks membership when authorizing a buffer
+// and recording TFU presents. Preserve its exact address boundaries.
+namespace {
+using pectin::v3d::DisplayMapping;
+constexpr DisplayMapping empty{};
+constexpr DisplayMapping front{1, {1, 0xffffe000, 4096}};
+constexpr DisplayMapping back{2, {2, 0xffffe000, 8192}};
+constexpr DisplayMapping larger{1, {4, 0xffffe000, 8192}};
+constexpr DisplayMapping replaced{3, {5, 0xffffe000, 4096}};
+static_assert(!empty.owns(0) && !empty.contains(0));
+static_assert(front.contains(0xffffe000) && front.contains(0xffffefff));
+static_assert(!front.contains(0xffffdfff) && !front.contains(0xfffff000));
+static_assert(back.contains(0xffffffff) && front.owns(1));
+static_assert(larger.owns(4) && !larger.owns(1));
+static_assert(replaced.owns(5) && back.owns(2));
 }
 
 static void coherency() {
@@ -346,7 +337,6 @@ int main() {
     converted_sources();
     coherency();
     recovery();
-    displays();
     jobs();
     addresses();
     puts("PASS GPU reset, tile retirement, job replies, display mappings, page reuse and job layouts");
