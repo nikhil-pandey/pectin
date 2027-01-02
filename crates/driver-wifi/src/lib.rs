@@ -39,7 +39,15 @@ mod station;
 mod station_ffi;
 #[cfg(target_os = "none")]
 mod wcl_ffi;
+#[cfg(any(test, target_os = "none"))]
+mod wipe;
 mod worker;
+#[cfg(any(test, target_os = "none"))]
+mod wpa2;
+#[cfg(any(test, target_os = "none"))]
+mod wpa2_auth;
+#[cfg(target_os = "none")]
+mod wpa2_ffi;
 
 #[cfg(test)]
 mod tests;

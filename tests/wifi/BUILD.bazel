@@ -30,42 +30,26 @@ _STATION_ADAPTERS = [
     "station_scan.hpp",
 ]
 
-# The local suite passes private calibration files and firmware trees to
-# driver-wifi:unit outside Bazel. These probes need only public fixtures.
+# Both builds still exercise the native control link against the hosted card.
 [
     cc_test(
-        name = suite + "_" + implementation,
+        name = "link_" + implementation,
         size = "small",
-        srcs = ["test_wifi_" + suite + ".cpp"] + sources + (
-            ["//crates/driver-wifi:native/" + header for header in adapters] if implementation == "rust" else []
+        srcs = _HOST + _STATION + [
+            "test_wifi_link.cpp",
+            "//:drivers/wifi/cyw43455_firmware.hpp",
+            "//crates/driver-wifi:native/firmware.hpp",
+            "//:drivers/wifi/cyw43455_link.cpp",
+            "//:drivers/wifi/cyw43455_link.hpp",
+            "//:drivers/wifi/sdio_bcm2712_dat1.hpp",
+        ] + (
+            ["//crates/driver-wifi:native/" + header for header in _STATION_ADAPTERS] if implementation == "rust" else []
         ),
-        copts = _HOST_COPTS if suite == "link" else _COPTS,
+        copts = _HOST_COPTS,
         local_defines = ["PECTIN_RUST_WIFI"] if implementation == "rust" else [],
         visibility = ["//crates/driver-wifi:__pkg__"],
-        # Native WPA2 includes the station headers but calls no Rust driver entries.
-        deps = ["//crates/driver-wifi"] if implementation == "rust" and suite != "native_wpa2" else [],
+        deps = ["//crates/driver-wifi"] if implementation == "rust" else [],
     )
-    for suite, sources, adapters in [
-        (
-            "link",
-            _HOST + _STATION + [
-                "//:drivers/wifi/cyw43455_firmware.hpp",
-                "//crates/driver-wifi:native/firmware.hpp",
-                "//:drivers/wifi/cyw43455_link.cpp",
-                "//:drivers/wifi/cyw43455_link.hpp",
-                "//:drivers/wifi/sdio_bcm2712_dat1.hpp",
-            ],
-            _STATION_ADAPTERS,
-        ),
-        (
-            "native_wpa2",
-            _STATION + [
-                "//:drivers/wifi/wifi_native_wpa2.cpp",
-                "//:drivers/wifi/wifi_native_wpa2.hpp",
-            ],
-            _STATION_ADAPTERS,
-        ),
-    ]
     for implementation in [
         "cpp",
         "rust",

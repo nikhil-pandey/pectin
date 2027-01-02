@@ -29,6 +29,13 @@ the compiled workload, keeping private inputs outside Bazel.
 capabilities and signal measurements. Both groups call the same Rust record writers and parsers as production.
 These cases replace the remaining SDIO fixture from `tests/wifi/test_wifi_sdio.cpp` at `175d7bb3`.
 
+The [WPA2 station](src/wpa2.rs) and [packet authentication](src/wpa2_auth.rs) use the key provided by
+macOS for firmware 7.45.265. The [worker boundary](src/wpa2_ffi.rs) borrows each frame and retains the
+existing platform AES block operation. The seed counter survives reset. The station waits for the
+association request's RSN element before sending message 2. The [three original cases](src/tests/wpa2.rs)
+cover both arrival orders, replacement of a pending message and a fresh join.
+[P057](../../docs/issues/open/057-wifi-association-read.md) tracks missing firmware association data.
+
 The [boot adapter](src/boot_ffi.rs) borrows each property under `/chosen` until its descriptor has been decoded.
 The Wi-Fi reservation ends at the Bluetooth HCD. Firmware CRC32 excludes the last word's padding, and the
 firmware tree is copied to RAM before parsing. [Mapping](../kernel-iokit/src/mmio.rs) performs aligned

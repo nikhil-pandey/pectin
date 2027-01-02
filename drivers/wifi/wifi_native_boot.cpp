@@ -4,7 +4,7 @@
 #include "aes_accel.hpp"
 #include "reports.hpp"
 #include "wifi_native_skywalk.hpp"
-#include "wifi_native_wpa2.hpp"
+#include "wpa2.hpp"
 #include "apple_wcl.hpp"
 #include "worker.hpp"
 
@@ -159,7 +159,7 @@ void confirm_assoc_rsn(NativeStation &station) noexcept {
         return;
     }
     Wpa2Supplicant::Result res{};
-    station.wpa2.set_assoc_rsn({rsn, rsn_bytes}, res);
+    pectin_wifi_wpa2_associated(&station.wpa2, {rsn, rsn_bytes}, &res);
     send_reply(station, res);
     erase_secret(&res, sizeof(res));
 }
@@ -169,9 +169,9 @@ void receive_frame(void *context, ByteView frame) noexcept {
     auto &endpoint = station.endpoint;
     const auto st = station.radio.station();
     const bool is_eapol = eapol_frame(frame);
-    if (is_eapol && station.wpa2.armed()) {
+    if (is_eapol && station.wpa2.armed) {
         Wpa2Supplicant::Result res{};
-        station.wpa2.process_eapol(frame, pectin::aes::aes128_decrypt_block, res);
+        pectin_wifi_wpa2_receive(&station.wpa2, frame, pectin::aes::aes128_decrypt_block, &res);
         send_reply(station, res);
         erase_secret(&res, sizeof(res));
         return;
@@ -189,7 +189,7 @@ void receive_frame(void *context, ByteView frame) noexcept {
 }
 
 [[gnu::cold, clang::minsize]] void dispose(NativeStation *station) noexcept {
-    station->wpa2.reset();
+    pectin_wifi_wpa2_reset(&station->wpa2);
     erase_secret(&station->pending_eapol, sizeof(station->pending_eapol));
     erase_secret(station->last_join_request, sizeof(station->last_join_request));
     erase_secret(station->endpoint.cached_pmk, sizeof(station->endpoint.cached_pmk));
@@ -280,8 +280,8 @@ void service_roam(NativeStation &station, ControlLink::Station &prev_state) noex
     unsigned rsn_len = 0;
     if (have_pmk && station.radio.confirm_wpa2_roam(new_bss, rsn, rsn_len)) {
         erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
-        station.wpa2.reset();
-        const bool armed = station.wpa2.arm(pmk, new_bss.bssid, active_mac, {rsn, rsn_len}, now_usec());
+        pectin_wifi_wpa2_reset(&station.wpa2);
+        const bool armed = pectin_wifi_wpa2_arm(&station.wpa2, pmk, new_bss.bssid, active_mac, {rsn, rsn_len}, now_usec());
         erase_secret(pmk, sizeof(pmk));
         if (armed) {
             kpi_IOLockLock(endpoint.lock);
@@ -295,7 +295,7 @@ void service_roam(NativeStation &station, ControlLink::Station &prev_state) noex
         }
     }
     erase_secret(pmk, sizeof(pmk));
-    station.wpa2.reset();
+    pectin_wifi_wpa2_reset(&station.wpa2);
     erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
     (void)station.radio.disconnect();
     kpi_IOLockLock(endpoint.lock);
@@ -324,7 +324,7 @@ void service_leave_and_abort(NativeStation &station, ControlLink::Station &prev_
     const bool was_joining = (prev_state == ControlLink::Station::Joining);
     const bool was_up = (prev_state == ControlLink::Station::Associated ||
                          prev_state == ControlLink::Station::Connected);
-    station.wpa2.reset();
+    pectin_wifi_wpa2_reset(&station.wpa2);
     erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
     erase_secret(station.last_join_request, sizeof(station.last_join_request));
     station.have_last_join = false;
@@ -452,7 +452,7 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
         station.join_retries = 0;
     }
     station.roam_pending = false;
-    station.wpa2.reset();
+    pectin_wifi_wpa2_reset(&station.wpa2);
     erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
     if (was_up) {
         kpi_IOLockLock(endpoint.lock);
@@ -474,7 +474,7 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
         kpi_IOLockLock(endpoint.lock);
         mem_copy(active_mac, endpoint.radio_address, sizeof(active_mac));
         kpi_IOLockUnlock(endpoint.lock);
-        (void)station.wpa2.arm(pmk, selected.bssid, active_mac, {}, now_usec());
+        (void)pectin_wifi_wpa2_arm(&station.wpa2, pmk, selected.bssid, active_mac, {}, now_usec());
     }
     erase_secret(pmk, sizeof(pmk));
     if (!submitted) {
@@ -530,7 +530,7 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
     uint8_t bssid[6];
     mem_copy(bssid, station.radio.bssid(), 6);
     if (cur == ControlLink::Station::Associated) {
-        if (station.wpa2.armed()) confirm_assoc_rsn(station);
+        if (station.wpa2.armed) confirm_assoc_rsn(station);
         int16_t noise = 0;
         const bool got_noise = station.radio.read_noise(noise);
         const bool host_rsn = !station.radio.fw_supplicant();
@@ -612,7 +612,7 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
             ++station.join_retries;
             klog("[pectin:wifi] native WCL association failed (reason=%u), retrying (%u/2)\n",
                  reason, station.join_retries);
-            station.wpa2.reset();
+            pectin_wifi_wpa2_reset(&station.wpa2);
             erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
             (void)station.radio.disconnect();
             kpi_IOSleep(100);
@@ -637,7 +637,7 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
             const auto notice = is_deauth ? WclNotice::Deauthenticated : WclNotice::Disassociated;
             pectin_wifi_notify(&endpoint.wcl, notice, bssid, reason);
         }
-        station.wpa2.reset();
+        pectin_wifi_wpa2_reset(&station.wpa2);
         (void)station.radio.disconnect();
         prev_state = ControlLink::Station::Idle;
         return;
@@ -746,7 +746,7 @@ bool restart_firmware(NativeStation &station, bool irq_ok, ControlLink::Station 
     erase_secret(endpoint.key_ring, sizeof(endpoint.key_ring));
     endpoint.key_head = endpoint.key_tail = 0;
     kpi_IOLockUnlock(endpoint.lock);
-    station.wpa2.reset();
+    pectin_wifi_wpa2_reset(&station.wpa2);
     erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
     erase_secret(station.last_join_request, sizeof(station.last_join_request));
     station.have_last_join = false;

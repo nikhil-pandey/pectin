@@ -9,10 +9,11 @@
 On December 28, 2026, review of the [station worker](../../../drivers/wifi/wifi_native_boot.cpp) found that
 `confirm_assoc_rsn` runs once on the transition to Associated. If the
 [firmware read](../../../drivers/wifi/cyw43455_link.cpp) returns no RSN element, the worker still reports
-association and records the transition. The [supplicant](../../../drivers/wifi/wifi_native_wpa2.cpp) waits
+association and records the transition. The [supplicant](../../../crates/driver-wifi/src/wpa2.rs) waits
 for that element before replying to message 1. A transient read failure could stall this join until a new attempt.
-The [handshake tests](../../../tests/wifi/test_wifi_native_wpa2.cpp) passed with the element supplied before
-and after message 1. They do not exercise a failed firmware read in the worker.
+The original C++ handshake tests passed with the element supplied before and after message 1.
+The [ported tests](../../../crates/driver-wifi/src/tests/wpa2.rs) retain these cases. Neither version
+exercises a failed firmware read in the worker.
 
 ## Next check
 

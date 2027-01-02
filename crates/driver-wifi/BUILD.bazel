@@ -41,6 +41,7 @@ rust_test(
         "src/tests/sdio.rs",
         "src/tests/skywalk.rs",
         "src/tests/wcl.rs",
+        "src/tests/wpa2.rs",
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
@@ -64,15 +65,7 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/driver-bluetooth:unit",
-    ] + [
-        "//tests/wifi:" + suite + "_" + implementation
-        for suite in [
-            "link",
-            "native_wpa2",
-        ]
-        for implementation in [
-            "cpp",
-            "rust",
-        ]
+        "//tests/wifi:link_cpp",
+        "//tests/wifi:link_rust",
     ],
 )

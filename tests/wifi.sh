@@ -12,10 +12,8 @@ bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOO
 unit="$out/bazel-bin/crates/driver-wifi/unit"
 "$unit"
 binaries="$out/bazel-bin/tests/wifi"
-for suite in native_wpa2 link; do
-    "$binaries/${suite}_cpp"
-    "$binaries/${suite}_rust"
-done
+"$binaries/link_cpp"
+"$binaries/link_rust"
 # Supply local inputs only to the compiled Rust workload.
 PECTIN_WIFI_NVRAM="$firmware/brcmfmac43455-sdio.txt" \
     "$unit" --ignored --exact tests::board::calibration_file

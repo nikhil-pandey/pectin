@@ -49,8 +49,6 @@ exports_files(
         "drivers/wifi/cyw43455_station.hpp",
         "drivers/wifi/sdio_bcm2712.hpp",
         "drivers/wifi/sdio_bcm2712_dat1.hpp",
-        "drivers/wifi/wifi_native_wpa2.cpp",
-        "drivers/wifi/wifi_native_wpa2.hpp",
     ],
     visibility = ["//tests/wifi:__pkg__"],
 )
