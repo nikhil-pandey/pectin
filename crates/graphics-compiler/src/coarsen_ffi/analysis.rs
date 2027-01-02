@@ -43,10 +43,10 @@ const _: () = {
 };
 
 // SAFETY: compiler_abi.c checks the cursor and publishes the immutable
-// wg_operations table. Validation lends the job's original template.
+// wg_operations table. Validation writes only the private variant.
 unsafe extern "C" {
     static pectin_cs_workgroup_ops: *const c_void;
-    fn pectin_cs_validate_variant(job: Context) -> Context;
+    fn pectin_cs_validate_variant(shader: Context, units: u32);
 }
 
 pub(super) fn workgroup<'a>() -> Read<'a> {
@@ -163,11 +163,19 @@ pub(crate) unsafe fn scan(shader: Context, buffers: u32) -> Usage {
 }
 
 /// # Safety
-/// Supply the locked job and its fully lowered shader for validation.
-/// Cleanup must synchronously apply each requested pass to the clone.
-pub(crate) unsafe fn uneven(job: Context, cleanup: Apply) -> bool {
-    // SAFETY: Validation precedes cloning the original template.
-    unsafe { divergence(pectin_cs_validate_variant(job), cleanup) }
+/// Supply the exclusively owned shader after lowering, its final texture
+/// count and the immutable template. Cleanup operates on a private clone.
+pub(crate) unsafe fn uneven(
+    shader: Context,
+    units: u32,
+    template: Context,
+    cleanup: Apply,
+) -> bool {
+    // SAFETY: Validate the finished variant before cloning its template.
+    unsafe {
+        pectin_cs_validate_variant(shader, units);
+        divergence(template, cleanup)
+    }
 }
 
 /// # Safety

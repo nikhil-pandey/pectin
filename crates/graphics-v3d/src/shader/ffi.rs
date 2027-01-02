@@ -805,7 +805,6 @@ pub unsafe fn compatible(candidate: *const c_void, inputs: LenderInputs<'_>) -> 
 }
 
 /// The Metal compiler lends a device and an exclusive output slot.
-#[repr(C)]
 pub struct ComputeStage {
     device: *mut Device,
     shader: Ptr,
@@ -814,15 +813,19 @@ pub struct ComputeStage {
     mask: u32,
 }
 
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<ComputeStage>() == 40 && align_of::<ComputeStage>() == 8);
-    assert!(offset_of!(ComputeStage, device) == 0 && offset_of!(ComputeStage, shader) == 8);
-    assert!(offset_of!(ComputeStage, output) == 16 && offset_of!(ComputeStage, log) == 24);
-    assert!(offset_of!(ComputeStage, mask) == 32);
-};
-
 impl ComputeStage {
+    /// Record the compiler's private NIR clone and its eventual output.
+    /// Only compile dereferences these handles, under the caller's lock.
+    pub fn new(device: Ptr, shader: Ptr, output: *mut ComputeStorage, log: Ptr, mask: u32) -> Self {
+        Self {
+            device: device.cast(),
+            shader,
+            output: output.cast(),
+            log,
+            mask,
+        }
+    }
+
     /// The private NIR clone and its destination belong to the same request.
     /// Only the pipeline address remains usable after compilation starts.
     #[cfg(feature = "compiler-test")]

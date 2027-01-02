@@ -30,13 +30,11 @@ impl Submission {
     /// with exclusive access to the diagnostic and the selected output slot.
     pub(super) unsafe fn resolve(&self, index: u32, key: &VariantKey) -> bool {
         let (error, capacity) = self.output.diagnostic();
-        let mut cursor = cache::Cursor::new();
-        // SAFETY: Keep the context stationary and the key live until the
-        // lookup finishes. Each planned index has a dedicated result slot.
+        // SAFETY: The key stays live until the lookup finishes. Each
+        // planned box has a dedicated result slot.
         unsafe {
-            let request = cursor.request(
-                self.pipeline.cast(),
-                key,
+            let request = cache::Request::new(
+                self.pipeline,
                 error,
                 capacity,
                 self.variants[index as usize].as_ptr(),

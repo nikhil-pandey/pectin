@@ -17,8 +17,6 @@ _Static_assert(sizeof(struct compute_fetches) == 8 && _Alignof(struct compute_fe
                "compute_fetches");
 
 struct mf_device;
-struct mf_compute_pipeline;
-struct nir_shader;
 struct pectin_pending_ops;
 
 /* The adapter owns this immutable table. Rust attaches the caller's user
@@ -44,90 +42,24 @@ _Static_assert(sizeof(struct pectin_cs_state) == 80 && _Alignof(struct pectin_cs
                "compiler_ffi/startup.rs");
 extern const struct pectin_cs_state pectin_cs_state;
 
-struct pectin_cs_usage {
-   uint32_t buf_used_mask, buf_write_mask;
-   uint32_t tex_read_mask, tex_write_mask, tex_query_mask, smp_mask;
-   bool retile_ok, coarsen_ok, has_subgroup, has_barrier, bar_in_loop, bar_if_phi;
-};
-
-_Static_assert(sizeof(struct pectin_cs_usage) == 32 && _Alignof(struct pectin_cs_usage) == 4 &&
-               offsetof(struct pectin_cs_usage, buf_used_mask) == 0 &&
-               offsetof(struct pectin_cs_usage, buf_write_mask) == 4 &&
-               offsetof(struct pectin_cs_usage, tex_read_mask) == 8 &&
-               offsetof(struct pectin_cs_usage, tex_write_mask) == 12 &&
-               offsetof(struct pectin_cs_usage, tex_query_mask) == 16 &&
-               offsetof(struct pectin_cs_usage, smp_mask) == 20 &&
-               offsetof(struct pectin_cs_usage, retile_ok) == 24 &&
-               offsetof(struct pectin_cs_usage, coarsen_ok) == 25 &&
-               offsetof(struct pectin_cs_usage, has_subgroup) == 26 &&
-               offsetof(struct pectin_cs_usage, has_barrier) == 27 &&
-               offsetof(struct pectin_cs_usage, bar_in_loop) == 28 &&
-               offsetof(struct pectin_cs_usage, bar_if_phi) == 29, "pectin_cs_usage");
-
 /* Apply each pass synchronously to the private clone. Optimization passes
  * report progress so Rust can repeat the full sequence until stable. */
 enum {
    CS_LOWER_VARS_TO_SSA, CS_COPY_PROP, CS_REMOVE_PHIS, CS_CONSTANT_FOLDING, CS_DEAD_CF,
-   CS_DCE, CS_CONVERT_TO_LCSSA, CS_DIVERGENCE_ANALYSIS, CS_REMOVE_DEAD_VARIABLES, CS_ALGEBRAIC,
+   CS_DCE, CS_CONVERT_TO_LCSSA, CS_DIVERGENCE_ANALYSIS, CS_REMOVE_DEAD_VARIABLES, CS_ALGEBRAIC, CS_LOWER_RETURNS,
 };
 
-/* Rust walks the private list under the compiler lock, reading the
- * successor before releasing each node during teardown.
- * Lookups keep keys immutable. Teardown frees each record after advancing.
- * The allocator copies the immutable key. Rust links the variant before
- * lowering. Compile consumes the NIR clone on either outcome. */
-#define PECTIN_CS_KEY_BYTES 560
-struct variant;
-struct variant_key;
-/* Begin one box at a time under the lock. The cursor may only read the
- * temporary key during this request. Current is its selected list node.
- * Output is a separate exclusive slot for the resolved node or NULL. */
-struct pectin_cs_request {
-   void *context;
-   struct variant **current;
-   struct variant **output;
-   struct variant **head;
-   uint32_t *count;
-   const char *name;
-   char *error;
-   size_t capacity;
-   const bool *failed;
-   uint32_t exact, writes;
-};
-/* The backend takes the NIR root and borrows the other fields. */
-struct pectin_cs_target {
-   struct mf_device *device;
-   struct nir_shader *shader;
-   struct mf_compute_pipeline *output;
-   FILE *log;
-   uint32_t mask;
-};
-_Static_assert(sizeof(struct pectin_cs_target) == 40 && _Alignof(struct pectin_cs_target) == 8 &&
-               offsetof(struct pectin_cs_target, device) == 0 && offsetof(struct pectin_cs_target, shader) == 8 &&
-               offsetof(struct pectin_cs_target, output) == 16 && offsetof(struct pectin_cs_target, log) == 24 &&
-               offsetof(struct pectin_cs_target, mask) == 32,
-               "pectin_cs_target");
 struct pectin_cs_passes;
 struct pectin_nir_pass;
 struct pectin_cs_cache_ops {
    bool (*cleanup)(void *, uint8_t pass);
    const struct pectin_cs_passes *passes;
-   struct pectin_cs_target (*target)(void *, bool);
    void (*open)(void *job, uint8_t kind, struct pectin_nir_pass *);
-   bool (*lower)(void *, uint32_t forbidden);
    void (*log)(const char *, ...);
 };
-_Static_assert(sizeof(struct pectin_cs_request) == 80 && _Alignof(struct pectin_cs_request) == 8 &&
-               offsetof(struct pectin_cs_request, context) == 0 && offsetof(struct pectin_cs_request, current) == 8 &&
-               offsetof(struct pectin_cs_request, output) == 16 && offsetof(struct pectin_cs_request, head) == 24 &&
-               offsetof(struct pectin_cs_request, count) == 32 && offsetof(struct pectin_cs_request, name) == 40 &&
-               offsetof(struct pectin_cs_request, error) == 48 && offsetof(struct pectin_cs_request, capacity) == 56 &&
-               offsetof(struct pectin_cs_request, failed) == 64 && offsetof(struct pectin_cs_request, exact) == 72 &&
-               offsetof(struct pectin_cs_request, writes) == 76, "pectin_cs_request");
-_Static_assert(sizeof(struct pectin_cs_cache_ops) == 48 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_cache_ops) == 32 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
                offsetof(struct pectin_cs_cache_ops, cleanup) == 0 && offsetof(struct pectin_cs_cache_ops, passes) == 8 &&
-               offsetof(struct pectin_cs_cache_ops, target) == 16 && offsetof(struct pectin_cs_cache_ops, open) == 24 &&
-               offsetof(struct pectin_cs_cache_ops, lower) == 32 && offsetof(struct pectin_cs_cache_ops, log) == 40,
+               offsetof(struct pectin_cs_cache_ops, open) == 16 && offsetof(struct pectin_cs_cache_ops, log) == 24,
                "pectin_cs_cache_ops");
 
 #endif

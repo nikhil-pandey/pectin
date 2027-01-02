@@ -45,7 +45,8 @@ Mesa directly to print a shader when requested.
 [Compute dispatch](src/compiler_ffi.rs) waits for conflicting render work before resolving each planned box
 through the [variant cache](src/compiler_ffi/cache.rs). A cache miss inserts the full key before lowering.
 Rust publishes the result in that same record. A repeat request reports a previous failure without retrying it.
-Rust allocates and walks the locked list directly. It selects the texture mask, runs the cleanup
+Rust allocates and walks the locked list directly. It clones the template and lends the key and
+texture outputs to the [lowering context](src/sampling_nir/lower.rs). It selects the texture mask, runs the cleanup
 passes before hoisting and reads the resulting shared size before placing threadgroup buffers. V3D takes
 the clone directly from Rust on both success and failure. Teardown saves the next node before releasing any
 compiled program and freeing the current record. Only after unlocking does it release the template and pipeline.
@@ -129,8 +130,9 @@ The [flush workload](src/sampling_nir/lower/workload/flush.rs) compares cloned s
 [independent reference](src/texture/format/reference/flush.rs) for all sixteen slice formats. It checks
 partial replacements, failure flags and diagnostics as well as the serialized store and loop instructions.
 
-[Pipeline queries](src/compiler_ffi/metadata.rs) borrow the immutable prefix of the compute pipeline. Rust and
-the native adapter check the entire pipeline and variant layouts. Rust reads the published
+[Pipeline queries](src/compiler_ffi/metadata.rs) borrow the immutable prefix of the compute pipeline.
+Rust owns the entire pipeline and variant records. The native pass cursor borrows only the
+[shader and lowering context](src/coarsen_ffi/passes.rs) during a traversal. Rust reads the published
 [AIR record](../graphics-air/src/nir/interface.rs) and usage scan directly for properties, threadgroup buffers,
 tile planning and argument bindings. A missing binding leaves the caller's output untouched. Render stages
 share the same lookup through a native projection of their AIR records. Mesa still supplies the live shader's

@@ -111,57 +111,6 @@ struct rp_unit {
    uint8_t smp;   /* sampler key index (argument samplers, then inline), 0xff = none (read) */
 };
 
-struct variant_key {
-   uint32_t raster_reads;
-   uint32_t local[3];
-   uint32_t whole[3];             /* of a whole group; local is smaller for a partial one (pectin_cs_plan) */
-   uint8_t bounded;               /* dispatchThreads: guard against the thread count */
-   uint8_t coarsened;             /* virtual threadgroup > 256 coarsened onto 256x1x1 HW WG */
-   uint16_t ib_w, ib_h;           /* explicit compute imageblock dimensions (0 = none) */
-   uint16_t tg_len[MFCS_MAX_TG_BUFFERS]; /* [[threadgroup(n)]] buffer bytes (16-aligned, 0 = unused) */
-   uint8_t tex_fmt[MFCS_MAX_TEXTURES];   /* one-based format key, 0 = unused */
-   uint32_t tex_swz[MFCS_MAX_TEXTURES];  /* normalized read swizzle, zero for identity */
-   struct sampler_key smp[MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS];   /* + inline samplers */
-};
-
-struct variant {
-   float us_per_wg;      /* measured GPU time of one workgroup, the highest of late; 0 = not run yet */
-   float peak_us;        /* the highest ever */
-   bool uneven;          /* has a loop that runs a different number of times per thread */
-   struct variant_key key;
-   struct mf_compute_pipeline cp;
-   struct rp_unit units[MF_CS_MAX_TEXTURES];
-   struct compute_fetches fetches;
-   uint32_t nunits;
-   bool ok;
-   struct variant *next;
-};
-
-struct mfcs_pipeline {
-   nir_shader *tmpl;
-   struct mf_air_info info;
-   char name[128];
-   struct pectin_cs_usage usage;
-   uint32_t exact_tex_mask;   /* mfcs_pipeline_set_exact_sampling */
-   struct variant *variants;
-   uint32_t nvariants;
-};
-
-/* Rust allocates and walks these records. Native lowering and dispatch
- * borrow the same storage under the compiler lock. */
-_Static_assert(sizeof(struct variant) == 696 && _Alignof(struct variant) == 8 &&
-               offsetof(struct variant, us_per_wg) == 0 && offsetof(struct variant, peak_us) == 4 &&
-               offsetof(struct variant, uneven) == 8 && offsetof(struct variant, key) == 12 &&
-               offsetof(struct variant, cp) == 576 && offsetof(struct variant, units) == 640 &&
-               offsetof(struct variant, fetches) == 672 && offsetof(struct variant, nunits) == 680 &&
-               offsetof(struct variant, ok) == 684 && offsetof(struct variant, next) == 688,
-               "compute variant storage");
-/* The immutable prefix ends before the sampling override and variant list. */
-_Static_assert(_Alignof(struct mfcs_pipeline) == 8 && offsetof(struct mfcs_pipeline, tmpl) == 0 &&
-               offsetof(struct mfcs_pipeline, info) == 8 && offsetof(struct mfcs_pipeline, name) == 712 &&
-               offsetof(struct mfcs_pipeline, usage) == 840 && offsetof(struct mfcs_pipeline, exact_tex_mask) == 872 &&
-               offsetof(struct mfcs_pipeline, variants) == 880 && offsetof(struct mfcs_pipeline, nvariants) == 888 &&
-               sizeof(struct mfcs_pipeline) == 896, "compute pipeline storage");
 _Static_assert(sizeof(struct mfcs_arg_resource) == 8 && _Alignof(struct mfcs_arg_resource) == 4 &&
                offsetof(struct mfcs_arg_resource, offset) == 0 && offsetof(struct mfcs_arg_resource, buffer) == 4 &&
                offsetof(struct mfcs_arg_resource, slot) == 5 && offsetof(struct mfcs_arg_resource, sampler) == 6,
@@ -190,8 +139,7 @@ _Static_assert(sizeof(nir_intrinsic_info) == 136 && _Alignof(nir_intrinsic_info)
                offsetof(nir_intrinsic_info, name) == 0 && offsetof(nir_intrinsic_info, num_srcs) == 8 &&
                sizeof(((nir_intrinsic_info *)0)->num_srcs) == 1 && nir_num_intrinsics == 965,
                "Mesa intrinsic operand table");
-_Static_assert(MESA_SHADER_COMPUTE == 5 && sizeof(((struct mfcs_pipeline *)0)->name) == 128,
-               "compute stage and name");
+_Static_assert(MESA_SHADER_COMPUTE == 5, "compute stage");
 
 /* Render translation borrows both stages from the native pipeline. */
 struct pectin_air_stage {
@@ -693,17 +641,15 @@ pectin_fixture_merge_sources(nir_builder *b, unsigned *predecessors)
 }
 #endif
 
+/* The Rust job retains the pipeline and key after this prefix. */
 struct variant_context {
    struct pectin_nir_cursor cursor;
-   struct mfcs_pipeline *p;
-   const struct variant_key *key;
-   struct variant *v;
    nir_shader *s;
    struct lower_ctx lc;
-   uint32_t tex32;
-   char *err;
-   size_t err_size;
 };
+_Static_assert(sizeof(struct variant_context) == 296 && _Alignof(struct variant_context) == 8 &&
+               offsetof(struct variant_context, cursor) == 0 && offsetof(struct variant_context, s) == 144 &&
+               offsetof(struct variant_context, lc) == 152, "compute variant cursor");
 
 _Static_assert(ACCESS_COHERENT == 1 && sizeof(enum pipe_format) == 4, "deferred image store");
 const struct ib_scalar_ops *const pectin_ib_scalars = &ib_scalars;
@@ -753,6 +699,7 @@ cs_cleanup_pass(void *shader, uint8_t pass)
    nir_shader *s = shader;
    bool progress = false;
    switch (pass) {
+   case CS_LOWER_RETURNS: NIR_PASS(_, s, nir_lower_returns); break;
    case CS_LOWER_VARS_TO_SSA: NIR_PASS(_, s, nir_lower_vars_to_ssa); break;
    case CS_COPY_PROP: NIR_PASS(progress, s, nir_opt_copy_prop); break;
    case CS_REMOVE_PHIS: NIR_PASS(progress, s, nir_opt_remove_phis); break;
@@ -787,44 +734,6 @@ pectin_variant_explicit(nir_shader *s)
    s->info.shared_memory_explicit_layout = true;
 }
 
-/* Every byte participates in lookup, including sampler_key.pad_. */
-_Static_assert(sizeof(struct variant_key) == PECTIN_CS_KEY_BYTES && _Alignof(struct variant_key) == 4 &&
-               offsetof(struct variant_key, raster_reads) == 0 && offsetof(struct variant_key, local) == 4 &&
-               offsetof(struct variant_key, whole) == 16 && offsetof(struct variant_key, bounded) == 28 &&
-               offsetof(struct variant_key, coarsened) == 29 && offsetof(struct variant_key, ib_w) == 30 &&
-               offsetof(struct variant_key, ib_h) == 32 && offsetof(struct variant_key, tg_len) == 34 &&
-               offsetof(struct variant_key, tex_fmt) == 96 && offsetof(struct variant_key, tex_swz) == 112 &&
-               offsetof(struct variant_key, smp) == 176, "compute variant key");
-
-static bool
-cs_lower_variant(void *data, uint32_t forbidden)
-{
-   struct variant_context *ctx = data;
-   struct variant *v = ctx->v;
-   const struct variant_key *key = ctx->key;
-   struct mfcs_pipeline *p = ctx->p;
-   nir_shader *s = ctx->s = nir_shader_clone(NULL, p->tmpl);
-   NIR_PASS(_, s, nir_lower_returns);
-   _Static_assert(MFCS_MAX_TEXTURES == 16, "compute texture slots");
-   ctx->lc = (struct lower_ctx){
-      .tex_fmt = key->tex_fmt,
-      .tex_swz = key->tex_swz,
-      .smp = key->smp,
-      .units = v->units,
-      .fetches = &v->fetches,
-      .nunits = &v->nunits,
-      .tex32 = &ctx->tex32,
-      .tmu_forbidden_mask = forbidden,
-      .max_units = MF_CS_MAX_TEXTURES,
-      .ib_w = key->ib_w,
-      .ib_h = key->ib_h,
-      .local = {key->whole[0], key->whole[1], key->whole[2]},
-      .err = ctx->err,
-      .err_size = ctx->err_size,
-   };
-   return true;
-}
-
 static void
 cs_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
 {
@@ -844,54 +753,19 @@ cs_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
    }
 }
 
-/* Mesa packs the image count and workgroup flags. Validate the finished
- * variant before lending its immutable template for divergence analysis. */
-const nir_shader *
-pectin_cs_validate_variant(void *storage)
+/* Mesa packs resource counts and workgroup flags into shader_info. */
+void
+pectin_cs_validate_variant(nir_shader *s, uint32_t units)
 {
-   struct variant_context *ctx = storage;
-   nir_shader *s = ctx->s;
-   s->info.num_textures = ctx->v->nunits;
+   s->info.num_textures = units;
    s->info.num_images = 0;
    s->info.workgroup_size_variable = false;
    nir_validate_shader(s, "mfcs");
-   return ctx->p->tmpl;
-}
-
-static struct pectin_cs_target
-cs_compile_target(void *context, bool uneven)
-{
-   struct variant_context *ctx = context;
-   ctx->v->uneven = uneven;
-   return (struct pectin_cs_target){
-      .device = &g_dev, .shader = ctx->s, .output = &ctx->v->cp, .log = g_log, .mask = ctx->tex32,
-   };
 }
 
 const struct pectin_cs_cache_ops pectin_cs_cache_ops = {
-   .cleanup = cs_cleanup_pass, .passes = &cs_passes,
-   .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
+   .cleanup = cs_cleanup_pass, .passes = &cs_passes, .open = cs_open_pass, .log = logf_,
 };
-
-_Static_assert(sizeof(struct variant_context) == 344 && _Alignof(struct variant_context) == 8 &&
-               offsetof(struct variant_context, cursor) == 0 && offsetof(struct variant_context, p) == 144 &&
-               offsetof(struct variant_context, key) == 152 && offsetof(struct variant_context, v) == 160 &&
-               offsetof(struct variant_context, s) == 168 && offsetof(struct variant_context, lc) == 176 &&
-               offsetof(struct variant_context, tex32) == 320 && offsetof(struct variant_context, err) == 328 &&
-               offsetof(struct variant_context, err_size) == 336,
-               "compute variant cursor");
-
-struct pectin_cs_request
-pectin_cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct variant_key *key,
-           char *err, size_t err_size, struct variant **output)
-{
-   *ctx = (struct variant_context){.p = p, .key = key, .err = err, .err_size = err_size};
-   return (struct pectin_cs_request){
-      .context = ctx, .current = &ctx->v, .output = output, .head = &p->variants, .count = &p->nvariants,
-      .name = p->name, .error = err, .capacity = err_size, .failed = &ctx->lc.failed,
-      .exact = p->exact_tex_mask, .writes = p->usage.tex_write_mask,
-   };
-}
 
 #if defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 _Static_assert(V3D_MAX_WG == 256, "workgroup fixture size");

@@ -9,7 +9,9 @@ use crate::coarsen_ffi::{analysis, instructions::Edit, passes::Context};
 use crate::compiler::pipeline::{self, Cache};
 use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Variant};
 use crate::nir_ffi::ShaderPrefix;
+use crate::sampling_nir::lower::Lower;
 use crate::texture::{access::Fetches, tmu::Unit};
+use core::cell::Cell;
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
@@ -96,25 +98,11 @@ unsafe extern "C" fn mfcs_pipeline_destroy(pipeline: *mut c_void) {
     unsafe { destroy_pipeline(pipeline) };
 }
 
-/// Mesa lowering and traversal fields for one locked variant request.
-#[repr(C, align(8))]
-pub(super) struct Cursor(MaybeUninit<crate::coarsen_ffi::passes::Context<'static>>);
-
-const _: () = assert!(size_of::<Cursor>() == 344 && align_of::<Cursor>() == 8);
-
-// SAFETY: compiler_abi.c supplies the fixed Mesa pass table and initializes
-// the retained native cursor for the duration of this lookup only.
+// SAFETY: compiler_abi.c supplies the fixed Mesa pass table and writes
+// the packed explicit-layout bit on a private shader.
 unsafe extern "C" {
     static pectin_cs_cache_ops: Ops;
     fn pectin_variant_explicit(shader: *mut c_void);
-    fn pectin_cs_request(
-        cursor: *mut Cursor,
-        pipeline: *mut c_void,
-        key: &VariantKey,
-        error: *mut c_char,
-        capacity: usize,
-        output: *mut Entry,
-    ) -> Request;
 }
 
 pub(crate) fn operations() -> &'static Ops {
@@ -122,39 +110,14 @@ pub(crate) fn operations() -> &'static Ops {
     unsafe { &pectin_cs_cache_ops }
 }
 
-impl Cursor {
-    pub(super) fn new() -> Self {
-        Self(MaybeUninit::zeroed())
-    }
-
-    /// # Safety
-    /// Keep this cursor stationary and exclusive until resolution ends.
-    /// Lend the locked pipeline, immutable key and disjoint writable
-    /// diagnostic and result slots for the same interval.
-    pub(super) unsafe fn request(
-        &mut self,
-        pipeline: *mut c_void,
-        key: &VariantKey,
-        error: *mut c_char,
-        capacity: usize,
-        output: *mut Entry,
-    ) -> Request {
-        // SAFETY: The caller retains each loan through this request.
-        unsafe { pectin_cs_request(self, pipeline, key, error, capacity, output) }
-    }
-}
-
-#[repr(C)]
 pub(super) struct Request {
-    context: *mut c_void,
-    current: *mut Entry,
+    pipeline: *const super::Pipeline,
     output: *mut Entry,
     head: *mut Entry,
     count: *mut u32,
     name: *const c_char,
     error: *mut c_char,
     capacity: usize,
-    failed: *const bool,
     exact: u32,
     writes: u32,
 }
@@ -163,9 +126,7 @@ pub(super) struct Request {
 pub(crate) struct Ops {
     pub(crate) cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
     pub(crate) passes: &'static crate::coarsen_ffi::passes::Ops,
-    target: unsafe extern "C" fn(*mut c_void, bool) -> ComputeStage,
     open: crate::nir_ffi::Open,
-    lower: unsafe extern "C" fn(*mut c_void, u32) -> bool,
     log: unsafe extern "C" fn(*const c_char, ...),
 }
 
@@ -176,20 +137,69 @@ const _: () = {
     assert!(offset_of!(Node, program) == 576 && offset_of!(Node, units) == 640);
     assert!(offset_of!(Node, fetches) == 672 && offset_of!(Node, unit_count) == 680);
     assert!(offset_of!(Node, compiled) == 684 && offset_of!(Node, next) == 688);
-    assert!(size_of::<Request>() == 80 && align_of::<Request>() == 8);
-    assert!(offset_of!(Request, context) == 0 && offset_of!(Request, current) == 8);
-    assert!(offset_of!(Request, output) == 16 && offset_of!(Request, head) == 24);
-    assert!(offset_of!(Request, count) == 32 && offset_of!(Request, name) == 40);
-    assert!(offset_of!(Request, error) == 48 && offset_of!(Request, capacity) == 56);
-    assert!(offset_of!(Request, failed) == 64 && offset_of!(Request, exact) == 72);
-    assert!(offset_of!(Request, writes) == 76);
-    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, cleanup) == 0 && offset_of!(Ops, passes) == 8);
-    assert!(offset_of!(Ops, target) == 16 && offset_of!(Ops, open) == 24);
-    assert!(offset_of!(Ops, lower) == 32 && offset_of!(Ops, log) == 40);
+    assert!(offset_of!(Ops, open) == 16 && offset_of!(Ops, log) == 24);
 };
 
 impl Request {
+    /// # Safety
+    /// Lend the locked pipeline and disjoint writable diagnostic and result
+    /// slots through the entire request. The key is borrowed only at lookup.
+    pub(super) unsafe fn new(
+        pipeline: *mut Storage,
+        error: *mut c_char,
+        capacity: usize,
+        output: *mut Entry,
+    ) -> Self {
+        // SAFETY: Assembly borrows only the immutable prefix. The caller
+        // pins the list and its count under the same compiler lock.
+        unsafe {
+            let metadata = &(*pipeline).metadata;
+            Self {
+                pipeline: metadata,
+                output,
+                head: &raw mut (*pipeline).variants,
+                count: &raw mut (*pipeline).count,
+                name: metadata.name.as_ptr().cast(),
+                error,
+                capacity,
+                exact: (*pipeline).exact,
+                writes: metadata.usage.tex_write_mask,
+            }
+        }
+    }
+
+    /// # Safety
+    /// Keep the new node's writable resource fields exclusive and its key,
+    /// pipeline and diagnostic span live until lowering has finished.
+    unsafe fn clone_variant<'a>(
+        &self,
+        key: &'a VariantKey,
+        node: *mut Node,
+        wide: &'a Cell<u32>,
+        forbidden: u32,
+        ops: &Ops,
+    ) -> Context<'a> {
+        // SAFETY: The template is immutable. Only this job owns the new
+        // Mesa root and the three disjoint output fields of the fresh node.
+        unsafe {
+            let shader =
+                crate::nir_ffi::nir_shader_clone(ptr::null_mut(), (*self.pipeline).template);
+            (ops.cleanup)(shader, CleanupPass::LowerReturns);
+            let lower = Lower::compute(
+                key,
+                &mut (*node).units,
+                &mut (*node).fetches,
+                &mut (*node).unit_count,
+                wide,
+                forbidden,
+                (self.error.cast(), self.capacity),
+            );
+            Context::new(shader, lower, self.pipeline, key)
+        }
+    }
+
     /// # Safety
     /// The compiler lock pins this freshly inserted entry. The backend has
     /// consumed the shader and initialized the program fields on success.
@@ -265,8 +275,11 @@ impl Request {
         ops: &Ops,
         mut compile: impl FnMut(ComputeStage) -> bool,
     ) -> bool {
-        let context = self.context;
-        let cursor = context.cast::<Context<'_>>();
+        let mut job = MaybeUninit::<Context<'_>>::uninit();
+        let cursor = job.as_mut_ptr();
+        let context = cursor.cast();
+        let wide = Cell::new(0);
+        let current = Cell::new(ptr::null_mut());
         // SAFETY: The checked layout of VariantKey has no padding. The
         // comparison includes all explicit reserved bytes of sampler keys.
         let bytes = unsafe { &*ptr::from_ref(key).cast::<pipeline::Key>() };
@@ -279,9 +292,8 @@ impl Request {
             // SAFETY: The compiler lock pins this pipeline's current count.
             unsafe { *self.count },
             || {
-                // SAFETY: The active context has an exclusive current slot.
-                // On a miss, leave it empty until the new allocation succeeds.
-                unsafe { *self.current = entry };
+                // A miss leaves the result empty until allocation succeeds.
+                current.set(entry);
                 if entry.is_null() {
                     return None;
                 }
@@ -314,7 +326,7 @@ impl Request {
                     // SAFETY: Publish the cursor first and commit the new
                     // head only on success, before any lowering can fail.
                     unsafe {
-                        *self.current = node.cast();
+                        current.set(node.cast());
                         if node.is_null() {
                             return false;
                         }
@@ -329,12 +341,8 @@ impl Request {
                     // SAFETY: The node owns a fresh clone through all edits.
                     // Texture lowering starts only after its context is ready.
                     unsafe {
-                        (ops.lower)(context, forbidden)
-                            && crate::nir_ffi::textures(
-                                ops.open,
-                                context,
-                                crate::nir_ffi::Kind::Compute,
-                            )
+                        cursor.write(self.clone_variant(key, node, &wide, forbidden, ops));
+                        crate::nir_ffi::textures(ops.open, context, crate::nir_ffi::Kind::Compute)
                     }
                 }
                 Cache::Discard => {
@@ -342,7 +350,7 @@ impl Request {
                     // before reading the independent lower-context diagnostic.
                     unsafe {
                         crate::nir_ffi::ralloc_free((*cursor).shader);
-                        if *self.failed {
+                        if (*cursor).lower.failed() {
                             (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
                         } else {
                             (ops.log)(c"mfcs: %s".as_ptr(), self.error);
@@ -362,12 +370,27 @@ impl Request {
                 Cache::Compile => {
                     // SAFETY: All lowering and packing has completed. Validate
                     // the variant and analyze a private clone of its template.
-                    let uneven = unsafe { analysis::uneven(context, ops.cleanup) };
+                    let uneven = unsafe {
+                        analysis::uneven(
+                            (*cursor).shader,
+                            (*node).unit_count,
+                            (*self.pipeline).template,
+                            ops.cleanup,
+                        )
+                    };
                     record_setup(0, now_ns().wrapping_sub(start));
                     // SAFETY: The backend consumes this clone even on failure.
                     // Only this request writes the newly inserted node.
                     unsafe {
-                        let target = (ops.target)(context, uneven);
+                        (*node).uneven = uneven;
+                        let state = startup::state();
+                        let target = ComputeStage::new(
+                            state.device,
+                            (*cursor).shader,
+                            &raw mut (*node).program,
+                            *state.stream,
+                            wide.get(),
+                        );
                         #[cfg(all(native_pipeline_test, feature = "comparison"))]
                         crate::pipeline_test::partial_groups::capture(&target);
                         let compiled = compile(target);
@@ -454,12 +477,7 @@ impl Request {
                 })
             },
         );
-        let selected = if ok {
-            // SAFETY: A successful hit or compile left its live node selected.
-            unsafe { *self.current }
-        } else {
-            ptr::null_mut()
-        };
+        let selected = if ok { current.get() } else { ptr::null_mut() };
         // SAFETY: Publish once after lookup or compilation has completed.
         unsafe { *self.output = selected };
         ok

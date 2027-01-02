@@ -3,13 +3,14 @@
 //! Keep the list, failure timing, diagnostics and shader edits independent
 //! of pipeline::request and Variant::prepare.
 use super::{
-    CleanupPass, Context, Edit, Entry, Node, Ops, Request, ShaderPrefix, VariantKey, now_ns,
+    CleanupPass, Edit, Entry, Node, Ops, Request, ShaderPrefix, VariantKey, now_ns,
     pectin_variant_explicit, pipeline, record_setup, snprintf,
 };
 use crate::coarsen_ffi::analysis;
 use crate::compiler::{image_end, place};
 use crate::nir_ffi;
 use crate::texture::format;
+use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr;
 
@@ -18,7 +19,6 @@ struct Fields {
     shared: *mut u32,
     physical: *mut [u16; 3],
     uneven: *mut bool,
-    mask: *const u32,
     flush: bool,
     buffers: u32,
     base: u32,
@@ -79,7 +79,6 @@ impl Request {
         }
 
         let start = now_ns();
-        let context = self.context;
         // SAFETY: Allocate a zeroed variant with a copy of the full key.
         // As in the reference, link it before any operation can fail.
         let node = unsafe {
@@ -87,20 +86,21 @@ impl Request {
             if node.is_null() {
                 return ptr::null_mut();
             }
-            *self.current = node.cast();
             (*node).next = *self.head;
             *self.head = node.cast();
             *self.count += 1;
             node
         };
         let mask = forbidden(&key.formats, self.exact, self.writes, key.raster_reads);
-        // SAFETY: The native adapter clones the retained template and
-        // initializes the lower context. The reference also runs the real
-        // texture lowering, hoist, coarsening, flush and divergence passes.
+        let wide = Cell::new(0);
+        // SAFETY: The reference owns this fresh node and clone and retains
+        // all of the bindings until the last shader pass has finished.
+        let mut job = unsafe { self.clone_variant(key, node, &wide, mask, ops) };
+        let cursor = ptr::from_mut(&mut job);
+        let context = cursor.cast();
+        // SAFETY: The shader and metadata belong to this private job.
         let fields = unsafe {
-            assert!((ops.lower)(context, mask));
             let ok = nir_ffi::textures(ops.open, context, nir_ffi::Kind::Compute);
-            let cursor = context.cast::<Context<'_>>();
             let shader = (*cursor).shader;
             let prefix = shader.cast::<ShaderPrefix>();
             let info = &(*(*cursor).pipeline).info;
@@ -109,7 +109,6 @@ impl Request {
                 shared: &raw mut (*prefix).shared,
                 physical: &raw mut (*prefix).workgroup,
                 uneven: &raw mut (*node).uneven,
-                mask: &raw const (*cursor).mask,
                 flush: (*cursor).lower.has_flush(),
                 buffers: info.threadgroup_mask(),
                 base: info.imageblock_shared_base(),
@@ -126,13 +125,18 @@ impl Request {
         // while it runs every pass. Rejecting a variant releases only its
         // shader and keeps the failed cache record linked for the next hit.
         unsafe {
-            if !self.prepare_reference(key, ops, &fields) {
+            if !self.prepare_reference(key, ops, context, &fields) {
                 nir_ffi::ralloc_free(fields.shader);
                 return ptr::null_mut();
             }
-            *fields.uneven = analysis::uneven(context, ops.cleanup);
+            *fields.uneven = analysis::uneven(
+                fields.shader,
+                (*node).unit_count,
+                (*self.pipeline).template,
+                ops.cleanup,
+            );
             record_setup(0, now_ns().wrapping_sub(start));
-            capture(fields.shader, *fields.mask);
+            capture(fields.shader, wide.get());
             (*node).compiled = true;
         }
         let [x, y, z] = key.local;
@@ -160,9 +164,14 @@ impl Request {
         node.cast()
     }
 
-    unsafe fn prepare_reference(&self, key: &VariantKey, ops: &Ops, fields: &Fields) -> bool {
+    unsafe fn prepare_reference(
+        &self,
+        key: &VariantKey,
+        ops: &Ops,
+        context: *mut c_void,
+        fields: &Fields,
+    ) -> bool {
         use CleanupPass::*;
-        let context = self.context;
         // SAFETY: The clone is live through preparation. Each complete
         // traversal drops its handles before the next cleanup can run.
         let cleanup = |pass| unsafe { (ops.cleanup)(fields.shader, pass) };

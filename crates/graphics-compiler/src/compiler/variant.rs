@@ -257,6 +257,7 @@ pub(crate) enum CleanupPass {
     DivergenceAnalysis,
     RemoveDeadVariables,
     Algebraic,
+    LowerReturns,
 }
 
 impl Cleanup {

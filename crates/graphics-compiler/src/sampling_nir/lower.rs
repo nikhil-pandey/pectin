@@ -19,7 +19,7 @@ use core::cell::Cell;
 use core::mem::offset_of;
 
 #[repr(C)]
-#[cfg_attr(native_texture_test, derive(Default))]
+#[derive(Default)]
 pub(crate) struct Lower<'a> {
     formats: Option<&'a [u8; SLOTS]>,
     swizzles: Option<&'a [u32; SLOTS]>,
@@ -101,6 +101,36 @@ const _: () = {
 };
 
 impl<'a> Lower<'a> {
+    /// # Safety
+    /// Keep the diagnostic span writable and disjoint from the active
+    /// bindings and output arrays until the last lowering pass returns.
+    pub(crate) unsafe fn compute(
+        key: &'a crate::compiler::prepare::VariantKey,
+        units: &'a mut [Unit; SLOTS],
+        fetches: &'a mut Fetches,
+        count: &'a mut u32,
+        wide: &'a Cell<u32>,
+        forbidden: u32,
+        diagnostic: (*mut u8, usize),
+    ) -> Self {
+        Self {
+            formats: Some(&key.formats),
+            swizzles: Some(&key.swizzles),
+            samplers: Some(&key.samplers),
+            units: units.as_mut_ptr(),
+            fetches: Some(Cell::from_mut(fetches)),
+            count: Some(Cell::from_mut(count)),
+            wide: Some(wide),
+            forbidden,
+            capacity: SLOTS as u32,
+            image: [key.width.into(), key.height.into()],
+            local: key.whole,
+            error: diagnostic.0,
+            size: diagnostic.1,
+            ..Self::default()
+        }
+    }
+
     #[cfg(native_texture_test)]
     pub(crate) fn flush_fixture(formats: &'a [u8; SLOTS], width: u32, error: &'a mut [u8]) -> Self {
         Self {
@@ -116,10 +146,10 @@ impl<'a> Lower<'a> {
         self.flush.get()
     }
 
-    #[cfg(native_texture_test)]
     pub(crate) fn failed(&self) -> bool {
         self.failed.get()
     }
+
     pub(crate) fn fail(&self, message: core::fmt::Arguments<'_>) -> bool {
         // SAFETY: Each stage retains a disjoint writable diagnostic span.
         unsafe { crate::pass_ffi::report(self.error, self.size, message) };

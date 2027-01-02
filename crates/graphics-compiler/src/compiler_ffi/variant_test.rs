@@ -89,10 +89,8 @@ impl Cache {
         // reference request. The capture must consume the clone on a miss
         // and must never run again for a cached success or rejection.
         unsafe {
-            let mut cursor = cache::Cursor::new();
-            let request = cursor.request(
-                (&raw mut *self.pipeline).cast(),
-                key,
+            let request = cache::Request::new(
+                &raw mut *self.pipeline,
                 self.error.as_mut_ptr().cast(),
                 self.error.len(),
                 &mut output,
@@ -108,14 +106,12 @@ impl Cache {
         let mut entry = ptr::null_mut();
         self.error[0] = 0;
         // SAFETY: The fixture owns its device, template, cache and result
-        // exclusively through this synchronous lookup. The native context
+        // exclusively through this synchronous lookup. The lowering context
         // retains the key and output only for the request. Capture consumes
         // the clone and leaves the zero-initialized program fields intact.
         unsafe {
-            let mut cursor = cache::Cursor::new();
-            let request = cursor.request(
-                (&raw mut *self.pipeline).cast(),
-                key,
+            let request = cache::Request::new(
+                &raw mut *self.pipeline,
                 self.error.as_mut_ptr().cast(),
                 self.error.len(),
                 &mut entry,

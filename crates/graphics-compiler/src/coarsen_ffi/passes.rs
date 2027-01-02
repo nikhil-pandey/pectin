@@ -25,26 +25,35 @@ type Job = *mut c_void;
 #[repr(C)]
 pub(crate) struct Context<'a> {
     cursor: [MaybeUninit<u64>; 18],
-    pub(crate) pipeline: *const Pipeline,
-    key: *const crate::compiler::prepare::VariantKey,
-    variant: Job,
     pub(crate) shader: Job,
     pub(crate) lower: Lower<'a>,
-    pub(crate) mask: u32,
-    error: *mut u8,
-    capacity: usize,
+    pub(crate) pipeline: *const Pipeline,
+    key: *const crate::compiler::prepare::VariantKey,
 }
 
 const _: () = {
-    assert!(size_of::<Context>() == 344 && align_of::<Context>() == 8);
-    assert!(offset_of!(Context, cursor) == 0 && offset_of!(Context, pipeline) == 144);
-    assert!(offset_of!(Context, key) == 152 && offset_of!(Context, variant) == 160);
-    assert!(offset_of!(Context, shader) == 168 && offset_of!(Context, lower) == 176);
-    assert!(offset_of!(Context, mask) == 320);
-    assert!(offset_of!(Context, error) == 328 && offset_of!(Context, capacity) == 336);
+    // The native traversal borrows only the prefix before pipeline.
+    assert!(offset_of!(Context, cursor) == 0 && align_of::<Context>() == 8);
+    assert!(offset_of!(Context, shader) == 144 && offset_of!(Context, lower) == 152);
+    assert!(offset_of!(Context, pipeline) == 296);
 };
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    pub(crate) fn new(
+        shader: Job,
+        lower: Lower<'a>,
+        pipeline: *const Pipeline,
+        key: &'a crate::compiler::prepare::VariantKey,
+    ) -> Self {
+        Self {
+            cursor: [MaybeUninit::new(0); 18],
+            shader,
+            lower,
+            pipeline,
+            key,
+        }
+    }
+
     /// # Safety
     /// Keep the pipeline name and key alive with a disjoint diagnostic
     /// span through formatting. Leave the lowering failure flag untouched.
