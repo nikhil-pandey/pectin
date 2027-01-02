@@ -2,7 +2,7 @@
 //! Synchronous link synthesis ABI declared by native/link_policy.hpp.
 #![allow(unsafe_code, reason = "C linkage and borrowed native images")]
 
-use core::ffi::{c_char, c_void};
+use core::ffi::c_char;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::sync::atomic::AtomicU32;
 
@@ -27,9 +27,6 @@ pub struct Device {
     apertures: &'static Apertures,
     mutex: &'static LifetimeMutex,
     mailbox: extern "C" fn() -> &'static Mailbox,
-    ddc: &'static crate::edid_ffi::Ddc,
-    unconfirmed_hdr: extern "C" fn(u32),
-    report: unsafe extern "C" fn(u32, &Timing, u8, &ModeSetResult, bool, bool),
 }
 
 impl Device {
@@ -128,8 +125,6 @@ struct Window {
 struct Apertures {
     shared: [Window; 3],
     ports: [[Window; 7]; 2],
-    map_pages: unsafe extern "C" fn(u64, u64) -> usize,
-    parse: unsafe extern "C" fn(*const c_char, *mut c_void, i32) -> i32,
 }
 
 impl Session for Apertures {
@@ -137,7 +132,13 @@ impl Session for Apertures {
         crate::link::prepare::enabled(|key, value, size| {
             // SAFETY: The boot parser receives a terminated key and a writable
             // word of exactly the advertised size. It retains neither pointer.
-            unsafe { (self.parse)(key.as_ptr(), core::ptr::from_mut(value).cast(), size) }
+            unsafe {
+                crate::kpi::kpi_PE_parse_boot_argn(
+                    key.as_ptr(),
+                    core::ptr::from_mut(value).cast(),
+                    size,
+                )
+            }
         })
     }
 }
@@ -151,14 +152,11 @@ const _: () = {
             && offset_of!(Window, base) == 8
             && offset_of!(Window, bytes) == 16
     );
-    assert!(size_of::<Apertures>() == 424 && align_of::<Apertures>() == 8);
+    assert!(size_of::<Apertures>() == 408 && align_of::<Apertures>() == 8);
     assert!(offset_of!(Apertures, shared) == 0 && offset_of!(Apertures, ports) == 72);
-    assert!(offset_of!(Apertures, map_pages) == 408 && offset_of!(Apertures, parse) == 416);
-    assert!(size_of::<Device>() == 56 && align_of::<Device>() == 8);
+    assert!(size_of::<Device>() == 32 && align_of::<Device>() == 8);
     assert!(offset_of!(Device, engine) == 0 && offset_of!(Device, apertures) == 8);
     assert!(offset_of!(Device, mutex) == 16 && offset_of!(Device, mailbox) == 24);
-    assert!(offset_of!(Device, ddc) == 32 && offset_of!(Device, unconfirmed_hdr) == 40);
-    assert!(offset_of!(Device, report) == 48);
     assert!(offset_of!(Engine, ready) == 18);
     assert!(size_of::<Setup>() == 1 && align_of::<Setup>() == 1);
     assert!(size_of::<ModeSetResult>() == 52 && align_of::<ModeSetResult>() == 4);

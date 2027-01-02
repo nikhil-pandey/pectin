@@ -28,7 +28,7 @@ const REJECTED: u32 = 4;
 const QUALIFIER: u32 = 0x80;
 const SELECTOR: u32 = 0x30;
 const FORMAT: u32 = 0x50;
-const WINDOW: usize = 0x58;
+pub(crate) const WINDOW: usize = 0x58;
 
 // BCM2712 brcm,brcmstb-i2c controller windows. The disabled nodes name
 // 97,500 Hz but do not guarantee a live clock.

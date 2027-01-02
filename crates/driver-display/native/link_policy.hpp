@@ -70,7 +70,6 @@ static_assert(mbox::kEdidFlagHPos == 4 && mbox::kEdidFlagVPos == 8);
 
 namespace pectin {
 struct IoMapping;
-namespace mbox { struct Ddc; }
 namespace hdmi_access { struct Mutex; }
 namespace mbox::property { struct Channel; }
 
@@ -87,14 +86,11 @@ struct Window {
 };
 struct Apertures {
     Window shared[3], ports[2][7];
-    uintptr_t (*map_pages)(uint64_t, uint64_t);
-    int (*parse)(const char *, void *, int);
 };
 static_assert(sizeof(Window) == 24 && alignof(Window) == 8);
 static_assert(offsetof(Window, region) == 0 && offsetof(Window, base) == 8 && offsetof(Window, bytes) == 16);
-static_assert(sizeof(Apertures) == 424 && alignof(Apertures) == 8);
+static_assert(sizeof(Apertures) == 408 && alignof(Apertures) == 8);
 static_assert(offsetof(Apertures, shared) == 0 && offsetof(Apertures, ports) == 72);
-static_assert(offsetof(Apertures, map_pages) == 408 && offsetof(Apertures, parse) == 416);
 struct Port {
     uint32_t rate;
     SinkState sink;
@@ -110,21 +106,15 @@ struct Device {
     const Apertures *apertures;
     const hdmi_access::Mutex *mutex;
     const mbox::property::Channel *(*mailbox)() noexcept;
-    const mbox::Ddc *ddc;
-    void (*unconfirmed_hdr)(uint32_t port) noexcept;
-    void (*report)(uint32_t port, const mbox::EdidTiming*, uint8_t chip,
-                   const hdmi_kms::ModeSetResult*, bool high, bool acknowledged) noexcept;
 };
 struct Request {
     const mbox::EdidTiming *timing;
     hdmi_kms::BootTarget *target;
     hdmi_kms::ModeSetResult *result;
 };
-static_assert(sizeof(Device) == 56 && alignof(Device) == 8);
+static_assert(sizeof(Device) == 32 && alignof(Device) == 8);
 static_assert(offsetof(Device, engine) == 0 && offsetof(Device, apertures) == 8);
 static_assert(offsetof(Device, mutex) == 16 && offsetof(Device, mailbox) == 24);
-static_assert(offsetof(Device, ddc) == 32 && offsetof(Device, unconfirmed_hdr) == 40);
-static_assert(offsetof(Device, report) == 48);
 static_assert(sizeof(Request) == 24 && alignof(Request) == 8);
 static_assert(offsetof(Request, timing) == 0 && offsetof(Request, target) == 8);
 static_assert(offsetof(Request, result) == 16);

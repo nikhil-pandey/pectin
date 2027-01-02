@@ -41,7 +41,7 @@ impl Mapper for Apertures {
         mapping.map(window.base, window.bytes as usize, |start, length| {
             // SAFETY: The native board table supplies the register interval.
             // Mapping::map checked its 16 KiB page range before this call.
-            unsafe { (self.map_pages)(start, length) }
+            unsafe { crate::kpi::kpi_ml_io_map(start, length) }
         })
     }
 
@@ -114,17 +114,17 @@ impl phy::Bus for Phy<'_> {
     }
 
     fn delay_us(&self, us: u32) {
-        (self.device.ddc.delay)(us)
+        pectin_kernel_iokit::delay_us(us)
     }
 
     fn sleep_ms(&self, ms: u32) {
-        (self.device.ddc.sleep)(ms)
+        crate::kpi::sleep(ms)
     }
 }
 
 impl completion::Bus for Phy<'_> {
     fn scdc_write(&self, port: u32, offset: u8, value: u8) -> bool {
-        self.device.ddc.scdc_write(port, offset, value)
+        crate::edid_ffi::scdc_write(port, offset, value)
     }
 
     fn hdmi(&self) -> impl Region {
@@ -173,7 +173,7 @@ impl completion::Bus for Phy<'_> {
     }
 
     fn unconfirmed_hdr(&self, port: u32) {
-        (self.device.unconfirmed_hdr)(port)
+        crate::kpi::unconfirmed_hdr(port)
     }
 
     fn report(
@@ -185,8 +185,6 @@ impl completion::Bus for Phy<'_> {
         high: bool,
         acknowledged: bool,
     ) {
-        // SAFETY: The native logger reads these initialized snapshots
-        // synchronously and retains neither pointer.
-        unsafe { (self.device.report)(port, timing, chip, out, high, acknowledged) }
+        crate::kpi::report(port, timing, chip, out, high, acknowledged)
     }
 }

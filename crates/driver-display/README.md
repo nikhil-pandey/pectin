@@ -34,12 +34,14 @@ DisplayID versions, all 2,048 malformed length, tag and version combinations, an
 It also checks the CTA metadata and the scan setting in IOAV word 19 from the HDR and scanout workloads.
 
 [DDC access](src/edid_ffi.rs) follows `native/edid.hpp`, `drivers/display/bus_contract.hpp` and
-`platform/bcm2712/vc_mailbox.cpp` at `89c628d3`. Rust selects each port and computes the covering pages.
-The mailbox returns an independent mapping snapshot for discovery, presence checks, additional blocks and
-each SCDC attempt. [Discovery](src/ddc/discovery.rs) selects the requested controllers in order before
+`platform/bcm2712/vc_mailbox.cpp` at `89c628d3`. The display driver also owns the page mappings and
+per-port EDID storage from `vc_mailbox.cpp` at `fc81d365`. It publishes the mapped address atomically and
+takes a private snapshot for discovery, presence checks, additional blocks and each SCDC attempt.
+The [kernel calls](src/kpi.rs) handle probe timing and both DDC and HDMI diagnostics.
+[Discovery](src/ddc/discovery.rs) selects the requested controllers in order before
 starting its timer. The [parser](src/modes/edid/blocks.rs) reads the first extension before deciding
 whether to fetch more. A failed mapping or cache allocation still permits completing the initial blocks.
-The mailbox keeps both the first two blocks and any partial extension reads in the per-port cache.
+The cache retains the first two blocks and any partial extension reads for each port.
 
 The same adapter handles startup and hot-plug discovery from `display_bcm2712.cpp` and `vc_mailbox.cpp`
 at `e31de0ac`. Startup probes the known connector or both ports when the connector is unknown. A failed
@@ -59,8 +61,8 @@ async-reference routine to Rust and delivers notifications in slot order. It rel
 rights after unlocking. The hot-plug cases check registration, disarming, release order and slot reuse.
 
 The [color checks](src/scanout/tests/hdr.rs) preserve the matrix, filter, contrast, InfoFrame and cursor cases
-from `tests/drivers/hdr_test.cpp` at `064a5345`. The [mailbox adapter](../../platform/bcm2712/vc_mailbox.cpp) compiles the
-[EDID and DDC layout assertions](native/edid_modes.hpp) against the mailbox records. The HDMI mode setter
+from `tests/drivers/hdr_test.cpp` at `064a5345`. The [display driver](../../drivers/display/display_bcm2712.cpp)
+compiles the [EDID and DDC layout assertions](native/edid_modes.hpp) against the mailbox records. The HDMI mode setter
 uses the same [HDR packet builder](src/hdr.rs) as the color checks.
 
 ## Scanout

@@ -62,7 +62,7 @@ struct EdidMode {
     char manufacturer[4];
     char monitor_name[14];
     char serial_text[14];
-    uint8_t blocks;               /* in full_edid(), zero if it holds nothing for this display */
+    uint8_t blocks;               /* in pectin_display_full_edid(), zero if it holds nothing for this display */
     uint8_t features;             /* byte 24: power states and default color space */
     uint16_t native_w, native_h;  /* the panel, also when no mode of that size can be shown */
     uint16_t product_id;
@@ -104,9 +104,6 @@ uint32_t *board_revision_slot() noexcept;
 [[nodiscard]] bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept;
 bool hevc_clocks_live() noexcept;
 bool hevc_clocks_owned() noexcept;  // the same without the momentary thermal limit
-/* The whole record of a display with more than two blocks, as last read on this port. */
-const uint8_t *full_edid(uint32_t port) noexcept;
-
 bool set_clock_state(uint32_t clk_id, uint32_t state) noexcept;
 bool get_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept;

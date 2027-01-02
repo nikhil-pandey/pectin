@@ -11,6 +11,7 @@ DISPLAY_SRCS = [
     "src/hotplug.rs",
     "src/hotplug/notify.rs",
     "src/hotplug/watch.rs",
+    "src/kpi.rs",
     "src/lib.rs",
     "src/link.rs",
     "src/link/apertures.rs",
@@ -66,7 +67,7 @@ rust_static_library(
     deps = [
         "//crates/driver-audio:generation",
         "//crates/kernel-io-pages",
-        "//crates/kernel-iokit:dma",
+        "//crates/kernel-iokit:registration",
         "//crates/platform-mailbox-channel",
     ],
 )
@@ -97,7 +98,7 @@ rust_test(
     deps = [
         "//crates/driver-audio:generation",
         "//crates/kernel-io-pages",
-        "//crates/kernel-iokit:dma",
+        "//crates/kernel-iokit:registration",
         "//crates/platform-mailbox-channel:for_tests",
     ],
 )

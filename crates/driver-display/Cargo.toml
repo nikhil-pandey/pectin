@@ -20,7 +20,7 @@ native = [
 [dependencies]
 pectin-driver-audio = { path = "../driver-audio", optional = true, default-features = false }
 pectin-kernel-io-pages = { path = "../kernel-io-pages", optional = true }
-pectin-kernel-iokit = { path = "../kernel-iokit", optional = true, default-features = false }
+pectin-kernel-iokit = { path = "../kernel-iokit", optional = true, default-features = false, features = ["registration"] }
 pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel", optional = true }
 
 [dev-dependencies]

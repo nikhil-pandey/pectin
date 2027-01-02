@@ -731,6 +731,15 @@ SKYWALK_IMPORTS = frozenset({
     "kpi_SkywalkTxQueue_enqueuePackets",
 })
 KERNEL_IMPORTS = {
+    "driver-display": frozenset({
+        "kpi_IOLog",
+        "kpi_IOMallocData",
+        "kpi_IOSleep",
+        "kpi_PE_parse_boot_argn",
+        "kpi_absolutetime_to_nanoseconds",
+        "kpi_clock_get_uptime",
+        "kpi_ml_io_map",
+    }),
     "kernel-keystore": IOKIT_IMPORTS | STORAGE_IMPORTS | frozenset({
         "_ZN6pectin7bootdev15booted_from_usbEv",
         "kpi_IOCreateThread",

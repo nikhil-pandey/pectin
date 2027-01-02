@@ -18,6 +18,8 @@ mod hdr;
 #[cfg(feature = "native")]
 mod hotplug;
 #[cfg(feature = "native")]
+mod kpi;
+#[cfg(feature = "native")]
 mod link;
 #[cfg(feature = "native")]
 mod link_ffi;

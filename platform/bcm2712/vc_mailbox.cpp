@@ -3,7 +3,6 @@
 #include "vc_mailbox.hpp"
 #include "eth_rp1_macb.hpp"
 #include "../../crates/kernel-keystore/native/identity.hpp"
-#include "../../crates/driver-display/native/edid_modes.hpp"
 #include "../../crates/platform-mailbox/native/mailbox.hpp"
 #include "../../crates/platform-mailbox/native/clock_policy.hpp"
 #include "platform.hpp"
@@ -368,58 +367,6 @@ bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept {
 bool get_temperature(uint32_t *out_millic) noexcept {
     return property::pectin_mailbox_temperature(call_property, avs_sample(), out_millic);
 }
-
-namespace {
-
-// Keep one boot-lifetime mapping per HDMI DDC controller. A probe and a
-// mode change each take their own snapshot of the selected window (P133).
-MmioRegion g_ddc[2]{};
-uint8_t *g_full_edid[2];
-
-} // namespace
-
-constinit const Ddc ddc{
-    [](uint32_t port, const IoPages *pages, IoMapping *out) noexcept {
-        if (port >= 2u) return false;
-        auto &cached = g_ddc[port];
-        if (!cached.valid() && !cached.map_pages(*pages, 0x58)) return false;
-        *out = cached.mapping();
-        return true;
-    },
-    now_usec, udelay, kpi_IOSleep,
-    [](uint32_t port, uint32_t attempt, bool changed) noexcept {
-        klog(changed ? "[pectin:disp] DDC%u EDID changed during attempt %u\n"
-                     : "[pectin:disp] DDC%u EDID confirmation failed on attempt %u\n",
-             port, attempt);
-    },
-    [](uint32_t port, uint32_t attempt, uint32_t limit, uint32_t len, uint64_t ms) noexcept {
-        klog("[pectin:disp] DDC%u EDID probe succeeded on attempt %u/%u (%uB, %llu ms)\n",
-             port, attempt, limit, len, static_cast<unsigned long long>(ms));
-    },
-    [](uint32_t port, uint32_t attempts, uint32_t limit, uint64_t ms, const DdcFailure *f) noexcept {
-        const auto *h = f->header;
-        klog("[pectin:disp] DDC%u probe failed after %u/%u attempts (%llu ms): init_ctl=0x%x ctlhi=0x%x en=0x%x "
-             "rd_ok=%u st=0x%x hdr=%02x%02x%02x%02x %02x%02x%02x%02x\n",
-             port, attempts, limit, static_cast<unsigned long long>(ms), f->control, f->format,
-             f->enable, f->read ? 1u : 0u, f->status, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
-    },
-    [](uint32_t port, const uint8_t *base, const uint8_t *extension) noexcept -> uint8_t * {
-        // Retain the original first two blocks even if later reads fail.
-        constexpr auto bytes = 128u;
-        uint8_t *&full = g_full_edid[port];
-        if (!full) full = static_cast<uint8_t *>(kpi_IOMallocData(4u * bytes));
-        if (!full) return nullptr;
-        mem_copy(full, base, bytes);
-        mem_copy(full + bytes, extension, bytes);
-        return full + 2u * bytes;
-    },
-    [](uint32_t port, uint32_t n, uint8_t type, uint32_t st) noexcept {
-        klog("[pectin:disp] DDC%u EDID block %u: %s type 0x%x st=0x%x\n",
-             port, n, type ? "ok" : "unreadable", type, st);
-    },
-};
-
-const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
 
 bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept {
     if (tag_response) *tag_response = 0u;

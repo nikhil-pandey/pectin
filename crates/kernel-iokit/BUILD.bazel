@@ -29,7 +29,6 @@ rust_library(
     edition = "2024",
     visibility = [
         "//crates/driver-audio:__pkg__",
-        "//crates/driver-display:__pkg__",
         "//crates/driver-gpu:__pkg__",
         "//crates/driver-nvme:__pkg__",
         "//crates/driver-power:__pkg__",
@@ -53,6 +52,7 @@ rust_library(
     edition = "2024",
     visibility = [
         "//crates/driver-bluetooth:__pkg__",
+        "//crates/driver-display:__pkg__",
         "//crates/driver-ethernet:__pkg__",
         "//crates/driver-gpio:__pkg__",
         "//crates/driver-nvram:__pkg__",
