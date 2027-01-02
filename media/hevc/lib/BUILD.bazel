@@ -1,4 +1,0 @@
-exports_files(
-    ["cabac.h"],
-    visibility = ["//crates/hevc-bitstream:__pkg__"],
-)

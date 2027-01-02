@@ -1,5 +1,5 @@
 //! H.265 9.3.2.2 with one scalar state per table row. Read the HM values
-//! independently of the decoder's compile-time parser and FIFO writer.
+//! independently of the decoder's typed table and FIFO writer.
 #![forbid(unsafe_code)]
 
 pub(super) fn commands(column: usize, qp: i32) -> [u64; 40] {
@@ -7,9 +7,9 @@ pub(super) fn commands(column: usize, qp: i32) -> [u64; 40] {
     for (i, word) in words[..39].iter_mut().enumerate() {
         *word = 0x1000 + 4 * i as u64;
     }
-    let table = include_str!("../../../../media/hevc/lib/cabac.h");
+    let table = include_str!("../cabac.rs");
     let seeds = table.lines().filter_map(|line| {
-        let row = line.trim_start().strip_prefix('{')?.split_once('}')?.0;
+        let row = line.trim_start().strip_prefix('[')?.split_once(']')?.0;
         Some(
             row.split(',')
                 .nth(column)

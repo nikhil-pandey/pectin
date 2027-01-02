@@ -8,6 +8,7 @@
 #[cfg(test)]
 extern crate std;
 
+mod cabac;
 #[cfg(test)]
 mod commands;
 mod decoder;

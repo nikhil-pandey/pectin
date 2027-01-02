@@ -526,7 +526,7 @@ The comparison-only decoder crate and its ten exports left the workspace in `e74
 The command archive and its three standalone C exports were removed in `7dae6379`.
 
 Use [Bazel HEVC targets](../tests/hevc/BUILD.bazel) and [`make test-hevc`](../Makefile) together. The latter
-checks the two `hevcfe.h` copies, the command digest and the Rust SAND workload. Each Pi check below needs the signed bundle and matching kernel.
+checks the command digest and the Rust SAND workload. Each Pi check below needs the signed bundle and matching kernel.
 
 | Original source | Rust owner | Remaining dependencies and comparison | Pi check |
 | --- | --- | --- | --- |
@@ -537,7 +537,7 @@ checks the two `hevcfe.h` copies, the command digest and the Rust SAND workload.
 | `media/hevc/lib/check.c` | Removed · `hevc-registers` | The same Rust workload checks emitted commands against independent expected masks. | Verify the same FIFO across the user and kernel boundary. |
 | `media/hevc/lib/params.c` | Removed · `hevc-bitstream` | [Decoder workload](../crates/hevc-bitstream/src/decoder_test.rs) checks parameter records and replacement. | Change bit depth with output queued. |
 | `media/hevc/lib/slice.c` | Removed · `hevc-bitstream` | [Synthetic inputs](../crates/hevc-bitstream/src/decoder_test/samples.rs) retain all 12 sample arrays. The decoder checks truncation and picture boundaries. | Seek and resume across pictures. |
-| `media/hevc/lib/emit.c` | Removed · `hevc-bitstream` | [CABAC](../crates/hevc-bitstream/src/decoder_test/contexts.rs) computes the expected words independently. Keep the command digest and shared `cabac.h`. | Compare decoded output and job completion. |
+| `media/hevc/lib/emit.c` | Removed · `hevc-bitstream` | [CABAC](../crates/hevc-bitstream/src/decoder_test/contexts.rs) computes the expected words independently. Keep the command digest and [shared table](../crates/hevc-bitstream/src/cabac.rs). | Compare decoded output and job completion. |
 | `media/hevc/lib/decoder.c` | Removed · `hevc-bitstream` | [State and FIFO](../crates/hevc-bitstream/src/decoder_test.rs) checks cover output order, flush, retry, error and overflow. | Drain, seek and restart playback. |
 | `media/hevc/src/kept.c` | Removed · `hevc-videotoolbox` | [Replay workload](../crates/hevc-videotoolbox/src/ffi/tests.rs) checks parameter sets, release counts and retention limits. Software comparisons still require four C entries. | Release outstanding images during seek and teardown. |
 | `media/hevc/src/sand.c` | Removed · `hevc-videotoolbox` | [SAND workload](../crates/hevc-videotoolbox/src/sand_test.rs) checks guarded rows and full frames. The timing tool still needs CoreVideo. | Compare converted 8-bit and 10-bit frames. |

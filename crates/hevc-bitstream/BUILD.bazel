@@ -8,6 +8,7 @@ exports_files(
 )
 
 BITSTREAM_SRCS = [
+    "src/cabac.rs",
     "src/decoder.rs",
     "src/emit.rs",
     "src/lib.rs",
@@ -26,7 +27,6 @@ config_setting(
 rust_library(
     name = "hevc-bitstream",
     srcs = BITSTREAM_SRCS,
-    compile_data = ["//media/hevc/lib:cabac.h"],
     crate_name = "pectin_hevc_bitstream",
     edition = "2024",
     rustc_flags = select({
@@ -44,7 +44,6 @@ rust_library(
     name = "for_tests",
     testonly = True,
     srcs = BITSTREAM_SRCS,
-    compile_data = ["//media/hevc/lib:cabac.h"],
     crate_name = "pectin_hevc_bitstream",
     edition = "2024",
     visibility = ["//crates/hevc-videotoolbox:__pkg__"],
@@ -79,7 +78,7 @@ rust_test(
         "src/contexts.rs",
         "src/decoder_test/contexts.rs",
     ],
-    compile_data = ["//media/hevc/lib:cabac.h"],
+    compile_data = ["src/cabac.rs"],
     crate_root = "src/contexts.rs",
     edition = "2024",
     deps = [":for_tests"],
@@ -96,7 +95,6 @@ rust_test(
         "src/decoder_test/samples.rs",
         "src/pace/tests.rs",
     ],
-    compile_data = ["//media/hevc/lib:cabac.h"],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = [

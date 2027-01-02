@@ -9,9 +9,9 @@ compile the same sources with the test harness's default unwind strategy.
 The offline [CABAC generator](src/generate_contexts.rs) verifies the SHA-256 of the unmodified
 [HM-16.22 header](../../ACKNOWLEDGMENTS.md#hevc) before asking Clang to expand its macros. It writes 154
 initializers in BCM2712 context RAM order. Keep the [HM license](../../third_party/licenses/hm.txt) with the
-[generated table](../../media/hevc/lib/cabac.h).
+[generated table](src/cabac.rs).
 
-Run `python3 tools/hevc/contexts.py PATH/TO/ContextTables.h` from the repository root to print the header.
+Run `python3 tools/hevc/contexts.py PATH/TO/ContextTables.h` from the repository root to print the Rust module.
 The [launcher](../../tools/hevc/contexts.py) builds `//crates/hevc-bitstream:generate-contexts` and sends
 the source bytes on standard input. The generator runs separately from the runtime build.
 
@@ -35,7 +35,7 @@ and offset checks. The [kernel service](../driver-hevc/native/service.hpp) check
 cross the driver boundary. The former `hevcfe.h` status strings are captured in the Rust workload.
 
 The [CABAC workload](src/contexts.rs) compares all 491,520 emitted bytes against an
-[independent calculation](src/decoder_test/contexts.rs) using the [HM table](../../media/hevc/lib/cabac.h).
+[independent calculation](src/decoder_test/contexts.rs) using the [HM table](src/cabac.rs).
 It covers all 1,536 combinations of slice type, initialization flag and signed quantization parameter.
 On an Apple silicon Mac, `make test-hevc` also verifies the pinned command digest.
 Playback, seek and teardown still need [reference board verification](../../docs/rust-retirement.md#hevc).

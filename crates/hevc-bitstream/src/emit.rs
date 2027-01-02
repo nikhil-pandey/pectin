@@ -1,6 +1,7 @@
 //! BCM2712 HEVC phase-one commands, APB revision 0x202.
 #![forbid(unsafe_code)]
 
+use crate::cabac::CABAC_SEED;
 use crate::types::{Assembly, Picture, Pps, SLICE_B, SLICE_I, SLICE_P, Scaling, Slice, Sps};
 use core::mem::MaybeUninit;
 
@@ -30,39 +31,6 @@ const CONTEXT_LOAD: u32 = 0x14014;
 const WAIT_SLICE_END: u32 = 1;
 const WAIT_REGION_END: u32 = 2;
 const WAIT_SYNC_POINT: u32 = 5;
-
-// Read the generated B, P, I rows from tools/hevc/contexts.py at compile time.
-// HM-16.22 ContextTables.h, copyright (c) 2010-2020, ITU/ISO/IEC.
-// See third_party/licenses/hm.txt and media/hevc/lib/cabac.h.
-const CABAC_SEED: [[u8; 3]; 154] = {
-    let input = include_bytes!("../../../media/hevc/lib/cabac.h");
-    let mut rows = [[0_u8; 3]; 154];
-    let mut row = 0;
-    let mut i = 0;
-    while i + 1 < input.len() {
-        if input[i] == b'{' && input[i + 1].is_ascii_digit() {
-            i += 1;
-            let mut j = 0;
-            while j < 3 {
-                assert!(input[i].is_ascii_digit());
-                while input[i].is_ascii_digit() {
-                    rows[row][j] = rows[row][j] * 10 + (input[i] - b'0');
-                    i += 1;
-                }
-                j += 1;
-                if j < 3 {
-                    assert!(input[i] == b',' && input[i + 1] == b' ');
-                    i += 2;
-                }
-            }
-            assert!(input[i] == b'}');
-            row += 1;
-        }
-        i += 1;
-    }
-    assert!(row == rows.len());
-    rows
-};
 
 pub struct Fifo<'a> {
     pub entries: &'a mut [MaybeUninit<u64>],
