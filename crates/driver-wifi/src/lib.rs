@@ -29,6 +29,8 @@ mod link_command;
 mod link_ffi;
 #[cfg(native_wifi_link)]
 mod link_host;
+#[cfg(native_wifi_link)]
+pub use link_host::run as run_link_fixture;
 #[cfg(target_os = "none")]
 mod notifications;
 mod reports;

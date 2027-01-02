@@ -3,11 +3,11 @@
 //! block padding. A failed operation never publishes the incomplete frame.
 
 use super::{Active, GLOM, Port, RX, Transport, allocate};
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 use crate::control as profile;
 use crate::control::{FRAME_LIMIT, Glom, HEADER, Header, round_block};
-#[cfg(native_wifi_cpp)]
-use crate::link_host::frames as profile;
+#[cfg(native_wifi_reference)]
+use crate::link_host::reference::frames as profile;
 use core::slice;
 
 const FIRST: usize = 64;

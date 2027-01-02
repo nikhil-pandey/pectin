@@ -24,6 +24,7 @@ struct Completion {
 }
 
 #[repr(C)]
+#[cfg(target_os = "none")]
 struct Dat1View {
     filter: *const c_void,
     registration: *mut c_void,
@@ -32,6 +33,10 @@ struct Dat1View {
 const _: () = {
     assert!(size_of::<Completion>() == 8 && align_of::<Completion>() == 4);
     assert!(offset_of!(Completion, received) == 0 && offset_of!(Completion, firmware_status) == 4);
+};
+
+#[cfg(target_os = "none")]
+const _: () = {
     assert!(size_of::<Dat1View>() == 16 && align_of::<Dat1View>() == 8);
     assert!(offset_of!(Dat1View, filter) == 0 && offset_of!(Dat1View, registration) == 8);
 };
@@ -111,24 +116,10 @@ impl Request<'_> {
         version2: bool,
         id: u16,
     ) -> Option<&'a [u8]> {
-        // SAFETY: Request borrows the caller's target arrays for the scan.
+        // SAFETY: Request borrows the target arrays for the scan.
         // Both profiles write a separate full-sized request buffer.
         let size = unsafe {
-            #[cfg(not(native_wifi_cpp))]
-            let count = crate::station_ffi::pack_escan(
-                storage.as_mut_ptr(),
-                version2,
-                id,
-                Some(self.target),
-            );
-            #[cfg(native_wifi_cpp)]
-            let count = crate::link_host::frames::pack_escan(
-                storage.as_mut_ptr(),
-                version2,
-                id,
-                self.target,
-            );
-            count
+            crate::station_ffi::pack_escan(storage.as_mut_ptr(), version2, id, Some(self.target))
         };
         if size == 0 {
             return None;
@@ -157,8 +148,9 @@ impl Active<'_> {
         }
         #[cfg(native_wifi_link)]
         {
+            let phase = events.phase;
             // SAFETY: A non-null context is the session's live traffic record.
-            unsafe { crate::link_host::native::send_queued(context) }
+            unsafe { crate::link_host::session::send_queued(context, self.transport(), phase) }
         }
     }
 
@@ -385,6 +377,7 @@ impl Worker {
 // SAFETY: Native callers lend a matching registered interrupt when present,
 // a station worker, a separate completion slot, and a readable target and its
 // arrays through the last callback. Each report context lives until return.
+#[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_scan(
     worker: Worker,
@@ -394,19 +387,11 @@ unsafe extern "C" fn pectin_wifi_link_scan(
     completion: Option<&mut Completion>,
     target: Option<&EscanTarget>,
 ) -> bool {
-    #[cfg(target_os = "none")]
     // SAFETY: A non-null view borrows the station's stable shared filter.
     let interrupt = unsafe { dat1.filter.cast::<Filter>().as_ref() }.map(|filter| Interrupt {
         filter,
         registration: dat1.registration.cast(),
     });
-    #[cfg(native_wifi_link)]
-    let interrupt = {
-        // Hosted C++ joins poll. The fixture enters interrupt-driven scans
-        // directly through Worker::passive_scan.
-        assert!(dat1.filter.is_null() && dat1.registration.is_null());
-        None
-    };
     Active::new(&worker).scan(&mut Request {
         interrupt,
         report,

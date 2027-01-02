@@ -193,7 +193,7 @@ void set_queue_enabled(void *queue, bool enable) noexcept {
 
 void set_link_layer_address(void *station_obj, const uint8_t mac[6]) noexcept {
     using SetLladdrFn = IOReturn (*)(void *, const uint8_t *);
-    if (station_obj && mac && unicast_bssid(mac)) {
+    if (station_obj && mac && pectin_wifi_unicast_bssid(mac)) {
         (void)service_method<SetLladdrFn>(station_obj, 346u)(station_obj, mac);
     }
 }
@@ -372,7 +372,7 @@ int command_prohibited(const void *, int) noexcept {
 }
 
 IOReturn station_set_mac_address(void *self, const uint8_t *mlo_addrs) noexcept {
-    if (!mlo_addrs || !unicast_bssid(mlo_addrs)) return kIOReturnBadArgument;
+    if (!mlo_addrs || !pectin_wifi_unicast_bssid(mlo_addrs)) return kIOReturnBadArgument;
     auto &station = *registry.endpoint;
     kpi_IOLockLock(station.lock);
     mem_copy(station.pending_address, mlo_addrs, sizeof(station.pending_address));
@@ -381,7 +381,7 @@ IOReturn station_set_mac_address(void *self, const uint8_t *mlo_addrs) noexcept 
     station.wake();
     if (registry.queues_enabled) set_link_layer_address(self, mlo_addrs);
     klog("[pectin:wifi] native setMacAddress mac=%012llx\n",
-         static_cast<unsigned long long>(mac_number(mlo_addrs)));
+         static_cast<unsigned long long>(pectin_wifi_mac_number(mlo_addrs)));
     return kIOReturnSuccess;
 }
 
@@ -559,7 +559,7 @@ IOReturn set_cipher_key(void *, const uint8_t *data) noexcept {
     if (key_len > sizeof(PendingCipherKey::key_data)) return kIOReturnBadArgument;
     klog("[pectin:wifi] native setCIPHER_KEY cipher=%u len=%u idx=%u flags=0x%x ea=%012llx\n",
          cipher_type, key_len, key_index, key_flags,
-         static_cast<unsigned long long>(mac_number(data + 92)));
+         static_cast<unsigned long long>(pectin_wifi_mac_number(data + 92)));
     auto &station = *registry.endpoint;
     kpi_IOLockLock(station.lock);
     IOReturn result = kIOReturnNotReady;

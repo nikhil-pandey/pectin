@@ -138,7 +138,7 @@ void receive_frame(void *context, ByteView frame) noexcept {
     auto &station = *static_cast<NativeStation *>(context);
     auto &endpoint = station.endpoint;
     const auto st = station.radio.station();
-    const bool is_eapol = eapol_frame(frame);
+    const bool is_eapol = pectin_wifi_eapol_frame(frame);
     if (is_eapol && station.wpa2.armed) {
         Wpa2Supplicant::Result res{};
         pectin_wifi_wpa2_receive(&station.wpa2, frame, pectin::aes::aes128_decrypt_block, &res);
@@ -260,7 +260,7 @@ void service_roam(NativeStation &station, ControlLink::Station &prev_state) noex
             kpi_IOLockUnlock(endpoint.lock);
             prev_state = ControlLink::Station::Associated;
             klog("[pectin:wifi] native WPA2 roam re-armed for bssid=%012llx\n",
-                 static_cast<unsigned long long>(mac_number(new_bss.bssid)));
+                 static_cast<unsigned long long>(pectin_wifi_mac_number(new_bss.bssid)));
             return;
         }
     }
@@ -508,7 +508,7 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         if (host_rsn) endpoint.connect_complete_sent = true;
         kpi_IOLockUnlock(endpoint.lock);
         klog("[pectin:wifi] native WCL posting assoc complete (bssid=%012llx host_rsn=%u)\n",
-             static_cast<unsigned long long>(mac_number(bssid)), host_rsn);
+             static_cast<unsigned long long>(pectin_wifi_mac_number(bssid)), host_rsn);
         pectin_wifi_notify(&endpoint.wcl, host_rsn ? WclNotice::AssociatedAndConnected : WclNotice::Associated, bssid, 0);
     } else if (cur == ControlLink::Station::Connected) {
         erase_secret(station.last_join_request, sizeof(station.last_join_request));
@@ -541,8 +541,8 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         if (got_nrate) endpoint.cached_nrate = nrate;
         char country[3]{};
         if (endpoint.active_beacon_len > kWclBeaconHeaderBytes &&
-            router_country({endpoint.active_beacon + kWclBeaconHeaderBytes,
-                            endpoint.active_beacon_len - kWclBeaconHeaderBytes}, country) &&
+            pectin_wifi_router_country({endpoint.active_beacon + kWclBeaconHeaderBytes,
+                                        endpoint.active_beacon_len - kWclBeaconHeaderBytes}, country) &&
             (country[0] != endpoint.channels.country[0] || country[1] != endpoint.channels.country[1])) {
             mem_copy(endpoint.pending_country, country, sizeof(country));
             endpoint.country_pending = true;
@@ -550,12 +550,12 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         kpi_IOLockUnlock(endpoint.lock);
         if (need_assoc) {
             klog("[pectin:wifi] native WCL posting assoc+connect complete (bssid=%012llx)\n",
-                 static_cast<unsigned long long>(mac_number(bssid)));
+                 static_cast<unsigned long long>(pectin_wifi_mac_number(bssid)));
             const auto notice = need_connect ? WclNotice::AssociatedAndConnected : WclNotice::Associated;
             pectin_wifi_notify(&endpoint.wcl, notice, bssid, 0);
         } else if (need_connect) {
             klog("[pectin:wifi] native WCL posting connect complete (bssid=%012llx)\n",
-                 static_cast<unsigned long long>(mac_number(bssid)));
+                 static_cast<unsigned long long>(pectin_wifi_mac_number(bssid)));
             pectin_wifi_notify(&endpoint.wcl, WclNotice::Connected, bssid, 0);
         }
     } else if (cur == ControlLink::Station::Failed) {
@@ -593,15 +593,15 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         station.join_retries = 0;
         if (failure == JoinFailure::Handshake) {
             klog("[pectin:wifi] native WCL handshake failed reason=%u bssid=%012llx\n",
-                 reason, static_cast<unsigned long long>(mac_number(bssid)));
+                 reason, static_cast<unsigned long long>(pectin_wifi_mac_number(bssid)));
             pectin_wifi_notify(&endpoint.wcl, WclNotice::HandshakeFailed, bssid, reason);
         } else if (failure == JoinFailure::Association) {
             klog("[pectin:wifi] native WCL join failed reason=%u bssid=%012llx\n",
-                 reason, static_cast<unsigned long long>(mac_number(bssid)));
+                 reason, static_cast<unsigned long long>(pectin_wifi_mac_number(bssid)));
             pectin_wifi_notify(&endpoint.wcl, WclNotice::AssociationFailed, bssid, reason);
         } else {
             klog("[pectin:wifi] native WCL link lost reason=%u deauth=%u bssid=%012llx\n",
-                 reason, is_deauth, static_cast<unsigned long long>(mac_number(bssid)));
+                 reason, is_deauth, static_cast<unsigned long long>(pectin_wifi_mac_number(bssid)));
             const auto notice = is_deauth ? WclNotice::Deauthenticated : WclNotice::Disassociated;
             pectin_wifi_notify(&endpoint.wcl, notice, bssid, reason);
         }

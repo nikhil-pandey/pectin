@@ -34,10 +34,6 @@ inline constexpr uint8_t kAnyBssid[6]{};
 
 constexpr uint8_t kExtendedEventBytes = (197 + 7) / 8;
 
-#ifndef PECTIN_RUST_WIFI
-enum class SaeRequest : unsigned { Invalid, Start, Abort };
-#endif
-
 struct StationBss {
     uint8_t bssid[6]{};
     uint16_t chanspec = 0;
@@ -58,198 +54,26 @@ inline constexpr unsigned kAccessCategories = 4;
 inline constexpr AccessCategory kTransmitOrder[kAccessCategories]{
     AccessCategory::Voice, AccessCategory::Video, AccessCategory::BestEffort, AccessCategory::Background};
 
-} // namespace pectin::wifi
+static_assert(kStationFrameHead == 16 && kWsecKeyBytes == 164 && kSaeFrameMax == 512);
+static_assert(kExtendedEventBytes == 25 && kExtAuthRequest == 187 && kExtAuthFrame == 188 && kExtAuthTxStatus == 189);
+static_assert(static_cast<unsigned>(AccessCategory::BestEffort) == 0 &&
+              static_cast<unsigned>(AccessCategory::Background) == 1 &&
+              static_cast<unsigned>(AccessCategory::Video) == 2 && static_cast<unsigned>(AccessCategory::Voice) == 3);
+static_assert(kRsnxeMax == 17 && kRsnIeMax == 257);
+static_assert(sizeof(StationBss) == 290 && alignof(StationBss) == 2);
+static_assert(offsetof(StationBss, bssid) == 0 && offsetof(StationBss, chanspec) == 6);
+static_assert(offsetof(StationBss, rssi) == 8 && offsetof(StationBss, rsn_bytes) == 10);
+static_assert(offsetof(StationBss, channel) == 12 && offsetof(StationBss, sae_h2e) == 13);
+static_assert(offsetof(StationBss, rsnxe_bytes) == 14 && offsetof(StationBss, rsnxe) == 15);
+static_assert(offsetof(StationBss, rsn) == 32);
 
-#if defined(PECTIN_RUST_WIFI)
-#include "station.hpp"
-#else
-namespace pectin::wifi {
-
-constexpr bool unicast_bssid(const uint8_t *bssid) noexcept {
-    return !(bssid[0] & 1) && !same_bytes(bssid, kAnyBssid, 6);
-}
-
-constexpr bool matches_bssid(const uint8_t *wanted, const uint8_t *reported) noexcept {
-    return unicast_bssid(reported) && (same_bytes(wanted, kAnyBssid, 6) ||
-                                       same_bytes(wanted, reported, 6));
-}
-
-constexpr void pack_sae_events(uint8_t (&request)[4 + kExtendedEventBytes],
-                               const uint8_t (&legacy)[16]) noexcept {
-    for (auto &byte : request) byte = 0;
-    request[0] = 1; // EVENTMSGS_VER.
-    request[1] = 3; // EVENTMSGS_SET_MASK.
-    request[2] = kExtendedEventBytes;
-    for (unsigned i = 0; i < sizeof(legacy); ++i) request[4 + i] = legacy[i];
-    constexpr unsigned events[]{kExtAuthRequest, kExtAuthFrame, kExtAuthTxStatus};
-    for (const auto event : events)
-        request[4 + event / 8] |= 1u << (event % 8);
-}
-
-constexpr uint64_t mac_number(const uint8_t *mac) noexcept {
-    uint64_t number = 0;
-    for (unsigned i = 0; i < 6; ++i) number = (number << 8) | mac[i];
-    return number;
-}
-
-constexpr SaeRequest parse_sae_request(ByteView payload, ByteView ssid, const uint8_t *bssid) noexcept {
-    if (payload.count < 60 || !ssid.count || ssid.count > 32 ||
-        !same_bytes(payload.bytes + 2, bssid, 6) || load_le32(payload.bytes + 8) != ssid.count ||
-        !same_bytes(payload.bytes + 12, ssid.bytes, ssid.count)) return SaeRequest::Invalid;
-    const unsigned flags = load_le16(payload.bytes);
-    // The CYW external-auth event itself requests START. Retain the defined ABORT flag.
-    if (flags == 2) return SaeRequest::Abort;
-    return flags <= 1 ? SaeRequest::Start : SaeRequest::Invalid;
-}
-
-constexpr bool eapol_frame(ByteView frame) noexcept {
-    return frame.count >= 18 && net_u16(frame.bytes + 12) == 0x888e &&
-           net_u16(frame.bytes + 16) <= frame.count - 18;
-}
-
-constexpr ByteView find_ie(ByteView ies, uint8_t id) noexcept {
-    while (ies.count >= 2) {
-        const unsigned length = 2u + ies.bytes[1];
-        if (length > ies.count) break;
-        if (ies.bytes[0] == id) return {ies.bytes, length};
-        ies.bytes += length;
-        ies.count -= length;
-    }
-    return {};
-}
-
-// 802.11d: the country that a router announces.
-constexpr bool router_country(ByteView ies, char (&code)[3]) noexcept {
-    const auto element = find_ie(ies, 7);
-    if (element.count < 5) return false;
-    const char first = static_cast<char>(element.bytes[2]), second = static_cast<char>(element.bytes[3]);
-    const auto letter = [](char c) { return c >= 'A' && c <= 'Z'; };
-    // Codes with X are placeholders, except for Kosovo.
-    if (!letter(first) || !letter(second) || (first == 'X' && second != 'K')) return false;
-    code[0] = first;
-    code[1] = second;
-    code[2] = 0;
-    return true;
-}
-
-constexpr bool dhcp_frame(ByteView frame) noexcept {
-    constexpr unsigned ethernet = 14, ipv4_min = 20, udp = 8;
-    if (frame.count < ethernet + ipv4_min + udp || net_u16(frame.bytes + 12) != 0x0800) return false;
-    const auto *ip = frame.bytes + ethernet;
-    if (ip[0] >> 4 != 4 || ip[9] != 17 || (net_u16(ip + 6) & 0x3fffu)) return false;
-    const unsigned ip_bytes = (ip[0] & 15u) * 4;
-    const unsigned length = net_u16(ip + 2);
-    if (ip_bytes < ipv4_min || length < ip_bytes + udp || length > frame.count - ethernet) return false;
-    const unsigned source = net_u16(ip + ip_bytes), dest = net_u16(ip + ip_bytes + 2);
-    return (source == 67 && dest == 68) || (source == 68 && dest == 67);
-}
-
-constexpr bool rsn_suite(const uint8_t *p, uint8_t suite) noexcept {
-    return p[0] == 0 && p[1] == 0x0f && p[2] == 0xac && p[3] == suite;
-}
-
-constexpr bool rsn_contains(ByteView &suites, uint8_t suite) noexcept {
-    if (suites.count < 2) return false;
-    const unsigned count = load_le16(suites.bytes);
-    if (!count || count > (suites.count - 2) / 4) return false;
-    bool found = false;
-    for (unsigned i = 0; i < count; ++i) found |= rsn_suite(suites.bytes + 2 + i * 4, suite);
-    suites.bytes += 2 + count * 4;
-    suites.count -= 2 + count * 4;
-    return found;
-}
-
-constexpr bool rsn_personal(ByteView element, bool sae) noexcept {
-    if (element.count < 20 || element.bytes[0] != 48 || element.bytes[1] + 2u != element.count ||
-        load_le16(element.bytes + 2) != 1 || !rsn_suite(element.bytes + 4, 4)) return false;
-    ByteView suites{element.bytes + 8, element.count - 8};
-    if (!rsn_contains(suites, 4) || !rsn_contains(suites, sae ? 8 : 2)) return false;
-    if (!suites.count) return !sae;
-    if (suites.count < 2) return false;
-    const auto flags = load_le16(suites.bytes);
-    if (!sae) return !(flags & (1u << 6));
-    if (!(flags & (1u << 7))) return false; // WPA3 requires protected management frames.
-    if (suites.count == 2) return true; // Default group management cipher is BIP-CMAC-128.
-    if (suites.count < 4) return false;
-    const unsigned pmkids = load_le16(suites.bytes + 2);
-    if (pmkids > (suites.count - 4) / 16) return false;
-    const unsigned remaining = static_cast<unsigned>(suites.count - 4 - pmkids * 16);
-    return remaining == 0 || (remaining == 4 && rsn_suite(suites.bytes + 4 + pmkids * 16, 6));
-}
-
-constexpr bool matches_personal_network(const ScanBss &bss, ByteView ssid, const uint8_t *peer) noexcept {
-    return bss.chanspec && bss.ssid.count == ssid.count &&
-           same_bytes(bss.ssid.bytes, ssid.bytes, ssid.count) && matches_bssid(peer, bss.bssid);
-}
-
-// A hidden network's beacon has an empty name, or zeros in place of the name.
-constexpr bool hidden_ssid(ByteView ssid) noexcept {
-    for (size_t i = 0; i < ssid.count; ++i) if (ssid.bytes[i]) return false;
-    return true;
-}
-
-constexpr uint16_t station_join_chanspec(const StationBss &bss) noexcept {
-    constexpr uint16_t band_mask = 0xc000, width_mask = 0x3800, width20 = 0x1000;
-    if ((bss.chanspec & width_mask) == width20) return bss.chanspec;
-    unsigned primary = bss.channel;
-    if (!primary) {
-        const unsigned center = bss.chanspec & 0xffu;
-        const unsigned width = (bss.chanspec >> 11) & 7u;
-        const unsigned sideband = (bss.chanspec >> 8) & 7u;
-        if (width >= 2 && width <= 5) {
-            const unsigned sub = 1u << (width - 2);
-            if (sideband < sub) {
-                const int ch = static_cast<int>(center + 4u * sideband) - static_cast<int>(2u * (sub - 1u));
-                if (ch > 0 && ch <= 196) primary = static_cast<unsigned>(ch);
-            }
-        }
-    }
-    if (!primary) return 0;
-    return static_cast<uint16_t>((bss.chanspec & band_mask) | width20 | primary);
-}
-
-constexpr void pack_station_join(uint8_t (&join)[70], ByteView ssid, const StationBss &bss) noexcept {
-    for (auto &byte : join) byte = 0;
-    store_le32(join, static_cast<uint32_t>(ssid.count));
-    for (unsigned i = 0; i < ssid.count && i < 32; ++i) join[4 + i] = ssid.bytes[i];
-    join[36] = 0xff; // Default scan type.
-    for (unsigned i = 40; i < 56; ++i) join[i] = 0xff; // Firmware dwell and probe defaults.
-    for (unsigned i = 0; i < 6; ++i) join[56 + i] = bss.bssid[i];
-    store_le32(join + 64, 1);
-    store_le16(join + 68, station_join_chanspec(bss));
-}
-
-constexpr ByteView sae_event_body(ByteView payload) noexcept {
-    constexpr unsigned metadata = 16, management = 24, authentication = 6;
-    if (payload.count < metadata + management + authentication ||
-        payload.count > metadata + management + kSaeFrameMax) return {};
-    const auto *frame = payload.bytes + metadata;
-    if ((load_le16(frame) & 0x00fcu) != 0x00b0u || load_le16(frame + management) != 3) return {};
-    return {frame + management, payload.count - metadata - management};
-}
-
-// The 802.1D priority tells the firmware which category a frame belongs to.
-constexpr uint8_t user_priority(AccessCategory category) noexcept {
-    constexpr uint8_t priorities[kAccessCategories]{0, 1, 5, 6};
-    return priorities[static_cast<unsigned>(category)];
-}
-
-// Bits of the firmware's flow control. See brcmf_map_prio_to_prec in Linux:
-// https://github.com/raspberrypi/linux/blob/73f9ff1d14b6117a23b9e089aa1481598ac8eb66/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
-constexpr bool flow_stopped(uint8_t flow, AccessCategory category) noexcept {
-    constexpr uint8_t precedences[kAccessCategories]{2, 0, 5, 6};
-    return flow & (1u << precedences[static_cast<unsigned>(category)]);
-}
-
-constexpr void pack_station_data(uint8_t *frame, uint16_t size, uint8_t sequence,
-                                 AccessCategory category) noexcept {
-    pack_sdpcm_control(frame, size, sequence);
-    frame[5] = 2;  // SDPCM data.
-    frame[12] = 0x20; // BDC version 2, no checksum offload.
-    frame[13] = user_priority(category);
-    frame[14] = 0;
-    frame[15] = 0;
+// Each station worker retains the input buffers through these calls.
+extern "C" {
+bool pectin_wifi_unicast_bssid(const uint8_t *) noexcept;
+uint64_t pectin_wifi_mac_number(const uint8_t *) noexcept;
+bool pectin_wifi_eapol_frame(ByteView) noexcept;
+bool pectin_wifi_router_country(ByteView, char *) noexcept;
+bool pectin_wifi_dhcp_frame(ByteView) noexcept;
 }
 
 } // namespace pectin::wifi
-#endif

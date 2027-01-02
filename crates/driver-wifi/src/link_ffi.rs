@@ -102,27 +102,63 @@ impl crate::link::Port for Backplane<'_> {
 #[cfg(target_os = "none")]
 use crate::boot_ffi::{kpi_IOFreeData as release, kpi_IOMallocData as allocate};
 
-// All three hosted transfer buffers use the same allocator.
+// Keep the hosted allocator's original fallible, aligned byte buffers.
 #[cfg(native_wifi_link)]
-// SAFETY: These match stdlib.h on both LP64 hosts.
-unsafe extern "C" {
-    fn malloc(bytes: usize) -> *mut core::ffi::c_void;
-    fn free(data: *mut core::ffi::c_void);
+fn buffer_layout(bytes: usize) -> std::alloc::Layout {
+    std::alloc::Layout::from_size_align(bytes, 16).expect("fixed Wi-Fi buffer capacity")
 }
 
 #[cfg(native_wifi_link)]
 unsafe fn allocate(bytes: usize) -> *mut MaybeUninit<u8> {
-    // SAFETY: malloc returns null or raw storage for the requested bytes.
-    unsafe { malloc(bytes).cast() }
+    // SAFETY: All three capacities are nonzero and fit the checked layout.
+    unsafe { std::alloc::alloc(buffer_layout(bytes)).cast() }
 }
 
 #[cfg(native_wifi_link)]
-unsafe fn release(data: *mut MaybeUninit<u8>, _: usize) {
-    // SAFETY: Each non-null buffer came from malloc in this host session.
-    unsafe { free(data.cast()) };
+unsafe fn release(data: *mut MaybeUninit<u8>, bytes: usize) {
+    // SAFETY: A non-null buffer comes from this allocator with its original size.
+    unsafe { std::alloc::dealloc(data.cast(), buffer_layout(bytes)) };
+}
+
+#[cfg(native_wifi_link)]
+impl Drop for Transport {
+    fn drop(&mut self) {
+        self.release_buffers();
+    }
 }
 
 impl Transport {
+    #[cfg(native_wifi_link)]
+    pub(crate) fn hosted() -> Self {
+        use core::ptr::null_mut;
+        let mut transport = Self {
+            host: null_mut(),
+            card: null_mut(),
+            tx: null_mut(),
+            rx: null_mut(),
+            glom: null_mut(),
+            mailbox: Mailbox {
+                core: 0,
+                global_flow: false,
+                drain: false,
+                halted: false,
+            },
+            flow: Flow {
+                sequence: 0,
+                credit: 4,
+                priority: 0,
+            },
+            request: 0,
+            firmware_status: 0,
+            nrate_refused: false,
+        };
+        // SAFETY: The scripted host supplies its bus directly. No card
+        // pointer is dereferenced. As in the original fixture, the ready
+        // handshake allocates the buffers but receives no ready mailbox.
+        unsafe { transport.ready(0) };
+        transport
+    }
+
     #[cfg(target_os = "none")]
     fn split(&mut self) -> (&mut Mailbox, Backplane<'_>) {
         // SAFETY: Only ControlLink constructs this transport. Its owner
@@ -197,18 +233,25 @@ unsafe extern "C" fn pectin_wifi_link_ready(transport: &mut Transport, core: u32
 
 // SAFETY: The ControlLink destructor runs once, after the final synchronous
 // operation and before the backplane can be reconstructed for a restart.
+#[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_close(transport: &mut Transport) {
-    let drop_buffer = |data: *mut MaybeUninit<u8>, bytes| {
-        if !data.is_null() {
-            // SAFETY: All three allocations are disjoint and retain their
-            // original capacities, even if setup failed partway through.
-            unsafe { release(data, bytes) };
-        }
-    };
-    drop_buffer(transport.rx, RX);
-    drop_buffer(transport.tx, TX);
-    drop_buffer(transport.glom, GLOM);
+    transport.release_buffers();
+}
+
+impl Transport {
+    fn release_buffers(&mut self) {
+        let drop_buffer = |data: *mut MaybeUninit<u8>, bytes| {
+            if !data.is_null() {
+                // SAFETY: All three allocations are disjoint and retain their
+                // original capacities, even if setup failed partway through.
+                unsafe { release(data, bytes) };
+            }
+        };
+        drop_buffer(self.rx, RX);
+        drop_buffer(self.tx, TX);
+        drop_buffer(self.glom, GLOM);
+    }
 }
 
 // SAFETY: The station worker lends its initialized link and a disjoint
@@ -312,6 +355,7 @@ impl Worker {
 
 // SAFETY: The worker supplies a fresh borrow of its station and bus for
 // this bounded service pass. No references escape the call.
+#[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_service(worker: Worker) -> bool {
     // SAFETY: Each caller runs on the controller's sole station worker.

@@ -13,7 +13,11 @@ pub struct BdcFrame<'a> {
     pub priority: u8,
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn parse_bdc(frame: &[u8]) -> Option<BdcFrame<'_>> {
     let header = frame.first_chunk::<4>()?;
     let ethernet = frame.get(4 + 4 * usize::from(header[3])..)?;
@@ -47,7 +51,11 @@ pub struct FirmwareEvent<'a> {
     pub payload: &'a [u8],
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn parse_firmware_event(frame: &[u8]) -> Option<FirmwareEvent<'_>> {
     let (vendor, rest) = frame.split_first_chunk::<24>()?;
     if vendor[12..16] != [0x88, 0x6c, 0x80, 1] || vendor[19..24] != [0, 0x10, 0x18, 0, 1] {
@@ -93,7 +101,11 @@ fn put_bytes<T>(slots: &mut core::slice::IterMut<'_, T>, source: &[u8], byte: im
     }
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn pack_escan<'a>(
     request: &mut [MaybeUninit<u8>],
     version2: bool,
@@ -150,7 +162,7 @@ pub fn pack_escan<'a>(
 }
 
 #[cfg_attr(
-    any(native_wifi_cpp, not(any(target_os = "none", native_wifi_link, test))),
+    not(any(target_os = "none", native_wifi_link, test)),
     expect(
         dead_code,
         reason = "Only the WCL beacon writer and Rust scan parser consume every firmware field"
@@ -193,7 +205,11 @@ pub fn find_ie(mut ies: &[u8], id: u8) -> Option<&[u8]> {
 
 /// An escan event must contain exactly one complete record. A standalone
 /// WLC_GET_BSS_INFO response may have trailing bytes after the record.
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn parse_bss(payload: &[u8], sync_id: Option<u16>) -> Option<ScanBss<'_>> {
     let record = if let Some(id) = sync_id {
         let header = payload.first_chunk::<12>()?;
@@ -250,7 +266,11 @@ pub fn mac_number(mac: &[u8; 6]) -> u64 {
     u64::from_be_bytes([0, 0, a, b, c, d, e, f])
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn pack_sae_events(request: &mut [u8; 29], legacy: &[u8; 16]) {
     request[..4].copy_from_slice(&[1, 3, 25, 0]); // EVENTMSGS_VER, SET_MASK, length
     write_field(&mut request[4..20], legacy);
@@ -265,7 +285,11 @@ pub enum SaeRequest {
     Abort,
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn parse_sae_request(payload: &[u8], ssid: &[u8], bssid: &[u8; 6]) -> SaeRequest {
     let Some(auth) = payload.first_chunk::<60>() else {
         return SaeRequest::Invalid;
@@ -329,7 +353,11 @@ pub fn dhcp_frame(frame: &[u8]) -> bool {
     offset >= 20 && udp.len() >= 8 && matches!(udp, [0, 67, 0, 68, ..] | [0, 68, 0, 67, ..])
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 fn after_suite_list(data: &[u8], suite: u8) -> Option<&[u8]> {
     let (count, rest) = data.split_first_chunk::<2>()?;
     let (suites, remaining) = rest.split_at_checked(4 * usize::from(u16::from_le_bytes(*count)))?;
@@ -340,7 +368,11 @@ fn after_suite_list(data: &[u8], suite: u8) -> Option<&[u8]> {
         .then_some(remaining)
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn rsn_personal(element: &[u8], sae: bool) -> bool {
     let [48, length, 1, 0, 0, 0x0f, 0xac, 4, suites @ ..] = element else {
         return false;
@@ -370,7 +402,11 @@ pub fn rsn_personal(element: &[u8], sae: bool) -> bool {
     matches!(pmkids.get(end..), Some([] | [0, 0x0f, 0xac, 6]))
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn matches_personal_network(
     bss: &ScanBss<'_>,
     ssid: &[u8],
@@ -387,14 +423,18 @@ pub fn matches_personal_network(
     })
 }
 
-#[cfg(any(target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(target_os = "none", all(native_wifi_link, not(native_wifi_reference))))]
 pub fn hidden_ssid(ssid: &[u8]) -> bool {
     ssid.iter().all(|&byte| byte == 0)
 }
 
 // The station honors a reported control channel. Unlike WCL channel validation,
 // derivation here accepts any band and any primary in the range 1..=196.
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 fn control_channel(chanspec: u16, channel: u8) -> u8 {
     let width = (chanspec >> 11) & 7;
     if channel != 0 || !(2..=5).contains(&width) {
@@ -424,7 +464,7 @@ pub struct StationBss {
     pub rsn: [u8; 257],
 }
 
-#[cfg(any(target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(target_os = "none", all(native_wifi_link, not(native_wifi_reference))))]
 impl StationBss {
     pub fn copy_personal(&mut self, bss: &ScanBss<'_>, rsn: &[u8]) {
         // Each IE contains a two-byte header and at most 255 payload bytes.
@@ -469,7 +509,11 @@ impl StationBss {
     }
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn station_join_chanspec(chanspec: u16, channel: u8) -> u16 {
     if (chanspec >> 11) & 7 == 2 {
         return chanspec; // Already 20 MHz.
@@ -484,13 +528,21 @@ pub fn station_join_chanspec(chanspec: u16, channel: u8) -> u16 {
 
 // All fixed-size commands arrive zeroed by the adapter. Like the original,
 // write the reported SSID length and copy at most 32 bytes.
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 fn write_name(field: &mut [u8; 36], ssid: &[u8]) {
     field[..4].copy_from_slice(&(ssid.len() as u32).to_le_bytes());
     write_field(&mut field[4..], ssid);
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn pack_station_join<'a>(
     output: &'a mut MaybeUninit<[u8; 70]>,
     ssid: &[u8],
@@ -510,7 +562,11 @@ pub fn pack_station_join<'a>(
     join
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn sae_event_body(payload: &[u8]) -> Option<&[u8]> {
     let (frame, body) = payload.split_first_chunk::<40>()?; // 16-byte metadata, 24-byte management frame
     if !(6..=512).contains(&body.len()) || frame[16] & 0xfc != 0xb0 || !body.starts_with(&[3, 0]) {
@@ -541,7 +597,11 @@ pub fn pack_sae_tx(
     copy_field(data, body);
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn pack_sae_result<'a>(
     output: &'a mut MaybeUninit<[u8; 60]>,
     ssid: &[u8],
@@ -560,7 +620,11 @@ pub fn pack_sae_result<'a>(
     command
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn pack_ccmp_key<'a>(
     output: &'a mut MaybeUninit<[u8; 164]>,
     bssid: Option<&[u8; 6]>,
@@ -591,7 +655,11 @@ pub fn pack_ccmp_key<'a>(
 // macOS queues are ordered Best Effort, Background, Video, Voice.
 // Firmware precedence mapping from brcmf_map_prio_to_prec in Linux:
 // https://github.com/raspberrypi/linux/blob/73f9ff1d14b6117a23b9e089aa1481598ac8eb66/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn flow_stopped(flow: u8, category: u8) -> bool {
     let precedence = match category {
         0 => 2,
@@ -603,7 +671,11 @@ pub fn flow_stopped(flow: u8, category: u8) -> bool {
     flow & (1 << precedence) != 0
 }
 
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn pack_station_data(frame: &mut [u8; 16], size: u16, sequence: u8, category: u8) {
     if let Some(header) = frame.first_chunk_mut() {
         crate::control::pack_header(header, size, sequence);

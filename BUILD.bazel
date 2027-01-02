@@ -27,16 +27,3 @@ exports_files(
     ],
     visibility = ["//tests/drivers:__pkg__"],
 )
-
-exports_files(
-    [
-        "drivers/wifi/cyw43455_control.hpp",
-        "drivers/wifi/cyw43455_firmware.hpp",
-        "drivers/wifi/cyw43455_link.hpp",
-        "drivers/wifi/cyw43455_scan.hpp",
-        "drivers/wifi/cyw43455_station.hpp",
-        "drivers/wifi/sdio_bcm2712.hpp",
-        "drivers/wifi/sdio_bcm2712_dat1.hpp",
-    ],
-    visibility = ["//tests/wifi:__pkg__"],
-)

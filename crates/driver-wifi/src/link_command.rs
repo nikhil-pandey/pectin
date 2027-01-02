@@ -1,11 +1,11 @@
 //! SDPCM control requests from ControlLink::exchange at e696f017.
 #![forbid(unsafe_code)]
 
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 use crate::control as profile;
 use crate::control::HEADER;
-#[cfg(native_wifi_cpp)]
-use crate::link_host::frames as profile;
+#[cfg(native_wifi_reference)]
+use crate::link_host::reference::frames as profile;
 use crate::station::copy_field;
 use core::ffi::CStr;
 use core::mem::MaybeUninit;
@@ -71,18 +71,11 @@ impl Command<'_> {
 
     /// The driver retains the firmware status on a rejected response.
     pub fn accepted(&self, message: &[u8], request: u16, status: &mut u32) -> bool {
-        #[cfg(native_wifi_cpp)]
-        {
-            profile::match_bcdc(message, self.code, request, status) && *status == 0
-        }
-        #[cfg(not(native_wifi_cpp))]
-        {
-            let Some((reported, matched)) = profile::match_bcdc(message, self.code, request) else {
-                return false;
-            };
-            *status = reported;
-            matched && reported == 0
-        }
+        let Some((reported, matched)) = profile::match_bcdc(message, self.code, request) else {
+            return false;
+        };
+        *status = reported;
+        matched && reported == 0
     }
 
     pub fn copy_reply(&self, message: &[u8], output: &mut [MaybeUninit<u8>]) -> Option<u32> {

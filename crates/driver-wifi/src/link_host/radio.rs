@@ -1,5 +1,5 @@
 //! The simulated bus, time source and DAT1 state used by the radio worker.
-//! One test thread owns the radio. No borrow spans a native driver call.
+//! One test thread owns the radio. No borrow spans a call into the driver.
 #![allow(unsafe_code, reason = "initializing the synchronous FIFO buffers")]
 
 use super::firmware::Firmware;

@@ -1,16 +1,14 @@
-//! Hosted ControlLink scenarios from tests/wifi/test_wifi_link.cpp.
+//! Hosted ControlLink scenarios from tests/wifi/test_wifi_link.cpp at 88951d6f.
 //! Both profiles drive the station worker against the same timed radio.
 
 mod firmware;
-#[cfg(native_wifi_cpp)]
-pub(crate) mod frames;
-pub(crate) mod native;
 pub(crate) mod radio;
-#[cfg(native_wifi_cpp)]
+#[cfg(native_wifi_reference)]
 pub(crate) mod reference;
+pub(crate) mod session;
 
 use firmware::{ALL_CHANNELS, Firmware};
-use native::{BACKGROUND, BEST_EFFORT, BLOCKED, Link, SENT, VIDEO, VOICE, header};
+use session::{BACKGROUND, BEST_EFFORT, BLOCKED, Link, SENT, VIDEO, VOICE, header};
 use std::vec::Vec;
 
 const SSID: [u8; 3] = *b"Pi5";
@@ -35,7 +33,7 @@ struct Result {
 }
 
 fn join(visible_from_scan: usize, channel_us: u64, candidates: u16) -> Result {
-    let link = setup(|radio| {
+    let mut link = setup(|radio| {
         radio.visible_from_scan = visible_from_scan;
         radio.channel_us = channel_us;
     });
@@ -74,7 +72,7 @@ fn test_missing_network_keeps_transport() {
 
 fn test_hidden_network() {
     let joins = |name: &[u8], preferred| {
-        let link = setup(|radio| {
+        let mut link = setup(|radio| {
             radio.visible_from_scan = 1;
             radio.name = name.to_vec();
         });
@@ -85,7 +83,7 @@ fn test_hidden_network() {
 }
 
 fn test_halt_seen_by_command() {
-    let link = setup(|_| {});
+    let mut link = setup(|_| {});
     assert!(link.service());
     radio::with(|radio| radio.halt_report = true);
     assert!(!link.read_noise() && !radio::with(|radio| radio.halt_report));
@@ -93,9 +91,9 @@ fn test_halt_seen_by_command() {
 }
 
 fn test_data_during_scan() {
-    let link = setup(|radio| radio.visible_from_scan = 1);
+    let mut link = setup(|radio| radio.visible_from_scan = 1);
     link.connect(200);
-    let traffic = &link.traffic;
+    let traffic = link.traffic.clone();
     assert_eq!(traffic.sent.get(), 0);
     assert!(link.start());
     let start = radio::now();
@@ -111,7 +109,7 @@ fn test_scans_share_one_interrupt() {
         *radio = Firmware::default();
         radio.channel_us = 1000;
     });
-    let link = Link::allocate();
+    let mut link = Link::allocate();
     radio::reset_registrations();
     assert!(link.start());
     let scans = 2 * radio::INTERRUPT_SLOTS;
@@ -123,7 +121,7 @@ fn test_scans_share_one_interrupt() {
 }
 
 fn test_priority_flow_control() {
-    let link = setup(|radio| radio.visible_from_scan = 1);
+    let mut link = setup(|radio| radio.visible_from_scan = 1);
     link.connect(0);
     let frame = [0; 100];
     assert!(
@@ -139,10 +137,7 @@ fn test_priority_flow_control() {
     assert_eq!(radio::with(|radio| radio.last_priority), 6);
 }
 
-// SAFETY: The fixture archive alone defines the hosted executable entry.
-#[allow(unsafe_code, reason = "standalone native test entry point")]
-#[unsafe(no_mangle)]
-extern "C" fn main() -> i32 {
+pub fn run() {
     test_join_scans();
     test_missing_network_keeps_transport();
     test_hidden_network();
@@ -151,5 +146,4 @@ extern "C" fn main() -> i32 {
     test_priority_flow_control();
     test_halt_seen_by_command();
     std::println!("native Wi-Fi link tests passed");
-    0
 }

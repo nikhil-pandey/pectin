@@ -67,11 +67,11 @@ impl Mailbox {
     }
 }
 
-// The comparison profile still uses its own constexpr frame and priority
+// The reference profile uses its own frame and priority
 // helpers. Production and the hosted Rust profile share station.rs directly.
-#[cfg(native_wifi_cpp)]
-use crate::link_host::native as profile;
-#[cfg(not(native_wifi_cpp))]
+#[cfg(native_wifi_reference)]
+use crate::link_host::reference::frames as profile;
+#[cfg(not(native_wifi_reference))]
 use crate::station as profile;
 use core::mem::MaybeUninit;
 

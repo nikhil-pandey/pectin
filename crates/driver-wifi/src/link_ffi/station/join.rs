@@ -3,9 +3,9 @@
 use super::{Active, Worker};
 #[cfg(target_os = "none")]
 use crate::apple_ffi::JoinPlan;
-#[cfg(native_wifi_cpp)]
+#[cfg(native_wifi_reference)]
 use crate::link_host::reference::join as profile;
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 use crate::station as profile;
 use crate::station::{StationBss, copy_field, write_field};
 #[cfg(target_os = "none")]
@@ -24,7 +24,7 @@ const DEFAULT_WPA2_RSN: &[u8] = &[
 #[cfg(target_os = "none")]
 type Target<'a> = &'a mut JoinPlan;
 #[cfg(native_wifi_link)]
-use crate::link_host::native::Target;
+use crate::link_host::session::Target;
 
 pub(crate) struct Join<'a> {
     pub(crate) ssid: &'a [u8],
@@ -83,9 +83,9 @@ impl Selection<'_> {
         {
             record.ssid = self.ssid;
         }
-        #[cfg(native_wifi_cpp)]
+        #[cfg(native_wifi_reference)]
         let matches = profile::matches(record, self.ssid, self.wanted);
-        #[cfg(not(native_wifi_cpp))]
+        #[cfg(not(native_wifi_reference))]
         let matches = profile::matches_personal_network(record, self.ssid, self.wanted, None);
         if !matches {
             return;
@@ -97,9 +97,9 @@ impl Selection<'_> {
             .map_or(0, |target| target.rank(record.bssid));
         #[cfg(target_os = "none")]
         let rank = 0;
-        #[cfg(native_wifi_cpp)]
+        #[cfg(native_wifi_reference)]
         let accepted = profile::select(selected, record, rank, self.rank, self.open, self.sae);
-        #[cfg(not(native_wifi_cpp))]
+        #[cfg(not(native_wifi_reference))]
         let accepted = selected.select_personal(record, rank, self.rank, self.open, self.sae);
         if !accepted {
             return;

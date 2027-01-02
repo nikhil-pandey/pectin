@@ -5,14 +5,13 @@ firmware="${PECTIN_INPUTS:-$PWD/inputs}/firmware"
 out="$PWD/build/tests/wifi"
 mkdir -p "$out"
 bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
-    --symlink_prefix=build/tests/wifi/bazel- --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
-    --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --cxxopt=-fno-sanitize-recover=all \
-    --features=asan --features=ubsan //tests/wifi:all //crates/driver-wifi:unit //crates/driver-bluetooth:unit
+    --symlink_prefix=build/tests/wifi/bazel- \
+    //tests/wifi:all //crates/driver-wifi:unit //crates/driver-bluetooth:unit
 "$out/bazel-bin/crates/driver-bluetooth/unit" --exact hcd::tests::bluetooth_handoff
 unit="$out/bazel-bin/crates/driver-wifi/unit"
 "$unit"
 binaries="$out/bazel-bin/tests/wifi"
-"$binaries/link_cpp"
+"$binaries/link_reference"
 "$binaries/link_rust"
 # Supply local inputs only to the compiled Rust workload.
 PECTIN_WIFI_NVRAM="$firmware/brcmfmac43455-sdio.txt" \

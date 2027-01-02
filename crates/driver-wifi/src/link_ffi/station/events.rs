@@ -1,13 +1,12 @@
 //! Firmware event delivery, association and roaming from cyw43455_link.cpp at 0b6a3ac8.
 use super::{Active, Association, ByteView, Events};
-#[cfg(native_wifi_cpp)]
-use crate::link_host::frames as profile;
-#[cfg(not(native_wifi_cpp))]
+#[cfg(native_wifi_reference)]
+use crate::link_host::reference::scan as profile;
+#[cfg(not(native_wifi_reference))]
 use crate::station as profile;
 #[cfg(target_os = "none")]
 use crate::station::mac_number;
 use crate::station::{FirmwareEvent, SaeRequest};
-#[cfg(not(native_wifi_cpp))]
 use crate::station_ffi::ScanBss;
 use core::mem::MaybeUninit;
 #[cfg(target_os = "none")]
@@ -125,9 +124,6 @@ impl Active<'_> {
             return;
         }
         let mut output = MaybeUninit::uninit();
-        #[cfg(native_wifi_cpp)]
-        let parsed = profile::parse_scan_bss(event.payload, scan.id, &mut output);
-        #[cfg(not(native_wifi_cpp))]
         let parsed = profile::parse_bss(event.payload, Some(scan.id))
             .map(|bss| ScanBss::write(&mut output, bss));
         let Some(bss) = parsed else {

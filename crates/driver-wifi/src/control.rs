@@ -2,7 +2,7 @@
 
 pub(super) const HEADER: usize = 12;
 pub(super) const BLOCK: u32 = 512;
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 const FIRST_READ: u32 = 64;
 pub(super) const FRAME_LIMIT: u32 = 2048;
 pub const GLOM_LIMIT: u32 = 32768;
@@ -11,7 +11,7 @@ pub(super) fn round_block(bytes: u32) -> u32 {
     bytes.wrapping_add(BLOCK - 1) & !(BLOCK - 1)
 }
 
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 pub fn remaining(bytes: u32, capacity: u32) -> u32 {
     let tail = bytes.saturating_sub(FIRST_READ);
     let padded = round_block(tail);
@@ -21,7 +21,7 @@ pub fn remaining(bytes: u32, capacity: u32) -> u32 {
     tail.wrapping_add(3) & !3
 }
 
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 pub fn pack_header(frame: &mut [u8; HEADER], size: u16, sequence: u8) {
     let [lo, hi] = size.to_le_bytes();
     *frame = [lo, hi, !lo, !hi, sequence, 0, 0, HEADER as u8, 0, 0, 0, 0];
@@ -38,7 +38,7 @@ pub struct Header {
     pub descriptor: bool,
 }
 
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 pub fn header(bytes: &[u8], limit: u32) -> Option<Header> {
     let frame = bytes.first_chunk::<HEADER>()?;
     let size = u16::from_le_bytes([frame[0], frame[1]]);
@@ -68,7 +68,7 @@ pub struct Glom {
     pub bytes: u32,
 }
 
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 impl Glom {
     pub fn parse(&mut self, descriptor: &[u8]) -> bool {
         self.count = 0;
@@ -124,14 +124,14 @@ impl Glom {
     }
 }
 
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 impl Header {
     pub fn subframe(self, segment: usize) -> bool {
         usize::from(self.size) <= segment && !self.descriptor && matches!(self.channel, 1 | 2)
     }
 }
 
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 pub fn pack_bcdc(command: u32, bytes: u32, id: u16, set: bool) -> [u8; 16] {
     let mut header = [0; 16];
     header[..4].copy_from_slice(&command.to_le_bytes());
@@ -142,7 +142,7 @@ pub fn pack_bcdc(command: u32, bytes: u32, id: u16, set: bool) -> [u8; 16] {
 }
 
 /// A matching error response with status zero updates the status but is invalid.
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 pub fn match_bcdc(message: &[u8], command: u32, id: u16) -> Option<(u32, bool)> {
     let [cmd, _, flags, status] = *message.as_chunks::<4>().0.first_chunk::<4>()?;
     let flags = u32::from_le_bytes(flags);
@@ -156,7 +156,7 @@ pub fn match_bcdc(message: &[u8], command: u32, id: u16) -> Option<(u32, bool)> 
     Some((status, status != 0))
 }
 
-#[cfg(not(any(test, native_wifi_cpp)))]
+#[cfg(not(any(test, native_wifi_reference)))]
 pub fn credit(sequence: u8, reported: u8) -> u8 {
     if reported.wrapping_sub(sequence) > 0x40 {
         sequence.wrapping_add(2)
@@ -165,18 +165,18 @@ pub fn credit(sequence: u8, reported: u8) -> u8 {
     }
 }
 
-#[cfg(not(any(test, native_wifi_cpp)))]
+#[cfg(not(any(test, native_wifi_reference)))]
 pub fn descriptor(glom: &mut Glom, bytes: &[u8]) -> bool {
     glom.parse(bytes)
 }
 
-#[cfg(not(any(test, native_wifi_cpp)))]
+#[cfg(not(any(test, native_wifi_reference)))]
 pub fn aggregate(glom: &Glom, bytes: &[u8]) -> Option<Header> {
     let outer = header(bytes, GLOM_LIMIT)?;
     glom.validate(bytes, outer).then_some(outer)
 }
 
-#[cfg(not(any(test, native_wifi_cpp)))]
+#[cfg(not(any(test, native_wifi_reference)))]
 pub fn subframe(bytes: &[u8]) -> Option<Header> {
     let frame = header(bytes, FRAME_LIMIT)?;
     frame.subframe(bytes.len()).then_some(frame)

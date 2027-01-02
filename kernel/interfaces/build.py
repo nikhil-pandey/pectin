@@ -993,7 +993,6 @@ def main() -> None:
         "-ffunction-sections", "-fdata-sections",
         "-mcpu=cortex-a76",
         "-mgeneral-regs-only",
-        "-DPECTIN_RUST_WIFI",
         f"-I{root}/crates/driver-wifi/native",
         f"-DPECTIN_WIFI_NATIVE_RUNTIME={int(native_wifi)}",
         # XNU reserves x18 and does not preserve it across exceptions.

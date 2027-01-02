@@ -1,4 +1,4 @@
-//! Deterministic radio and SDPCM reply queue from test_wifi_link.cpp.
+//! Deterministic radio and SDPCM reply queue from test_wifi_link.cpp at 88951d6f.
 #![forbid(unsafe_code)]
 
 use super::{BSSID, CHANNEL_100, SSID, header};

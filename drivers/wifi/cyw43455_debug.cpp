@@ -110,7 +110,7 @@ void log_eapol(const char *lane, ByteView packet, unsigned count) noexcept {
 
 void input(void *context, ByteView packet) noexcept {
     auto &station = *static_cast<DebugStation *>(context);
-    if (eapol_frame(packet)) {
+    if (pectin_wifi_eapol_frame(packet)) {
         const bool receiver = same_bytes(packet.bytes, station.mac, 6);
         const auto *expected = station.link.eapol_peer();
         const bool peer = same_bytes(packet.bytes + 6, expected, 6);
@@ -126,8 +126,8 @@ void input(void *context, ByteView packet) noexcept {
             klog("[pectin:wifi] EAPOL RX dropped (owner=%u receiver=%u peer=%u queued=%u "
                  "src=%012llx expected=%012llx key_info=%04x)\n",
                  station.owner != 0, receiver, peer, station.eapol_queued,
-                 static_cast<unsigned long long>(mac_number(packet.bytes + 6)),
-                 static_cast<unsigned long long>(mac_number(expected)), key_info);
+                 static_cast<unsigned long long>(pectin_wifi_mac_number(packet.bytes + 6)),
+                 static_cast<unsigned long long>(pectin_wifi_mac_number(expected)), key_info);
             if (station.owner && receiver && !peer) station.peer_check_pending = true;
         }
         return;
@@ -152,7 +152,7 @@ void input(void *context, ByteView packet) noexcept {
     ifnet_stat_increment_param stats{};
     stats.packets_in = 1;
     stats.bytes_in = packet.count;
-    const bool dhcp = dhcp_frame(packet);
+    const bool dhcp = pectin_wifi_dhcp_frame(packet);
     const auto error = kpi_ifnet_input_extended(station.interface, mbuf, mbuf, &stats);
     if (dhcp && ++station.dhcp_rx <= 8)
         klog("[pectin:wifi] DHCP RX #%u (bytes=%zu ifnet=%d)\n", station.dhcp_rx, packet.count, error);
@@ -272,7 +272,7 @@ void drain_output(DebugStation &station, bool ready) noexcept {
         kpi_mbuf_freem(mbuf);
         const bool sent = result == ControlLink::Tx::Sent;
         kpi_ifnet_stat_increment_out(station.interface, sent, sent ? bytes : 0, !sent);
-        if (sent && dhcp_frame({frame, bytes}) && ++station.dhcp_tx <= 8)
+        if (sent && pectin_wifi_dhcp_frame({frame, bytes}) && ++station.dhcp_tx <= 8)
             klog("[pectin:wifi] DHCP TX #%u (bytes=%zu)\n", station.dhcp_tx, bytes);
     }
 }
@@ -339,7 +339,7 @@ errno_t process(DebugStation &station, wifi_debug_request &request, bool admin_u
         if (station.owner) return 16;
         if (!request.token || !request.ssid_bytes || request.ssid_bytes > sizeof(request.ssid) ||
             request.data_bytes > kRsnIeMax || request.sae > 1 ||
-            (!unicast_bssid(request.bssid) && !same_bytes(request.bssid, kAnyBssid, 6))) return 22;
+            (!pectin_wifi_unicast_bssid(request.bssid) && !same_bytes(request.bssid, kAnyBssid, 6))) return 22;
         station.owner = request.token;
         station.sae = request.sae;
         station.rssi = 0;
@@ -406,7 +406,7 @@ errno_t process(DebugStation &station, wifi_debug_request &request, bool admin_u
         }
         case WIFI_DEBUG_TX_EAPOL: {
             const ByteView frame{request.data, request.data_bytes};
-            if (!eapol_frame(frame) || !same_bytes(frame.bytes, station.bss.bssid, 6) ||
+            if (!pectin_wifi_eapol_frame(frame) || !same_bytes(frame.bytes, station.bss.bssid, 6) ||
                 !same_bytes(frame.bytes + 6, station.mac, 6)) return 22;
             const auto end = now_usec() + 150000;
             do {

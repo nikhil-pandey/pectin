@@ -4,7 +4,9 @@
 
 use core::mem::MaybeUninit;
 
+pub(crate) mod frames;
 pub(crate) mod join;
+pub(crate) mod scan;
 
 pub(crate) fn pack_sae_result<'a>(
     command: &'a mut MaybeUninit<[u8; 60]>,

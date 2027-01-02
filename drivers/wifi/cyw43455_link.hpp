@@ -96,12 +96,7 @@ public:
         unsigned ssid_bytes{}, mgmt_id{};
     };
     struct Events {
-#if defined(PECTIN_WIFI_NATIVE_RUNTIME)
         ReceiveData input{};
-#else
-        // The hosted worker delivers directly to its Rust traffic record.
-        bool input{};
-#endif
         ExternalAuth auth{};
         RoamStarted roam{};
         ServiceTxRing service{};

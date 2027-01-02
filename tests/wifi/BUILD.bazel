@@ -1,54 +1,16 @@
-load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_rust//rust:defs.bzl", "rust_test")
 
-_HOST = [
-    "host/vma2_kpi.hpp",
-    "//:drivers/wifi/sdio_bcm2712.hpp",
-]
-
-_COPTS = [
-    "-std=c++20",
-    "-UNDEBUG",
-    "-Idrivers/wifi",
-    "-Iplatform/bcm2712",
-    "-Icrates/driver-wifi/native",
-]
-
-_HOST_COPTS = _COPTS + [
-    "-iquote",
-    "tests/wifi/host",
-]
-
-_STATION = [
-    "//:drivers/wifi/cyw43455_control.hpp",
-    "//:drivers/wifi/cyw43455_scan.hpp",
-    "//:drivers/wifi/cyw43455_station.hpp",
-]
-
-_STATION_ADAPTERS = [
-    "station.hpp",
-]
-
-# Both builds still exercise the native control link against the hosted card.
+# Both executables retain the original seven scenarios and output order.
 [
-    cc_test(
+    rust_test(
         name = "link_" + implementation,
         size = "small",
-        srcs = _HOST + _STATION + [
-            "test_wifi_link.cpp",
-            "//:drivers/wifi/cyw43455_firmware.hpp",
-            "//crates/driver-wifi:native/firmware.hpp",
-            "//:drivers/wifi/cyw43455_link.hpp",
-            "//:drivers/wifi/sdio_bcm2712_dat1.hpp",
-        ] + (
-            ["//crates/driver-wifi:native/" + header for header in _STATION_ADAPTERS] if implementation == "rust" else []
-        ),
-        copts = _HOST_COPTS,
-        local_defines = ["PECTIN_RUST_WIFI"] if implementation == "rust" else [],
+        srcs = ["link.rs"],
+        crate_root = "link.rs",
+        edition = "2024",
+        use_libtest_harness = False,
         visibility = ["//crates/driver-wifi:__pkg__"],
         deps = ["//crates/driver-wifi:link_fixture_" + implementation],
     )
-    for implementation in [
-        "cpp",
-        "rust",
-    ]
+    for implementation in ["reference", "rust"]
 ]

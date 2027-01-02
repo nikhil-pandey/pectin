@@ -7,13 +7,17 @@ simulated registers, including voltage switching and restart. Both ports follow 
 in `drivers/wifi/sdio_bcm2712.cpp` and `tests/wifi/test_wifi_sdio_link.cpp` at `6a2d43a1`. The bus cases
 keep the previous output after a failed discovery.
 
-The [hosted link cases](src/link_host.rs) drive the production [station worker](src/link_ffi.rs)
-against one [timed firmware model](src/link_host/firmware.rs). Both profiles exercise the same joins, hidden networks,
-scan timing, DAT1 registration, packet flow and halt reporting. The C++ profile uses its original SDPCM
-parsers and packers. The Rust profile calls [control](src/control.rs) directly.
-The [native fixture](../../tests/wifi/test_wifi_link.cpp) constructs the controller objects in dependency
-order and retains the class references. The [virtual clock, interrupt and FIFO](src/link_host/radio.rs) are
-entirely in Rust. The [host worker](src/link_host/native.rs) calls the Rust driver directly.
+The [seven hosted link cases](src/link_host.rs) drive the production [station worker](src/link_ffi.rs)
+against one [timed firmware model](src/link_host/firmware.rs). Both profiles exercise joins, hidden networks,
+scan timing, DAT1 registration, packet flow and halt reporting. The [session](src/link_host/session.rs)
+owns the controller and borrows the [virtual clock, interrupt and FIFO](src/link_host/radio.rs) on one thread.
+The scenarios and their expected values follow `tests/wifi/test_wifi_link.cpp` at `88951d6f`.
+
+`//tests/wifi:link_reference` uses independent [frame helpers](src/link_host/reference/frames.rs) and
+[scan parsers](src/link_host/reference/scan.rs) translated from the CYW43455 headers at `8b43f3b2`.
+`//tests/wifi:link_rust` uses the production [controller](src/control.rs) and [station](src/station.rs).
+Both executables call their selected Rust implementation directly. Only the native driver uses the C++ class
+and the SDIO host declarations.
 
 The [SDPCM link](src/link.rs) waits up to one second for version 4, acknowledges mailbox and frame indications,
 and remembers a firmware halt even if an ordinary command sees it first. Its [transport](src/link_ffi.rs) uses
@@ -21,7 +25,7 @@ the Rust backplane directly. The worker pins the host and card through shutdown 
 and aggregate buffers before the next radio reset. Both hosted profiles substitute the same scripted bus here.
 The worker checks the current credit window and firmware flow bits before packing a data frame. It copies
 the header, payload and transfer padding into one stack buffer and advances the sequence only after a successful
-FIFO write. The C++ comparison profile retains its original 802.1D priority, flow and frame helpers.
+FIFO write. The reference profile retains its original 802.1D priority, flow and frame helpers.
 
 [Receive](src/link_ffi/receive.rs) reads 64 bytes first and bounds the remaining transfer by the channel limit.
 The worker updates credits from the descriptor and then from the validated aggregate header. It validates all
@@ -33,7 +37,7 @@ event dispatch method crosses the receive boundary.
 [Station setup](src/link_ffi/station.rs) preserves the existing event mask, then enables the seven association
 events and installs the callbacks only after all required commands succeed. Data delivery requires a primary
 interface and a valid Ethernet frame. Before connection, the worker delivers only EAPOL. Both hosted profiles
-call the Rust traffic receiver directly. The C++ profile still uses its own BDC and EAPOL parsers.
+call the Rust traffic receiver directly. The reference profile uses its own BDC and EAPOL parsers.
 
 [Control commands](src/link_command.rs) share the worker's sequence with data frames. A single
 [exchange](src/link_ffi/command.rs) waits up to 300 ms, processes pending frames before sending and matches the
@@ -122,8 +126,8 @@ before connect completion must reach macOS immediately. Later failures report li
 The [WCL reader](src/apple.rs) uses the same channel decoder for join candidates and received scan records.
 The [join plan](src/apple_ffi.rs) lists each valid primary channel once in request order. Rust ranks
 matching BSSIDs, restores a hidden network's name for the selected beacon and keeps the first candidate
-for a failed submission. The worker holds the request and plan throughout the synchronous scan. Custom
-rank and report callbacks belong to the hosted radio fixture. Scan delivery honors the original BSSID
+for a failed submission. The worker holds the request and plan throughout the synchronous scan. The
+hosted session supplies the scripted rank and records the reported name. Scan delivery honors the original BSSID
 and SSID list. A single directed name changes probing only.
 
 The [schedule](src/worker.rs) selects the telemetry interval and the next wait. With DAT1 enabled, queued

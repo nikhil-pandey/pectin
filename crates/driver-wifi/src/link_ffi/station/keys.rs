@@ -2,9 +2,9 @@
 use super::Active;
 #[cfg(target_os = "none")]
 use super::{Events, Worker};
-#[cfg(native_wifi_cpp)]
+#[cfg(native_wifi_reference)]
 use crate::link_host::reference as profile;
-#[cfg(not(native_wifi_cpp))]
+#[cfg(not(native_wifi_reference))]
 use crate::station as profile;
 #[cfg(target_os = "none")]
 use crate::{station::StationBss, station_ffi::ByteView};

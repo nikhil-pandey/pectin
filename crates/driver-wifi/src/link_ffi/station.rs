@@ -100,6 +100,50 @@ const _: () = {
 };
 
 impl Events {
+    #[cfg(native_wifi_link)]
+    pub(crate) fn hosted() -> Self {
+        use core::ptr::null_mut;
+        Self {
+            input: false,
+            auth: None,
+            roam: None,
+            service: None,
+            context: null_mut(),
+            phase: 0,
+            sae: false,
+            sae_logs: 0,
+            scan: Scan {
+                report: None,
+                context: null_mut(),
+                id: 0x1233,
+                pending: false,
+                status: 0,
+                reports: 0,
+                invalid: 0,
+                strongest_rssi: -128,
+                strongest_chanspec: 0,
+            },
+            association: Association {
+                bssid: [0; 6],
+                roam_peer: [0; 6],
+                generation: 0,
+                sae_started: false,
+                open: false,
+                fw_supplicant: false,
+                deauth: true,
+                reason: 0,
+                ssid: [MaybeUninit::uninit(); 32],
+                pairwise: false,
+                groups: 0,
+                ssid_bytes: 0,
+                mgmt_id: 0,
+            },
+            rsn: [0; 257],
+            rsn_len: 0,
+            failure: 0,
+        }
+    }
+
     pub(super) fn receiving(&self) -> bool {
         #[cfg(target_os = "none")]
         {
@@ -195,9 +239,9 @@ unsafe extern "C" fn pectin_wifi_link_prepare(
 
 impl Active<'_> {
     pub(super) fn dispatch(&mut self, body: &[u8], channel: u8) {
-        #[cfg(native_wifi_cpp)]
-        use crate::link_host::{frames::parse_bdc, native::eapol_frame};
-        #[cfg(not(native_wifi_cpp))]
+        #[cfg(native_wifi_reference)]
+        use crate::link_host::reference::{frames::eapol_frame, scan::parse_bdc};
+        #[cfg(not(native_wifi_reference))]
         use crate::station::{eapol_frame, parse_bdc};
         if channel == 1 {
             self.receive_event(body);
@@ -239,7 +283,7 @@ impl Active<'_> {
                 #[cfg(target_os = "none")]
                 input(context, data.ethernet.into());
                 #[cfg(native_wifi_link)]
-                crate::link_host::native::receive(context);
+                crate::link_host::session::receive(context);
             }
         }
     }

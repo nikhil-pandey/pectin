@@ -1,4 +1,4 @@
-//! Synchronous borrows for native/station.hpp and the scan callback.
+//! Synchronous borrows for cyw43455_station.hpp and the scan callback.
 //! The radio worker owns each received frame through the last scan callback.
 //! Returned views point into that same buffer. No pointers are retained here.
 #![allow(
@@ -118,7 +118,7 @@ const _: () = {
     assert!(offset_of!(StationBss, rsn) == 32);
 };
 
-#[cfg(any(target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(target_os = "none", native_wifi_link))]
 impl ScanBss {
     // Write the result in place. Returning the record by value can emit
     // a freestanding memcpy that clobbers the kernel's reserved x18.
@@ -146,20 +146,23 @@ impl ScanBss {
 /// Lend PASSIVE_BYTES output slots without a target, or TARGETED_BYTES otherwise.
 /// For counts within the protocol limits, non-null arrays and names must be
 /// readable through the call and disjoint from the output.
-#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
+#[cfg(any(test, target_os = "none", native_wifi_link))]
 pub(super) unsafe fn pack_escan(
     request: *mut MaybeUninit<u8>,
     version2: bool,
     sync_id: u16,
     target: Option<&EscanTarget>,
 ) -> u32 {
+    #[cfg(native_wifi_reference)]
+    use crate::link_host::reference::scan::pack_escan as pack;
+    #[cfg(not(native_wifi_reference))]
+    use crate::station::pack_escan as pack;
     let Some(target) = target else {
         // SAFETY: passive_escan always passes the whole v2-sized array.
         let out = unsafe { slice::from_raw_parts_mut(request, station::PASSIVE_BYTES) };
         // The v1 form also clears the unused end of this fixed-size buffer.
         out.fill(MaybeUninit::new(0));
-        return station::pack_escan(out, version2, sync_id, false, &[], core::iter::empty())
-            .unwrap_or(0);
+        return pack(out, version2, sync_id, false, &[], core::iter::empty()).unwrap_or(0);
     };
     let channels = target.channel_count as usize;
     let names = target.ssid_count as usize;
@@ -191,15 +194,15 @@ pub(super) unsafe fn pack_escan(
     });
     // SAFETY: targeted_escan supplies a separate full-size local command.
     let out = unsafe { slice::from_raw_parts_mut(request, station::TARGETED_BYTES) };
-    station::pack_escan(out, version2, sync_id, target.active, channels, ssids).unwrap_or(0)
+    pack(out, version2, sync_id, target.active, channels, ssids).unwrap_or(0)
 }
 
 /// # Safety
-/// Lend two readable six-byte addresses. They may coincide.
-// SAFETY: Both arguments are immutable byte arrays of the advertised size.
+/// Lend one readable six-byte address.
+// SAFETY: The native worker retains the requested station address.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_matches_bssid(wanted: &[u8; 6], reported: &[u8; 6]) -> bool {
-    station::matches_bssid(wanted, reported)
+pub unsafe extern "C" fn pectin_wifi_unicast_bssid(address: &[u8; 6]) -> bool {
+    station::unicast_bssid(address)
 }
 
 /// # Safety

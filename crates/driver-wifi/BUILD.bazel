@@ -1,10 +1,6 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
-
-exports_files(
-    glob(["native/*.hpp"]),
-    visibility = ["//tests/wifi:__pkg__"],
-)
 
 WIFI_SRCS = glob(
     ["src/*.rs", "src/link_ffi/**/*.rs"],
@@ -25,28 +21,34 @@ rust_static_library(
     }),
 )
 
-# Both hosted profiles use the same scripts and controller lifetime.
-# Only the C++ reference calls its own constexpr frame parsers and packers.
+# The shared host worker runs either the independent reference or the
+# production parsers. Keep all fixture sources out of the driver archive.
+LINK_HOST = [
+    "src/link_host.rs",
+    "src/link_host/firmware.rs",
+    "src/link_host/radio.rs",
+    "src/link_host/session.rs",
+]
+
+LINK_REFERENCE = [
+    "src/link_host/reference.rs",
+    "src/link_host/reference/frames.rs",
+    "src/link_host/reference/join.rs",
+    "src/link_host/reference/scan.rs",
+]
+
 [
-    rust_static_library(
+    rust_library(
         name = "link_fixture_" + implementation,
         testonly = True,
-        srcs = WIFI_SRCS + [
-            "src/link_host.rs",
-            "src/link_host/firmware.rs",
-            "src/link_host/frames.rs",
-            "src/link_host/native.rs",
-            "src/link_host/radio.rs",
-            "src/link_host/reference.rs",
-            "src/link_host/reference/join.rs",
-        ],
-        crate_name = "pectin_link_" + implementation,
+        srcs = WIFI_SRCS + LINK_HOST + (LINK_REFERENCE if implementation == "reference" else []),
+        crate_name = "pectin_wifi_link",
         crate_root = "src/lib.rs",
         edition = "2024",
-        rustc_flags = ["--cfg=native_wifi_link"] + (["--cfg=native_wifi_cpp"] if implementation == "cpp" else []),
+        rustc_flags = ["--cfg=native_wifi_link"] + (["--cfg=native_wifi_reference"] if implementation == "reference" else []),
         visibility = ["//tests/wifi:__pkg__"],
     )
-    for implementation in ["cpp", "rust"]
+    for implementation in ["reference", "rust"]
 ]
 
 rust_test(
@@ -70,12 +72,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-wifi", ":link_fixture_cpp", ":link_fixture_rust", ":unit"],
+    targets = [":driver-wifi", ":link_fixture_reference", ":link_fixture_rust", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-wifi", ":link_fixture_cpp", ":link_fixture_rust", ":unit"],
+    targets = [":driver-wifi", ":link_fixture_reference", ":link_fixture_rust", ":unit"],
 )
 
 test_suite(
@@ -85,7 +87,7 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/driver-bluetooth:unit",
-        "//tests/wifi:link_cpp",
+        "//tests/wifi:link_reference",
         "//tests/wifi:link_rust",
     ],
 )
