@@ -525,18 +525,3 @@ pub(crate) unsafe fn run<'a>(
         !ctx.failed.get()
     }
 }
-
-/// # Safety
-/// Supply the stage inputs described by run and one live instruction
-/// from the comparison fixture's own synchronous Mesa traversal.
-// SAFETY: Sole comparison entry declared in mfcs_tmu.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_lower_instr<'a>(
-    ctx: &'a Lower<'a>,
-    alu: Alu<'a>,
-    instr: Ptr,
-    ops: &Ops<'a>,
-) -> bool {
-    visit(ctx, alu, instr, ops)
-}

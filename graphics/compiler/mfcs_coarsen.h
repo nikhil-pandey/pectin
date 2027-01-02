@@ -538,17 +538,4 @@ static const struct wg_operations wg_ops = {
 };
 #undef WG_OPERATIONS
 
-#ifdef PECTIN_COMPILER_COMPARISON
-static bool cs_cleanup_pass(void *, uint8_t);
-bool pectin_coarsen(const struct wg_operations *, struct wg_context *, const uint32_t logical[3],
-                    void *, bool (*)(void *, uint8_t));
-
-static bool
-coarsen_workgroup(nir_shader *shader, const uint32_t logical[3])
-{
-   struct wg_context ctx = {.shader = shader};
-   return pectin_coarsen(&wg_ops, &ctx, logical, shader, cs_cleanup_pass);
-}
-#endif
-
 #endif

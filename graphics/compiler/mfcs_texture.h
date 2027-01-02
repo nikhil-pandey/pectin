@@ -31,9 +31,6 @@ struct pectin_sampler_state {
    uint8_t min_linear, mag_linear, wrap_s, wrap_t, border, mip_filter, max_aniso, swizzle[4];
 };
 
-/* The variant comparison borrows an immutable catalog entry. */
-const struct fmt_desc *pectin_texture_slot(uint8_t key);
-
 struct pectin_key_stage {
    uint32_t tex_mask, smp_mask, inline_count;
    const uint8_t *dimensions;

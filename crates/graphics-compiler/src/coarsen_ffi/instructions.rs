@@ -1,6 +1,9 @@
 //! Straight-line edits on the private compute clone. Each pass uses the
 //! workgroup builder operations while the Mesa cursor owns the traversal.
 
+#[cfg(native_variant_test)]
+mod reference;
+
 use super::{Builder, Def, Emit, Instr, Kind, Ops, Read, coarsen};
 use crate::compiler::{BUFFERS, Placement, variant};
 use crate::nir_ffi::{self, Kind as Pass, Open};

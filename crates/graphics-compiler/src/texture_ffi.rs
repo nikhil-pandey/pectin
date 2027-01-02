@@ -5,23 +5,11 @@
 )]
 
 use crate::pass::Texture;
-#[cfg(feature = "comparison")]
-use crate::texture::format::{self, Format};
 use crate::texture::{self, Key, Sampler};
 use core::mem::MaybeUninit;
-#[cfg(feature = "comparison")]
-use core::ptr;
 
 #[cfg(test)]
 pub(crate) mod parity;
-
-// SAFETY: The variant comparison borrows this immutable catalog entry
-// for the process lifetime. The caller cannot free it.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_texture_slot(key: u8) -> *const Format {
-    format::from_key(key).map_or(ptr::null(), ptr::from_ref)
-}
 
 // AIR packs the two LOD clamps as half floats. Use Mesa's conversion for
 // both fields, including NaNs and subnormals.

@@ -310,8 +310,4 @@ _Static_assert(sizeof(struct pectin_texture_ops) == 88 && _Alignof(struct pectin
                offsetof(struct pectin_texture_ops, remove) == 80, "pectin_texture_ops");
 _Static_assert(MFCS_PARAM_UBO == 31, "texture parameter UBO");
 
-#ifdef PECTIN_COMPILER_COMPARISON
-bool pectin_test_lower_instr(struct lower_ctx *, struct pectin_nir_alu, nir_instr *, const struct pectin_texture_ops *);
-#endif
-
 #endif

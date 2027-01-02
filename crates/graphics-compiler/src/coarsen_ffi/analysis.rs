@@ -189,13 +189,3 @@ pub(super) unsafe fn observe(shader: Context) -> (Usage, bool) {
         (result, uneven)
     }
 }
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Transfer the private clone and cursor as described by Ops::divergence.
-// SAFETY: Sole comparison adapter for the divergence scan in mfcs.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_cs_uneven(ops: &Ops, source: Source, cleanup: Apply) -> bool {
-    // SAFETY: The fixture clones its template specifically for this pass.
-    unsafe { ops.divergence(source, cleanup) }
-}

@@ -50,8 +50,12 @@ The [variant workload](src/compiler_ffi/variant_test.rs) uses the same cache req
 that consumes each private clone before hardware compilation. It compares the serialized shaders, texture
 units, fetch masks, loop divergence, diagnostics and cache hits for all 4,015
 [original inputs](https://github.com/nikhil-pandey/pectin/blob/678702a4/tests/graphics/test_variant_nir.c).
-It also checks 65,536 format masks. The
-[partial-group workload](src/pipeline_test/partial_groups.rs) captures each lowered shader before V3D consumes it.
+It also checks 65,536 format masks. Its [reference cache](src/compiler_ffi/cache/reference.rs) follows
+the [original lookup and pass order](https://github.com/nikhil-pandey/pectin/blob/7f3d61e7/tests/graphics/variant_reference.inc).
+The [instruction visitors](src/coarsen_ffi/instructions/reference.rs) derive partial IDs, buffer placement and
+shared-memory packing from raw Mesa operands. Both paths use the same native builder and shader serializer.
+
+The [partial-group workload](src/pipeline_test/partial_groups.rs) captures each lowered shader before V3D consumes it.
 It interprets each actual slice of the dispatch in lockstep before the offline submission. Mesa supplies the NIR
 control flow, SSA metadata and constant evaluator. Rust checks barrier participation in each set of 16 lanes
 and compares the contents and write counts of each output vector against the requested grid.
@@ -67,7 +71,7 @@ atomics and image stores. The [shared cursor](native/resource_pass.h) projects a
 A dynamic buffer index marks every buffer. Only sampling instructions read the sampler index.
 The [texture access workload](src/texture/access/tests.rs) covers aliasing through active bindings, fetch
 order and sparse dispatch thresholds using the [same selection rules](src/texture/access.rs) as the compiler.
-The same `:texture_access` target runs the [key comparisons](src/texture/parity.rs) against the
+The same `:compiler_test` target runs the [key comparisons](src/texture/parity.rs) against the
 [original 105-entry catalog](src/texture/format/parity.rs) and [sampler calculations](src/texture/parity/samplers.rs).
 It checks every 16-bit inline sampler pattern, 65,536 compute masks and 256 fragment masks per format.
 The [sparse input adapter](src/texture_ffi/parity.rs) writes only selected slots, leaving the rest of an
@@ -265,6 +269,10 @@ an entry, runs the [reservation](src/shadow.rs) and publishes any new pin using 
 Rust records a miss before allocation and counts a reused entry only after pinning succeeds. The native pass
 retains the V3D surfaces and GPU buffer handles. Render can defer a copy until the job needs it. Compute finishes
 the copy before binding its surface and releases only the acquired slots if a later unit fails.
+
+The [shadow workload](src/shadow/parity.rs) replays the original pool and cache removal order, including
+the oldest eligible entry and pinned entries. The [view comparisons](src/shadow/parity/views.rs) cover
+all mip levels, dirty masks, shared base views and the initialized prefixes used to budget copies.
 
 [Shadow copies](src/shadow_ffi/transfer.rs) use the same [image layout](../graphics-layout/src/image.rs)
 and [TFU encoder](../graphics-layout/src/transfer.rs) as V3D. The [render shadow table](src/shadow_ffi/binding.rs)

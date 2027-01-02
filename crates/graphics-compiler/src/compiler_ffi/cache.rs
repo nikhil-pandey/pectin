@@ -1,6 +1,9 @@
 //! One locked cache request, including any lowering of the newly inserted
 //! variant. Mesa owns the clone and its current shared-memory requirement.
 
+#[cfg(native_variant_test)]
+pub(super) mod reference;
+
 use super::{VariantKey, free, snprintf};
 use crate::coarsen_ffi::instructions::Edit;
 use crate::compiler::pipeline::{self, Cache};

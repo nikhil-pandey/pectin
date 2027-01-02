@@ -10,6 +10,8 @@ pub(crate) mod analysis;
 pub(crate) mod hoist;
 pub(crate) mod instructions;
 pub(crate) mod passes;
+#[cfg(any(native_coarsen_test, native_variant_test))]
+mod reference;
 #[cfg(native_coarsen_test)]
 mod workload;
 
@@ -526,7 +528,7 @@ unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[
 
 /// # Safety
 /// Preparation must have succeeded for the exclusive context supplied to
-/// pectin_coarsen. No other shader pass can run before this function returns.
+/// apply_coarsening. No other shader pass can run before this function returns.
 unsafe fn transform<'a>(
     ops: &'a Ops<'a>,
     ctx: Ctx<'a>,
@@ -640,33 +642,14 @@ unsafe fn apply_coarsening<'a>(
     true
 }
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The fixture provides the exclusive shader, live workgroup context,
-/// logical dimensions and callbacks described by apply_coarsening.
-// SAFETY: Sole comparison export for coarsen_workgroup in mfcs_coarsen.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_coarsen<'a>(
-    ops: &'a Ops<'a>,
-    ctx: Ctx<'a>,
-    logical: &[u32; 3],
-    shader: *mut c_void,
-    cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
-) -> bool {
-    // SAFETY: The fixture owns the clone through the final cleanup pass.
-    unsafe { apply_coarsening(ops, ctx, logical, |pass| cleanup(shader, pass)) }
-}
-
 #[cfg(any(native_coarsen_test, native_variant_test))]
 /// # Safety
 /// The builder must retain the definition and its entire source graph
 /// during these read-only walks of the same live Mesa instructions.
 pub(crate) unsafe fn check_uniform(value: NonNull<c_void>) {
-    // SAFETY: The adapter supplies the immutable wg_operations table and
-    // the original independent walk, both on opaque Mesa definition handles.
+    // SAFETY: The adapter supplies the immutable wg_operations table.
     unsafe extern "C" {
         fn pectin_fixture_workgroup() -> *const c_void;
-        fn pectin_reference_uniform(value: NonNull<c_void>) -> bool;
     }
     // SAFETY: The definition and all of its operand links remain live.
     // Borrow their identities for this synchronous classification only.
@@ -675,7 +658,7 @@ pub(crate) unsafe fn check_uniform(value: NonNull<c_void>) {
         let def = Def(value, PhantomData);
         assert_eq!(
             coarsen::uniform(&read, def, 0),
-            pectin_reference_uniform(value),
+            reference::uniform(&read, def, 0),
             "uniform classification mismatch"
         );
     }

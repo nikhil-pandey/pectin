@@ -145,7 +145,6 @@ COMPARISON_BACKENDS = {
         srcs = COMPILER_SRCS + sources + [
             "src/compiler_ffi/comparison.rs",
             "src/pass_ffi/comparison.rs",
-            "src/shadow_ffi/comparison.rs",
         ],
         crate_features = ["comparison"],
         crate_name = "pectin_graphics_" + name,
@@ -162,7 +161,6 @@ COMPARISON_BACKENDS = {
             "//tests/graphics/dispatch:__pkg__",
             "//tests/graphics/pass:__pkg__",
             "//tests/graphics/render:__pkg__",
-            "//tests/graphics/shadow:__pkg__",
         ],
     )
     for name, sources, flags in [
@@ -173,6 +171,7 @@ COMPARISON_BACKENDS = {
             "src/render_ffi/variants/instructions/reference.rs",
         ], ["--cfg=native_attribute_test"]),
         ("coarsen_nir", [
+            "src/coarsen_ffi/reference.rs",
             "src/coarsen_ffi/workload.rs",
             "src/sampling_nir/fixture.rs",
             "src/sampling_nir/fixture/workgroup.rs",
@@ -212,6 +211,9 @@ COMPARISON_BACKENDS = {
             "src/texture/tmu/workload/rounding.rs",
         ], ["--cfg=native_texture_test"]),
         ("variant_nir", [
+            "src/coarsen_ffi/instructions/reference.rs",
+            "src/coarsen_ffi/reference.rs",
+            "src/compiler_ffi/cache/reference.rs",
             "src/compiler_ffi/variant_test.rs",
             "src/compiler_ffi/variant_test/inputs.rs",
             "src/sampling_nir/fixture.rs",
@@ -252,9 +254,11 @@ rust_static_library(
 )
 
 rust_test(
-    name = "texture_access",
+    name = "compiler_test",
     size = "small",
     srcs = COMPILER_SRCS + [
+        "src/shadow/parity.rs",
+        "src/shadow/parity/views.rs",
         "src/texture/access/tests.rs",
         "src/texture/format/parity.rs",
         "src/texture/parity.rs",
@@ -274,23 +278,22 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":graphics-compiler", ":attributes_nir", ":coarsen_nir", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":split_pass", ":texture_access", ":texture_nir", ":variant_nir"],
+    targets = [":graphics-compiler", ":attributes_nir", ":coarsen_nir", ":comparison", ":compiler_test", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":split_pass", ":texture_nir", ":variant_nir"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":graphics-compiler", ":attributes_nir", ":coarsen_nir", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":split_pass", ":texture_access", ":texture_nir", ":variant_nir"],
+    targets = [":graphics-compiler", ":attributes_nir", ":coarsen_nir", ":comparison", ":compiler_test", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":split_pass", ":texture_nir", ":variant_nir"],
 )
 
 test_suite(
     name = "tests",
     tests = [
         ":clippy",
+        ":compiler_test",
         ":rustfmt",
-        ":texture_access",
         "//tests/graphics/dispatch:parity",
         "//tests/graphics/pass:parity",
         "//tests/graphics/render:parity",
-        "//tests/graphics/shadow:parity",
     ],
 )

@@ -134,7 +134,7 @@ impl Ops {
     /// # Safety
     /// Supply the same fresh variant context and cleanup passes as coarsen.
     /// The graph comparison has no diagnostic output or cache entry.
-    pub(super) unsafe fn coarsen_graph(
+    pub(crate) unsafe fn coarsen_graph(
         &self,
         job: Job,
         local: &[u32; 3],
@@ -145,6 +145,29 @@ impl Ops {
             let ctx = Ctx((self.context)(job, false), PhantomData);
             let ops = &*self.workgroup.cast::<super::Ops<'_>>();
             apply_coarsening(ops, ctx, local, cleanup)
+        }
+    }
+
+    #[cfg(native_variant_test)]
+    /// # Safety
+    /// As for guard, retain the compute entry point while the native
+    /// builder extracts and reinserts its body.
+    pub(crate) unsafe fn reference_guard(&self, job: Job) {
+        let mut guard = MaybeUninit::uninit();
+        // SAFETY: guard supplies two three-component vectors and the
+        // cursor preceding the extracted body. Finish the branch once.
+        unsafe {
+            (self.guard)(job, &mut guard);
+            let Guard { builder, id, limit } = guard.assume_init();
+            let b = Emit {
+                builder,
+                ops: &*self.workgroup.cast::<super::Ops<'_>>(),
+            };
+            let x = b.unsigned_lt(b.channel(id, 0), b.channel(limit, 0));
+            let y = b.unsigned_lt(b.channel(id, 1), b.channel(limit, 1));
+            let xy = b.and(x, y);
+            let z = b.unsigned_lt(b.channel(id, 2), b.channel(limit, 2));
+            (self.finish_guard)(job, b.and(xy, z));
         }
     }
 
@@ -226,39 +249,4 @@ impl Ops {
             }
         }
     }
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the private shader, job, tables and dimensions required by
-/// Ops::hoist. The cleanup callback runs synchronously on this shader.
-// SAFETY: Sole comparison export for hoist_imageblock_flushes in mfcs.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_imageblock_hoist(
-    ops: &Ops,
-    job: Job,
-    local: &[u32; 3],
-    shared: u32,
-    shader: Job,
-    cleanup: unsafe extern "C" fn(Job, CleanupPass) -> bool,
-) {
-    // SAFETY: The fixture owns the clone through the last cleanup pass.
-    unsafe { ops.hoist(job, local, shared, |pass| cleanup(shader, pass)) };
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The fixture supplies the exclusive clone, lowering context and
-/// callback tables required by Ops::flush for this synchronous call.
-// SAFETY: Sole comparison export for lower_imageblock_flushes in mfcs.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_imageblock_flush(
-    ops: &Ops,
-    job: Job,
-    physical: u32,
-    shader: Job,
-    cleanup: unsafe extern "C" fn(Job, CleanupPass) -> bool,
-) -> bool {
-    // SAFETY: The fixture owns the clone through the last cleanup pass.
-    unsafe { ops.flush(job, physical, |pass| cleanup(shader, pass)) }
 }

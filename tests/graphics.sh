@@ -25,7 +25,7 @@ metal_headers=(
         //crates/graphics-compiler:depth_stencil //crates/graphics-compiler:mip_cache //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
         //crates/graphics-compiler:shared_jobs //crates/graphics-compiler:split_pass \
-        //crates/graphics-compiler:texture_access //crates/graphics-compiler:texture_nir \
+        //crates/graphics-compiler:compiler_test //crates/graphics-compiler:texture_nir \
         //crates/graphics-compiler:variant_nir \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
@@ -50,7 +50,7 @@ xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_st
     -DPECTIN_FIXED_TEST "${metal_headers[@]}" "$root/crates/graphics-metal/native/fixed.c" \
     bazel-bin/crates/graphics-metal/libpectin_graphics_metal_fixed_test.a -o fixed_renderer
 ./fixed_renderer
-bazel-bin/crates/graphics-compiler/texture_access
+bazel-bin/crates/graphics-compiler/compiler_test
 ROOT="$root/graphics"
 OUT="$out"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
@@ -93,7 +93,7 @@ for name in mip_cache depth_stencil open_passes sampling_nir \
     if [[ $name == sampling_nir ]]; then
         target=texture_nir
     fi
-    if [[ $name == variant_nir || $name == coarsen_nir ]]; then
+    if [[ $name == coarsen_nir ]]; then
         input=("-D$fixture" "$root/tests/graphics/test_coarsen_nir.c")
     else
         input=("-D$fixture" -DPECTIN_COMPILER_COMPARISON

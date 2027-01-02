@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod cache;
+#[cfg(test)]
+mod parity;
 
 use crate::pass::Texture;
 use crate::resources::{pass_queues, retirement};

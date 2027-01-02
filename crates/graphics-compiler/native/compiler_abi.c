@@ -462,14 +462,6 @@ mfcs_pipeline_set_exact_sampling(struct mfcs_pipeline *p, uint32_t tex_mask)
       p->exact_tex_mask = tex_mask;
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-static bool
-tmu_inexact_format(const struct fmt_desc *f)
-{
-   return f && f->inexact;
-}
-#endif
-
 /* ---- texture lowering (raw memory) -------------------------------------- */
 
 struct lower_ctx {
@@ -684,14 +676,6 @@ pectin_texture_fixture_replace(nir_instr *instr, nir_def *result)
 }
 #endif
 
-#ifdef PECTIN_COMPILER_COMPARISON
-static bool
-lower_instr(nir_builder *b, nir_instr *instr, void *data)
-{
-   return pectin_test_lower_instr(data, nir_alu_builder(b), instr, &texture_ops);
-}
-#endif
-
 /* ---- Parallel workgroup imageblock slice flush ----------------------------
  * Apple QuartzCore AIR calls air.write_imageblock_slice_to_texture_2d inside a
  * single-thread `if (tid == 0)` guard (on Apple silicon that is a 1-instruction
@@ -699,15 +683,15 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
  * while 1 thread issues 1,024+ sequential shared-memory reads and DRAM writes.
  *
  * Instead:
- *   1. hoist_imageblock_flushes() runs BEFORE coarsen_workgroup (when !bounded)
+ *   1. Hoisting runs before coarsening for unbounded workgroups
  *      to lift each deferred flush (image_store with GLSL_SAMPLER_DIM_SUBPASS)
  *      out of its workgroup-uniform `if (tid == 0)` guard (directly unwrapping
  *      pure thread-0 guards with zero shared-memory overhead, or falling back
  *      to a 48-byte shared mailbox for general guarded flushes) and brackets it
  *      with workgroup barriers whenever not already present.
- *   2. coarsen_workgroup() treats marked flushes (ACCESS_COHERENT) as workgroup-
+ *   2. Coarsening treats marked flushes (ACCESS_COHERENT) as workgroup-
  *      collective operations outside any virtual-thread `k` loop.
- *   3. lower_imageblock_flushes() runs AFTER coarsen_workgroup with the exact
+ *   3. Flush lowering runs after coarsening with the exact
  *      physical hardware workgroup size (e.g. 256), emitting a flat parallel
  *      loop over `hw_tid = 0..phys_wg_size-1` (or zero-loop 1-pixel-per-thread
  *      when sx*sy <= phys_wg_size), hoisting mip parameters once, using zero-division
@@ -815,16 +799,6 @@ pectin_fixture_merge_sources(nir_builder *b, unsigned *predecessors)
 }
 #endif
 
-#ifdef PECTIN_COMPILER_COMPARISON
-/* The shared-memory offsets of the [[threadgroup(n)]] buffer arguments (air2nir reads them from
- * the parameter block at MF_AIR_TG_PARAM_OFF): constants of the variant. */
-struct tg_place {
-   struct pectin_cs_placement layout;
-   unsigned left;
-};
-
-#endif
-
 static struct cs_scan_source
 cs_clone_for_divergence(struct cs_scan *scan, const nir_shader *tmpl)
 {
@@ -832,17 +806,6 @@ cs_clone_for_divergence(struct cs_scan *scan, const nir_shader *tmpl)
    scan->walk = (struct shader_scan){ .shader = shader };
    return (struct cs_scan_source){ .cursor = scan, .shader = shader };
 }
-
-#ifdef PECTIN_COMPILER_COMPARISON
-bool pectin_test_cs_uneven(const struct pectin_cs_analysis *, struct cs_scan_source, bool (*cleanup)(void *, uint8_t));
-
-static bool
-cs_has_uneven_loop(const nir_shader *tmpl)
-{
-   struct cs_scan scan;
-   return pectin_test_cs_uneven(&cs_analysis, cs_clone_for_divergence(&scan, tmpl), cs_cleanup_pass);
-}
-#endif
 
 struct variant_context {
    struct pectin_nir_cursor cursor;
@@ -961,33 +924,6 @@ bool
 pectin_fixture_flush_failed(void *job)
 {
    return ((struct variant_context *)job)->lc.failed;
-}
-#endif
-
-#ifdef PECTIN_COMPILER_COMPARISON
-void pectin_test_imageblock_hoist(const struct pectin_cs_passes *, void *, const uint32_t[3], uint32_t,
-                                  void *, bool (*)(void *, uint8_t));
-bool pectin_test_imageblock_flush(const struct pectin_cs_passes *, void *, uint32_t,
-                                  void *, bool (*)(void *, uint8_t));
-
-static void
-hoist_imageblock_flushes(nir_shader *s, const uint32_t local[3])
-{
-   struct variant_context ctx = {.s = s};
-   pectin_test_imageblock_hoist(&cs_passes, &ctx, local, s->info.shared_size, s, cs_cleanup_pass);
-}
-
-static bool
-lower_imageblock_flushes(nir_shader *s, struct lower_ctx *lc, uint32_t phys_wg_size,
-                         uint32_t ib_shared_base, uint32_t ib_pixel_bytes)
-{
-   struct mfcs_pipeline pipe = {.info = {
-      .imageblock_shared_base = ib_shared_base, .imageblock_pixel_bytes = ib_pixel_bytes,
-   }};
-   struct variant_context ctx = {.p = &pipe, .s = s, .lc = *lc};
-   bool ok = pectin_test_imageblock_flush(&cs_passes, &ctx, phys_wg_size, s, cs_cleanup_pass);
-   lc->failed = ctx.lc.failed;
-   return ok;
 }
 #endif
 
@@ -1274,6 +1210,40 @@ const struct pectin_cs_cache_ops *
 pectin_variant_ops(void)
 {
    return &cs_cache_ops;
+}
+
+/* The reference reads the lowering result directly and mutates the
+ * original shader fields independently of the dispatch step adapter. */
+struct pectin_cs_fixture_fields {
+   nir_shader *shader;
+   uint32_t *shared;
+   uint16_t (*physical)[3];
+   bool *uneven;
+   const uint32_t *mask;
+   bool flush;
+   uint32_t buffers, base, pixel_bytes;
+};
+_Static_assert(sizeof(struct pectin_cs_fixture_fields) == 56 && _Alignof(struct pectin_cs_fixture_fields) == 8 &&
+               offsetof(struct pectin_cs_fixture_fields, shader) == 0 && offsetof(struct pectin_cs_fixture_fields, shared) == 8 &&
+               offsetof(struct pectin_cs_fixture_fields, physical) == 16 && offsetof(struct pectin_cs_fixture_fields, uneven) == 24 &&
+               offsetof(struct pectin_cs_fixture_fields, mask) == 32 && offsetof(struct pectin_cs_fixture_fields, flush) == 40 &&
+               offsetof(struct pectin_cs_fixture_fields, buffers) == 44 && offsetof(struct pectin_cs_fixture_fields, base) == 48 &&
+               offsetof(struct pectin_cs_fixture_fields, pixel_bytes) == 52, "variant reference fields");
+
+struct pectin_cs_fixture_fields
+pectin_cs_fixture_fields(struct variant_context *ctx)
+{
+   const struct mf_air_info *info = &ctx->p->info;
+   return (struct pectin_cs_fixture_fields){
+      ctx->s, &ctx->s->info.shared_size, &ctx->s->info.workgroup_size, &ctx->v->uneven, &ctx->tex32,
+      ctx->lc.has_ib_flush, info->tg_buffer_mask, info->imageblock_shared_base, info->imageblock_pixel_bytes,
+   };
+}
+
+void
+pectin_variant_explicit(nir_shader *s)
+{
+   s->info.shared_memory_explicit_layout = true;
 }
 
 struct pectin_variant_state {

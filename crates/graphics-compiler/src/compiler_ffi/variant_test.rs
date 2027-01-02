@@ -41,14 +41,6 @@ unsafe extern "C" {
         capacity: usize,
         output: *mut Ptr,
     ) -> cache::Request;
-    fn pectin_variant_reference(
-        pipeline: Ptr,
-        key: &VariantKey,
-        error: *mut c_char,
-        capacity: usize,
-        shader: *mut Ptr,
-        mask: &mut u32,
-    ) -> Ptr;
     fn pectin_variant_state(entry: Ptr) -> State;
     fn pectin_variant_head(pipeline: Ptr, count: &mut u32) -> Ptr;
     fn pectin_fixture_validate(shader: Ptr, label: *const c_char);
@@ -102,26 +94,24 @@ impl Cache {
     }
 
     fn reference(&mut self, key: &VariantKey, cached: bool) -> Ptr {
-        let mut shader = ptr::null_mut();
-        let mut mask = 0;
+        let mut output = ptr::null_mut();
         self.error[0] = 0;
-        // SAFETY: This request exclusively owns the reference pipeline. A
-        // null capture slot prohibits recompilation on the second lookup.
-        let entry = unsafe {
-            pectin_variant_reference(
+        // SAFETY: This cache owns an independent pipeline and the complete
+        // reference request. The capture must consume the clone on a miss
+        // and must never run again for a cached success or rejection.
+        unsafe {
+            let request = pectin_variant_request(
                 self.pipeline,
                 key,
                 self.error.as_mut_ptr().cast(),
                 self.error.len(),
-                if cached { ptr::null_mut() } else { &mut shader },
-                &mut mask,
-            )
-        };
-        if !shader.is_null() {
-            // SAFETY: The reference has transferred this clone for capture.
-            unsafe { self.capture.record(shader, mask) };
+                &mut output,
+            );
+            request.reference(key, pectin_variant_ops(), |shader, mask| {
+                assert!(!cached, "reference cache hit attempted to compile again");
+                self.capture.record(shader, mask);
+            })
         }
-        entry
     }
 
     fn resolve(&mut self, key: &VariantKey, cached: bool) -> Ptr {
@@ -229,15 +219,7 @@ fn masks() -> usize {
             let exact = n.wrapping_mul(2_654_435_761);
             let writes = if n % 3 == 0 { 0x5012 } else { 0 };
             let raster = if n % 5 == 0 { 0x8821 } else { 0 };
-            let mut expected = writes | raster;
-            for (slot, &key) in keys.iter().enumerate() {
-                if exact & (1 << slot) != 0
-                    && key != 0
-                    && format::from_key(key).is_some_and(|f| f.inexact != 0)
-                {
-                    expected |= 1 << slot;
-                }
-            }
+            let expected = cache::reference::forbidden(&keys, exact, writes, raster);
             assert_eq!(expected, variant::forbidden(&keys, exact, writes, raster));
             count += 1;
         }
