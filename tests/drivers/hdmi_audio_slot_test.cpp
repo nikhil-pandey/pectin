@@ -151,6 +151,16 @@ void pectin::kpi_IODelay(uint32_t us) {
 namespace {
 // link/tests/ring.rs checks the exact register and packet images and every
 // generated sample. Exercise the actual volatile stores on the mapped buffer.
+void publish_frame(StreamFormat format, unsigned frame, const int32_t *samples) {
+    // Every high-aligned 24-bit input is exact in binary32 at unity.
+    static float mix[kRingFrames * kMaxChannels];
+    alignas(uint32_t) static uint8_t pcm[kMaxDmaBytes];
+    for (unsigned channel = 0; channel < format.channels; ++channel)
+        mix[frame * format.channels + channel] = static_cast<float>(samples[channel]) / 8388608.0f;
+    uint32_t gain = 1u << 16;
+    clip_frames(mix, pcm, frame, 1, pectin_audio_format(format), gain, gain);
+}
+
 void check_mapped_frame(unsigned frame, unsigned channels, const uint8_t (&status)[24],
                         const int32_t *samples) {
     constexpr unsigned slots[] = {0, 1, 3, 2, 4, 5, 6, 7};
@@ -189,7 +199,7 @@ void check_pcm_ring() {
                 const auto left = static_cast<int16_t>(i);
                 const auto right = static_cast<int16_t>(i ^ 0xaaaa);
                 const int32_t samples[2]{left * 256, right * 256};
-                write_frame(frame, samples);
+                publish_frame({rate.hz, 2, 16}, frame, samples);
                 check_mapped_frame(frame, 2, status, samples);
             }
             assert(std::memcmp(saved, descriptor, sizeof saved) == 0);
@@ -220,7 +230,7 @@ void check_surround() {
                 for (unsigned channel = 0; channel < n; ++channel)
                     samples[channel] = (int32_t((frame * 8 + channel) * 2654435761u) >> (32 - size.bits)) *
                                        (1 << (24 - size.bits));
-                write_frame(frame, samples);
+                publish_frame({hz, n, size.bits}, frame, samples);
                 check_mapped_frame(frame, n, status, samples);
             }
             for (unsigned frame : {0u, 1u, kRingFrames - 1, kRingFrames}) {

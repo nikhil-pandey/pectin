@@ -4,34 +4,42 @@
 //! See Project Malum (https://github.com/Cam396/ProjectMalum/commit/b65450c).
 #![forbid(unsafe_code)]
 
+use crate::format::AudioFormat;
+use core::ops::Range;
+
 const MAX_LEVEL: i32 = 127;
 const UNITY: u32 = 1 << 16;
 const RAMP_STEP: u32 = UNITY / 256;
 
-/// Advance the ramp once per frame. Fill the HDMI samples in macOS
-/// channel order while writing the corresponding high-aligned PCM values.
+/// From hdmi_audio_iokit.cpp at 6cce5c6d. After writing each PCM frame,
+/// publish its gain and HDMI samples before reading the next mix frame.
 pub fn clip(
-    channels: u32,
-    depth: u8,
-    applied: u32,
+    format: &AudioFormat,
+    frames: Range<u32>,
     target: u32,
-    samples: &mut [i32; 8],
+    mut applied: impl FnMut() -> u32,
     mut read: impl FnMut(usize) -> u32,
     mut write: impl FnMut(usize, i32),
-) -> u32 {
-    let gain = approach(applied, target);
-    let bits = u32::from(depth);
-    for (channel, output) in samples.iter_mut().take(channels as usize).enumerate() {
-        let sample = to_pcm(read(channel), gain, bits);
-        *output = sample << (24 - bits);
-        let pcm = if bits == 16 {
-            sample
-        } else {
-            sample << (32 - bits)
-        };
-        write(channel, pcm);
+    mut publish: impl FnMut(u32, u32, &[i32; 8]),
+) {
+    let channels = format.channels as usize;
+    let bits = u32::from(format.depth);
+    for frame in frames {
+        let first = frame as usize * channels;
+        let gain = approach(applied(), target);
+        let mut samples = [0; 8];
+        for (channel, output) in samples.iter_mut().take(channels).enumerate() {
+            let sample = to_pcm(read(first + channel), gain, bits);
+            *output = sample << (24 - bits);
+            let pcm = if bits == 16 {
+                sample
+            } else {
+                sample << (32 - bits)
+            };
+            write(first + channel, pcm);
+        }
+        publish(frame, gain, &samples);
     }
-    gain
 }
 
 pub fn gain(level: i32) -> u32 {

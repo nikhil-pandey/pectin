@@ -69,12 +69,16 @@ The MIT-licensed `drivers/display/mai_positions.hpp` and `drivers/audio/dma4_cha
 native register fields. The nine-word packet layout from `drivers/audio/audio_image.hpp` is in
 [stream.rs](src/stream.rs), with a native check on the mapped packet group size.
 
-For each validated mix frame, [sample conversion](src/volume.rs) advances the gain once, writes the PCM buffer
-and returns the HDMI samples in macOS channel order. The [ring writer](src/transport.rs) translates
+The [mix and erase loops](src/volume.rs) follow `drivers/audio/hdmi_audio_iokit.cpp` at `6cce5c6d`.
+The native callback validates the stream and frame range, then samples mute and target gain once.
+For each frame, Rust advances the gain, writes the PCM buffer and publishes the gain before the HDMI
+samples. Erasure fills the same range with silence only after IOAudioFamily erases the PCM buffer.
+The [ring writer](src/transport.rs) translates
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `0022adac`. It preserves the separate relaxed status-byte reads
 on each frame. The [DMA adapter](src/ffi.rs) copies the 32-byte descriptor behind the largest ring, then
 publishes silence and live samples with 32-bit volatile stores. The caller retains the pinned mapping,
-serializes writes to each frame and completes the stores with the original system barrier.
+serializes writes to each frame and completes the stores with the original system barrier, including
+empty ranges. Iterating the supplied samples keeps a bounds-check panic out of the freestanding link.
 
 The [packet transaction](src/link/packet.rs) translates the HDMI slot operations at `1d7f4150`.
 It keeps both nine-word snapshots under the display lock and updates the [loan](src/loan.rs)
@@ -93,7 +97,8 @@ value and every generated surround frame against independent channel, parity and
 The startup and shutdown cases at `e0412a09` also check the descriptor after teardown, the MAI and HDMI
 registers, all nine packet words, the DMA cursor on both sides of the ring boundary, short blanking and
 the monitor's rate and layout restrictions. The native fixture checks the mapped samples at both ring
-ends and the actual sink callback on reconnection.
+ends and the actual sink callback on reconnection. It feeds the existing 24-bit sample words through
+the native clip interface at unity gain. Dividing the signed words by 2²³ is exact in binary32.
 The [register fixture](src/link/tests.rs) and [packet retries](src/link/tests/packet.rs) translate the
 portable failure cases from `tests/drivers/hdmi_audio_slot_test.cpp` at `2dd95007`. Both ports, both chip
 revisions, both original enable states and all seven rates exercise dropped words, changed clocks,

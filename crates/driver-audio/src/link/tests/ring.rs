@@ -91,11 +91,10 @@ fn check_pcm_ring() {
                     let left = i as i16;
                     let right = (i ^ 0xaaaa) as i16;
                     let samples = [i32::from(left) * 256, i32::from(right) * 256];
-                    case.ring.write_frame(
-                        frame as u32,
-                        |channel| samples[channel],
-                        |index, word| buffer[index] = word,
-                    );
+                    case.ring
+                        .write_frame(frame as u32, samples.iter().copied(), |index, word| {
+                            buffer[index] = word
+                        });
                     check_pair(buffer, frame, &status, left, right);
                 }
                 assert_eq!(&buffer[8 * FRAMES..], saved);
@@ -173,7 +172,7 @@ fn check_surround() {
                         }
                         case.ring.write_frame(
                             frame as u32,
-                            |channel| samples[channel],
+                            samples.iter().copied(),
                             |index, word| buffer[index] = word,
                         );
                         for (channel, &sample) in samples[..count].iter().enumerate() {

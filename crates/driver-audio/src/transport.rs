@@ -146,7 +146,7 @@ impl Ring {
         &self,
         dma: Dma,
         descriptor: impl FnOnce([u32; 8]),
-        mut write: impl FnMut(usize, u32),
+        write: impl FnMut(usize, u32),
     ) -> bool {
         let bytes = RING_FRAMES * u32::from(self.channels.load(Ordering::Relaxed)) * 4;
         let Some(words) = dma_block(
@@ -160,23 +160,27 @@ impl Ring {
             return false;
         };
         descriptor(words);
-        for frame in 0..RING_FRAMES {
-            self.write_frame(frame, |_| 0, &mut write);
-        }
+        self.silence(0..RING_FRAMES, write);
         true
+    }
+
+    pub fn silence(&self, frames: core::ops::Range<u32>, mut write: impl FnMut(usize, u32)) {
+        for frame in frames {
+            self.write_frame(frame, core::iter::repeat(0), &mut write);
+        }
     }
 
     pub fn write_frame(
         &self,
         frame: u32,
-        mut sample: impl FnMut(usize) -> i32,
+        samples: impl Iterator<Item = i32>,
         mut write: impl FnMut(usize, u32),
     ) {
         let rate = self.rate.load(Ordering::Relaxed);
         let length = self.length.load(Ordering::Relaxed);
         let channels = u32::from(self.channels.load(Ordering::Relaxed));
-        for channel in 0..channels {
-            let encoded = subframe(sample(channel as usize), frame, channel, rate, length);
+        for (channel, sample) in samples.take(channels as usize).enumerate() {
+            let encoded = subframe(sample, frame, channel as u32, rate, length);
             let index = frame.wrapping_mul(channels).wrapping_add(encoded.slot);
             write(index as usize, encoded.word);
         }

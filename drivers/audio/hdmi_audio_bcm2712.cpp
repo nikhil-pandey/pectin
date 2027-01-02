@@ -83,7 +83,7 @@ constexpr LinkIo link_io{
     [](uint32_t control) noexcept {
         vlog("[pectin:audio] start rejected: HDMI%u MAI already enabled, CTL=0x%08x\n", g_sink_port, control);
     },
-    write_barrier,
+    platform::dsb_sy,
 };
 
 } // namespace
@@ -227,7 +227,7 @@ static bool describe_ring() noexcept {
     auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
     if (!pectin_audio_describe(ring, g_buffer.phys, ring_fifo(), g_dma_request,
                                g_dma_irq_enabled)) return false;
-    write_barrier();
+    platform::dsb_sy();
     return true;
 }
 
@@ -367,11 +367,16 @@ void log_transport_state(bool hdmi_active) noexcept {
          ctl, threshold, format, divider, packets);
 }
 
-void write_frame(uint32_t frame, const int32_t *samples) noexcept {
-    pectin_audio_write_frame(reinterpret_cast<uint32_t *>(g_buffer.uncached_va), frame, samples);
+void clip_frames(const void *mix, void *pcm, uint32_t first, uint32_t count, const AudioFormat &format,
+                 uint32_t &applied, uint32_t target) noexcept {
+    auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
+    pectin_audio_clip(ring, static_cast<const uint8_t *>(mix), static_cast<uint8_t *>(pcm),
+                      first, count, &format, &applied, target);
+    platform::dsb_sy();
 }
 
-void write_barrier() noexcept {
+void erase_frames(uint32_t first, uint32_t count) noexcept {
+    pectin_audio_erase(reinterpret_cast<uint32_t *>(g_buffer.uncached_va), first, count);
     platform::dsb_sy();
 }
 

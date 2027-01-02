@@ -6,6 +6,19 @@
 // hdmi_audio_format.hpp supplies the shared stream types.
 namespace pectin::hdmi_audio {
 
+// Kernel.framework IOAudioTypes.h, with Darwin ARM64 alignment.
+struct AudioFormat {
+    uint32_t channels, format, representation;
+    uint8_t depth, width, alignment, byte_order, mixable;
+    uint32_t driver_tag;
+};
+static_assert(sizeof(AudioFormat) == 24 && alignof(AudioFormat) == 4);
+static_assert(offsetof(AudioFormat, channels) == 0 && offsetof(AudioFormat, format) == 4);
+static_assert(offsetof(AudioFormat, representation) == 8 && offsetof(AudioFormat, depth) == 12);
+static_assert(offsetof(AudioFormat, width) == 13 && offsetof(AudioFormat, alignment) == 14);
+static_assert(offsetof(AudioFormat, byte_order) == 15 && offsetof(AudioFormat, mixable) == 16);
+static_assert(offsetof(AudioFormat, driver_tag) == 20);
+
 struct LinkIo {
     // The driver lends IoMapping records. The host fixture lends ScriptedMapping records.
     const void *hdmi, *mai, *phy, *rate;
@@ -91,6 +104,7 @@ static_assert(kMaxDmaBytes == 393216 && kMaxDmaBytes % 32 == 0 && kDescriptorByt
 static_assert(kBlockFrames == 192 && kRingFrames == 12288);
 
 extern "C" {
+AudioFormat pectin_audio_format(StreamFormat) noexcept;
 bool pectin_audio_supported_format(LpcmRates, StreamFormat) noexcept;
 StreamFormat pectin_audio_default_format(LpcmRates) noexcept;
 bool pectin_audio_active(const LinkIo *, uint32_t state) noexcept;
@@ -107,7 +121,9 @@ Start pectin_audio_start(const LinkIo *, Running *, Session *, const StartReques
 DmaRoute pectin_audio_dma_route(uint32_t port, uint32_t revision, uint32_t request) noexcept;
 bool pectin_audio_describe(uint32_t *ring, uint64_t physical, uint64_t fifo, uint32_t request,
                            bool interrupt) noexcept;
-void pectin_audio_write_frame(uint32_t *ring, uint32_t frame, const int32_t *samples) noexcept;
+void pectin_audio_clip(uint32_t *ring, const uint8_t *mix, uint8_t *pcm, uint32_t first, uint32_t count,
+                       const AudioFormat *format, uint32_t *applied, uint32_t target) noexcept;
+void pectin_audio_erase(uint32_t *ring, uint32_t first, uint32_t count) noexcept;
 uint32_t pectin_audio_dma_frame(const LinkIo *, uint64_t base) noexcept;
 }
 

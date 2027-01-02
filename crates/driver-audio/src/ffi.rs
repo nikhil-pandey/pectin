@@ -88,42 +88,54 @@ pub unsafe extern "C" fn pectin_audio_next_format(
 }
 
 /// # Safety
-/// Supply one validated frame of at most eight channels at 16, 20 or 24
-/// bits. Each input is a readable binary32 word. PCM storage must be
-/// writable and aligned for i16 at 16 bits, otherwise i32. The caller
-/// keeps both buffers live and free from concurrent access through return
-/// and exclusively lends a disjoint, initialized eight-sample output.
-// SAFETY: The IOAudioFamily callback validates the format and ring range
-// before passing the corresponding offsets into the mix and PCM buffers.
+/// Supply a validated range of at most eight channels at 16, 20 or 24 bits.
+/// The mix and PCM buffers start at frame zero. Each input is a readable
+/// binary32 word. PCM storage is writable and aligned for i16 at 16 bits,
+/// otherwise i32. Keep the gain word initialized, writable and disjoint.
+/// Lend the validated format separately for the duration of this callback.
+/// Pin the aligned DMA ring and exclude competing CPU accesses to the gain
+/// and these frames through return. Complete the stores with a system barrier.
+// SAFETY: IOAudioFamily validates the format, stream, buffers and range.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_clip_frame(
+pub unsafe extern "C" fn pectin_audio_clip(
+    base: *mut u32,
     mix: *const u8,
     pcm: *mut u8,
-    channels: u32,
-    depth: u8,
-    applied: u32,
+    first: u32,
+    count: u32,
+    format: &AudioFormat,
+    applied: *mut u32,
     target: u32,
-    samples: &mut [i32; 8],
-) -> u32 {
+) {
     volume::clip(
-        channels,
-        depth,
-        applied,
+        format,
+        first..first + count,
         target,
-        samples,
+        // SAFETY: The engine lends its initialized gain for this call.
+        || unsafe { applied.read() },
         // SAFETY: The mix may be unaligned. Read each channel before its
         // corresponding store, without creating overlapping references.
-        |channel| unsafe { mix.cast::<u32>().add(channel).read_unaligned() },
+        |index| unsafe { mix.cast::<u32>().add(index).read_unaligned() },
         // SAFETY: The validated depth determines the PCM stride and the
         // caller lends this frame for the duration of the operation.
-        |channel, value| unsafe {
-            if depth == 16 {
-                pcm.cast::<i16>().add(channel).write(value as i16);
+        |index, value| unsafe {
+            if format.depth == 16 {
+                pcm.cast::<i16>().add(index).write(value as i16);
             } else {
-                pcm.cast::<i32>().add(channel).write(value);
+                pcm.cast::<i32>().add(index).write(value);
             }
         },
-    )
+        |frame, gain, samples| {
+            // SAFETY: The engine owns the gain. Publish before the ring stores.
+            unsafe { applied.write(gain) };
+            RING.write_frame(
+                frame,
+                samples.iter().copied(),
+                // SAFETY: The active layout permutes slots within this frame.
+                |index, word| unsafe { base.wrapping_add(index).write_volatile(word) },
+            );
+        },
+    );
 }
 
 /// # Safety
@@ -265,19 +277,15 @@ unsafe fn describe(base: *mut u32, dma: Dma) -> bool {
 }
 
 /// # Safety
-/// Supply a writable ring slot at a validated frame index and one disjoint
-/// readable sample per active channel. Exclude competing CPU writes to this slot.
-/// The driver retains its pinned mapping while the device consumes the ring.
-// SAFETY: clip and erase validate the frame range and retain the samples.
+/// Retain the pinned, aligned ring, supply a validated range and exclude
+/// competing CPU writes to those frames. Complete the stores with a barrier.
+// SAFETY: The engine validates the range and erases its PCM buffer first.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_write_frame(base: *mut u32, frame: u32, samples: *const i32) {
-    RING.write_frame(
-        frame,
-        // SAFETY: Read each channel once from the caller's live input.
-        |channel| unsafe { samples.add(channel).read() },
+pub unsafe extern "C" fn pectin_audio_erase(base: *mut u32, first: u32, count: u32) {
+    RING.silence(first..first + count, |index, word| {
         // SAFETY: Slot ordering permutes the active channels within this frame.
-        |index, word| unsafe { base.wrapping_add(index).write_volatile(word) },
-    );
+        unsafe { base.wrapping_add(index).write_volatile(word) };
+    });
 }
 
 // SAFETY: The mixer passes a scalar slider level.

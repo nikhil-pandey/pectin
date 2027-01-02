@@ -40,8 +40,10 @@ bool link_ok() noexcept;
 bool link_clock_unchanged() noexcept;
 bool dma_frame(uint32_t &frame) noexcept;
 void log_transport_state(bool hdmi_active) noexcept;
-// Takes 24-bit samples in the channel order of macOS, for the channels of the last start.
-void write_frame(uint32_t frame, const int32_t *samples) noexcept;
-void write_barrier() noexcept;
+// The IOAudioFamily callbacks validate the range and format before publication.
+struct AudioFormat;
+void clip_frames(const void *mix, void *pcm, uint32_t first, uint32_t count, const AudioFormat &format,
+                 uint32_t &applied, uint32_t target) noexcept;
+void erase_frames(uint32_t first, uint32_t count) noexcept;
 
 } // namespace pectin::hdmi_audio

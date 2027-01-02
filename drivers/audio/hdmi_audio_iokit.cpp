@@ -15,11 +15,6 @@ static_assert(kMinDecibels == -(63 << 16) - (1 << 15));
 extern "C" uint32_t pectin_audio_gain(int32_t level) noexcept;
 
 // Kernel.framework IOAudioTypes.h, with Darwin ARM64 alignment.
-struct AudioFormat {
-    uint32_t channels, format, representation;
-    uint8_t depth, width, alignment, byte_order, mixable;
-    uint32_t driver_tag;
-};
 struct SampleRate {
     uint32_t whole, fraction;
 };
@@ -35,14 +30,7 @@ struct IOTimerEventSource;
 using AudioIoFunction = IOReturn (*)(const void *, void *, uint32_t, uint32_t, const AudioFormat *, AudioStream *);
 using ValueAction = IOReturn (*)(OSObject *, AudioControl *, int32_t, int32_t);
 using TimerAction = void (*)(OSObject *, IOTimerEventSource *);
-static_assert(sizeof(AudioFormat) == 24 && offsetof(AudioFormat, driver_tag) == 20);
-static_assert(sizeof(SampleRate) == 8);
-
-static_assert(alignof(AudioFormat) == 4 && alignof(SampleRate) == 4);
-static_assert(offsetof(AudioFormat, channels) == 0 && offsetof(AudioFormat, format) == 4);
-static_assert(offsetof(AudioFormat, representation) == 8 && offsetof(AudioFormat, depth) == 12);
-static_assert(offsetof(AudioFormat, width) == 13 && offsetof(AudioFormat, alignment) == 14);
-static_assert(offsetof(AudioFormat, byte_order) == 15 && offsetof(AudioFormat, mixable) == 16);
+static_assert(sizeof(SampleRate) == 8 && alignof(SampleRate) == 4);
 static_assert(offsetof(SampleRate, whole) == 0 && offsetof(SampleRate, fraction) == 4);
 struct AvailableFormat {
     AudioFormat format;
@@ -66,10 +54,7 @@ static_assert(offsetof(WatchdogSample, stall_interval) == 16 && offsetof(Watchdo
 static_assert(sizeof(AvailableFormat) == 32 && alignof(AvailableFormat) == 4);
 static_assert(offsetof(AvailableFormat, format) == 0 && offsetof(AvailableFormat, rate) == 24);
 static_assert(kMaxChannels == 8);
-extern "C" AudioFormat pectin_audio_format(StreamFormat) noexcept;
 extern "C" uint32_t pectin_audio_next_format(LpcmRates, uint32_t cursor, AvailableFormat *) noexcept;
-extern "C" uint32_t pectin_audio_clip_frame(const uint8_t *mix, uint8_t *pcm, uint32_t channels, uint8_t depth,
-                                            uint32_t applied, uint32_t target, int32_t samples[kMaxChannels]) noexcept;
 extern "C" FormatChange pectin_audio_change(LpcmRates, StreamFormat *,
                                            const AudioFormat *, const SampleRate *, bool timer_armed) noexcept;
 extern "C" FrameProgress pectin_audio_progress(bool valid, uint32_t previous, uint32_t frame, uint32_t hz) noexcept;
@@ -271,18 +256,8 @@ bool valid_buffer(void *pcm, uint32_t first, uint32_t count,
 IOReturn clip(AudioEngine *, const void *mix, void *pcm, uint32_t first, uint32_t count,
               const AudioFormat *format, AudioStream *stream) noexcept {
     if (!mix || !valid_buffer(pcm, first, count, format, stream)) return kIOReturnBadArgument;
-    const auto *bits = static_cast<const uint8_t *>(mix);
     const uint32_t gain = __atomic_load_n(&g_muted, __ATOMIC_RELAXED) ? 0 : __atomic_load_n(&g_volume, __ATOMIC_RELAXED);
-    for (uint32_t frame = first; frame < first + count; ++frame) {
-        const uint32_t index = frame * format->channels;
-        const auto *input = bits + index * sizeof(uint32_t);
-        auto *output = static_cast<uint8_t *>(pcm) + index * (format->width / 8);
-        int32_t samples[kMaxChannels]{};
-        g_applied_gain = pectin_audio_clip_frame(input, output, format->channels, format->depth,
-                                                 g_applied_gain, gain, samples);
-        write_frame(frame, samples);
-    }
-    write_barrier();
+    clip_frames(mix, pcm, first, count, *format, g_applied_gain, gain);
     return kIOReturnSuccess;
 }
 
@@ -291,9 +266,7 @@ IOReturn erase(AudioEngine *engine, const void *mix, void *pcm, uint32_t first, 
     if (!valid_buffer(pcm, first, count, format, stream)) return kIOReturnBadArgument;
     const IOReturn ret = kpi_IOAudioEngine_eraseOutputSamples(engine, mix, pcm, first, count, format, stream);
     if (ret != kIOReturnSuccess) return ret;
-    constexpr int32_t silence[kMaxChannels]{};
-    for (uint32_t frame = first; frame < first + count; ++frame) write_frame(frame, silence);
-    write_barrier();
+    erase_frames(first, count);
     return kIOReturnSuccess;
 }
 
