@@ -136,6 +136,7 @@ genrule(
 genrule(
     name = "job_packets",
     testonly = True,
+    visibility = ["//visibility:public"],
     srcs = [
         "src/broadcom/cle/gen_pack_header.py",
         "src/broadcom/cle/v3d_packet.xml",
