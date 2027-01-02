@@ -11,6 +11,7 @@ pub mod direct;
 pub mod frame;
 pub mod publication;
 pub mod stats;
+pub mod submission;
 #[cfg(test)]
 mod tests;
 
@@ -74,7 +75,7 @@ impl Rect {
 pub struct Raster {
     width: u32,
     height: u32,
-    pitch: u32,
+    pub(crate) pitch: u32,
 }
 
 impl Raster {

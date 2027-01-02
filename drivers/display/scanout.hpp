@@ -10,13 +10,6 @@ struct Rect {
 };
 static_assert(sizeof(Rect) == 16);
 
-// Where a 26B131 swap record places a layer on the output.
-inline Rect destination(const uint32_t *record, unsigned layer) noexcept {
-    Rect result;
-    pectin_scanout_destination(record, layer, &result);
-    return result;
-}
-
 struct Image {
     const uint8_t *pixels;
     uint32_t width, height, pitch;

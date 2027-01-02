@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Native IOSurface and framebuffer mappings from drivers/display/scanout.hpp.
 use crate::scanout::frame::{Access, Canvas, SoftwareFrame};
-use crate::scanout::{Layer, Raster};
+use crate::scanout::submission::Submission;
+use crate::scanout::{Cursor, CursorPixels, CursorShape, Layer, Raster};
 use core::mem::{align_of, offset_of, size_of};
 
 #[repr(C)]
@@ -39,6 +40,10 @@ const _: () = {
     assert!(offset_of!(RowAccess, read) == 0 && offset_of!(RowAccess, write) == 8);
     assert!(offset_of!(RowAccess, copy32) == 16 && offset_of!(RowAccess, copy64) == 24);
     assert!(offset_of!(RowAccess, clear32) == 32 && offset_of!(RowAccess, clear64) == 40);
+    assert!(size_of::<Submission>() == 76 && align_of::<Submission>() == 4);
+    assert!(offset_of!(Submission, updates) == 0 && offset_of!(Submission, surfaces) == 4);
+    assert!(offset_of!(Submission, desktop) == 20 && offset_of!(Submission, cursor) == 36);
+    assert!(offset_of!(Submission, move_cursor) == 72);
     assert!(size_of::<SoftwareFrame>() == 132 && align_of::<SoftwareFrame>() == 4);
     assert!(
         offset_of!(SoftwareFrame, count) == 120 && offset_of!(SoftwareFrame, background) == 124
@@ -158,4 +163,64 @@ pub unsafe extern "C" fn pectin_scanout_software(
     // SAFETY: Decode checks the byte count and excludes routed records
     // before this closure borrows the prefix of a non-null legacy request.
     frame.decode(bytes, || unsafe { words.as_ref() });
+}
+
+/// # Safety
+/// Supply an immutable 26B131 request and a disjoint zeroed submission.
+// SAFETY: The native caller checks the full request size before decoding.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_scanout_decode(
+    record: &[u32; 0x154 / 4],
+    routed: bool,
+    submission: &mut Submission,
+) -> bool {
+    submission.decode(record, routed)
+}
+
+/// # Safety
+/// Supply the accepted record and the client's four exclusive surface IDs.
+// SAFETY: The caller holds the client lock again before updating history.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_scanout_remember(submission: &Submission, previous: &mut [u32; 4]) {
+    submission.remember(previous);
+}
+
+/// # Safety
+/// Lend the initialized cursor and mapping metadata until return.
+// SAFETY: submit_cursor retains the mapped surface, if any, across validation.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_scanout_cursor_visible(
+    cursor: &Cursor,
+    image: &Image,
+    format: u32,
+) -> bool {
+    cursor.visible(image.pixels.addr(), image.raster, image.bytes, format)
+}
+
+/// # Safety
+/// Hold fb_lock and supply private initialized geometry and a null or
+/// exclusive 128x128 shadow. A present cursor must have passed validation
+/// for this live IOSurface. The callback reads one aligned pixel at a time.
+// SAFETY: submit_cursor retains the surface and mapping until after the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_scanout_cursor_refresh(
+    shape: &mut CursorShape,
+    shadow: *mut CursorPixels,
+    cursor: Option<&Cursor>,
+    image: &Image,
+    io: &RowAccess,
+) -> u32 {
+    let Some(cursor) = cursor else {
+        return shape.hide();
+    };
+    // SAFETY: The driver allocates and zeroes the complete private shadow.
+    let Some(shadow) = (unsafe { shadow.as_mut() }) else {
+        return shape.hide();
+    };
+    shape.refresh(shadow, cursor, image.raster.pitch, |offset| {
+        let pixel = image.pixels.wrapping_add(offset as usize).cast();
+        // SAFETY: Each offset lies within the validated source rectangle.
+        // The native callback reads the shared pixels without a Rust borrow.
+        unsafe { (io.read)(pixel) }
+    })
 }

@@ -72,6 +72,13 @@ and rejects out-of-range active heads. On a match with only the second scanout, 
 the primary address using the high bits read after the waits. The native loop keeps its five attempts,
 20 ms pauses and first-pass channel logs. Each probe ends before the next sleep.
 
+The [26B131 swap decoder](src/scanout/submission.rs) takes over the four update and disable bits, routed
+layer checks, cursor visibility and surface history from `drivers/display/display_bcm2712.cpp` and
+`cursor.hpp` at `143a8a5f`. The native client still claims its ticket, maps and retains IOSurfaces, and
+commits the cursor before dropping the client lock for a blocking desktop swap. On success, Rust updates
+only the named layers under the reacquired lock. The cursor shares the same native 32-bit pixel reader
+as software scanout.
+
 The [software-frame cases](src/scanout/tests/frame.rs) preserve the final canvas and legacy swap checks in
 `tests/drivers/scanout_host_test.cpp` at `bffb5666`. [Rust](src/scanout/frame.rs) selects aligned pixel spans,
 blends layers, clears odd-width frames and centers the boot image. The

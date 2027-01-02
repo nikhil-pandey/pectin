@@ -195,16 +195,17 @@ pub unsafe extern "C" fn pectin_scanout_direct_reply(
 }
 
 /// # Safety
-/// Supply an exclusive, aligned output until return.
-// SAFETY: hvs::inset supplies a local rectangle.
+/// Supply an exclusive initialized desktop rectangle under the display lock.
+// SAFETY: place_desktop lends its own bounds and passes the new area by value.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_inset(
+pub unsafe extern "C" fn pectin_scanout_place(
+    old: &mut Rect,
     area: Rect,
     width: u32,
     height: u32,
-    out: &mut MaybeUninit<Rect>,
-) {
-    out.write(area.inset(width, height));
+    native: bool,
+) -> bool {
+    old.place(area, width, height, native)
 }
 
 /// # Safety
@@ -232,18 +233,6 @@ pub extern "C" fn pectin_scanout_scaled(raster: Raster, output: Raster) -> bool 
     raster.scaled(output)
 }
 
-/// # Safety
-/// Supply the initialized first 0x154 bytes and an exclusive disjoint output.
-// SAFETY: The desktop path passes a full 26B131 record and a local result.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_destination(
-    record: &[u32; 0x154 / 4],
-    layer: u32,
-    out: &mut MaybeUninit<Rect>,
-) {
-    out.write(scanout::destination(record, layer));
-}
-
 // SAFETY: The caller copies the two physical addresses and the existing pointer word.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_scanout_arm(
@@ -259,51 +248,6 @@ pub extern "C" fn pectin_scanout_arm(
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_scanout_row_bytes(width: u32) -> u32 {
     scanout::row_bytes(width)
-}
-
-/// # Safety
-/// Supply the initialized first 0x154 bytes and a disjoint exclusive result.
-// SAFETY: Only the full 26B131 request path calls Update::read.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_cursor_read(
-    words: &[u32; 0x154 / 4],
-    out: &mut MaybeUninit<Cursor>,
-) {
-    out.write(Cursor::read(words));
-}
-
-/// # Safety
-/// Supply initialized immutable state for the call.
-// SAFETY: Update::accepts lends the decoded cursor, never the surface memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_accepts(
-    cursor: &Cursor,
-    image: Raster,
-    bytes: u64,
-    format: u32,
-) -> bool {
-    cursor.accepts(image, bytes, format)
-}
-
-/// # Safety
-/// Lend a distinct, private initialized shadow and geometry under fb_lock.
-/// The update must have passed accepts() for this pitch and live IOSurface.
-/// The callback reads a single aligned pixel at the given byte offset.
-// SAFETY: submit_cursor keeps the surface mapped and the lock held until return.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_cursor_refresh(
-    shape: &mut CursorShape,
-    shadow: &mut CursorPixels,
-    cursor: &Cursor,
-    pixels: *const u8,
-    pitch: u32,
-    read: unsafe extern "C" fn(*const u8, u64) -> u32,
-) -> u32 {
-    // SAFETY: Only offsets in the accepted rectangle reach the callback.
-    // The shared IOSurface is never borrowed or dereferenced by Rust.
-    shape.refresh(shadow, cursor, pitch, |offset| unsafe {
-        read(pixels, offset)
-    })
 }
 
 /// # Safety

@@ -1639,16 +1639,11 @@ static void submit_cursor(MfbUcState &client, const cursor::Update &update) noex
                  kpi_IOSurface_getWidth(surface), kpi_IOSurface_getHeight(surface),
                  kpi_IOSurface_getBytesPerRow(surface), kpi_IOMemoryDescriptor_getLength(memory)};
     }
-    const bool visible = update.surface && update.accepts(image, format);
+    const bool visible = pectin_scanout_cursor_visible(&update, &image, format);
     kpi_IOLockLock(d.fb_lock);
-    if (visible && d.pointer.pixels) {
-        const auto change = d.pointer.refresh(update, image);
-        if (change != cursor::Snapshot::unchanged)
-            commit_planes_locked(d, change == cursor::Snapshot::bitmap);
-    } else if (d.pointer.shape.rect.width) {
-        d.pointer.shape.rect = {};
-        commit_planes_locked(d);
-    }
+    const auto change = pectin_scanout_cursor_refresh(&d.pointer.shape, d.pointer.pixels, visible ? &update : nullptr,
+                                                      &image, &scanout::rows);
+    if (change != cursor::unchanged) commit_planes_locked(d, change == cursor::bitmap);
     kpi_IOLockUnlock(d.fb_lock);
     if (map) kpi_OSObject_release(reinterpret_cast<const OSObject *>(map));
     if (surface) kpi_OSObject_release(reinterpret_cast<const OSObject *>(surface));
@@ -1662,12 +1657,11 @@ static void place_desktop(DisplayState &d, scanout::Rect area) noexcept {
     kpi_IOLockLock(d.fb_lock);
     // The rectangle is in pixels of the mode, which firmware modes do not scan out 1:1.
     const bool native = d.logical_w == d.fb.width && d.logical_h == d.fb.height;
-    scanout::Rect inset{};
-    if (native) pectin_scanout_inset(area, d.fb.width, d.fb.height, &inset);
-    area = inset;
-    const auto &old = d.desktop_area;
-    if (area.x != old.x || area.y != old.y || area.width != old.width || area.height != old.height) {
-        d.desktop_area = area;
+    // Keep the Rust borrow local. Hot-plug resets the live rectangle before
+    // re-enabling the cursor under this lock.
+    auto next = d.desktop_area;
+    if (pectin_scanout_place(&next, area, d.fb.width, d.fb.height, native)) {
+        d.desktop_area = next;
         commit_planes_locked(d);
     }
     kpi_IOLockUnlock(d.fb_lock);
@@ -1691,38 +1685,29 @@ IOReturn handle_swap_submit(MfbUcState *st, const uint32_t *in, uint32_t in_size
     // 26B131 uses a per-layer update mask. Cursor-only submissions must
     // neither acquire a desktop buffer nor wait for a primary GPU job.
     if (in_size == 0x6e0u) {
-        const uint32_t updates    = in[0x14cu / 4u];
-        const uint32_t disabled   = in[0x150u / 4u];
-        const uint32_t sids[4]    = {in[0x9cu / 4u], in[0xa0u / 4u], in[0xa4u / 4u], in[0xa8u / 4u]};
-        if (routed) {
-            // Only the desktop and the cursor have a hardware plane.
-            for (uint32_t layer = 1u; layer < cursor::layer; ++layer) {
-                if ((updates & ~disabled & (1u << layer)) && sids[layer]) return kIOReturnUnsupported;
-            }
-        }
-        if ((updates & ~disabled & 1u) != 0u && sids[0] != 0u) {
+        cursor::Submission frame{};
+        if (!pectin_scanout_decode(in, routed, &frame)) return kIOReturnUnsupported;
+        const uint32_t desktop = frame.surfaces[0];
+        if (desktop) {
             if (!d.secondary) {
                 const uint64_t count = (__atomic_load_n(&g_desktop_swap, __ATOMIC_RELAXED) >> 32) + 1u;
-                __atomic_store_n(&g_desktop_swap, count << 32 | sids[0], __ATOMIC_RELEASE);
+                __atomic_store_n(&g_desktop_swap, count << 32 | desktop, __ATOMIC_RELEASE);
             }
-            place_desktop(d, scanout::destination(in, 0u));
+            place_desktop(d, frame.desktop);
         }
-        // Commit the hardware cursor plane before any blocking desktop VBlank/GPU wait
-        // so cursor movement stays immediate even when a desktop frame waits for scanout.
-        if (updates & cursor::mask) submit_cursor(*st, cursor::Update::read(in));
-        if (routed && (updates & 1u) != 0u && (disabled & 1u) == 0u && sids[0] != 0u && st->powered) {
+        // Commit the hardware cursor before any blocking desktop VBlank/GPU wait.
+        if (frame.move_cursor) submit_cursor(*st, frame.cursor);
+        if (routed && desktop && st->powered) {
             // Drop st->lock across the blocking desktop present so other client queries
             // (SwapWait, display properties, close) do not stall behind VBlank/GPU waits.
             // The ticket is already claimed, so externalMethod completes it by number.
             kpi_IOLockUnlock(st->lock);
-            const IOReturn ret = present_display_swap(st, sids[0]);
+            const IOReturn ret = present_display_swap(st, desktop);
             kpi_IOLockLock(st->lock);
             if (st->closed) return kIOReturnNotOpen;
             if (ret != kIOReturnSuccess) return ret;
         }
-        for (uint32_t i = 0; i < 4u; ++i) {
-            if (updates & (1u << i)) st->last_surface_id[i] = (disabled & (1u << i)) ? 0u : sids[i];
-        }
+        pectin_scanout_remember(&frame, st->last_surface_id);
         return kIOReturnSuccess;
     }
 
@@ -3139,7 +3124,7 @@ void scanout_release(uintptr_t owner) noexcept {
     // The bitmap's size: the display controller may show it scaled to c.
     out.cursor_w = uint32_t(d.pointer.shape.width);
     out.cursor_h = uint32_t(d.pointer.shape.height);
-    out.cursor_pitch = cursor::row_bytes(uint32_t(d.pointer.shape.width));
+    out.cursor_pitch = pectin_scanout_row_bytes(uint32_t(d.pointer.shape.width));
     out.swap = __atomic_load_n(&g_desktop_swap, __ATOMIC_ACQUIRE);
     kpi_IOLockUnlock(d.fb_lock);
     return true;

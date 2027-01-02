@@ -37,7 +37,15 @@ struct Image;
 struct SoftwareFrame;
 struct SoftwarePlane;
 }
-namespace cursor { struct Update; struct Shape; struct Frame; struct Bitmap; struct Storage; }
+namespace cursor {
+struct Update;
+struct Submission;
+struct Shape;
+struct Frame;
+struct Bitmap;
+struct Storage;
+enum Change : uint32_t;
+}
 namespace tint {
 struct Matrix;
 enum class Request : uint32_t { bad, zero, set };
@@ -83,10 +91,12 @@ bool pectin_scanout_boot_frame(const scanout::Canvas *target, const scanout::Ima
 bool pectin_scanout_paint(const scanout::Canvas *target, const scanout::Image *source, const RowAccess *access,
                           scanout::SoftwareFrame *frame, const scanout::SoftwarePlane *plane) noexcept;
 void pectin_scanout_software(const uint32_t *words, uint32_t bytes, scanout::SoftwareFrame *frame) noexcept;
-void pectin_scanout_inset(scanout::Rect area, uint32_t width, uint32_t height, scanout::Rect *out) noexcept;
+bool pectin_scanout_place(scanout::Rect *old, scanout::Rect area,
+                           uint32_t width, uint32_t height, bool native) noexcept;
 void pectin_scanout_layout(uint32_t w, uint32_t h, Raster output, uint32_t capacity, bool direct, Raster *out) noexcept;
 bool pectin_scanout_scaled(Raster raster, Raster output) noexcept;
-void pectin_scanout_destination(const uint32_t *record, uint32_t layer, scanout::Rect *out) noexcept;
+bool pectin_scanout_decode(const uint32_t *record, bool routed, cursor::Submission *out) noexcept;
+void pectin_scanout_remember(const cursor::Submission *frame, uint32_t *previous) noexcept;
 Latch pectin_scanout_latch(const IoMapping *hvs, bool later, uint32_t channel, uint64_t address,
                            uint32_t armed_frame) noexcept;
 ScanoutArm pectin_scanout_arm(uint32_t index, uint64_t firmware, uint64_t second, uint32_t ptr0) noexcept;
@@ -96,11 +106,9 @@ uint32_t pectin_scanout_publish(const IoMapping *hvs, const uint32_t *primary, c
                                  const cursor::Shape *shape, const cursor::Bitmap *bitmap,
                                  cursor::Storage *storage) noexcept;
 uint32_t pectin_scanout_row_bytes(uint32_t width) noexcept;
-void pectin_scanout_cursor_read(const uint32_t *words, cursor::Update *out) noexcept;
-bool pectin_scanout_accepts(const cursor::Update *cursor, Raster image, uint64_t bytes, uint32_t format) noexcept;
-uint32_t pectin_scanout_cursor_refresh(cursor::Shape *shape, uint32_t *shadow, const cursor::Update *cursor,
-                                      const uint8_t *pixels, uint32_t pitch,
-                                      uint32_t (*read)(const uint8_t *, uint64_t) noexcept) noexcept;
+bool pectin_scanout_cursor_visible(const cursor::Update *cursor, const scanout::Image *image, uint32_t format) noexcept;
+cursor::Change pectin_scanout_cursor_refresh(cursor::Shape *shape, uint32_t *shadow, const cursor::Update *cursor,
+                                             const scanout::Image *image, const RowAccess *io) noexcept;
 uint64_t pectin_scanout_observe(uint64_t armed, uint64_t *confirmed, uint64_t *uncertain,
                                  bool arm, bool observed) noexcept;
 void pectin_scanout_snapshot(const PresentationStats *stats, PresentationStats *out) noexcept;

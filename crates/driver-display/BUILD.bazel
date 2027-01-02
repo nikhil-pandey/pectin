@@ -43,6 +43,7 @@ DISPLAY_SRCS = [
     "src/scanout/frame.rs",
     "src/scanout/publication.rs",
     "src/scanout/stats.rs",
+    "src/scanout/submission.rs",
     "src/scanout_ffi.rs",
     "src/scanout_ffi/frame.rs",
     "src/scanout_ffi/publication.rs",
