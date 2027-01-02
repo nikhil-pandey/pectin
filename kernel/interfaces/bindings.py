@@ -61,7 +61,7 @@ REQUIRED_KPIS: list[tuple[str, str]] = [
     ("kpi_hz", "_hz"),
     ("kpi_IOFindBSDRoot", "_IOFindBSDRoot"),
     ("kpi_OSKextLoadKextWithIdentifier", "_OSKextLoadKextWithIdentifier"),
-    # OSMetaClass & OSObject (raw preModLoad/postModLoad wrapped in iokit.cpp with sKextLock)
+    # OSMetaClass & OSObject (raw preModLoad/postModLoad wrapped in kernel-iokit with sKextLock)
     ("kpi_OSMetaClass_preModLoad_raw", "__ZN11OSMetaClass10preModLoadEPKc"),
     ("kpi_OSMetaClass_postModLoad_raw", "__ZN11OSMetaClass11postModLoadEPv"),
     ("kpi_OSMetaClass_ctor", "__ZN11OSMetaClassC2EPKcPKS_j"),

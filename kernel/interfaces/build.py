@@ -94,7 +94,6 @@ SOURCES = [
     "cyw43455_debug.cpp",
     "aes_accel.cpp",
     "sysinfo_pi5.cpp",
-    "iokit.cpp",
     "root_search.cpp",
     "vmm_identity.cpp",
 ]
@@ -294,6 +293,20 @@ def link_rust_object(archive: Path, exports: list[str], obj: Path) -> None:
     subprocess.run([*command, archive.resolve(strict=True), "-o", obj], check=True)
 
 
+# The two registration wrappers keep the names declared in darwin_abi.hpp.
+# Only the freestanding IOKit archive calls XNU directly. Its exact imports
+# are checked here and resolved by the release-specific final linker script.
+REGISTRATION_WRAPPERS = {"kpi_OSMetaClass_preModLoad", "kpi_OSMetaClass_postModLoad"}
+IOKIT_IMPORTS = frozenset({
+    "kpi_IOLog",
+    "kpi_IORecursiveLockLock",
+    "kpi_IORecursiveLockUnlock",
+    "kpi_OSKext_sKextLock",
+    "kpi_OSMetaClass_preModLoad_raw",
+    "kpi_OSMetaClass_postModLoad_raw",
+})
+
+
 def build_rust_objects(root: Path, build: Path, callers: list[Path], *, synthetic: bool) -> list[Path]:
     """Link and inspect the Rust entry points used by this driver configuration."""
     crates = (
@@ -307,7 +320,10 @@ def build_rust_objects(root: Path, build: Path, callers: list[Path], *, syntheti
     # The native Wi-Fi and diagnostic builds use different subsets of the ABI.
     # Keep host-only exports out of both. Never select a compiler helper as a root.
     undefined = subprocess.check_output(["llvm-nm", "-ju", *callers], text=True)
-    imports = {name for name in undefined.splitlines() if name.startswith("pectin_")}
+    imports = {
+        name for name in undefined.splitlines()
+        if name.startswith("pectin_") or name in REGISTRATION_WRAPPERS
+    }
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--symlink_prefix=build/kernel/bazel-",
@@ -332,7 +348,7 @@ def build_rust_objects(root: Path, build: Path, callers: list[Path], *, syntheti
         subprocess.run([
             "llvm-objcopy", *(f"--keep-global-symbol={symbol}" for symbol in exports), obj,
         ], check=True)
-        check_rust_object(obj)
+        check_rust_object(obj, IOKIT_IMPORTS if crate == "kernel-iokit" else frozenset())
         objects.append(obj)
         if synthetic and crate == "driver-wifi":
             # Synthetic KPIs omit native Wi-Fi callers. Check their Rust code
@@ -345,11 +361,15 @@ def build_rust_objects(root: Path, build: Path, callers: list[Path], *, syntheti
     return objects
 
 
-def check_rust_object(obj: Path) -> None:
+def check_rust_object(obj: Path, expected_imports: frozenset[str] = frozenset()) -> None:
     # XNU reserves x18 and exceptions do not save FP/SIMD state. Check the
     # reachable code, including anything pulled in from the Rust toolchain.
     symbols = subprocess.check_output(["llvm-nm", obj], text=True)
-    if re.search(r"\bU\s|rust_begin_unwind|rust_eh_personality", symbols):
+    undefined = subprocess.check_output(["llvm-nm", "-ju", obj], text=True)
+    imports = set(undefined.splitlines())
+    if imports != expected_imports:
+        raise ValueError(f"Unexpected kernel imports in {obj}: {sorted(imports ^ expected_imports)}")
+    if re.search(r"rust_begin_unwind|rust_eh_personality", symbols):
         raise ValueError(f"Unexpected kernel runtime dependency in {obj}")
     disassembly = subprocess.check_output(["llvm-objdump", "-d", "--no-show-raw-insn", obj], text=True)
     for line in disassembly.splitlines():

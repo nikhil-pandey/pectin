@@ -1,0 +1,103 @@
+//! Darwin logging and kernel class registration from kernel/runtime/iokit.cpp
+//! at 4fcb5ab2. These entry points are linked only into the ARM64 driver.
+#![allow(
+    unsafe_code,
+    reason = "Darwin variadic calling convention and borrowed XNU registration lock"
+)]
+
+use core::arch::naked_asm;
+use core::ffi::{c_char, c_int, c_void};
+
+type Lock = *mut c_void;
+
+// SAFETY: The driver linker binds these exact six kernel symbols from the
+// selected release. The signatures match kernel/runtime/darwin_abi.hpp.
+// The lock slot belongs to XNU and can be null during early registration.
+unsafe extern "C" {
+    static kpi_OSKext_sKextLock: Lock;
+    fn kpi_IORecursiveLockLock(lock: Lock);
+    fn kpi_IORecursiveLockUnlock(lock: Lock);
+    fn kpi_OSMetaClass_preModLoad_raw(name: *const c_char) -> *mut c_void;
+    fn kpi_OSMetaClass_postModLoad_raw(handle: *mut c_void) -> c_int;
+    fn kpi_IOLog(format: *const c_char, ...);
+}
+
+/// # Safety
+/// Pass a terminated module name and pair each successful call with post
+/// on the same thread. The lock slot must be stable over this transaction.
+// SAFETY: Native callers register one class group under the load handle.
+// XNU loads kexts with sKextLock before sStalledClassesLock. Post can look
+// up a kext before releasing the latter, so reversing this order can deadlock.
+#[unsafe(export_name = "kpi_OSMetaClass_preModLoad")]
+unsafe extern "C" fn pre_mod_load(name: *const c_char) -> *mut c_void {
+    // SAFETY: The optional recursive lock is owned by XNU for this whole
+    // operation. A failed pre-load has no subsequent post to release it.
+    unsafe {
+        let lock = kpi_OSKext_sKextLock;
+        if !lock.is_null() {
+            kpi_IORecursiveLockLock(lock);
+        }
+        let handle = kpi_OSMetaClass_preModLoad_raw(name);
+        if handle.is_null() && !lock.is_null() {
+            kpi_IORecursiveLockUnlock(lock);
+        }
+        handle
+    }
+}
+
+/// # Safety
+/// A non-null handle must come from a successful pre-load on this thread.
+// SAFETY: Native registration always forwards the raw post result. As in
+// the original wrapper a null handle does not carry a lock acquisition.
+#[unsafe(export_name = "kpi_OSMetaClass_postModLoad")]
+unsafe extern "C" fn post_mod_load(handle: *mut c_void) -> c_int {
+    // SAFETY: The raw post completes before the corresponding release, even
+    // when it returns an error. The slot is sampled after the call.
+    unsafe {
+        let result = kpi_OSMetaClass_postModLoad_raw(handle);
+        if !handle.is_null() {
+            let lock = kpi_OSKext_sKextLock;
+            if !lock.is_null() {
+                kpi_IORecursiveLockUnlock(lock);
+            }
+        }
+        result
+    }
+}
+
+/// # Safety
+/// The native logger lends a format string and `count` initialized argument
+/// words matching that format. The array may be null only for zero arguments.
+// SAFETY: The three fixed arguments enter in x0..x2. Darwin expects the
+// variadic words at sp, in order. Preserve x0 and restore the aligned stack,
+// frame pointer and return address after the call. Use only scratch registers.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_darwin_iolog_tramp(
+    format: *const c_char,
+    arguments: *const u64,
+    count: usize,
+) {
+    naked_asm!(
+        "stp x29, x30, [sp, #-16]!",
+        "mov x29, sp",
+        "cbz x2, 2f",
+        "lsl x3, x2, #3",
+        "add x3, x3, #15",
+        "and x3, x3, #~15",
+        "sub sp, sp, x3",
+        "mov x4, #0",
+        "1:",
+        "ldr x5, [x1, x4, lsl #3]",
+        "str x5, [sp, x4, lsl #3]",
+        "add x4, x4, #1",
+        "cmp x4, x2",
+        "b.lo 1b",
+        "2:",
+        "bl {log}",
+        "mov sp, x29",
+        "ldp x29, x30, [sp], #16",
+        "ret",
+        log = sym kpi_IOLog,
+    );
+}

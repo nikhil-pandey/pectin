@@ -13,6 +13,7 @@ IOKIT_SRCS = [
     "src/dma.rs",
     "src/ffi.rs",
     "src/lib.rs",
+    "src/registration.rs",
     "src/storage.rs",
     "src/storage_ffi.rs",
 ]

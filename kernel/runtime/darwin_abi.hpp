@@ -371,7 +371,7 @@ int kpi_IOFindBSDRoot(char *rootName, unsigned int rootNameSize, uint32_t *rootD
 int kpi_OSKextLoadKextWithIdentifier(const char *kext_id);
 
 /* OSMetaClass / OSObject
- * kpi_OSMetaClass_preModLoad / postModLoad are wrapped in iokit.cpp to take
+ * kpi_OSMetaClass_preModLoad / postModLoad are wrapped in kernel-iokit to take
  * OSKext::sKextLock around OSMetaClass::sStalledClassesLock (matching XNU's lock order). */
 void *kpi_OSMetaClass_preModLoad_raw(const char *kmodName);
 int kpi_OSMetaClass_postModLoad_raw(void *loadHandle);

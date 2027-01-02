@@ -1,4 +1,4 @@
-# Pectin IOKit memory
+# Pectin IOKit interfaces
 
 The kernel links `//crates/kernel-iokit` for [page ranges](../kernel-io-pages/src/lib.rs) and
 [contiguous buffers](src/storage.rs). The [native callbacks](native/dma.hpp) prepare the descriptor,
@@ -22,3 +22,14 @@ The system barrier precedes publication of the framebuffer address and size.
 Build or run `//crates/kernel-iokit:unit` for the [six DMA outcomes](src/dma/tests.rs) and existing
 [scanout cases](src/storage/tests.rs). The [IOKit probe](../../tests/drivers/kpi.cpp) uses the synthetic
 kernel interface on Apple silicon. Live device access and cache visibility await the final Pi pass.
+
+## Class registration and logging
+
+[Registration](src/registration.rs) holds the optional OSKext recursive lock across a successful
+OSMetaClass pre-load and its matching post-load. Acquiring the OSKext lock first follows the kernel's
+lock order during concurrent driver registration. A failed pre-load releases it immediately.
+
+The freestanding ARM64 driver keeps the two native registration entry names and the Darwin logging
+trampoline. The logger places all variadic words on the aligned stack before calling IOLog. The
+[driver builder](../../kernel/interfaces/build.py) verifies the six kernel imports that previously
+belonged to `kernel/runtime/iokit.cpp` at `4fcb5ab2`. Hosted clients do not bind kernel symbols.
