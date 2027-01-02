@@ -134,10 +134,12 @@ pub fn cache_plan(spans: &mut [SyncSpan], commands: Option<&Commands>, d4: bool)
     plan
 }
 
-pub enum Job<'a> {
-    Commands(&'a Commands),
-    Transfer { input: u32, output: u32 },
-    Compute { code: u32, uniforms: u32 },
+#[repr(C)]
+pub struct Endpoints<'a> {
+    pub commands: Option<&'a Commands>,
+    pub method: u32,
+    pub first: u32,
+    pub second: u32,
 }
 
 pub struct Handles<'a> {
@@ -165,27 +167,36 @@ impl Handles<'_> {
     }
 }
 
-impl Job<'_> {
+impl Endpoints<'_> {
     pub fn validate(
-        self,
-        mut resolve: impl FnMut(u32, u32, bool) -> Option<u32>,
+        &self,
+        owner: usize,
+        mut resolve: impl FnMut(u32, u32) -> Option<u16>,
+        mut authorize: impl FnMut(usize, u16, bool) -> Option<u32>,
         mut queued: Option<Handles<'_>>,
     ) -> bool {
-        let display = matches!(self, Self::Transfer { .. });
+        // PectinV3DMethod in jobs.h. Only transfers allow display buffers.
+        const TRANSFER: u32 = 4;
+        const COMMANDS: u32 = 5;
+        const COMPUTE: u32 = 6;
         let mut endpoint = |address, bytes| {
-            let Some(handle) = resolve(address, bytes, display) else {
+            let Some(slot) = resolve(address, bytes) else {
+                return false;
+            };
+            let Some(handle) = authorize(owner, slot, self.method == TRANSFER) else {
                 return false;
             };
             queued
                 .as_mut()
                 .is_none_or(|handles| handles.include(handle))
         };
-        match self {
-            Self::Commands(commands) => commands.spans(endpoint),
-            Self::Transfer { input, output } => endpoint(input, 16) && endpoint(output, 16),
-            Self::Compute { code, uniforms } => {
-                endpoint(code & !7, 8) && (uniforms == 0 || endpoint(uniforms, 4))
+        match (self.method, self.commands) {
+            (COMMANDS, Some(commands)) => commands.spans(endpoint),
+            (TRANSFER, None) => endpoint(self.first, 16) && endpoint(self.second, 16),
+            (COMPUTE, None) => {
+                endpoint(self.first & !7, 8) && (self.second == 0 || endpoint(self.second, 4))
             }
+            _ => false,
         }
     }
 }
@@ -250,6 +261,39 @@ impl Mapping {
 pub fn conversion(pitch: u32, size: u64, width: u32, height: u32) -> bool {
     let stride = u64::from(pitch);
     stride >= u64::from(width) * 4 && stride * u64::from(height) <= size
+}
+
+pub const fn needs_conversion(format: u32) -> bool {
+    format == 0x5247_6841 // RGhA
+}
+
+// The buffer table retains IOSurface objects. Only pointer identity is
+// meaningful here because the system may recycle surface IDs.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Conversion {
+    pub source: *const core::ffi::c_void,
+    pub owner: usize,
+    pub size: u64,
+    pub pitch: u32,
+    pub used: bool,
+}
+
+pub fn find_conversion(
+    end: u32,
+    source: *const core::ffi::c_void,
+    owner: usize,
+    width: u32,
+    height: u32,
+    mut read: impl FnMut(u32) -> Conversion,
+) -> Option<u32> {
+    (0..end).find(|&index| {
+        let entry = read(index);
+        entry.used
+            && entry.source == source
+            && entry.owner == owner
+            && conversion(entry.pitch, entry.size, width, height)
+    })
 }
 
 pub fn submit_valid(input: bool, size: u64, required: u64, queued: bool, output: bool) -> bool {

@@ -3,8 +3,8 @@
 
 use crate::memory::{Arena, Bounds, PageRange, TOKENS, index_pages, resolve};
 use crate::submission::{
-    Commands, DisplayMapping, Job, Mapping, ScreenBuffer, completion, conversion, mapping,
-    submit_valid,
+    Commands, Conversion, DisplayMapping, Endpoints, Mapping, ScreenBuffer, completion, conversion,
+    find_conversion, mapping, needs_conversion, submit_valid,
 };
 
 const BASE: u32 = 4096;
@@ -90,13 +90,32 @@ fn pages() {
     assert!(enough.used == 600 && enough.lost == 0);
 }
 
-// Independent slot and address reuse from gpu_host_test.cpp at 58379719.
-// As in the native callback probe, submit one bin span and observe the slot
-// selected after both endpoint and allocation bounds checks.
+// Independent slot and address reuse from gpu_host_test.cpp at 9d15ab38.
+// Dispatch a bin span through the production endpoint and authorization path.
 pub(super) fn address_reuse(entries: &mut [u16; TOKENS]) {
     const SLOTS: usize = 8192;
-    let mut buffers = [None; SLOTS];
-    let find = |entries: &[u16; TOKENS], buffers: &[Option<(u32, u32)>; SLOTS], va, bytes| {
+    type Buffers = [Option<(u32, u32)>; SLOTS];
+
+    fn endpoints(commands: &Commands) -> Endpoints<'_> {
+        Endpoints {
+            commands: Some(commands),
+            method: 5,
+            first: 0,
+            second: 0,
+        }
+    }
+
+    fn bounds(buffers: &Buffers, slot: u16) -> Bounds {
+        let buffer = buffers[usize::from(slot)];
+        let (base, size) = buffer.unwrap_or_default();
+        Bounds {
+            base,
+            size: size.into(),
+            used: buffer.is_some(),
+        }
+    }
+
+    let find = |entries: &[u16; TOKENS], buffers: &Buffers, va, bytes| {
         let span = Commands {
             bin: va,
             bin_end: va + bytes,
@@ -106,19 +125,19 @@ pub(super) fn address_reuse(entries: &mut [u16; TOKENS]) {
             bytes: 0,
             state: 0,
         };
-        let bounds = |slot: u16| {
-            let buffer = buffers[usize::from(slot)];
-            let (base, size) = buffer.unwrap_or_default();
-            Bounds {
-                base,
-                size: size.into(),
-                used: buffer.is_some(),
-            }
-        };
         let mut selected = None;
-        let found = Job::Commands(&span).validate(
-            |address, length, _| {
-                let slot = resolve(entries, SLOTS as u32, address.into(), length.into(), bounds)?;
+        let found = endpoints(&span).validate(
+            1,
+            |address, length| {
+                resolve(
+                    entries,
+                    SLOTS as u32,
+                    address.into(),
+                    length.into(),
+                    |slot| bounds(buffers, slot),
+                )
+            },
+            |_, slot, _| {
                 selected = Some(usize::from(slot));
                 Some(0)
             },
@@ -127,14 +146,63 @@ pub(super) fn address_reuse(entries: &mut [u16; TOKENS]) {
         if found { selected } else { None }
     };
 
-    // Start with the same two populated reservations as the span cases.
+    entries.fill(0);
+    let mut buffers: Buffers = [None; SLOTS];
+    let mut owners = [0usize; SLOTS];
     let mut arena = Pages::<512>::new();
     let first = arena.take(19);
     let last = arena.take(16);
     let a = first.first * 4096;
     let b = last.first * 4096;
+    assert_eq!(find(entries, &buffers, a, 1), None);
     buffers[0] = Some((a, 73729));
+    owners[0] = 1;
     buffers[8191] = Some((b, 65536));
+    owners[8191] = 2;
+    index_pages(entries, first, Some(0));
+    index_pages(entries, last, Some(8191));
+    assert_eq!(find(entries, &buffers, a, 73729), Some(0));
+    assert_eq!(find(entries, &buffers, a + 65535, 2), Some(0));
+    assert_eq!(find(entries, &buffers, a + 73728, 1), Some(0));
+    assert_eq!(find(entries, &buffers, a + 73728, 2), None);
+    assert_eq!(find(entries, &buffers, a + 73729, 1), None);
+    assert_eq!(find(entries, &buffers, b - 1, 1), None);
+    assert_eq!(find(entries, &buffers, b, 65536), Some(8191));
+    assert_eq!(find(entries, &buffers, b, 65537), None);
+
+    // Only slot zero belongs to client 1. A render-only job ignores the tile span.
+    let valid = |[bin, bin_end, render, render_end, tiles, bytes, state]: [u32; 7]| {
+        let commands = Commands {
+            bin,
+            bin_end,
+            render,
+            render_end,
+            tiles,
+            bytes,
+            state,
+        };
+        endpoints(&commands).validate(
+            1,
+            |address, bytes| {
+                resolve(
+                    entries,
+                    SLOTS as u32,
+                    address.into(),
+                    bytes.into(),
+                    |slot| bounds(&buffers, slot),
+                )
+            },
+            |owner, slot, _| (owners[usize::from(slot)] == owner).then_some(0),
+            None,
+        )
+    };
+    assert!(valid([a, a + 256, a + 256, a + 272, a + 65536, 8193, 0]));
+    assert!(!valid([a, a + 1, 0, 0, b, 1, 0]));
+    assert!(valid([0, 0, a, a + 1, b, 1, 0]));
+    assert!(!valid([a, a + 1, b, b + 1, 0, 0, 0]));
+    assert!(!valid([a, a - 1, 0, 0, 0, 0, 0]));
+    assert!(!valid([a, a, a, a, 0, 0, 0]));
+
     index_pages(entries, first, None);
     arena.give(first);
     assert_eq!(find(entries, &buffers, a, 1), None);
@@ -143,7 +211,9 @@ pub(super) fn address_reuse(entries: &mut [u16; TOKENS]) {
     let reused = arena.take(1);
     assert_eq!(reused.first, first.first);
     buffers[42] = Some((a, 100));
+    owners[42] = 2;
     index_pages(entries, reused, Some(42));
+    assert!(!find(entries, &buffers, a, 1).is_some_and(|slot| owners[slot] == 1));
     assert_eq!(find(entries, &buffers, a, 100), Some(42));
     assert_eq!(find(entries, &buffers, a, 101), None);
     assert_eq!(find(entries, &buffers, a + 65536, 1), None);
@@ -252,11 +322,47 @@ fn displays() {
     assert!(resolve(&mut front, 3, 8, Map, &mut out));
     assert_eq!((front.buffer.handle, back.buffer.handle), (5, 2));
 
-    // Native code checks source identity, ownership and slot order.
+    const {
+        assert!(needs_conversion(0x5247_6841)); // RGhA
+        assert!(!needs_conversion(0x4247_5241)); // BGRA
+        assert!(!needs_conversion(0));
+    }
     assert!(!conversion(63, 256, 16, 4));
     assert!(!conversion(64, 255, 16, 4));
     assert!(conversion(64, 256, 16, 4));
     assert!(!conversion(64, 256, u32::MAX, u32::MAX));
+
+    let surfaces = [0u32; 2];
+    let a = core::ptr::from_ref(&surfaces[0]).cast();
+    let b = core::ptr::from_ref(&surfaces[1]).cast();
+    let buffer = |used, source, owner, pitch, size| Conversion {
+        source,
+        owner,
+        size,
+        pitch,
+        used,
+    };
+    let mut slots = [
+        buffer(false, a, 7, 64, 256),
+        buffer(true, b, 7, 64, 256),
+        buffer(true, a, 8, 64, 256),
+        buffer(true, a, 7, 63, 256),
+        buffer(true, a, 7, 64, 255),
+        buffer(true, a, 7, 64, 256),
+    ];
+    let find = |slots: &[Conversion], source, width, height| {
+        find_conversion(slots.len() as u32, source, 7, width, height, |slot| {
+            slots[slot as usize]
+        })
+    };
+    assert_eq!(find(&slots[..5], a, 16, 4), None);
+    assert_eq!(find(&slots, a, 16, 4), Some(5));
+    assert_eq!(find(&slots, b, 16, 4), Some(1));
+    assert_eq!(find(&slots, a, u32::MAX, u32::MAX), None);
+    slots[0].used = true;
+    assert_eq!(find(&slots, a, 16, 4), Some(0));
+    slots[0].source = b;
+    assert_eq!(find(&slots, a, 16, 4), Some(5));
 }
 
 #[test]

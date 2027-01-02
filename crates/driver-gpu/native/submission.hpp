@@ -14,7 +14,24 @@ extern "C" Mapping pectin_gpu_mapping(uint64_t base, uint64_t bytes, uint64_t ph
                                        uint32_t handle, uint64_t size) noexcept;
 extern "C" bool pectin_gpu_resolve_mapping(Mapping, uint64_t base, const BoCreateResult *,
                                            DisplayMapping *candidate) noexcept;
-extern "C" bool pectin_gpu_conversion(uint32_t pitch, uint64_t size, uint32_t width, uint32_t height) noexcept;
+
+struct Conversion {
+    const void *source;
+    uintptr_t owner;
+    uint64_t size;
+    uint32_t pitch;
+    bool used;
+};
+static_assert(sizeof(Conversion) == 32 && alignof(Conversion) == 8);
+static_assert(offsetof(Conversion, source) == 0 && offsetof(Conversion, owner) == 8);
+static_assert(offsetof(Conversion, size) == 16 && offsetof(Conversion, pitch) == 24);
+static_assert(offsetof(Conversion, used) == 28);
+
+extern "C" bool pectin_gpu_needs_conversion(uint32_t format) noexcept;
+// The selected slot stays valid under the BO lock. Return end on a miss.
+extern "C" uint32_t pectin_gpu_find_conversion(uint32_t end, const void *source, uintptr_t owner,
+                                               uint32_t width, uint32_t height,
+                                               Conversion (*read)(uint32_t) noexcept) noexcept;
 
 } // namespace pectin::v3d
 

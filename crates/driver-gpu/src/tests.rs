@@ -141,27 +141,6 @@ fn addresses() {
     assert_eq!(find(u64::MAX, 2), None);
     assert_eq!(find((1 << 32) + a, 1), None);
 
-    // Only slot zero belongs to client 1. A render-only job ignores the tile span.
-    let valid = |[bin, bin_end, render, render_end, tiles, bytes, state]: [u32; 7]| {
-        let commands = Commands {
-            bin,
-            bin_end,
-            render,
-            render_end,
-            tiles,
-            bytes,
-            state,
-        };
-        commands.spans(|address, length| find(u64::from(address), u64::from(length)) == Some(0))
-    };
-    let a = a as u32;
-    let b = b as u32;
-    assert!(valid([a, a + 256, a + 256, a + 272, a + 65536, 8193, 0]));
-    assert!(!valid([a, a + 1, 0, 0, b, 1, 0]));
-    assert!(valid([0, 0, a, a + 1, b, 1, 0]));
-    assert!(!valid([a, a + 1, b, b + 1, 0, 0, 0]));
-    assert!(!valid([a, a - 1, 0, 0, 0, 0, 0]));
-    assert!(!valid([a, a, a, a, 0, 0, 0]));
     allocation::address_reuse(&mut entries);
 }
 

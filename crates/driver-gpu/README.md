@@ -15,6 +15,12 @@ Rust writes the index under the buffer lock, after registration. Teardown clears
 returning the range to the arena. Containment uses the actual byte count in the native slot, excluding
 the guard and any unused tail. Native code still authorizes every resolved slot.
 
+When a scanout needs conversion, [Rust](src/submission.rs) searches in slot order for the retained
+IOSurface pointer and the creating client. Recycled surface IDs cannot stand in for object identity.
+The driver supplies one slot at a time under the buffer lock and keeps that lock through use.
+The first matching source with enough row pitch and storage wins. The private buffer layout and all
+IOSurface references stay in the driver.
+
 The [mapping change flag](src/recovery.rs) stays in the driver state. All accesses use Rust byte
 atomics. A writer publishes with release ordering after the page table barrier. The hardware queue
 claims the flag with an acquire-release exchange before a flush. A failed flush republishes the flag,
@@ -74,13 +80,15 @@ read during the final Pi pass. This port retains both lock scopes and keeps live
 The [Rust host workloads](src/tests.rs) cover memory, job validation, queue pairing and recovery.
 [Allocation and submission](src/tests/allocation.rs) exercise fragmented arenas, mapping and input checks.
 The address reuse case retains the 24,000 operations over 91 slots from `gpu_host_test.cpp` at `58379719`.
+The same case exercises endpoint selection and ownership for slots 0, 8191 and 42. The display cases
+preserve the six conversion slots and both distinct source pointers from `9d15ab38`.
 [Diagnostics](src/tests/diagnostics.rs) build the copy and compute requests and check timing, data patterns
 and QPU instructions. The production driver does not run these diagnostics.
 
 The [Rust page table cases](src/tests.rs) use the production volatile stores for all 4,096 split
 positions, rollback, guard and cleanup. Completion cases exercise the full batch and snapshot path.
 Run `bazelisk test //crates/driver-gpu:tests` on Apple silicon. The [native host fixture](../../tests/drivers/gpu_host_test.cpp)
-checks pointer identity, callbacks and job layouts. The
+checks submission callbacks and job layouts. The
 [service fixture](../../tests/drivers/gpu_service_test.cpp) checks IOKit construction, release and publication.
 Both use synthetic KPI slots. Buffer reuse, cache visibility, live statistics and [recovery](src/recovery.rs) await the
 [final Pi pass](../../docs/rust-retirement.md#display-gpu-and-media).

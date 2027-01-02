@@ -14,23 +14,15 @@ use crate::performance::{self, BusyTime, ClientUsage, Clients, Utilization};
 use crate::queue::{self, Batch, Counters, Exception, History, MAX_BUFFERS, Outcome, Work};
 use crate::recovery::{self, MappingChanges, Overflow, Readiness, Recovery, Reserve, Retirement};
 use crate::submission::{
-    self, CachePlan, Commands, DisplayMapping, Handles, Job, Mapping, ScreenBuffer, SyncSpan,
+    self, CachePlan, Commands, Conversion, DisplayMapping, Endpoints, Handles, Mapping,
+    ScreenBuffer, SyncSpan,
 };
 
 #[repr(C)]
 pub struct BufferTable<'a> {
     entries: &'a [u16; TOKENS],
-    buffers: *const c_void,
-    bounds: unsafe extern "C" fn(*const c_void, u16) -> Bounds,
+    bounds: unsafe extern "C" fn(u16) -> Bounds,
     slots: u32,
-}
-
-#[repr(C)]
-pub struct Endpoints<'a> {
-    commands: Option<&'a Commands>,
-    method: u32,
-    first: u32,
-    second: u32,
 }
 
 const _: () = {
@@ -76,9 +68,9 @@ const _: () = {
     assert!(offset_of!(Utilization, device) == 0 && offset_of!(Utilization, renderer) == 1);
     assert!(offset_of!(Utilization, tiler) == 2);
     assert!(size_of::<[u16; TOKENS]>() == 128 * 1024);
-    assert!(size_of::<BufferTable>() == 32 && align_of::<BufferTable>() == 8);
-    assert!(offset_of!(BufferTable, buffers) == 8 && offset_of!(BufferTable, bounds) == 16);
-    assert!(offset_of!(BufferTable, slots) == 24);
+    assert!(size_of::<BufferTable>() == 24 && align_of::<BufferTable>() == 8);
+    assert!(offset_of!(BufferTable, entries) == 0 && offset_of!(BufferTable, bounds) == 8);
+    assert!(offset_of!(BufferTable, slots) == 16);
     assert!(size_of::<Endpoints>() == 24 && align_of::<Endpoints>() == 8);
     assert!(offset_of!(Endpoints, method) == 8 && offset_of!(Endpoints, first) == 12);
     assert!(offset_of!(Endpoints, second) == 16);
@@ -117,6 +109,10 @@ const _: () = {
     assert!(offset_of!(ScreenBuffer, aligned_size) == 8);
     assert!(size_of::<DisplayMapping>() == 24 && align_of::<DisplayMapping>() == 8);
     assert!(offset_of!(DisplayMapping, physical) == 0 && offset_of!(DisplayMapping, buffer) == 8);
+    assert!(size_of::<Conversion>() == 32 && align_of::<Conversion>() == 8);
+    assert!(offset_of!(Conversion, source) == 0 && offset_of!(Conversion, owner) == 8);
+    assert!(offset_of!(Conversion, size) == 16 && offset_of!(Conversion, pitch) == 24);
+    assert!(offset_of!(Conversion, used) == 28);
 };
 
 /// # Safety
@@ -234,7 +230,7 @@ impl BufferTable<'_> {
     unsafe fn resolve(&self, address: u64, bytes: u64) -> Option<u16> {
         memory::resolve(self.entries, self.slots, address, bytes, |slot| {
             // SAFETY: resolve checks the one-based token before reading a slot.
-            unsafe { (self.bounds)(self.buffers, slot) }
+            unsafe { (self.bounds)(slot) }
         })
     }
 }
@@ -493,28 +489,18 @@ pub unsafe extern "C" fn pectin_gpu_endpoints(
     handles: Option<&mut [u32; MAX_BUFFERS as usize]>,
     count: Option<&mut u32>,
 ) -> bool {
-    // PectinV3DMethod in jobs.h. The same payload serves both submission modes.
-    let job = match (endpoints.method, endpoints.commands) {
-        (4, None) => Job::Transfer {
-            input: endpoints.first,
-            output: endpoints.second,
-        },
-        (5, Some(commands)) => Job::Commands(commands),
-        (6, None) => Job::Compute {
-            code: endpoints.first,
-            uniforms: endpoints.second,
-        },
-        _ => return false,
-    };
     let queued = match (handles, count) {
         (None, None) => None,
         (Some(entries), Some(count)) if *count <= MAX_BUFFERS => Some(Handles { entries, count }),
         _ => return false,
     };
-    job.validate(
-        |address, bytes, display| {
+    endpoints.validate(
+        owner,
+        |address, bytes| {
             // SAFETY: The lock protects both the index and the native BO table.
-            let slot = unsafe { table.resolve(address.into(), bytes.into()) }?;
+            unsafe { table.resolve(address.into(), bytes.into()) }
+        },
+        |owner, slot, display| {
             let mut handle = 0;
             // SAFETY: The contained slot remains live under that same lock.
             unsafe { authorize(owner, slot, display, &mut handle) }.then_some(handle)
@@ -655,10 +641,31 @@ unsafe extern "C" fn pectin_gpu_resolve_mapping(
     })
 }
 
-// SAFETY: C++ retains IOSurface references and passes layout values.
+// SAFETY: Only a 32-bit IOSurface pixel format crosses the ABI.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_gpu_conversion(pitch: u32, size: u64, width: u32, height: u32) -> bool {
-    submission::conversion(pitch, size, width, height)
+extern "C" fn pectin_gpu_needs_conversion(format: u32) -> bool {
+    submission::needs_conversion(format)
+}
+
+/// # Safety
+/// Hold the buffer lock and retain the requested surface through selection
+/// and use. Supply the active slot bound and a non-throwing snapshot reader
+/// valid for every slot below it. No pointer is dereferenced or retained.
+// SAFETY: find_conversion_locked lends a single initialized slot at a time.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpu_find_conversion(
+    end: u32,
+    source: *const c_void,
+    owner: usize,
+    width: u32,
+    height: u32,
+    read: unsafe extern "C" fn(u32) -> Conversion,
+) -> u32 {
+    submission::find_conversion(end, source, owner, width, height, |index| {
+        // SAFETY: The search requests only indices in the locked prefix.
+        unsafe { read(index) }
+    })
+    .unwrap_or(end)
 }
 
 // SAFETY: The native adapter keeps all pointers and passes sizes and flags.

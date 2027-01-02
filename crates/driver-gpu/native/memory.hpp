@@ -67,21 +67,8 @@ enum class Overlap : uint8_t { None, Bin, Compute };
 
 struct BufferTable {
     const uint16_t *entries;
-    const void *buffers;
-    BufferBounds (*bounds)(const void *, uint16_t slot) noexcept;
+    BufferBounds (*bounds)(uint16_t slot) noexcept;
     uint32_t slots;
-
-    // Keep the live BO layout native. Only the active slot's bounds cross
-    // the interface, and authorization still follows the containment check.
-    template<uint32_t Slots, class Buffer>
-    static BufferTable from(const BufferIndex &index, const Buffer *buffers) noexcept {
-        static_assert(Slots && Slots <= UINT16_MAX);
-        return {index, buffers, [](const void *data, uint16_t slot) noexcept -> BufferBounds {
-            const auto &buffer = static_cast<const Buffer *>(data)[slot];
-            if (!buffer.used) return {};
-            return {buffer.size_bytes, buffer.gpu_va, true};
-        }, Slots};
-    }
 };
 
 // Borrow only the active job payload. The queue's union and private BO layout
@@ -118,9 +105,9 @@ static_assert(offsetof(QueueWork, commands) == 0 && offsetof(QueueWork, handles)
 static_assert(offsetof(QueueWork, owner) == 16 && offsetof(QueueWork, count) == 24);
 static_assert(offsetof(QueueWork, private_memory) == 28 && offsetof(QueueWork, compute) == 29);
 static_assert(offsetof(QueueWork, cancelled) == 30 && offsetof(QueueWork, cache_sync) == 31);
-static_assert(sizeof(BufferTable) == 32 && alignof(BufferTable) == 8);
-static_assert(offsetof(BufferTable, buffers) == 8 && offsetof(BufferTable, bounds) == 16);
-static_assert(offsetof(BufferTable, slots) == 24);
+static_assert(sizeof(BufferTable) == 24 && alignof(BufferTable) == 8);
+static_assert(offsetof(BufferTable, entries) == 0 && offsetof(BufferTable, bounds) == 8);
+static_assert(offsetof(BufferTable, slots) == 16);
 static_assert(sizeof(Endpoints) == 24 && alignof(Endpoints) == 8);
 static_assert(offsetof(Endpoints, method) == 8 && offsetof(Endpoints, first) == 12);
 static_assert(offsetof(Endpoints, second) == 16);

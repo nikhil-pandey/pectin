@@ -2,7 +2,6 @@
 
 #include "v3d71_hw.hpp"
 #include "../../crates/driver-gpu/native/submission.hpp"
-#include "conversion.hpp"
 #include "../../crates/driver-gpu/native/memory.hpp"
 #include "../../crates/driver-gpu/native/recovery.hpp"
 #include "platform.hpp"
@@ -1399,6 +1398,20 @@ static bool any_screen_buffer(Match match) noexcept {
     return false;
 }
 
+static constexpr uint32_t kScanoutBgra = 0x42475241u;
+
+static BoEntry *find_conversion_locked(IOSurface *surface, uintptr_t owner,
+                                      uint32_t width, uint32_t height) noexcept {
+    const auto end = g.bo_active_end;
+    const auto index = pectin_gpu_find_conversion(end, surface, owner, width, height,
+        [](uint32_t slot) noexcept -> Conversion {
+            const auto &bo = g.bos[slot];
+            if (!bo.used) return {};
+            return {bo.scanout_source, bo.owner, bo.size_bytes, bo.scanout_pitch, true};
+        });
+    return index < end ? &g.bos[index] : nullptr;
+}
+
 bool register_scanout_conversion(uint32_t surface_id, task_t task, uintptr_t owner,
                                  uint32_t handle, uint32_t pitch, uint32_t tint) noexcept {
     if (!g.online || !task || !owner || !surface_id || !handle || !pitch) return false;
@@ -1413,7 +1426,7 @@ bool register_scanout_conversion(uint32_t surface_id, task_t task, uintptr_t own
     const uint32_t width = surface ? kpi_IOSurface_getWidth(surface) : 0u;
     const uint32_t height = surface ? kpi_IOSurface_getHeight(surface) : 0u;
     const uint32_t format = surface ? kpi_IOSurface_getPixelFormat(surface) : 0u;
-    const bool valid = (needs_conversion(format) || format == kScanoutBgra) &&
+    const bool valid = (pectin_gpu_needs_conversion(format) || format == kScanoutBgra) &&
                        width >= 640u && width <= 4096u && height >= 400u && height <= 2160u &&
                        pitch >= width * 4u && (pitch & 3u) == 0u && pitch / 4u <= 0xffffu &&
                        static_cast<uint64_t>(pitch) * height <= bo->size_bytes;
@@ -1472,9 +1485,9 @@ bool missing_conversion(uint32_t surface_id, task_t task, uintptr_t owner, bool 
     // that the copy path itself requires to have been staged.
     bool missing = false;
     if (surface) {
-        missing = (hdr || needs_conversion(kpi_IOSurface_getPixelFormat(surface))) &&
-                  !find_conversion(g.bos, g.bo_active_end, surface, owner,
-                                   kpi_IOSurface_getWidth(surface), kpi_IOSurface_getHeight(surface));
+        missing = (hdr || pectin_gpu_needs_conversion(kpi_IOSurface_getPixelFormat(surface))) &&
+                  !find_conversion_locked(surface, owner, kpi_IOSurface_getWidth(surface),
+                                           kpi_IOSurface_getHeight(surface));
     }
     if (surface) kpi_OSObject_release(reinterpret_cast<const OSObject *>(surface));
     kpi_IOLockUnlock(g.lock);
@@ -1526,8 +1539,8 @@ display::CopyResult present_iosurface_on_scanout(uint32_t surface_id, task_t tas
     uint32_t src_pitch = kpi_IOSurface_getBytesPerRow(surf);
     // A tinted BGRA picture has a conversion as well. One that was drawn before the matrix changed has none and is
     // shown as it is: the driver draws it again.
-    BoEntry *src = find_conversion(g.bos, g.bo_active_end, surf, owner, width, height);
-    const bool converted = hdr || needs_conversion(format) || (src && src->scanout_tint);
+    BoEntry *src = find_conversion_locked(surf, owner, width, height);
+    const bool converted = hdr || pectin_gpu_needs_conversion(format) || (src && src->scanout_tint);
     const bool direct = !converted && format == kScanoutBgra && src_pitch >= width * 4u &&
                         (src_pitch & 3u) == 0u && src_pitch / 4u <= 0xffffu;
     if (converted) {
@@ -1735,7 +1748,12 @@ bool owner_can_reference_bo_locked(const BoEntry &bo, uintptr_t owner, bool allo
 // the client's access policy before using the handle or submitting work.
 bool validate_job_locked(const Endpoints &job, uintptr_t owner,
                          uint32_t *handles = nullptr, uint32_t *count = nullptr) noexcept {
-    const auto table = BufferTable::from<kMaxBos>(*g.addresses, g.bos);
+    static_assert(kMaxBos && kMaxBos <= UINT16_MAX);
+    const BufferTable table{*g.addresses, [](uint16_t slot) noexcept -> BufferBounds {
+        const auto &bo = g.bos[slot];
+        if (!bo.used) return {};
+        return {bo.size_bytes, bo.gpu_va, true};
+    }, kMaxBos};
     return pectin_gpu_endpoints(&table, &job, owner,
         [](uintptr_t owner, uint16_t slot, bool display, uint32_t *handle) noexcept {
             const auto &bo = g.bos[slot];
