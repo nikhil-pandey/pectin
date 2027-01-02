@@ -4,6 +4,7 @@
 //! Adapted from Mesa 26.3.2 src/compiler/nir/nir.h and nir_builder.h.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! Mesa src/compiler/shader_info.h, Copyright © 2016 Intel Corporation.
+//! Mesa src/compiler/glsl_types.h, Copyright © 2009 Intel Corporation.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 #![allow(
     unsafe_code,
@@ -26,21 +27,51 @@ pub(crate) struct ShaderPrefix {
     textures: u8,
     _resource_counts: [MaybeUninit<u8>; 3],
     images: u8,
-    _usage: [MaybeUninit<u8>; 243],
+    _binding_masks: [MaybeUninit<u8>; 23],
+    pub(crate) outputs_written: u64,
+    _usage: [MaybeUninit<u8>; 212],
     pub(crate) shared: u32,
     _flags: [MaybeUninit<u8>; 8],
     pub(crate) workgroup: [u16; 3],
     _subgroups: [MaybeUninit<u8>; 18],
     inline_and_clip: u8,
+    _flags_and_sizes: [MaybeUninit<u8>; 4],
+    memory: u8,
 }
 
 const _: () = {
     assert!(size_of::<ShaderPrefix>() == 408 && align_of::<ShaderPrefix>() == 8);
     assert!(offset_of!(ShaderPrefix, textures) == 116 && offset_of!(ShaderPrefix, images) == 120);
+    assert!(offset_of!(ShaderPrefix, outputs_written) == 144);
     assert!(offset_of!(ShaderPrefix, inline_and_clip) == 400);
+    assert!(offset_of!(ShaderPrefix, memory) == 405);
     assert!(offset_of!(ShaderPrefix, shared) == 364);
     assert!(offset_of!(ShaderPrefix, workgroup) == 376);
 };
+
+/// # Safety
+/// Lend the immutable GLSL type of a live shader input.
+pub(crate) unsafe fn is_float(ty: *const c_void) -> bool {
+    // SAFETY: Mesa packs the eight-bit base_type immediately after the
+    // 32-bit GL enum. The native header checks this prefix and GLSL_TYPE_FLOAT.
+    unsafe { *ty.cast::<u8>().add(4) == 2 }
+}
+
+/// # Safety
+/// The translator exclusively owns a vertex graph that just acquired
+/// its position output. Retain that variable for the life of the graph.
+pub(crate) unsafe fn mark_position(shader: Ptr) {
+    // SAFETY: VARYING_BIT_POS is bit zero of the verified 64-bit mask.
+    unsafe { (*shader.cast::<ShaderPrefix>()).outputs_written |= 1 };
+}
+
+/// # Safety
+/// Retain the private translated or restored shader while inspecting it.
+pub(crate) unsafe fn writes_memory(shader: Ptr) -> bool {
+    // SAFETY: Clang places shader_info.writes_memory at bit 2 of byte
+    // 405 on both targets. Read only this flag from the completed graph.
+    unsafe { (*shader.cast::<ShaderPrefix>()).memory & 4 != 0 }
+}
 
 /// # Safety
 /// Retain the live, immutable Mesa compute template.

@@ -293,16 +293,14 @@ const _: () = {
 
 #[repr(C)]
 pub(crate) struct Ops {
-    pub(super) templates: &'static translation::Ops,
     attributes: &'static attributes::Ops,
     open: crate::nir_ffi::Open,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, templates) == 0);
-    assert!(offset_of!(Ops, attributes) == 8);
-    assert!(offset_of!(Ops, open) == 16);
+    assert!(size_of::<Ops>() == 16 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, attributes) == 0);
+    assert!(offset_of!(Ops, open) == 8);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
@@ -659,7 +657,7 @@ impl Context<'_> {
         schedule::run_translation(configured, |step| match step {
             // SAFETY: This worker has exclusive stage access and its private
             // diagnostic array stays live until publication copies the error.
-            Translate => unsafe { source.translate(ops.templates) },
+            Translate => unsafe { source.translate() },
             FindFields => {
                 // SAFETY: The translator owns the unpublished fields and
                 // reuses its private job for prediction only after this walk.
@@ -682,7 +680,7 @@ impl Context<'_> {
                 // SAFETY: The translator owns both graphs. Log before release.
                 // The diagnostic stays alive through the following publication.
                 unsafe {
-                    ops.templates.refused(self.pipeline, source.error);
+                    translation::refused(self.pipeline, source.error);
                     translation::release(self.pipeline);
                 }
                 true

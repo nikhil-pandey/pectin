@@ -2,17 +2,23 @@
 //! The translator owns both stage records until it publishes the pipeline.
 //! WindowServer may sample the two read-only flags during translation.
 
-use super::{Context, Descriptor, Ops, PipelineStorage};
+use super::{Context, Descriptor, PipelineStorage};
 use crate::compiler_ffi::startup;
+use crate::nir_ffi;
 use crate::render::ShaderInputs;
 use crate::render_ffi::{fixed_position, render_inputs};
+use crate::sampling_nir::{
+    Alu,
+    imageblock::pectin_ib_store_var,
+    instruction::{pectin_sample_inline_after_impl, pectin_sample_inline_builder_at},
+};
 use crate::texture::tmu::DRAW_UNITS;
 use crate::tmu_ffi::scan;
 use core::ffi::{c_char, c_void};
 use core::ptr;
 use core::sync::atomic::Ordering;
 use pectin_graphics_air::compiler::{Info, Stage};
-use pectin_graphics_v3d::compiler::Builder;
+use pectin_graphics_v3d::compiler::{Builder, set_variable_location, variable_type};
 
 type Handle = *mut c_void;
 
@@ -113,7 +119,7 @@ impl Context {
     /// # Safety
     /// Both templates are private, and the descriptor retains all the
     /// vertex attributes and layouts selected by the vertex input mask.
-    pub(super) unsafe fn validate(&self, d: &Descriptor, ops: &Ops, vertex_only: bool) -> bool {
+    pub(super) unsafe fn validate(&self, d: &Descriptor, vertex_only: bool) -> bool {
         let p = self.pipeline.cast::<PipelineStorage>();
         // SAFETY: Rewrite position before checking the shader inputs. The
         // validation walk visits at most 16 distinct attribute locations.
@@ -121,7 +127,7 @@ impl Context {
             (*p).prefix.vertex_only = vertex_only;
             let shader = (*p).prefix.vs.template;
             if vertex_only {
-                ops.disable_rasterization(shader);
+                disable_rasterization(shader);
             }
             let vs = &(*p).prefix.vs.info;
             let fs = &(*p).prefix.fs.info;
@@ -147,7 +153,7 @@ impl Context {
                 },
                 |i| {
                     let input = nir_find_variable_with_location(shader, 4, 15 + u32::from(i));
-                    !input.is_null() && (ops.is_float)(input)
+                    !input.is_null() && nir_ffi::is_float(variable_type(input))
                 },
                 |i, kind, components| {
                     let attr = &d.state.attr[usize::from(i)];
@@ -167,7 +173,7 @@ impl Context {
     /// # Safety
     /// Retain the two exclusive NIR graphs until packing or release,
     /// along with the immutable module that supplies the vertex digest.
-    pub(super) unsafe fn inspect(&self, d: &Descriptor, ops: &Ops) {
+    pub(super) unsafe fn inspect(&self, d: &Descriptor) {
         let p = self.pipeline.cast::<PipelineStorage>();
         // SAFETY: The fixed-position bit and resource masks are private
         // until publication. Each independently visible flag is only
@@ -182,7 +188,7 @@ impl Context {
             let fs = &raw mut (*p).prefix.fs;
             fixed_position(d, first, (*vs).info.buffer_mask(), &mut (*p).prefix.fixed);
             for stage in [vs, fs] {
-                let read_only = !(ops.writes_memory)((*stage).template);
+                let read_only = !nir_ffi::writes_memory((*stage).template);
                 (*stage).read_only.store(read_only, Ordering::Relaxed);
             }
             let vertex = scan((*vs).template, None).include((*vs).tex_mask, (*vs).smp_mask);
@@ -195,7 +201,7 @@ impl Context {
             (*fs).tmu_tex_mask = tmu.tmu_textures;
             (*fs).tmu_smp_mask = tmu.tmu_samplers;
             (*fs).tmu_tex_smp = tmu.pairs;
-            (ops.log)(
+            (startup::state().log)(
                 c"mfrp: pipeline %s: VS %u / FS %u LLVM instructions, %u varyings, RTs %u, buffers vs 0x%x fs 0x%x, textures vs 0x%x fs 0x%x, fb fetch 0x%x, attributes %u (AIR translated in %llu ms)".as_ptr(),
                 (*p).prefix.name.as_ptr(),
                 (*vs).info.instructions(), (*fs).info.instructions(), self.varyings.count(),
@@ -207,32 +213,32 @@ impl Context {
     }
 }
 
-impl Ops {
-    /// # Safety
-    /// Supply the private translated vertex shader with a live entrypoint.
-    unsafe fn disable_rasterization(&self, shader: Handle) {
-        // SAFETY: Mesa owns the output variable and all definitions added
-        // at the end of this entrypoint. Keep vertex buffer writes intact
-        // while placing all primitives outside the view volume.
-        unsafe {
-            let entry = (self.entry)(shader);
-            let mut position = nir_find_variable_with_location(shader, 8, 0);
+/// # Safety
+/// Supply the private translated vertex shader with a live entrypoint.
+unsafe fn disable_rasterization(shader: Handle) {
+    // SAFETY: Mesa owns the output variable and all definitions added
+    // at the end of this entrypoint. Keep vertex buffer writes intact
+    // while placing all primitives outside the view volume.
+    unsafe {
+        let entry = nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader);
+        let mut position = nir_find_variable_with_location(shader, 8, 0);
+        if position.is_null() {
+            position = nir_variable_create(
+                shader,
+                8,
+                (&raw const glsl_type_builtin_vec4).cast(),
+                c"air.position".as_ptr(),
+            );
             if position.is_null() {
-                position = nir_variable_create(
-                    shader,
-                    8,
-                    (&raw const glsl_type_builtin_vec4).cast(),
-                    c"air.position".as_ptr(),
-                );
-                if position.is_null() {
-                    abort();
-                }
-                (self.mark_position)(shader, position);
+                abort();
             }
-            let mut builder = (self.builder_at)((self.after_impl)(entry));
-            let value = (self.imm_vec4)(&mut builder, -3.0, -3.0, -3.0, 1.0);
-            (self.store_var)(&mut builder, position, value, 0xf);
-            crate::nir_ffi::nir_progress(true, entry, crate::nir_ffi::pectin_nir_control_flow);
+            set_variable_location(position, 0);
+            nir_ffi::mark_position(shader);
         }
+        let mut builder = pectin_sample_inline_builder_at(pectin_sample_inline_after_impl(entry));
+        let b = Alu::borrow(&mut builder);
+        let value = b.imm_vec4(-3.0, -3.0, -3.0, 1.0);
+        pectin_ib_store_var(b.nir, position, value, 0xf);
+        nir_ffi::nir_progress(true, entry, nir_ffi::pectin_nir_control_flow);
     }
 }

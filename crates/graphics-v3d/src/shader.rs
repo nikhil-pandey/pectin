@@ -14,7 +14,10 @@ mod mesa;
 #[cfg(not(test))]
 mod nir;
 #[cfg(not(test))]
-pub use nir::{NirAlu, NirMetadata, NirOptimization, NirPass, traversal};
+pub use nir::{
+    NirAlu, NirMetadata, NirOptimization, NirPass, make_temporary, set_variable_location,
+    shader_outputs, traversal, variable_location, variable_mode, variable_type,
+};
 #[cfg(not(test))]
 pub(crate) mod serialization;
 #[cfg(not(test))]

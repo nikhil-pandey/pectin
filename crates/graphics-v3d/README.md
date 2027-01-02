@@ -165,8 +165,9 @@ The [layer geometry pass](src/shader/nir/geometry.rs) moves the vertex shader's 
 highest free generic varying. It forwards other outputs in declaration order and restores the flat
 layer output once per vertex. Odd triangles in a strip take the layer from input 1. Other primitives
 use input 0. The [builder storage](src/shader/builder.rs) is shared with offline shader construction.
-The [native adapter](native/mfv3d_shader_abi.c) exposes Mesa's inline builders, stream macros, variable
-list traversal and qualifier bitfields.
+The [variable walk](src/shader/nir/variables.rs) shares Mesa's declaration order across fragment input prediction,
+layer forwarding and the compiler's output passes. The [native adapter](native/mfv3d_shader_abi.c) checks variable
+offsets and exposes Mesa's inline GLSL accessors, builders and stream macros.
 
 The [XR clear conversion](src/job_ffi/finish.rs) preserves the rounding in
 [the native implementation](https://github.com/nikhil-pandey/pectin/blob/fb070438/crates/graphics-v3d/native/mfv3d_job_abi.c)

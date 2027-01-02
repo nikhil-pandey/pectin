@@ -554,44 +554,19 @@ pectin_nir_compute_values(nir_shader *s)
    NIR_PASS(_, s, nir_lower_compute_system_values, &opts);
 }
 
-struct pectin_input {
-   int32_t location;
-   uint32_t driver, fraction, length, elements;
-   bool compact;
-};
-_Static_assert(sizeof(struct pectin_input) == 24 && _Alignof(struct pectin_input) == 4 &&
-               offsetof(struct pectin_input, location) == 0 && offsetof(struct pectin_input, driver) == 4 &&
-               offsetof(struct pectin_input, fraction) == 8 && offsetof(struct pectin_input, length) == 12 &&
-               offsetof(struct pectin_input, elements) == 16 && offsetof(struct pectin_input, compact) == 20,
-               "pectin_input");
-
-/* Keep Mesa's intrusive lists and variable mode bitfields in their defining ABI. */
-static nir_variable *
-next_variable(nir_shader *s, nir_variable *previous, nir_variable_mode mode)
-{
-   nir_variable *var = previous ? exec_node_data_next(nir_variable, previous, node)
-                                : exec_node_data_head(nir_variable, &s->variables, node);
-   for (; var; var = exec_node_data_next(nir_variable, var, node)) {
-      if (_nir_shader_variable_has_mode(var, mode))
-         return var;
-   }
-   return NULL;
-}
-
-nir_variable *
-pectin_nir_next_input(nir_shader *s, nir_variable *previous, struct pectin_input *input)
-{
-   nir_variable *var = next_variable(s, previous, nir_var_shader_in);
-   if (var) {
-      *input = (struct pectin_input){
-         var->data.location, var->data.driver_location, var->data.location_frac,
-         glsl_count_vec4_slots(var->type, false, false),
-         glsl_type_is_struct(glsl_without_array(var->type)) ? 4 : glsl_get_vector_elements(var->type),
-         var->data.compact,
-      };
-   }
-   return var;
-}
+/* Both LP64 targets pack mode in data bits 0–25, interpolation in 39–41,
+ * location_frac in 42–43 and compact in bit 44. */
+_Static_assert(offsetof(nir_shader, variables.head_sentinel.next) == 8 &&
+               offsetof(nir_shader, variables.tail_sentinel) == 24 && sizeof(struct exec_node) == 16 &&
+               offsetof(nir_variable, node.next) == 0 && offsetof(nir_variable, type) == 16 &&
+               offsetof(nir_variable, name) == 24 && offsetof(nir_variable, data) == 32 &&
+               offsetof(nir_variable, data.location) == 68 && sizeof(((nir_variable *)0)->data.location) == 4 &&
+               offsetof(nir_variable, data.driver_location) == 76 && sizeof(((nir_variable *)0)->data.driver_location) == 4,
+               "NIR shader variable list");
+_Static_assert(nir_var_shader_in == (1u << 2) && nir_var_shader_out == (1u << 3) &&
+               nir_var_shader_temp == (1u << 22), "NIR shader variable modes");
+__typeof__(&glsl_type_is_struct) const pectin_nir_is_struct = glsl_type_is_struct;
+__typeof__(&glsl_get_vector_elements) const pectin_nir_elements_in_type = glsl_get_vector_elements;
 
 _Static_assert(VARYING_SLOT_MAX == 64 && INTERP_MODE_FLAT == 2, "layer varying");
 _Static_assert(MESA_PRIM_POINTS == 0 && MESA_PRIM_LINES == 1 && MESA_PRIM_LINE_STRIP == 3 &&
@@ -600,40 +575,6 @@ _Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 &&
                offsetof(nir_def, num_components) == 20 && sizeof(((nir_def *)0)->num_components) == 1 &&
                offsetof(nir_def, bit_size) == 21 && sizeof(((nir_def *)0)->bit_size) == 1,
                "NIR definition width and channels");
-
-struct pectin_output {
-   nir_variable *variable;
-   const struct glsl_type *type;
-   const char *name;
-   int32_t location;
-};
-_Static_assert(sizeof(struct pectin_output) == 32 && _Alignof(struct pectin_output) == 8 &&
-               offsetof(struct pectin_output, type) == 8 && offsetof(struct pectin_output, name) == 16 &&
-               offsetof(struct pectin_output, location) == 24, "vertex output");
-
-struct pectin_output
-pectin_nir_next_output(nir_shader *s, nir_variable *previous)
-{
-   nir_variable *var = next_variable(s, previous, nir_var_shader_out);
-   if (!var)
-      return (struct pectin_output){0};
-   return (struct pectin_output){var, var->type, var->name, var->data.location};
-}
-
-void
-pectin_nir_move_layer(nir_variable *layer, unsigned slot)
-{
-   layer->data.location = slot;
-   layer->data.interpolation = INTERP_MODE_FLAT;
-}
-
-void
-pectin_nir_copy_qualifiers(nir_variable *dst, const nir_variable *src)
-{
-   dst->data.location = src->data.location;
-   dst->data.location_frac = src->data.location_frac;
-   dst->data.interpolation = src->data.interpolation;
-}
 
 void
 pectin_nir_geometry_info(nir_shader *gs, unsigned vertices, unsigned input, unsigned output)

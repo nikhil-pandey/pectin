@@ -172,7 +172,6 @@ struct pectin_shader_blend {
    uint8_t src_rgb, dst_rgb, op_rgb, src_a, dst_a, op_a;
 };
 
-struct pectin_template_ops;
 struct pectin_variant_ops;
 struct pectin_creation_ops {
    const struct pectin_lifetime_ops *lifetime;
@@ -225,14 +224,12 @@ _Static_assert(sizeof(struct pectin_variant_draw) == 80 && _Alignof(struct pecti
 struct pectin_attribute_ops;
 struct pectin_nir_pass;
 struct pectin_variant_ops {
-   const struct pectin_template_ops *templates;
    const struct pectin_attribute_ops *attributes;
    void (*open)(void *job, uint8_t kind, struct pectin_nir_pass *);
 };
-_Static_assert(sizeof(struct pectin_variant_ops) == 24 && _Alignof(struct pectin_variant_ops) == 8 &&
-               offsetof(struct pectin_variant_ops, templates) == 0 &&
-               offsetof(struct pectin_variant_ops, attributes) == 8 &&
-               offsetof(struct pectin_variant_ops, open) == 16, "pectin_variant_ops");
+_Static_assert(sizeof(struct pectin_variant_ops) == 16 && _Alignof(struct pectin_variant_ops) == 8 &&
+               offsetof(struct pectin_variant_ops, attributes) == 0 &&
+               offsetof(struct pectin_variant_ops, open) == 8, "pectin_variant_ops");
 
 /* All callbacks are synchronous on the drawing thread. Keep the pass and
  * its bindings live across compiler waits and splits. Stencil output uses

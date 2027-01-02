@@ -5,15 +5,14 @@
 mod stages;
 pub(super) mod storage;
 
-use super::pipeline::PipelineStorage;
+use super::pipeline::{Mutex, PipelineStorage};
 use super::{Constants, Descriptor, release_key, share_key};
 use crate::compiler_ffi::startup;
 use crate::render::{InputError, InputStatus, templates::Step};
 use core::ffi::{c_char, c_void};
-use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
 use pectin_graphics_air::compiler::Varyings;
-use pectin_graphics_v3d::compiler::{AirCache, Builder, digest, monotonic_us};
+use pectin_graphics_v3d::compiler::{AirCache, digest, monotonic_us};
 
 type Pipeline = *mut c_void;
 
@@ -35,50 +34,27 @@ struct Context {
     elapsed: u64,
 }
 
-// Opaque LP64 nir_cursor, passed unchanged between Mesa inlines.
-#[repr(C)]
-struct Cursor([MaybeUninit<u64>; 2]);
+const _: () = assert!(size_of::<Varyings>() == 4100 && align_of::<Varyings>() == 4);
 
-#[repr(C)]
-pub(super) struct Ops {
-    frontend: *mut c_void,
-    entry: unsafe extern "C" fn(*const c_void) -> *mut c_void,
-    mark_position: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    after_impl: unsafe extern "C" fn(*mut c_void) -> Cursor,
-    builder_at: unsafe extern "C" fn(Cursor) -> Builder,
-    imm_vec4: unsafe extern "C" fn(&mut Builder, f32, f32, f32, f32) -> *mut c_void,
-    store_var: unsafe extern "C" fn(&mut Builder, *mut c_void, *mut c_void, u32),
-    is_float: unsafe extern "C" fn(*const c_void) -> bool,
-    writes_memory: unsafe extern "C" fn(*const c_void) -> bool,
-    log: unsafe extern "C" fn(*const c_char, ...),
+// SAFETY: The native compiler initializes this process-wide pthread
+// mutex before any translator can enter the frontend. Borrow only its
+// address. Never move the storage or access the opaque fields in Rust.
+unsafe extern "C" {
+    static mut pectin_render_frontend: Mutex;
 }
 
-const _: () = {
-    assert!(size_of::<Varyings>() == 4100 && align_of::<Varyings>() == 4);
-    assert!(size_of::<Cursor>() == 16 && align_of::<Cursor>() == 8);
-    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, frontend) == 0 && offset_of!(Ops, entry) == 8);
-    assert!(offset_of!(Ops, mark_position) == 16 && offset_of!(Ops, after_impl) == 24);
-    assert!(offset_of!(Ops, builder_at) == 32 && offset_of!(Ops, imm_vec4) == 40);
-    assert!(offset_of!(Ops, store_var) == 48 && offset_of!(Ops, is_float) == 56);
-    assert!(offset_of!(Ops, writes_memory) == 64);
-    assert!(offset_of!(Ops, log) == 72);
-};
-
-impl Ops {
-    /// # Safety
-    /// Keep the failed pipeline and its terminated diagnostic live.
-    pub(super) unsafe fn refused(&self, pipeline: Pipeline, error: *const c_char) {
-        // SAFETY: Both arguments are retained C strings. The native logger
-        // consumes them synchronously before either stage is released.
-        unsafe {
-            let p = pipeline.cast::<PipelineStorage>();
-            (self.log)(
-                c"mfrp: pipeline %s refused: %s".as_ptr(),
-                (*p).prefix.name.as_ptr(),
-                error,
-            );
-        }
+/// # Safety
+/// Keep the failed pipeline and its terminated diagnostic live.
+pub(super) unsafe fn refused(pipeline: Pipeline, error: *const c_char) {
+    // SAFETY: Both arguments are retained C strings. The native logger
+    // consumes them synchronously before either stage is released.
+    unsafe {
+        let p = pipeline.cast::<PipelineStorage>();
+        (startup::state().log)(
+            c"mfrp: pipeline %s refused: %s".as_ptr(),
+            (*p).prefix.name.as_ptr(),
+            error,
+        );
     }
 }
 
@@ -109,7 +85,7 @@ impl Source {
     /// 16-byte constant rows until return. Lend disjoint writable diagnostic
     /// storage and exclusive access to both unpublished stages. All native
     /// operations are synchronous and must retain no stack pointers.
-    pub(super) unsafe fn translate(&self, ops: &Ops) -> bool {
+    pub(super) unsafe fn translate(&self) -> bool {
         // SAFETY: A vertex-only creation supplies the adjusted descriptor.
         // The worker instead owns a retained copy with rebased constant tables.
         let d = unsafe { &*self.descriptor };
@@ -138,7 +114,7 @@ impl Source {
         d.stages().translate(&d.state, |step| {
             // SAFETY: The context and packed tables stay live until all
             // shader operations and any cache writes have returned.
-            unsafe { ctx.step(d, ops, &mut cache, step) }
+            unsafe { ctx.step(d, &mut cache, step) }
         })
     }
 }
@@ -179,13 +155,7 @@ impl Context {
     /// # Safety
     /// Follow the stage sequence in templates::Stages::translate and uphold
     /// Source::translate's lifetime and exclusivity contract for every call.
-    unsafe fn step(
-        &mut self,
-        d: &Descriptor,
-        ops: &Ops,
-        cache: &mut Option<AirCache>,
-        step: Step,
-    ) -> bool {
+    unsafe fn step(&mut self, d: &Descriptor, cache: &mut Option<AirCache>, step: Step) -> bool {
         let p = self.pipeline.cast::<PipelineStorage>();
         match step {
             Step::DiskKey => {
@@ -218,12 +188,17 @@ impl Context {
             }
             Step::Hit => {
                 // SAFETY: The pipeline retains its terminated name until release.
-                unsafe { (ops.log)(c"mfrp: AIR disk hit %s".as_ptr(), (*p).prefix.name.as_ptr()) };
+                unsafe {
+                    (startup::state().log)(
+                        c"mfrp: AIR disk hit %s".as_ptr(),
+                        (*p).prefix.name.as_ptr(),
+                    )
+                };
                 true
             }
             Step::Lock => {
                 // SAFETY: Only the cache miss path enters the frontend.
-                unsafe { startup::pthread_mutex_lock(ops.frontend) };
+                unsafe { startup::pthread_mutex_lock((&raw mut pectin_render_frontend).cast()) };
                 true
             }
             Step::NullFragment => {
@@ -233,7 +208,7 @@ impl Context {
             }
             Step::Unlock => {
                 // SAFETY: This same thread locked the frontend before AIR.
-                unsafe { startup::pthread_mutex_unlock(ops.frontend) };
+                unsafe { startup::pthread_mutex_unlock((&raw mut pectin_render_frontend).cast()) };
                 true
             }
             Step::StagesReady => {
@@ -250,12 +225,12 @@ impl Context {
             Step::Validate | Step::ValidateVertexOnly => {
                 // SAFETY: Both translated graphs remain private and the
                 // descriptor retains the selected vertex layouts.
-                unsafe { self.validate(d, ops, matches!(step, Step::ValidateVertexOnly)) }
+                unsafe { self.validate(d, matches!(step, Step::ValidateVertexOnly)) }
             }
             Step::Inspect => {
                 // SAFETY: Only this translator writes the two sets of
                 // resource masks before the pipeline is published.
-                unsafe { self.inspect(d, ops) };
+                unsafe { self.inspect(d) };
                 true
             }
             Step::PackVertex | Step::PackFragment => {

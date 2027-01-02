@@ -44,7 +44,7 @@ unsafe extern "C" {
     fn pectin_nir_stage(shader: Ptr) -> i32;
     fn pectin_sample_component(tex: *const TextureInstruction) -> u8;
     pub(crate) safe static pectin_sample_inline_before_impl: unsafe extern "C" fn(Ptr) -> Cursor;
-    safe static pectin_sample_inline_after_impl: unsafe extern "C" fn(Ptr) -> Cursor;
+    pub(crate) safe static pectin_sample_inline_after_impl: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(crate) safe static pectin_sample_inline_builder_at:
         unsafe extern "C" fn(Cursor) -> NirBuilder;
     pub(crate) fn nir_cf_extract(body: *mut Body, begin: Cursor, end: Cursor) -> Cursor;

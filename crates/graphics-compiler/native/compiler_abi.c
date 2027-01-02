@@ -71,7 +71,7 @@ _Static_assert(PARAM_GRID == MF_AIR_GRID_PARAM_OFF, "threads per grid: air2nir a
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 /* AIR -> NIR translation (LLVM) of pipeline creation, kept out of g_lock so
  * running passes are not held up by it */
-static pthread_mutex_t g_front_lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t pectin_render_frontend = PTHREAD_MUTEX_INITIALIZER;
 static struct mf_iokit g_kio;
 /* Read errors and timings from the active IOKit backend, which may be supplied by the caller. */
 static struct mf_iokit *g_kio_used;
@@ -527,7 +527,8 @@ _Static_assert(sizeof(nir_shader) >= 408 && _Alignof(nir_shader) == 8 &&
                offsetof(nir_shader, info.num_images) == 120 && sizeof(((nir_shader *)0)->info.num_images) == 1 &&
                offsetof(nir_shader, info.inlinable_uniform_dw_offsets) == 392 &&
                sizeof(((nir_shader *)0)->info.inlinable_uniform_dw_offsets) == 8 &&
-               offsetof(nir_shader, info.bit_sizes_float) == 402 &&
+               offsetof(nir_shader, info.outputs_written) == 144 && sizeof(((nir_shader *)0)->info.outputs_written) == 8 &&
+               offsetof(nir_shader, info.bit_sizes_float) == 402 && offsetof(nir_shader, info.bit_sizes_int) == 403 &&
                offsetof(nir_shader, info.shared_size) == 364 && sizeof(((nir_shader *)0)->info.shared_size) == 4 &&
                offsetof(nir_shader, info.workgroup_size) == 376 && sizeof(((nir_shader *)0)->info.workgroup_size) == 6,
                "compute and render metadata");
@@ -1004,27 +1005,12 @@ _Static_assert(sizeof(struct mf_air_varyings) == 4100 && _Alignof(struct mf_air_
 _Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8 &&
                sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8 &&
                nir_var_shader_in == 4 && nir_var_shader_out == 8 && VERT_ATTRIB_GENERIC0 == 15 &&
-               VARYING_SLOT_POS == 0 && nir_metadata_control_flow == 0x83,
+               VARYING_SLOT_POS == 0 && VARYING_BIT_POS == 1 && nir_metadata_control_flow == 0x83,
                "render translation builder, locations and metadata");
 
-static void
-rp_mark_position(nir_shader *vs, nir_variable *pos)
-{
-   pos->data.location = VARYING_SLOT_POS;
-   vs->info.outputs_written |= VARYING_BIT_POS;
-}
-
-static bool
-rp_is_float(const nir_variable *input)
-{
-   return glsl_get_base_type(input->type) == GLSL_TYPE_FLOAT;
-}
-
-static bool
-rp_writes_memory(const nir_shader *shader)
-{
-   return shader->info.writes_memory;
-}
+_Static_assert(GLSL_TYPE_FLOAT == 2 && sizeof(struct glsl_type) == 48 && _Alignof(struct glsl_type) == 8 &&
+               offsetof(struct glsl_type, gl_type) == 0 && sizeof(((struct glsl_type *)0)->gl_type) == 4 &&
+               offsetof(struct glsl_type, cmat_desc) == 8, "render input type");
 
 _Static_assert(NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_const_value) == 8 &&
                _Alignof(nir_const_value) == 8 && sizeof(enum gl_access_qualifier) == 4 &&
@@ -1118,37 +1104,6 @@ rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
 
 static pthread_mutex_t g_rpq_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_rpq_cond = PTHREAD_COND_INITIALIZER;
-struct pectin_template_ops {
-   pthread_mutex_t *frontend;
-   __typeof__(&nir_shader_get_entrypoint) entry;
-   __typeof__(&rp_mark_position) mark_position;
-   __typeof__(&nir_after_impl) after_impl;
-   __typeof__(&nir_builder_at) builder_at;
-   __typeof__(&nir_imm_vec4) imm_vec4;
-   __typeof__(&nir_store_var) store_var;
-   __typeof__(&rp_is_float) is_float;
-   __typeof__(&rp_writes_memory) writes_memory;
-   void (*log)(const char *, ...);
-};
-_Static_assert(sizeof(struct pectin_template_ops) == 80 && _Alignof(struct pectin_template_ops) == 8 &&
-               offsetof(struct pectin_template_ops, frontend) == 0 && offsetof(struct pectin_template_ops, entry) == 8 &&
-               offsetof(struct pectin_template_ops, mark_position) == 16 &&
-               offsetof(struct pectin_template_ops, after_impl) == 24 &&
-               offsetof(struct pectin_template_ops, builder_at) == 32 &&
-               offsetof(struct pectin_template_ops, imm_vec4) == 40 &&
-               offsetof(struct pectin_template_ops, store_var) == 48 &&
-               offsetof(struct pectin_template_ops, is_float) == 56 &&
-               offsetof(struct pectin_template_ops, writes_memory) == 64 &&
-               offsetof(struct pectin_template_ops, log) == 72,
-               "template operations");
-
-static const struct pectin_template_ops rp_template_ops = {
-   .frontend = &g_front_lock, .entry = nir_shader_get_entrypoint, .mark_position = rp_mark_position,
-   .after_impl = nir_after_impl, .builder_at = nir_builder_at, .imm_vec4 = nir_imm_vec4,
-   .store_var = nir_store_var, .is_float = rp_is_float, .writes_memory = rp_writes_memory,
-   .log = logf_,
-};
-
 const struct pectin_creation_ops pectin_render_creation = {
    .lifetime = &rp_lifetime_ops, .variants = &rp_variant_ops,
 };
@@ -1173,7 +1128,6 @@ _Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_
 #endif
 
 static const struct pectin_variant_ops rp_variant_ops = {
-   .templates = &rp_template_ops,
    .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
 

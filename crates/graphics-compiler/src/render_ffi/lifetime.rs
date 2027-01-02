@@ -638,14 +638,14 @@ pub(crate) unsafe fn create_render_pipeline(
                     // Count once, immediately before starting the synchronous work.
                     return unsafe {
                         count_translation();
-                        source.translate(ops.variants.templates)
+                        source.translate()
                     };
                 }
                 Create::Destroy => {
                     // SAFETY: The failed pipeline and terminated error remain live
                     // through logging. Teardown then consumes this unpublished owner.
                     unsafe {
-                        ops.variants.templates.refused(fresh, error);
+                        translation::refused(fresh, error);
                         ops.lifetime.destroy(fresh);
                     }
                 }

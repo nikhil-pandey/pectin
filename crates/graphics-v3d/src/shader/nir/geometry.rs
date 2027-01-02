@@ -3,14 +3,14 @@
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+use super::variables::{copy_qualifiers, move_layer};
 use super::{
     Definition, Nir, NirOptimization, pectin_nir_elements, pectin_nir_gather, pectin_nir_locations,
     pectin_nir_lower_copies, pectin_nir_scalar, pectin_nir_separate, pectin_nir_system,
     pectin_shader_ops, v3d_optimize_nir,
 };
 use crate::shader::builder::{Builder, glsl_array_type, glsl_type_builtin_uint};
-use core::ffi::{CStr, c_char, c_void};
-use core::mem::offset_of;
+use core::ffi::{CStr, c_void};
 use core::ptr::null_mut;
 
 type Raw = *mut c_void;
@@ -18,26 +18,8 @@ const LAYER: i32 = 22;
 const SLOTS: usize = 64;
 const GEOMETRY: u32 = 3;
 
-#[repr(C)]
-struct Output {
-    variable: Raw,
-    ty: *const c_void,
-    name: *const c_char,
-    location: i32,
-}
-
-const _: () = {
-    assert!(size_of::<Output>() == 32 && align_of::<Output>() == 8);
-    assert!(offset_of!(Output, ty) == 8 && offset_of!(Output, name) == 16);
-    assert!(offset_of!(Output, location) == 24);
-};
-
-// SAFETY: mfv3d_shader_abi.c checks the output record. The shader owns
-// every variable returned from its list.
+// SAFETY: Mesa owns the geometry stage's packed fields.
 unsafe extern "C" {
-    fn pectin_nir_next_output(shader: Raw, previous: Raw) -> Output;
-    fn pectin_nir_move_layer(variable: Raw, slot: u32);
-    fn pectin_nir_copy_qualifiers(dst: Raw, src: Raw);
     fn pectin_nir_geometry_info(shader: Raw, vertices: u32, input: u32, output: u32);
 }
 
@@ -60,17 +42,6 @@ unsafe fn layer_at(builder: &mut Builder, input: Raw, vertex: i64) -> Raw {
 }
 
 impl Nir {
-    fn output_variables(&self) -> impl Iterator<Item = Output> + '_ {
-        let mut previous = null_mut();
-        core::iter::from_fn(move || {
-            // SAFETY: The borrowed shader owns this unchanged list. Start
-            // at its head and resume only at the last returned variable.
-            let output = unsafe { pectin_nir_next_output(self.raw(), previous) };
-            previous = output.variable;
-            (!previous.is_null()).then_some(output)
-        })
-    }
-
     fn relocate_layer(&mut self) -> Result<u32, &'static CStr> {
         let mut layer = null_mut();
         let mut used = 0u64;
@@ -90,7 +61,7 @@ impl Nir {
         // SAFETY: The walk has ended. This exclusive shader still owns the
         // layer variable and the selected flat varying is free.
         unsafe {
-            pectin_nir_move_layer(layer, slot);
+            move_layer(layer, slot);
             pectin_nir_gather(self.raw());
         }
         Ok(slot)
@@ -127,13 +98,13 @@ impl Nir {
             unsafe {
                 let ty = glsl_array_type(source.ty, vertices, 0);
                 let input = builder.varying(true, ty, source.name);
-                pectin_nir_copy_qualifiers(input, source.variable);
+                copy_qualifiers(input, source.variable);
                 if source.location == slot as i32 {
                     layer_input = input;
                     continue;
                 }
                 let output = builder.varying(false, source.ty, source.name);
-                pectin_nir_copy_qualifiers(output, source.variable);
+                copy_qualifiers(output, source.variable);
                 pairs[count] = (input, output);
                 count += 1;
             }
@@ -147,7 +118,7 @@ impl Nir {
                 (&raw const glsl_type_builtin_uint).cast(),
                 c"layer".as_ptr(),
             );
-            pectin_nir_move_layer(layer_output, LAYER as u32);
+            move_layer(layer_output, LAYER as u32);
             let mut layer = if layer_input.is_null() {
                 (ops.integer)(&mut builder, 0)
             } else {

@@ -36,7 +36,6 @@ const _: () = {
     );
 };
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 struct Input {
     location: i32,
@@ -46,13 +45,6 @@ struct Input {
     elements: u32,
     compact: bool,
 }
-
-const _: () = {
-    assert!(size_of::<Input>() == 24 && align_of::<Input>() == 4);
-    assert!(offset_of!(Input, location) == 0 && offset_of!(Input, driver) == 4);
-    assert!(offset_of!(Input, fraction) == 8 && offset_of!(Input, length) == 12);
-    assert!(offset_of!(Input, elements) == 16 && offset_of!(Input, compact) == 20);
-};
 
 type Raw = *mut c_void;
 
@@ -137,11 +129,6 @@ unsafe extern "C" {
     fn pectin_nir_shared(nir: *mut c_void, variable: *mut bool, sizes: *mut u32) -> u32;
     fn pectin_nir_zero_shared(nir: *mut c_void, size: u32);
     fn pectin_nir_compute_values(nir: *mut c_void);
-    fn pectin_nir_next_input(
-        nir: *mut c_void,
-        previous: *mut c_void,
-        input: *mut Input,
-    ) -> *mut c_void;
 }
 
 // Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}. See traversal.rs
@@ -346,17 +333,8 @@ impl Nir {
             slots: [0; 64],
         };
         let mut vars = Array::<Input>::new();
-        let mut previous = null_mut();
-        loop {
-            let mut input = MaybeUninit::uninit();
-            // SAFETY: The immutable shader owns each cursor until this walk
-            // ends. A null initial cursor starts at the first variable.
-            previous = unsafe { pectin_nir_next_input(self.raw(), previous, input.as_mut_ptr()) };
-            if previous.is_null() {
-                break;
-            }
-            // SAFETY: A non-null cursor initializes all fields of the record.
-            if !vars.push(unsafe { input.assume_init() }) {
+        for input in self.input_variables() {
+            if !vars.push(input) {
                 return result;
             }
         }
@@ -397,6 +375,11 @@ mod geometry;
 mod half;
 pub use half::Alu as NirAlu;
 mod intrinsics;
+mod variables;
+pub use variables::{
+    make_temporary, set_variable_location, shader_outputs, variable_location, variable_mode,
+    variable_type,
+};
 
 #[cfg(native_prepared_test)]
 mod prepared_test;
