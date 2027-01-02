@@ -23,9 +23,7 @@ register snapshot. Both the trap and the jump target stay inside the native call
 disposition, mask and floating-point state before returning to Rust.
 
 The [Rosetta hook workload](../rosetta-hook/src/probe.rs) calls the same Rust flag, instruction decoding and
-register functions through the test-only `//crates/kernel-el1:for_tests` library. The
-[fast path](../../tests/cpu/fast_path.c) and [emulation](../../tests/cpu/emulation.c) workloads still use the
-C arithmetic headers as independent references.
+register functions through the test-only `//crates/kernel-el1:for_tests` library.
 
 ## Freestanding CPU checks
 
@@ -39,3 +37,12 @@ The workload preserves [the original checks](https://github.com/nikhil-pandey/pe
 for the absent GICv2 banks, all four LDAPUR and STLUR widths, five device addresses, split accesses at the end of
 RAM and instruction fetch from device memory. The [frame layout](src/qemu.rs) is checked independently of the
 EL1 context. The test images keep their own bytewise memory routines so the compiler runtime cannot use x18.
+
+The [fast-path workload](src/qemu/fast_path.rs) in `//crates/kernel-el1:qemu_fast_path` runs each word at EL0
+and checks the return PC, NZCV, FPSR, FPCR, every general and vector register and the number of exceptions
+passed on to XNU. Its [reference model](src/qemu/fast_path/reference.rs) ports the FlagM, rounding and scalar
+floating-point predictors from the
+[original headers](https://github.com/nikhil-pandey/pectin/tree/533d37be/kernel/translation). It shares only the
+native scalar FPU runner with EL1. The [execution harness](src/qemu/fast_path/native.rs) preserves the
+[original workload](https://github.com/nikhil-pandey/pectin/blob/533d37be/tests/cpu/fast_path.c)'s translated
+thread, FP access, kept-site and direct-map transitions.

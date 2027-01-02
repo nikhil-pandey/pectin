@@ -63,6 +63,29 @@ rust_static_library(
     deps = ["//crates/kernel-a76"],
 )
 
+rust_static_library(
+    name = "qemu_fast_path",
+    testonly = True,
+    srcs = EL1_SRCS + [
+        "src/qemu.rs",
+        "src/qemu/fast_path.rs",
+        "src/qemu/fast_path/native.rs",
+        "src/qemu/fast_path/reference.rs",
+    ],
+    crate_name = "qemu_fast_path",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    rustc_flags = [
+        "--cfg=qemu_fast_path",
+        "-Ccodegen-units=1",
+    ],
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:none",
+    ],
+    deps = ["//crates/kernel-a76"],
+)
+
 # Only the value-level EL1 decisions are needed by the Rosetta workload.
 rust_library(
     name = "for_tests",

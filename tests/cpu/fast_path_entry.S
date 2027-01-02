@@ -1,7 +1,7 @@
 // EL1 side of the fast path test, on QEMU's virt machine with a Cortex-A76 and the MMU off, so that AT
 // returns the address it was given. The vector table has platform_el0_sync where the kernel has it.
-// xnu_el0_sync stands in for XNU: it saves all registers and calls user_exception in C.
-.equ FRAME, 800                         // struct user in fast_path.c
+// xnu_el0_sync stands in for XNU. It saves all registers and calls user_exception in Rust.
+.equ FRAME, 800                         // User in qemu/fast_path.rs
 
 .macro registers op
     \op     x2, x3, [x0, #16]

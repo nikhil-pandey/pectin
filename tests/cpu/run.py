@@ -64,11 +64,9 @@ def run_el1(work, name, expected, seconds, *options, sources, flags, archive):
 
 
 def fast_path(work):
-    # The C headers independently predict the resulting register frames.
     return run_el1(work, "fast_path", b"PASS fast path for undefined instructions\n", 30,
-                   flags=["-O2", "-Werror"], archive=el1_archive,
-                   sources=[tests / "fast_path_entry.S", tests / "fast_path.c",
-                            translation / "fast_path.S", translation / "x86_float.S"])
+                   flags=["-O2", "-Werror"], archive=fast_archive,
+                   sources=[tests / "fast_path_entry.S", translation / "fast_path.S", translation / "x86_float.S"])
 
 
 def emulation(work):
@@ -86,6 +84,7 @@ def device_memory(work):
 
 with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as pool:
     entry_archive = pool.submit(build_archive, "kernel-el2", target="qemu_entry")
+    fast_archive = pool.submit(build_archive, "kernel-el1", target="qemu_fast_path")
     el1_archive = pool.submit(build_archive, "kernel-el1")
     device_archive = pool.submit(build_archive, "kernel-el1", target="qemu_device_memory")
     for result in pool.map(lambda test: test(Path(directory)), (entry, fast_path, emulation, device_memory)):

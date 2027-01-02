@@ -14,12 +14,15 @@ adapt Pectin's [unaligned.c](https://github.com/nikhil-pandey/pectin/blob/8b9bac
 [`03ea77b`](https://github.com/Cosmo/pectin/commit/03ea77ba20b14832c48d4f58e1d1756a1b1821a8).
 These ports retain Cam396's Project Malum credit, the shared vector arithmetic and the native assembly routines.
 The [EL1 integer helpers](crates/kernel-el1/src/arithmetic.rs) retain this credit for the FlagM and rounding
-operations translated from [flagm.h](kernel/translation/flagm.h), [rounding.h](kernel/translation/rounding.h)
-and the translated flag behavior in [x86_float.h](kernel/translation/x86_float.h) at `a97cc21`.
+operations translated from [flagm.h](https://github.com/nikhil-pandey/pectin/blob/533d37be0097a6d5ed54b1e0aeacf45a0de1abee/kernel/translation/flagm.h), [rounding.h](https://github.com/nikhil-pandey/pectin/blob/533d37be0097a6d5ed54b1e0aeacf45a0de1abee/kernel/translation/rounding.h)
+and the translated flag behavior in [x86_float.h](https://github.com/nikhil-pandey/pectin/blob/533d37be0097a6d5ed54b1e0aeacf45a0de1abee/kernel/translation/x86_float.h) at `a97cc21`.
 The [scalar](crates/kernel-el1/src/float.rs) and [complex](crates/kernel-el1/src/complex.rs) operand helpers
-retain Cam396's credit for [x86_float.h](kernel/translation/x86_float.h) and
+retain Cam396's credit for [x86_float.h](https://github.com/nikhil-pandey/pectin/blob/533d37be0097a6d5ed54b1e0aeacf45a0de1abee/kernel/translation/x86_float.h) and
 [complex_float.h](kernel/translation/complex_float.h) at `1c256e0`. Rust selects operands and processes flags.
 The native assembly still performs floating-point arithmetic and preserves the live registers.
+The [fast path register predictions](crates/kernel-el1/src/qemu/fast_path/reference.rs) independently translate
+the FlagM, rounding and x86 floating-point operations from the same headers at `533d37be` and retain
+Cam396’s Project Malum credit.
 The [Rust Cortex-A76 instruction rules](crates/kernel-a76/src/lib.rs) translate
 [`a76.h`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/a76.h) at `9c4c52b` for the host converter and EL1 shim. They retain
 Cam396's [Project Malum credit and license](third_party/licenses/cam396.txt).
@@ -30,7 +33,7 @@ The [EL1 memory adapter](crates/kernel-el1/src/memory.rs) supplies the original 
 
 The [FlagM table index](crates/kernel-el1/src/kept_sites.rs) and
 [scalar memory accesses](crates/kernel-el1/src/scalar.rs) translate
-[`kept_sites.h`](kernel/translation/kept_sites.h) and [`scalar.h`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) at `3d268fa`.
+[`kept_sites.h`](https://github.com/nikhil-pandey/pectin/blob/533d37be0097a6d5ed54b1e0aeacf45a0de1abee/kernel/translation/kept_sites.h) and [`scalar.h`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) at `3d268fa`.
 They retain the EL1 port’s Project Malum credit. The index uses the same shifts and mask as the
 [assembly handler](kernel/translation/fast_path.S). Scalar transfers that cross a page boundary resolve
 both sides before accessing memory.

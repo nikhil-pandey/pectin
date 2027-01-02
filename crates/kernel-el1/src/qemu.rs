@@ -1,7 +1,10 @@
 //! Freestanding Cortex-A76 fixtures. Only test archives include this module.
 use core::mem::offset_of;
 
+#[cfg(qemu_device_memory)]
 pub(crate) mod device_memory;
+#[cfg(qemu_fast_path)]
+mod fast_path;
 
 // Independent description of the entire frame from tests/cpu/context.h.
 // The last word pads the assembly save area to the stack alignment.
@@ -39,8 +42,27 @@ const _: () = {
     assert!(size_of::<Frame>() == 0x350 && align_of::<Frame>() == 8);
 };
 
+#[cfg(not(qemu_fast_path))]
 const HANDLED: i32 = 0;
+#[cfg(not(qemu_fast_path))]
 const UNHANDLED: i32 = 1;
+
+#[cfg(qemu_fast_path)]
+struct Random(u64);
+
+#[cfg(qemu_fast_path)]
+impl Random {
+    fn new() -> Self {
+        Self(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+}
 
 #[allow(unsafe_code, reason = "freestanding compiler memory intrinsics")]
 mod intrinsics {
@@ -76,13 +98,18 @@ mod intrinsics {
 
 #[allow(unsafe_code, reason = "virt PL011 console and idle instruction")]
 mod console {
+    pub fn byte(value: u8) {
+        // SAFETY: virt maps its PL011 data register here for EL1.
+        unsafe { core::ptr::write_volatile(0x0900_0000 as *mut u32, value.into()) }
+    }
+
     pub fn print(text: &str) {
-        for byte in text.bytes() {
-            // SAFETY: virt maps its PL011 data register here for EL1.
-            unsafe { core::ptr::write_volatile(0x0900_0000 as *mut u32, byte.into()) }
+        for value in text.bytes() {
+            byte(value);
         }
     }
 
+    #[cfg(not(qemu_fast_path))]
     pub fn idle() -> ! {
         loop {
             // SAFETY: The fixture has no work left. EL1 may wait for events.

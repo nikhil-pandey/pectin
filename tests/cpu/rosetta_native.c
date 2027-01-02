@@ -17,7 +17,11 @@
 #include <sys/ucontext.h>
 
 _Static_assert(X86None == 27 && sizeof(enum x86_operation) == 4, "x86_float.S table");
-_Static_assert(ROUNDED_TO_VREG == 1 && FPSR_IOC == 1 && FPSR_IXC == 16, "floating-point flags");
+_Static_assert(FPSR_IOC == 1 && FPSR_IXC == 16, "floating-point flags");
+_Static_assert(sizeof(struct float_operands) == 48 && _Alignof(struct float_operands) == 8 &&
+               offsetof(struct float_operands, vn) == 16 && offsetof(struct float_operands, vm) == 32 &&
+               ROUNDED_NONE == 0 && ROUNDED_TO_VREG == 1 && ROUNDED_TO_WREG == 2,
+               "float operands in fast_path.S and float.rs");
 
 enum { page_size = 16384, code_bytes = 1024 };
 typedef uint32_t (*Emulate)(uint32_t, uint64_t [32][2], uint32_t);

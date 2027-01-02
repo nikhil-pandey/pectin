@@ -1,8 +1,8 @@
 // Shortcut in front of XNU's handler for synchronous exceptions from EL0. It emulates the instructions
 // that trap most, without XNU's full save and restore of all registers, which takes about 1100 cycles:
-//   FEAT_FlagM and FlagM2, which Rosetta 2 puts after most flag-setting x86 instructions (flagm.h)
-//   FJCVTZS and FRINT32/64, which JavaScript engines use to convert numbers (rounding.h)
-//   scalar SSE instructions of x86_64 programs (x86_float.h)
+//   FEAT_FlagM and FlagM2, which Rosetta 2 puts after most flag-setting x86 instructions (arithmetic.rs)
+//   FJCVTZS and FRINT32/64, which JavaScript engines use to convert numbers (arithmetic.rs)
+//   scalar SSE instructions of x86_64 programs (float.rs)
 // Everything else continues in XNU with all registers and SP_EL1 as they were. The EL1 shim emulates the
 // same instructions when this path leaves them to it. From Project Malum (Cam396).
 //
@@ -158,7 +158,7 @@ platform_el0_sync:
     bfi     x1, x6, #29, #1
     mrs     x0, tpidr_el1
     ldr     x0, [x0, #THREAD_TRANSLATED_OFF]
-    and     w0, w0, w5                  // translated_flagm_result
+    and     w0, w0, w5                  // keep V for translated threads
     bfi     x1, x0, #28, #1
     b       .Ldone
 
