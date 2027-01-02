@@ -3,10 +3,11 @@
 //! hdmi_audio_bcm2712.cpp} at 948ecf00. Register fields from dma4_channel.hpp.
 #![forbid(unsafe_code)]
 
+use super::diagnostics;
 use super::packet::Slot;
 use super::{Bank, Link, Playback, Poll, Register, Registers, Running, Wait};
-use crate::stream::Plan;
-use crate::transport::{self, MAX_BYTES, Progress, Ring};
+use crate::stream::{self, Plan, Route};
+use crate::transport::{self, Dma, MAX_BYTES, Progress, Ring};
 
 // DMA4 channel selection from drivers/audio/{hdmi_dma_route,dma_window}.hpp
 // at ebfacc23. The firmware mask and the mapping must use the same channel.
@@ -49,6 +50,33 @@ pub fn window(state: u32) -> Window {
     } else {
         Window::default()
     }
+}
+
+// prepare at 98f2af4b. Preserve the firmware policy bits separately from
+// the five-bit request. Publish the channel config only after the silent
+// ring and the descriptor behind it are visible to DMA10.
+pub fn initialize(
+    io: &impl Registers,
+    route: &mut Route,
+    revision: u32,
+    mut dma: Dma,
+    describe: impl FnOnce(Dma) -> bool,
+    barrier: impl FnOnce(),
+) -> bool {
+    let port = io.port();
+    let firmware = dma.request & 31;
+    let selected = stream::dma_route(port, revision, dma.request);
+    if selected.dreq != firmware {
+        diagnostics::override_request(io, port, firmware, selected.dreq);
+    }
+    route.dreq = selected.dreq;
+    dma.request = selected.dreq;
+    if !describe(dma) {
+        return false;
+    }
+    barrier();
+    route.config = selected.config;
+    true
 }
 
 pub(crate) const CS: Register = Register::new(Bank::Dma, 0);

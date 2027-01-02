@@ -17,7 +17,7 @@ use crate::format::{
 };
 
 use crate::sink::LpcmRates;
-use crate::stream::{self, Mode, Plan, Route};
+use crate::stream::{Mode, Plan, Route};
 use crate::transport::{self, Dma, Ring};
 use crate::volume::Controls;
 
@@ -161,37 +161,8 @@ pub extern "C" fn pectin_audio_default_format(sink: LpcmRates) -> StreamFormat {
     format::default_format(sink)
 }
 
-// SAFETY: Only the port number, HVS revision and firmware DMA word cross the ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_dma_route(port: u32, revision: u32, request: u32) -> Route {
-    stream::dma_route(port, revision, request)
-}
-
 static RING: Ring = Ring::new();
 static CONTROLS: Controls = Controls::new();
-
-/// # Safety
-/// Lend the idle, aligned mapping of MAX_BYTES followed by a 32-byte
-/// descriptor. The mapping must be writable and exclusive until return.
-// SAFETY: The driver owns the pinned ring and orders all writes before enabling DMA.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_describe(
-    base: *mut u32,
-    physical: u64,
-    fifo: u64,
-    request: u32,
-    interrupt: bool,
-) -> bool {
-    let dma = Dma {
-        physical,
-        fifo,
-        request,
-        interrupt,
-    };
-    let output = Output { ring: &RING, base };
-    // SAFETY: The caller retains the exclusive descriptor and ring mapping.
-    unsafe { output.describe(dma) }
-}
 
 struct Output<'a> {
     ring: &'a Ring,

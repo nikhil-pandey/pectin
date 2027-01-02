@@ -207,9 +207,8 @@ bool pectin_audio_acknowledge(const LinkIo *) noexcept;
 bool pectin_audio_start(const LinkIo *, Running *, Session *, const StartRequest *, const LpcmRates *,
                         uint32_t *ring) noexcept;
 bool pectin_audio_finish(const LinkIo *, Running, Session *, uint32_t config, Action) noexcept;
-DmaRoute pectin_audio_dma_route(uint32_t port, uint32_t revision, uint32_t request) noexcept;
-bool pectin_audio_describe(uint32_t *ring, uint64_t physical, uint64_t fifo, uint32_t request,
-                           bool interrupt) noexcept;
+bool pectin_audio_describe(const LinkIo *, DmaRoute *, uint32_t revision, uint32_t *ring,
+                           uint64_t physical, uint64_t fifo, uint32_t request, bool interrupt) noexcept;
 bool pectin_audio_clip(uint32_t *ring, const uint8_t *mix, uint8_t *pcm, uint32_t first, uint32_t count,
                        const AudioFormat *format, StreamFormat stream) noexcept;
 void pectin_audio_erase(uint32_t *ring, uint32_t first, uint32_t count) noexcept;

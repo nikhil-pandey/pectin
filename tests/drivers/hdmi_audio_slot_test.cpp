@@ -129,7 +129,7 @@ void MmioRegion::wr32(uint32_t offset, uint32_t value) const noexcept {
         ++trial.starts;
         signal(Event::activate);
     } else if (offset == kDmaCs) {
-        assert(value == (trial.shutdown_writes == 0 ? g_dma_config : kDmaProtection));
+        assert(value == (trial.shutdown_writes == 0 ? g_route.config : kDmaProtection));
         ++trial.shutdown_writes;
     } else {
         assert(offset == kDmaDebug && (value & kDmaReset) && trial.shutdown_writes == 2);

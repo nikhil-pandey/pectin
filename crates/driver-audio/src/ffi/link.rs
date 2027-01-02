@@ -8,7 +8,8 @@ use crate::link::session::{self, Action, Report, Request, Session};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::link::{dma, notifications};
 use crate::sink::LpcmRates;
-use crate::transport::{Deadline, Watchdog};
+use crate::stream::Route;
+use crate::transport::{Deadline, Dma, Watchdog};
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -346,6 +347,43 @@ unsafe extern "C" fn pectin_audio_preflight(io: &LinkIo) -> bool {
         state: io.generation(),
     }
     .prepare()
+}
+
+/// # Safety
+/// Exclusively lend the initialized boot route and the aligned, writable
+/// mapping of MAX_BYTES followed by a 32-byte descriptor until return.
+/// Supply the permanent audio port and synchronous logging and barrier calls.
+// SAFETY: The owner pins an idle ring and releases it on failure.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_describe(
+    io: &LinkIo,
+    route: &mut Route,
+    revision: u32,
+    base: *mut u32,
+    physical: u64,
+    fifo: u64,
+    request: u32,
+    interrupt: bool,
+) -> bool {
+    let plan = Dma {
+        physical,
+        fifo,
+        request,
+        interrupt,
+    };
+    let output = super::Output {
+        ring: &super::RING,
+        base,
+    };
+    dma::initialize(
+        io,
+        route,
+        revision,
+        plan,
+        // SAFETY: The native owner lends the exclusive descriptor and ring.
+        |dma| unsafe { output.describe(dma) },
+        || (io.barrier)(),
+    )
 }
 
 /// # Safety

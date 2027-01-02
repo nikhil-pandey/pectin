@@ -44,7 +44,7 @@ MmioRegion g_hdmi, g_mai, g_packet, g_clock, g_dma, g_phy, g_rm;
 platform::UncachedDmaRegion g_buffer;
 BootSink g_boot{};
 uint32_t g_sink_state;
-uint32_t g_dma_config, g_dma_request;
+DmaRoute g_route{};
 const char *g_controller_compatible;
 Running g_running{};
 static_assert(pectin::packet::words_per_group == 9);
@@ -186,15 +186,6 @@ bool irq_active() noexcept { return g_dma_irq_enabled; }
 
 static uint64_t ring_fifo() noexcept { return kHdAudio + kPorts[g_boot.port].mai_offset + kMaiData; }
 
-// Fill the ring with silence and point the descriptor behind it at the part that these channels use.
-static bool describe_ring() noexcept {
-    auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
-    if (!pectin_audio_describe(ring, g_buffer.phys, ring_fifo(), g_dma_request,
-                               g_dma_irq_enabled)) return false;
-    platform::dsb_sy();
-    return true;
-}
-
 bool prepare() noexcept {
     const auto window = pectin_audio_window(current_generation());
     if (!window.size) return false;
@@ -213,21 +204,14 @@ bool prepare() noexcept {
         !pectin_audio_preflight(&link_io) ||
         !g_buffer.alloc(kMaxDmaBytes + kDescriptorBytes, kHostPageSize)) return false;
     setup_dma10_irq();
-    const uint32_t fdt_dreq = dma_request & 31u;
-    const auto route = pectin_audio_dma_route(g_boot.port, g_boot.revision, dma_request);
-    const uint32_t dreq = route.dreq;
-    if (dreq != fdt_dreq) {
-        klog("[pectin:audio] HDMI%u BCM2712 D0 silicon overriding C0 FDT DREQ %u -> %u\n",
-             g_boot.port, fdt_dreq, dreq);
-    }
-    g_dma_request = dreq;
-    if (!describe_ring()) {
+    auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
+    if (!pectin_audio_describe(&link_io, &g_route, g_boot.revision, ring, g_buffer.phys,
+                               ring_fifo(), dma_request, g_dma_irq_enabled)) {
         g_buffer.release();
         return false;
     }
-    g_dma_config = route.config;
     klog("[pectin:audio] HDMI%u %s: DMA10 DREQ=%u FIFO=0x%llx\n",
-         g_boot.port, g_controller_compatible, dreq, static_cast<unsigned long long>(ring_fifo()));
+         g_boot.port, g_controller_compatible, g_route.dreq, static_cast<unsigned long long>(ring_fifo()));
     return true;
 }
 
@@ -241,20 +225,20 @@ bool start(const StreamFormat &format) noexcept {
     hdmi_access::Guard lock;
     if (!lock) return false;
     const uint32_t sink_state = current_generation();
-    const StartRequest request{sink_state, g_boot.revision, kPorts[g_boot.port].clock_gate, g_dma_config,
-                               format, g_buffer.phys, ring_fifo(), g_dma_request, g_dma_irq_enabled, g_buffer.valid()};
+    const StartRequest request{sink_state, g_boot.revision, kPorts[g_boot.port].clock_gate, g_route.config,
+                               format, g_buffer.phys, ring_fifo(), g_route.dreq, g_dma_irq_enabled, g_buffer.valid()};
     auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
     return pectin_audio_start(&link_io, &g_running, &g_session, &request, &g_boot.rates, ring);
 }
 
 bool stop() noexcept {
     hdmi_access::Guard lock;
-    return lock && pectin_audio_finish(&link_io, g_running, &g_session, g_dma_config, Action::stop);
+    return lock && pectin_audio_finish(&link_io, g_running, &g_session, g_route.config, Action::stop);
 }
 
 bool stop_transport() noexcept {
     hdmi_access::Guard lock;
-    return lock && pectin_audio_finish(&link_io, g_running, &g_session, g_dma_config, Action::transport);
+    return lock && pectin_audio_finish(&link_io, g_running, &g_session, g_route.config, Action::transport);
 }
 
 Deadline poll_watchdog(Watchdog &watchdog, const TimerTick &tick) noexcept {

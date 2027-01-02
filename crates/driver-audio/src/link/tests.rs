@@ -11,12 +11,12 @@ use super::diagnostics::{Message, Shape};
 use super::notifications;
 use super::packet::Slot;
 use super::session::{self, Action, Report, Request, Session};
-use super::{Bank, Link, Playback, Register, Registers, Running};
+use super::{Bank, Link, Playback, Register, Registers, Running, dma};
 use crate::ffi::mapped::describe;
 use crate::format::StreamFormat;
 use crate::loan::Loan;
 use crate::sink::LpcmRates;
-use crate::stream::{Route, dma_route};
+use crate::stream::Route;
 use crate::transport::{Dma, Ring};
 use core::cell::RefCell;
 use core::ffi::CStr;
@@ -401,7 +401,7 @@ impl Case {
             rates: [[0x7f; 3]; 3],
             io: RefCell::new(Board::new(port, armed)),
             session: empty_session(),
-            route: dma_route(port, chip, if port == 0 { 10 } else { 17 }),
+            route: Route { dreq: 0, config: 0 },
             running: Running {
                 state: 0,
                 rm: 0,
@@ -427,13 +427,20 @@ impl Case {
         );
         assert_ne!(*self.word(Bank::Hdmi, CONFIG) & ENABLE, 0);
         let request = self.request();
-        let dma = Dma {
+        let plan = Dma {
             physical: PHYSICAL,
             fifo: request.fifo,
-            request: self.route.dreq,
+            request: if self.port == 0 { 10 } else { 17 },
             interrupt: false,
         };
-        assert!(describe(&mut self.ring, &mut self.buffer, dma));
+        assert!(dma::initialize(
+            &self.io,
+            &mut self.route,
+            self.chip,
+            plan,
+            |dma| describe(&mut self.ring, &mut self.buffer, dma),
+            || {},
+        ));
     }
 
     fn paired_line(&mut self) -> &Line {

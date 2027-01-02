@@ -74,6 +74,17 @@ fn send(io: &impl Registers, format: &'static CStr, arguments: Arguments<'_>) {
     io.log(true, message);
 }
 
+pub fn override_request(io: &impl Registers, port: u32, firmware: u32, dreq: u32) {
+    // Unlike stream diagnostics, this boot message goes only to IOLog.
+    io.log(
+        false,
+        Message {
+            format: c"[pectin:audio] HDMI%u BCM2712 D0 silicon overriding C0 FDT DREQ %u -> %u\n",
+            arguments: Arguments::Triple(&[port, firmware, dreq]),
+        },
+    );
+}
+
 pub fn restore_timeout(io: &impl Registers, status: u32) {
     send(
         io,

@@ -68,6 +68,12 @@ original base and extent. Preparation checks the acquired sink state before retu
 for the firmware mask check and the register window for mapping. The native slot fixture checks
 both the selected channel and the mapping against its independent register trace.
 
+The [initial ring](src/link/dma.rs) follows `drivers/audio/hdmi_audio_bcm2712.cpp` at `98f2af4b`.
+The D0 override goes only to IOLog. Rust records the selected request before describing the silent
+ring, then publishes the configuration after the system barrier. A failed description skips the
+barrier and configuration write. The native owner releases the idle buffer on that failure. The
+[scripted cases](src/link/tests.rs) now enter through the same initialization routine.
+
 The [DMA10 transaction](src/link/dma.rs) translates `drivers/audio/stream_transaction.hpp` and the
 channel operations at `948ecf00`. Startup checks the generation between publishing the descriptor and
 enabling the channel. A link change cancels the activation poll. Shutdown waits for outstanding writes,
