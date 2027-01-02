@@ -11,8 +11,8 @@ use super::diagnostics::{Message, Shape};
 use super::notifications;
 use super::packet::Slot;
 use super::session::{self, Action, Report, Request, Session};
-use super::{Bank, Link, Playback, Register, Registers, Running, dma};
-use crate::ffi::mapped::describe;
+use super::{Bank, Link, Playback, Port, Register, Registers, Running, dma};
+use crate::ffi::mapped::{describe, render};
 use crate::format::StreamFormat;
 use crate::loan::Loan;
 use crate::sink::LpcmRates;
@@ -22,7 +22,7 @@ use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
-use pectin_kernel_iokit::{LifetimeMutex, LockGuard};
+use pectin_kernel_iokit::{LifetimeMutex, LockGuard, Mapping};
 use std::collections::BTreeMap;
 
 // Independent byte offsets, lengths and values from the native register trace.
@@ -97,10 +97,12 @@ struct Line {
     shape: Shape,
     words: std::vec::Vec<u32>,
     text: Option<&'static CStr>,
+    rendered: std::string::String,
 }
 
 struct Board {
     port: u32,
+    mappings: [Mapping; 7],
     state: AtomicU32,
     running: u32,
     locked: bool,
@@ -137,10 +139,10 @@ impl Board {
         assert_ne!(self.state.load(Ordering::Acquire), self.running);
     }
 
-    fn address(&self, bank: Bank, offset: u32) -> u64 {
+    fn window(&self, bank: Bank) -> (u64, u32) {
         // The two BCM2712 ports have separate audio and transmitter strides.
         let stride = u64::from(self.port) * 0x5000;
-        let (base, size) = match bank {
+        match bank {
             Bank::Hdmi => (0x0010_7c70_1400 + stride, 0x200),
             Bank::Phy => (0x0010_7c70_1d00 + stride, 0x30),
             Bank::Rate => (0x0010_7c70_2000 + stride, 0x1c),
@@ -148,9 +150,36 @@ impl Board {
             Bank::Mai => (0x0010_7c72_0010 + u64::from(self.port) * 0x20, 0x14),
             Bank::Clock => (0x0010_7c70_0000, 0x0c),
             Bank::Dma => (0x0010_0001_0a00, 0x100),
-        };
+        }
+    }
+
+    fn address(&self, bank: Bank, offset: u32) -> u64 {
+        let (base, size) = self.window(bank);
         assert!(offset.is_multiple_of(4) && offset + 4 <= size);
         base + u64::from(offset)
+    }
+
+    fn registers(&self) -> Port {
+        Port {
+            hdmi: self.address(Bank::Hdmi, 0),
+            mai: self.address(Bank::Mai, 0),
+            packet: self.address(Bank::Packet, 0),
+            clock: self.address(Bank::Clock, 0),
+            phy: self.address(Bank::Phy, 0),
+            rate: self.address(Bank::Rate, 0),
+            fifo: 0x0010_7c72_001c + u64::from(self.port) * 0x20,
+            clock_gate: 8 << self.port,
+        }
+    }
+
+    fn map(&mut self) {
+        // As in the native fixture at d98e877e, addresses key the script.
+        // Compare DMA10's base and length with the independent register map.
+        assert!(self.registers().map(|bank, address, bytes| {
+            let (base, size) = self.window(bank);
+            assert_eq!((address, bytes), (base, size as usize));
+            self.mappings[bank as usize].map(address, bytes, |start, _| start as usize)
+        }));
     }
 
     fn word(&mut self, bank: Bank, offset: u32) -> &mut u32 {
@@ -160,6 +189,7 @@ impl Board {
     fn new(port: u32, armed: bool) -> Self {
         let mut board = Self {
             port,
+            mappings: Default::default(),
             state: AtomicU32::new(1),
             running: 0,
             locked: false,
@@ -189,8 +219,8 @@ impl Registers for RefCell<Board> {
         self.borrow().state.load(Ordering::Acquire)
     }
 
-    fn valid(&self, _: Bank) -> bool {
-        true
+    fn valid(&self, bank: Bank) -> bool {
+        self.borrow().mappings[bank as usize].valid()
     }
 
     fn read(&self, register: Register) -> u32 {
@@ -351,6 +381,7 @@ impl Registers for RefCell<Board> {
             shape,
             words: words.to_vec(),
             text: message.text(),
+            rendered: render(message),
         });
     }
 }
@@ -467,6 +498,7 @@ impl Case {
         self.rates = [[0x7f; 3]; 3];
         assert_eq!(self.io.generation(), 1);
         assert_eq!(dma::channel(self.io.generation()), Some(10));
+        self.io.get_mut().map();
         let request = self.request();
         let setup = dma::Setup {
             revision: self.chip,
@@ -545,14 +577,15 @@ impl Case {
     }
 
     fn request(&self) -> Request {
+        let port = self.io.borrow().registers();
         Request {
             state: self.io.generation(),
             revision: self.chip,
-            gate_mask: 8 << self.port,
+            gate_mask: port.clock_gate,
             config: self.route.config,
             format: self.format,
             physical: self.physical,
-            fifo: 0x0010_7c72_001c + u64::from(self.port) * 0x20,
+            fifo: port.fifo,
             dreq: self.route.dreq,
             interrupt: false,
             ring_valid: self.physical != 0 && !self.buffer.is_empty(),

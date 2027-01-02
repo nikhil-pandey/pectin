@@ -197,48 +197,6 @@ cc_test(
     ],
 )
 
-cc_library(
-    name = "audio_slot_source",
-    testonly = True,
-    textual_hdrs = ["//:drivers/audio/hdmi_audio_bcm2712.cpp"],
-)
-
-_AUDIO_FORMAT_HEADERS = [
-    "//:drivers/audio/hdmi_audio_bcm2712.hpp",
-    "//:drivers/display/bcm2712_resources.hpp",
-    "//:drivers/display/hdmi_clock_bcm2712.hpp",
-]
-
-_AUDIO_SLOT_HEADERS = [
-    "hdmi_audio_mock/boot_device.hpp",
-    "hdmi_audio_mock/platform.hpp",
-    "//:drivers/display/core_positions.hpp",
-    "//:platform/bcm2712/hdmi_access.hpp",
-]
-
-cc_test(
-    name = "audio_slot_rust",
-    size = "small",
-    timeout = "moderate",
-    srcs = [
-        "hdmi_audio_slot_test.cpp",
-        "//crates/driver-audio:native/format.hpp",
-    ] + _AUDIO_FORMAT_HEADERS + _AUDIO_SLOT_HEADERS,
-    copts = [
-        "-std=c++20",
-        "-UNDEBUG",
-        "-Idrivers/audio",
-        "-Itests/drivers/hdmi_audio_mock",
-        "-Idrivers/display",
-        "-Iplatform/bcm2712",
-    ],
-    visibility = ["//crates/driver-audio:__pkg__"],
-    deps = [
-        ":audio_slot_source",
-        "//crates/driver-audio",
-    ],
-)
-
 # Run these with run_bootdev_tests.sh --binary and local firmware. No
 # firmware tree or overlay enters the build graph or the shared cache.
 cc_binary(

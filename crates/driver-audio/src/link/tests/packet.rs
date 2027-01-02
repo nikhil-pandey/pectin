@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Packet loss and retry matrix from tests/drivers/hdmi_audio_slot_test.cpp
-//! at 2dd95007 and b836665d. The native harness retains paired log and reconnect checks.
+//! at 2dd95007 and b836665d. Formatted restore checks at d98e877e.
 use super::{AUDIO, Bank, CONFIG, Case, ENABLE, HPD, RATE, SCHEDULER, SLOT, VCO};
 
 fn dropped_words(case: &mut Case) {
@@ -324,6 +324,10 @@ fn restore_timeout(case: &mut Case) {
             c"[pectin:audio] firmware audio InfoFrame restore timed out, status=0x%08x\n"
         );
         assert_eq!(line.words, [0x14]);
+        assert!(
+            line.rendered
+                .contains("restore timed out, status=0x00000014")
+        );
         case.clear();
         case.trial().busy = 200;
         assert!(!case.stop() && !case.start());

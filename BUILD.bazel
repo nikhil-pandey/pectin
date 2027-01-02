@@ -14,7 +14,6 @@ exports_files(
 
 exports_files(
     [
-        "drivers/audio/hdmi_audio_bcm2712.cpp",
         "drivers/bluetooth/bluetooth_cyw43455.cpp",
         "drivers/bluetooth/bluetooth_cyw43455.hpp",
         "drivers/display/hdmi_kms_bcm2712.cpp",
@@ -40,7 +39,6 @@ exports_files(
         "platform/bcm2712/rp1_targets.hpp",
         "platform/bcm2712/vc_mailbox.hpp",
     ] + glob([
-        "drivers/audio/*.hpp",
         "drivers/display/*.hpp",
     ]),
     visibility = ["//tests/drivers:__pkg__"],

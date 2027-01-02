@@ -196,6 +196,12 @@ fn transport_report(case: &mut Case) {
         assert_eq!(case.fault(active), active);
         let trial = case.trial();
         assert!(!trial.changed && trial.hits == if active { 15 } else { 8 });
+        let expected = if active {
+            "fault MAI_CTL="
+        } else {
+            "DMA10 fault"
+        };
+        assert!(case.paired_line().rendered.contains(expected));
         case.clear();
         assert!(case.stop());
     }
@@ -213,6 +219,12 @@ fn transport_report(case: &mut Case) {
         assert_eq!(line.format, c"[pectin:audio] start rejected: DMA10 busy or faulted, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n");
         assert_eq!(line.words[0], u32::from(offset == 0));
         assert_eq!(line.words[1], u32::from(offset == 4));
+        let expected = if offset == 4 {
+            "CB=0x00000001"
+        } else {
+            "CS=0x00000001"
+        };
+        assert!(line.rendered.contains(expected));
     }
     case.reset();
     case.trial().fail_dma = true;
@@ -228,6 +240,7 @@ fn transport_report(case: &mut Case) {
         c"[pectin:audio] start rejected: DMA10 did not start, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n"
     );
     assert_eq!(timeout.words[0], 0x400);
+    assert!(timeout.rendered.contains("CS=0x00000400"));
 }
 
 #[test]

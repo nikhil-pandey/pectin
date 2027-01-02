@@ -1,11 +1,6 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/format.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 SRCS = [
     "src/ffi.rs",
     "src/ffi/callback.rs",
@@ -36,7 +31,6 @@ rust_static_library(
         "@platforms//os:none": ["-Ccodegen-units=1"],
         "//conditions:default": [],
     }),
-    visibility = ["//tests/drivers:__pkg__"],
     deps = ["//crates/kernel-iokit:dma"],
 )
 
@@ -74,6 +68,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:audio_slot_rust",
     ],
 )

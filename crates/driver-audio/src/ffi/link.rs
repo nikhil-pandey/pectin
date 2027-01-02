@@ -15,11 +15,7 @@ use crate::transport::{Deadline, Watchdog};
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use pectin_kernel_iokit::LifetimeMutex;
-#[cfg(target_os = "none")]
-use pectin_kernel_iokit::{Mapping, Operations, UncachedDmaRegion};
-#[cfg(not(target_os = "none"))]
-use scripted::{Mapping, Operations, UncachedDmaRegion};
+use pectin_kernel_iokit::{LifetimeMutex, Mapping, Operations, UncachedDmaRegion};
 
 type SinkCallback = unsafe extern "C" fn(*mut c_void);
 static SINK: Callback<SinkCallback> = Callback::new();
@@ -160,7 +156,6 @@ impl Registers for LinkIo {
 
     fn write(&self, register: Register, value: u32) {
         let (bank, offset) = register.address();
-        #[cfg(target_os = "none")]
         if register == dma::CS {
             // SAFETY: DMA10 CS is an aligned word in the pinned device
             // mapping. The channel accesses only the native DMA buffer.
@@ -433,11 +428,8 @@ unsafe extern "C" fn pectin_audio_prepare(
         route,
         setup,
         |bytes, alignment| {
-            #[cfg(target_os = "none")]
             // SAFETY: The owner provides the idle region and matching operations.
             let pinned = unsafe { ops.allocate_uncached(region, bytes, alignment) };
-            #[cfg(not(target_os = "none"))]
-            let pinned = ops.pin(region, bytes, alignment);
             if !pinned {
                 return None;
             }
@@ -450,13 +442,8 @@ unsafe extern "C" fn pectin_audio_prepare(
                 // SAFETY: The pin covers the ring and trailing descriptor.
                 describe: move |dma| unsafe { output.describe(dma) },
                 release: || {
-                    #[cfg(target_os = "none")]
                     // SAFETY: Only a failed description releases this idle pin.
-                    unsafe {
-                        ops.release_uncached(region)
-                    };
-                    #[cfg(not(target_os = "none"))]
-                    region.release();
+                    unsafe { ops.release_uncached(region) };
                 },
             })
         },
@@ -546,10 +533,7 @@ unsafe extern "C" fn pectin_audio_start(
     // SAFETY: Borrow protected storage only after acquiring the shared lock.
     // The session is exclusive and both prepared descriptors remain stable.
     let (session, route, region) = unsafe { (&mut *session, &*route, &*region) };
-    #[cfg(target_os = "none")]
     let ring_valid = region.descriptor.is_some() && region.physical != 0 && region.address != 0;
-    #[cfg(not(target_os = "none"))]
-    let ring_valid = region.physical != 0;
     let request = Request {
         state,
         // SAFETY: Like the port, the revision is fixed at boot.
@@ -626,100 +610,4 @@ unsafe extern "C" fn pectin_audio_finish(
     // stream and route before any register or logging callbacks.
     let (running, session, config) = unsafe { (running.read(), &mut *session, (*route).config) };
     Playback::new(io, running).finish(session, config, action)
-}
-
-// Hosted audio links use the native register script in
-// tests/drivers/hdmi_audio_mock/platform.hpp, with no device mappings.
-#[cfg(not(target_os = "none"))]
-mod scripted {
-    use core::mem::offset_of;
-
-    // The slot fixture lends its exact-size, page-aligned array. It has
-    // no IOKit descriptor and no page rounding at either end of the ring.
-    #[repr(C)]
-    pub(super) struct Operations {
-        address: *mut u32,
-        bytes: usize,
-        alignment: usize,
-        physical: u64,
-    }
-
-    #[repr(C)]
-    pub(super) struct UncachedDmaRegion {
-        pub(super) physical: u64,
-        pub(super) address: usize,
-    }
-
-    const _: () = {
-        assert!(size_of::<Operations>() == 32 && align_of::<Operations>() == 8);
-        assert!(offset_of!(Operations, address) == 0 && offset_of!(Operations, bytes) == 8);
-        assert!(offset_of!(Operations, alignment) == 16 && offset_of!(Operations, physical) == 24);
-        assert!(size_of::<UncachedDmaRegion>() == 16 && align_of::<UncachedDmaRegion>() == 8);
-        assert!(
-            offset_of!(UncachedDmaRegion, physical) == 0
-                && offset_of!(UncachedDmaRegion, address) == 8
-        );
-    };
-
-    impl Operations {
-        pub(super) fn pin(
-            &self,
-            region: &mut UncachedDmaRegion,
-            bytes: usize,
-            alignment: usize,
-        ) -> bool {
-            if bytes > self.bytes || alignment != self.alignment {
-                return false;
-            }
-            region.physical = self.physical;
-            region.address = self.address as usize;
-            true
-        }
-    }
-
-    impl UncachedDmaRegion {
-        pub(super) fn release(&mut self) {
-            self.physical = 0;
-            self.address = 0;
-        }
-    }
-
-    #[repr(C)]
-    pub(super) struct Mapping {
-        window: pectin_kernel_iokit::Mapping,
-        read: unsafe extern "C" fn(*const Mapping, u32) -> u32,
-        write: unsafe extern "C" fn(*const Mapping, u32, u32),
-    }
-
-    const _: () = {
-        assert!(size_of::<Mapping>() == 32 && align_of::<Mapping>() == 8);
-        assert!(offset_of!(Mapping, window) == 0);
-        assert!(offset_of!(Mapping, read) == 16 && offset_of!(Mapping, write) == 24);
-    };
-
-    impl Mapping {
-        pub(super) fn map(
-            &mut self,
-            address: u64,
-            bytes: usize,
-            map_pages: impl FnOnce(u64, u64) -> usize,
-        ) -> bool {
-            self.window.map(address, bytes, map_pages)
-        }
-
-        pub(super) fn valid(&self) -> bool {
-            self.window.valid()
-        }
-
-        pub(super) unsafe fn read32(&self, offset: usize) -> u32 {
-            // SAFETY: The fixture checks the offset, then reads its register
-            // script. The physical address is never dereferenced.
-            unsafe { (self.read)(self, offset as u32) }
-        }
-
-        pub(super) unsafe fn write32(&self, offset: usize, value: u32) {
-            // SAFETY: The fixture checks the lock and the offset before writing.
-            unsafe { (self.write)(self, offset as u32, value) }
-        }
-    }
 }

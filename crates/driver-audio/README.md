@@ -64,9 +64,9 @@ The [register interface](src/ffi/link.rs) borrows seven mapping records from
 [the native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp). Following `e6bd98c5`,
 [preparation](src/link.rs) maps HDMI, MAI, packet RAM, the DVP controller, DMA10, the PHY and
 the rate manager in order. The first failure stops preparation before preflight or allocation.
-Both builds call [Mapping](../kernel-iokit/src/mmio.rs) directly. The hosted slot fixture returns
-the page's physical address as the key for its [register script](../../tests/drivers/hdmi_audio_mock/platform.hpp).
-It injects link changes and checks the native lock and register trace. On hardware, each 32-bit
+Both builds call [Mapping](../kernel-iokit/src/mmio.rs) directly. The [register script](src/link/tests.rs)
+uses physical addresses as keys. It injects link changes and checks the shared lock and register
+trace against independent window sizes and offsets. On hardware, each 32-bit
 load ends with `dmb ld` and each store runs between `dmb st` and `dsb sy`.
 
 The [timer probe](src/link/dma.rs) follows `drivers/audio/hdmi_audio_iokit.cpp` at `5e5ade2b`.
@@ -78,7 +78,7 @@ rearm delay and link status, then rearms the timer or stops the engine through I
 The [DMA10 window](src/link/dma.rs) replaces `drivers/audio/{dma_window,hdmi_dma_route}.hpp`
 at `ebfacc23`. Compile-time checks bound the channel slot within the controller and verify the
 original base and extent. Preparation checks the acquired sink state before returning the channel
-for the firmware mask check. Rust uses the same window for mapping. The native slot fixture checks
+for the firmware mask check. Rust uses the same window for mapping. The Rust slot fixture checks
 both the selected channel and the mapping against its independent register trace.
 
 The [initial ring](src/link/dma.rs) follows `drivers/audio/hdmi_audio_bcm2712.cpp` at `98f2af4b`.
@@ -138,7 +138,7 @@ both stops, verifies each write under the guard and checks release after transpo
 At startup Rust [builds the stream request](src/ffi/link.rs) from the borrowed port table,
 DMA route and pinned buffer. As in `drivers/audio/hdmi_audio_bcm2712.cpp` at `47c71a1b`, the
 generation acquire precedes the port lookup. The hardware path checks the descriptor, physical
-address and CPU mapping. The native fixture uses its original physical-address check. Both paths
+address and CPU mapping. The fixture uses its original physical-address check. Both paths
 read the boot record's rate masks only after probing the link.
 
 The driver and [scripted registers](src/link/tests.rs) share the startup sequence from
@@ -155,7 +155,7 @@ The freestanding build uses one code generation unit to keep record producers wi
 Splitting them pulled in a compiler copy routine using XNU's reserved x18. Keep the ARM64 object check
 when changing the snapshot layouts or compiler.
 
-The twelve compile-time cases from the [slot fixture](../../tests/drivers/hdmi_audio_slot_test.cpp) at
+The twelve compile-time cases from `tests/drivers/hdmi_audio_slot_test.cpp` at
 `1c288223` check the MAI control words and channel maps in [format.rs](src/format.rs) and the C0 and D0 DMA requests
 in [stream.rs](src/stream.rs). Rust also checks each six-bit MAI threshold and the DMA4 policy mask.
 The MIT-licensed `drivers/display/mai_positions.hpp` and `drivers/audio/dma4_channel.hpp` supplied the remaining
@@ -205,7 +205,10 @@ measure the full read and write trace for each configuration, then interrupt eac
 startup or restoration. They also interrupt the first, fiftieth and final packet sleeps.
 The diagnostic rows from `e2cc3ae1` interrupt all fifteen DMA, presence and stream reads with and
 without reconnection, check both output records and cover transient DMA status and activation timeout.
-The native fixture checks the formatted kernel and UART output for both completed snapshots.
+The last native cases at `d98e877e` now run in the same Rust fixture. Its [host adapter](src/ffi/mapped.rs)
+checks the format conversions and calls libc `snprintf` separately for the kernel and UART records.
+Both completed snapshots, the two transient status words, the activation timeout and each restore
+deadline retain their formatted checks alongside the independent format strings and arguments.
 The Rust event matrix uses the real atomic generation transitions at DMA activation.
 The DMA and restoration rows at `b836665d` interrupt descriptor publication, activation, confirmation and
 the first DMA delay. Each event covers a successful reset, a retained descriptor and a busy channel after

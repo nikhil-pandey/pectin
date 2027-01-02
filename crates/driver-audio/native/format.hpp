@@ -79,7 +79,6 @@ enum class LogShape : uint32_t {
 static_assert(sizeof(LogShape) == 4);
 
 struct LinkIo {
-    // The host fixture appends its scripted read and write callbacks.
     IoMapping *hdmi, *mai, *phy, *rate;
     IoMapping *packet, *dma, *clock;
     // Aligned sink state, accessed atomically throughout each call.
@@ -201,10 +200,8 @@ uint32_t pectin_audio_channel(const LinkIo *) noexcept;
 bool pectin_audio_prepare(const LinkIo *, DmaRoute *, platform::UncachedDmaRegion *,
                           const platform::StorageOps *, uint32_t revision, const PortRegisters *,
                           uint32_t request, bool (*setup_irq)() noexcept) noexcept;
-#ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 void pectin_audio_set_wrap_callback(const WrapCallback *, void *context) noexcept;
 void pectin_audio_acknowledge(const LinkIo *, uint64_t (*now)()) noexcept;
-#endif
 bool pectin_audio_start(const LinkIo *, Running *, Session *, const PortRegisters (*)[2],
                         const DmaRoute *, const platform::UncachedDmaRegion *, const StreamFormat *,
                         const bool *irq) noexcept;

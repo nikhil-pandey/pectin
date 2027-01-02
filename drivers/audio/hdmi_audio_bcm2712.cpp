@@ -5,9 +5,7 @@
 #include "boot_device.hpp"
 #include "platform.hpp"
 #include "hdmi_access.hpp"
-#ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 #include "uart_log.hpp"
-#endif
 
 namespace pectin::hdmi_audio {
 namespace {
@@ -100,7 +98,6 @@ void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept 
 }
 
 static bool g_dma_irq_enabled = false;
-#ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 static IOService *g_dma_irq_nub = nullptr;
 static constexpr unsigned kDma10IntId = 122u; /* BCM2712 DMA40 ch10 GIC SPI 90 */
 
@@ -134,9 +131,6 @@ static void setup_dma10_irq() noexcept {
     g_dma_irq_enabled = true;
     klog("[pectin:audio] DMA10 wrap interrupt enabled (GIC INTID=%u)\n", kDma10IntId);
 }
-#else
-static void setup_dma10_irq() noexcept {}
-#endif
 
 bool irq_active() noexcept { return g_dma_irq_enabled; }
 
