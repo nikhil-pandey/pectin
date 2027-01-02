@@ -1,4 +1,4 @@
-//! Emit AIR arithmetic in the same order as the Clang-built air_math.c.
+//! Emit AIR arithmetic in the same order as air_math.c at 72311229.
 //! V3D flushes denormals and lacks a fused multiply-add.
 #![forbid(unsafe_code)]
 

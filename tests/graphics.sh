@@ -23,7 +23,8 @@ done
     bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
-        //crates/graphics-air:comparison //crates/graphics-air:stitch_checker //crates/graphics-compiler:comparison \
+        //crates/graphics-air:comparison //crates/graphics-air:math_test //crates/graphics-air:stitch_checker \
+        //crates/graphics-compiler:comparison \
         //crates/graphics-compiler:texture_access \
         //crates/graphics-compositor //crates/graphics-compositor:comparison \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
@@ -125,8 +126,14 @@ xcrun clang $CFLAGS -Wl,-dead_strip \
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
 llvm_inc="$("$llvm_config" --includedir)"
 for name in bc_nir math_nir air_lower unroll_nir; do
+    if [[ $name == math_nir ]]; then
+        sources=(-DPECTIN_AIR_MATH_TEST "$root/crates/graphics-air/native/air_math_abi.c"
+            bazel-bin/crates/graphics-air/libpectin_graphics_air_math_test.a "$out/obj/air_nir_abi.o")
+    else
+        sources=("$root/tests/graphics/test_$name.c" "${air_comparison[@]}")
+    fi
     xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
-        "$root/tests/graphics/test_$name.c" -o "$name" "${air_comparison[@]}" "$out/lib/libpectin_mesa.a" "${libs[@]}"
+        "${sources[@]}" -o "$name" "$out/lib/libpectin_mesa.a" "${libs[@]}"
     "./$name"
 done
 

@@ -15,6 +15,19 @@ translation arena have independent lifetimes. On failure, discard the shader bef
 the LLVM layout. On success, return the validated shader to the caller. The last C
 [translator](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) is recorded at `8b9bac3b`.
 
+## Arithmetic comparisons
+
+The [workload](src/nir/math/workload.rs) builds 1,586 pairs of shaders using the
+[original operation tables](src/nir/math/workload/cases.rs) and all six vector widths.
+The [reference](src/nir/math/reference.rs) retains the original emission order, polynomial coefficients and
+[control flow](src/nir/math/control.rs) from `graphics/compiler/air_math.c` at `72311229`. It calls Mesa
+primitives independently of the [production arithmetic](src/math.rs). Rust compares both serialized byte
+streams, including the returned quotient, and checks that the caller's floating-point flags survive.
+
+The [graphics runner](../../tests/graphics.sh) links `//crates/graphics-air:math_test` with a private build of
+the [math adapter](native/air_math_abi.c) for Mesa builder and blob ownership. Keep `PECTIN_AIR_MATH_TEST`
+off for the shipping adapter. The standalone module and lowering checks still use selected native entries.
+
 ## Following a shader
 
 1. [Module translation](src/llvm/translate.rs) resolves the entry again after LLVM edits that can invalidate

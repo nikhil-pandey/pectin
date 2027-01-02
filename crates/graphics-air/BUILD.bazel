@@ -132,7 +132,26 @@ rust_static_library(
     for name, comparison in [("renderer", False), ("renderer_comparison", True)]
 ]
 
-# Standalone reflection, lowering and math fixtures compare individual operations.
+# Mesa owns the private builder and serialized blob in this executable.
+rust_static_library(
+    name = "math_test",
+    testonly = True,
+    srcs = AIR_SRCS + [
+        "src/nir/math/control.rs",
+        "src/nir/math/reference/float.rs",
+        "src/nir/math/reference/integer.rs",
+        "src/nir/math/reference/remainder.rs",
+        "src/nir/math/reference/trig.rs",
+        "src/nir/math/reference.rs",
+        "src/nir/math/workload/cases.rs",
+        "src/nir/math/workload.rs",
+    ],
+    crate_name = "pectin_graphics_air_math_test",
+    edition = "2024",
+    rustc_flags = ["--cfg=native_math_test"],
+)
+
+# Standalone reflection and lowering fixtures compare individual operations.
 rust_static_library(
     name = "comparison",
     testonly = True,
@@ -204,12 +223,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":renderer", ":renderer_comparison", ":stitch_checker", ":stitch_test"],
+    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":math_test", ":renderer", ":renderer_comparison", ":stitch_checker", ":stitch_test"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":stitch_checker", ":stitch_test"],
+    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":math_test", ":stitch_checker", ":stitch_test"],
 )
 
 test_suite(

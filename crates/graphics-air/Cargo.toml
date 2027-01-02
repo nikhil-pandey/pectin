@@ -15,3 +15,6 @@ hosted = []
 comparison = []
 # The compiler's retained sampling and texel fixtures call the C block decoder.
 compiler-test = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_math_test)'] }

@@ -297,14 +297,13 @@ unsafe fn if_end(b: Builder<'_>, join: *mut c_void) {
     }
 }
 
-#[repr(C)]
 struct Loop {
     head: *mut c_void,
     exit: *mut c_void,
 }
 
 /// # Safety
-/// Supply an exclusive builder and follow air_math.h's loop protocol.
+/// Supply an exclusive builder and pair this with one break and one end.
 unsafe fn loop_begin(b: Builder<'_>) -> Loop {
     // SAFETY: The new head belongs to the current implementation. Structured
     // builders keep the loop on Mesa's own stack.
@@ -360,9 +359,7 @@ unsafe fn loop_end(b: Builder<'_>, state: &Loop) {
 // Direct probes of the arithmetic builders and balanced control-flow operations.
 #[cfg(feature = "comparison")]
 mod comparison {
-    use super::{
-        Builder, Def, Loop, Pred, if_begin, if_end, int_width, loop_begin, loop_break_if, loop_end,
-    };
+    use super::{Builder, Def, Pred, if_begin, if_end, int_width};
     use crate::math;
     use core::ffi::{CStr, c_char, c_void};
     use core::ptr::null_mut;
@@ -460,18 +457,6 @@ mod comparison {
     }
 
     /// # Safety
-    /// Supply an exclusive builder and live 32-bit float in its shader.
-    // SAFETY: Sole definition of air_math.h's mf_air_round_half.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_air_round_half<'a>(
-        b: Builder<'a>,
-        x: Def<'a>,
-        round: c_char,
-    ) -> Def<'a> {
-        math::round_half(b, x, round.to_ne_bytes()[0])
-    }
-
-    /// # Safety
     /// Supply an exclusive builder and live floating operand in its shader.
     // SAFETY: Sole definition of air_math.h's mf_air_gamma_sign.
     #[unsafe(no_mangle)]
@@ -497,32 +482,11 @@ mod comparison {
         // SAFETY: The fixture supplies the matching builder and control-flow state.
         unsafe { if_end(b, join) }
     }
-
-    /// # Safety
-    /// Supply an exclusive builder and follow air_math.h's loop protocol.
-    // SAFETY: Sole definition of air_math.h's mf_loop_begin.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_loop_begin(b: Builder<'_>) -> Loop {
-        // SAFETY: The fixture supplies the matching builder and control-flow state.
-        unsafe { loop_begin(b) }
-    }
-
-    /// # Safety
-    /// Supply the exclusive state from mf_loop_begin exactly once, the same live
-    /// builder and a scalar predicate from its shader.
-    // SAFETY: Sole definition of air_math.h's mf_loop_break_if.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_loop_break_if<'a>(b: Builder<'a>, state: &mut Loop, done: Pred<'a>) {
-        // SAFETY: The fixture supplies the matching builder and control-flow state.
-        unsafe { loop_break_if(b, state, done) }
-    }
-
-    /// # Safety
-    /// Supply the builder and state for the innermost open loop after its break.
-    // SAFETY: Sole definition of air_math.h's mf_loop_end.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_loop_end(b: Builder<'_>, state: &Loop) {
-        // SAFETY: The fixture supplies the matching builder and control-flow state.
-        unsafe { loop_end(b, state) }
-    }
 }
+
+#[cfg(native_math_test)]
+mod control;
+#[cfg(native_math_test)]
+mod reference;
+#[cfg(native_math_test)]
+mod workload;

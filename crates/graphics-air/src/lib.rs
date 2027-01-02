@@ -5,11 +5,16 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-#[cfg(any(test, feature = "hosted", panic = "unwind"))]
+#[cfg(any(test, native_math_test, feature = "hosted", panic = "unwind"))]
 extern crate std;
 
 // Keep the hosted panic runtime and its thread-local storage out of the ARM64e slice.
-#[cfg(all(not(test), not(feature = "hosted"), panic = "abort"))]
+#[cfg(all(
+    not(test),
+    not(native_math_test),
+    not(feature = "hosted"),
+    panic = "abort"
+))]
 #[panic_handler]
 #[allow(
     unsafe_code,

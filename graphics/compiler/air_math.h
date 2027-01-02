@@ -24,9 +24,6 @@ nir_def *mf_air_int_sat(nir_builder *b, nir_def *x, bool from_signed, bool to_si
  * Values the type cannot hold are clamped, and NaN is 0. */
 nir_def *mf_air_float_to_int(nir_builder *b, nir_def *x, char round, bool to_signed, unsigned bits);
 
-/* A 32-bit float as a half, rounded as above. */
-nir_def *mf_air_round_half(nir_builder *b, nir_def *x, char round);
-
 /* The sign of the gamma function at x as an integer (lgamma_r). */
 nir_def *mf_air_gamma_sign(nir_builder *b, nir_def *x);
 
@@ -35,13 +32,5 @@ nir_def *mf_air_gamma_sign(nir_builder *b, nir_def *x);
  * after it, with what mf_if_begin returned. */
 nir_block *mf_if_begin(nir_builder *b, nir_def *cond);
 void mf_if_end(nir_builder *b, nir_block *join);
-
-/* A loop, in the same two modes: mf_loop_begin, then mf_loop_break_if once, then mf_loop_end. */
-struct mf_loop {
-   nir_block *head, *exit;
-};
-struct mf_loop mf_loop_begin(nir_builder *b);
-void mf_loop_break_if(nir_builder *b, struct mf_loop *l, nir_def *done);
-void mf_loop_end(nir_builder *b, const struct mf_loop *l);
 
 #endif
