@@ -1,4 +1,4 @@
-//! Private upload.h and storage.h adapters for the current draw.
+//! Upload buffer adapters for the current draw.
 #![allow(unsafe_code, reason = "native upload buffers and C exports")]
 
 mod planes;

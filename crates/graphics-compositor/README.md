@@ -63,11 +63,16 @@ a second clock check under the native mutex. Only the thread that clears the pau
 Standalone draws zero their sequence before the probe and publish the result before unlocking.
 
 The [production entries](src/entry_ffi.rs) export the draw, clear, scanout and submission functions from
-[`mfws.h`](../../graphics/compositor/mfws.h) directly. They borrow one immutable table of draw, pool and
-scanout operations from the [native adapter](native/compositor_abi.c). Submission, end encoding, flush
-and held-clear queries check startup before taking the mutex. Scanout detachment, copy, presentation and
-render-pass attachment check it after locking. Pairing, write notifications and backend installation always
-take the mutex.
+[`mfws.h`](../../graphics/compositor/mfws.h) directly. Rust owns the [stationary storage](src/entry_ffi/storage.rs)
+for the device, uploads, batches, pipeline cache and queue. Immutable views point into that storage. All recording
+changes hold the compositor mutex. Startup state is atomic and display waits can retain the published backend
+after unlocking. The [native adapter](native/compositor_abi.c) supplies the pthread initializer, build setting,
+caller addresses and Mesa inline operations. [Layout checks](../../graphics/compositor/drawing.h) cover Metal
+and V3D records at the boundary.
+
+Submission, end encoding, flush and held-clear queries check startup before taking the mutex. Scanout detachment,
+copy, presentation and render-pass attachment check it after locking. Pairing, write notifications and backend
+installation always take the mutex.
 
 The [render-pass compiler](../graphics-compiler/src/pass_ffi/finish.rs) calls the same attachment and
 submission functions directly. It enters with the compiler lock held and the compositor mutex free on that
@@ -126,7 +131,7 @@ Only active bytes count when comparing the current image with a cached copy.
 [Target switching](src/order_ffi.rs) runs under the same lock for draws, hardware clears and independent GPU
 work. Rust checks a parked job first, resolves its inline BO addresses against the saved copy and finishes
 all dependency checks before moving a job. Independent work has no resumable target and still submits the open
-job after parking. Rust copies the whole 8,272-byte batch between two stationary native records. The saved
+job after parking. Rust copies the whole 8,272-byte batch between two stationary records. The saved
 copy retains its original BO pointers. A read query uses the selected job's BO list and the open job's status
 flags. Only inline BO lookups use the saved copy's address. The job moves back before submission.
 
@@ -171,12 +176,12 @@ The existing [offline compositor workload](src/drawing_ffi/window.rs) matched it
 the tinted desktop and Y′CbCr cases. Live video, display color and conversion checks remain open.
 
 On a cache miss, [Rust](src/pipeline_ffi.rs) times both shader builds and compilation into the corresponding
-slot of the stationary native pipeline array. The [V3D builder](../graphics-v3d/src/shader/builder.rs)
+slot of the stationary V3D pipeline array. The [V3D builder](../graphics-v3d/src/shader/builder.rs)
 creates the Mesa shader roots. [Rust](src/color_nir.rs) chooses the input and output bindings, checks
 predicate and vector shapes, and reads uniform offsets from the [draw layout](src/params.rs).
 [Texture reads](src/color_nir/texture.rs) use the generated UBO and tile-buffer index records and
 the live texture instruction layout. The [Mesa adapter](native/compositor_abi.c) checks these layouts
-and exposes opcode values, inline functions and variable bitfields. Rust calls the [vertex](src/vertex.rs)
+and exposes opcode values and inline functions. Rust calls the [vertex](src/vertex.rs)
 and [fragment](src/fragment/output.rs) builders directly. The vertex borrow ends before the fragment stage
 reuses the slot and reads the program words selected by the key.
 [V3D](../graphics-v3d/src/shader/ffi.rs) consumes both shader roots even on failure.
@@ -210,7 +215,7 @@ pending AIR receipts before destroying the recording.
 The [picture hash](src/picture.rs) mixes the draw header, custom blend factors and GPU source identities
 in Rust. Closing an eligible recording mixes the target shape and clear color separately, preserving the
 four-byte tail of the shape and all float bits. Each range retains its own zero check. The native
-[`hash_bytes`](native/compositor_abi.c) still reads each active upload row, the vertices and the
+[`pectin_mapped_hash`](native/compositor_abi.c) still reads each active upload row, the vertices and the
 parameter reservation because texels, unused attributes and program tails can be unwritten.
 
 The Rust scheduler owns the encoded command list. It releases the recording after each encoding attempt, then
@@ -297,8 +302,8 @@ scripted clock and command-list failures.
 
 ## Comparison sources
 
-The production library, shared-job and failure workloads use the same native storage and operation tables in
-[`compositor_abi.c`](native/compositor_abi.c). The test-only `//crates/graphics-compositor:color_test`
+The production library, shared-job and failure workloads share the same
+[Rust storage](src/entry_ffi/storage.rs). The test-only `//crates/graphics-compositor:color_test`
 archive supplies the [shader runner](src/color_nir/test_ffi.rs). It calls the production builders directly
 for individual expressions, fragment stages and complete shaders.
 The [independent references](src/color_nir/test_ffi/reference.rs) decode their own keys and keep separate

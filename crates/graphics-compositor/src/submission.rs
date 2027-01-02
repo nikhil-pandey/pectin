@@ -64,7 +64,7 @@ pub fn visit(start: i32, mut slot: impl FnMut(i32)) {
 #[cfg_attr(test, derive(Default))]
 pub struct Recovery {
     pub(crate) last_failure: u64,
-    next_pause: u64,
+    pub(crate) next_pause: u64,
     pub(crate) delay: u64,
     failures: u32,
 }

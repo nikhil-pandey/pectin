@@ -1,4 +1,4 @@
-//! WindowServer entries from mfws.h. The adapter owns an immutable table
+//! WindowServer entries from mfws.h. The compositor owns an immutable table
 //! for the process lifetime. Startup and availability probes and display
 //! completion waits run outside g_lock. The lock protects queue mutations.
 #![allow(
@@ -18,32 +18,14 @@ use crate::{order, order_ffi, pool_ffi, scanout_ffi};
 use core::ffi::c_char;
 use core::ffi::c_void;
 
-#[repr(C)]
 struct Context<'a> {
     draw: &'a DrawOps<'a>,
     pool: &'a pool_ffi::Operations<'a>,
     scanout: &'a scanout_ffi::Operations<'a>,
 }
 
-const _: () = {
-    use core::mem::offset_of;
-    type Entry = Context<'static>;
-    assert!(size_of::<Entry>() == 24 && align_of::<Entry>() == 8);
-    assert!(offset_of!(Entry, draw) == 0);
-    assert!(offset_of!(Entry, pool) == 8 && offset_of!(Entry, scanout) == 16);
-};
-
-// SAFETY: compositor_abi.c defines this immutable table using the checked
-// runtime.h layout. The adapter owns all of its pointees for process life.
-unsafe extern "C" {
-    static pectin_ws_context: Context<'static>;
-}
-
-fn context() -> &'static Context<'static> {
-    // SAFETY: The table and its nested operation tables never change.
-    // Mutable storage is reached only through raw pointers or atomics.
-    unsafe { &pectin_ws_context }
-}
+mod storage;
+use storage::context;
 
 #[cfg(any(native_shared_jobs, native_window_test))]
 pub(crate) fn draw_ops() -> &'static DrawOps<'static> {
@@ -62,14 +44,14 @@ pub(crate) fn flush_shared() {
 extern "C" fn compositor_failures() -> i32 {
     let ctx = context();
     // SAFETY: The new process owns an uninitialized compositor and has no
-    // concurrent clients. Both native tables remain stationary for its life.
+    // concurrent clients. All tables remain stationary for its life.
     unsafe { drawing_ffi::failure_test::run(ctx.draw, ctx.pool.order) };
     0
 }
 
 impl Context<'_> {
     /// # Safety
-    /// Enter unlocked with the process-wide runtime.h tables. The operation
+    /// Enter unlocked with the process-wide compositor tables. The operation
     /// must release all borrows before returning and cannot reenter the lock.
     unsafe fn submit<R: Default>(&self, work: impl FnOnce(&Native) -> R) -> R {
         // Submission checks the attempt flag before taking the mutex, even
@@ -415,11 +397,11 @@ pub unsafe fn submit_before(dst: SurfaceRef, pixels: u64, reads: &[SurfaceRef]) 
 
 /// # Safety
 /// Enter unlocked with a native caller address used only for timing.
-// SAFETY: Sole production full flush entry in runtime.h.
+// SAFETY: Sole production full flush entry called by compositor_abi.c.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_flush(ctx: &Context<'_>, caller: usize) {
+unsafe extern "C" fn pectin_flush(caller: usize) {
     // SAFETY: Pass the native caller's borrowing and locking contract through.
-    unsafe { flush(ctx, caller) }
+    unsafe { flush(context(), caller) }
 }
 
 unsafe fn flush(ctx: &Context<'_>, caller: usize) {
@@ -432,15 +414,15 @@ unsafe fn flush(ctx: &Context<'_>, caller: usize) {
 /// # Safety
 /// Enter unlocked with a native caller address and count readable handles
 /// for any held-clear query. A null pointer is allowed for an empty list.
-// SAFETY: Sole production selective flush entry in runtime.h.
+// SAFETY: Sole production selective flush entry called by compositor_abi.c.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_try_flush_for(
-    ctx: &Context<'_>,
     caller: usize,
     handles: *const u32,
     count: u32,
     diagnostics: bool,
 ) -> bool {
+    let ctx = context();
     // Return false only for the diagnostic fallback that recaptures the
     // native caller. A pre-startup request completes without taking a lock.
     if !ctx.draw.setup.started() {

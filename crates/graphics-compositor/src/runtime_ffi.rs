@@ -1,4 +1,4 @@
-//! runtime.h ABI. Probe the pause deadline again after acquiring the compositor lock.
+//! Probe the pause deadline again after acquiring the compositor lock.
 #![allow(
     unsafe_code,
     reason = "Compositor runtime state, pthread lock and native file access"
@@ -118,17 +118,10 @@ unsafe fn log_setup(status: Startup, client: *const c_void) {
 type Device = *mut c_void;
 type Buffer = *mut c_void;
 
-#[repr(C)]
 pub(crate) struct Session {
-    lock: *mut c_void,
-    recovery: *mut Recovery,
+    pub(crate) lock: *mut c_void,
+    pub(crate) recovery: *mut Recovery,
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(align_of::<Session>() == 8 && size_of::<Session>() == 16);
-    assert!(offset_of!(Session, lock) == 0 && offset_of!(Session, recovery) == 8);
-};
 
 impl Session {
     /// # Safety
@@ -172,13 +165,12 @@ struct Streams {
     params: *mut Buffer,
 }
 
-#[repr(C)]
 pub(crate) struct Setup {
-    device: Device,
-    client: *mut c_void,
-    initialized: &'static AtomicBool,
-    slots: *mut Slots,
-    streams: *const crate::storage_ffi::StreamStorage,
+    pub(crate) device: Device,
+    pub(crate) client: *mut c_void,
+    pub(crate) initialized: &'static AtomicBool,
+    pub(crate) slots: *mut Slots,
+    pub(crate) streams: *const crate::storage_ffi::StreamStorage,
 }
 
 const _: () = {
@@ -187,11 +179,6 @@ const _: () = {
     assert!(offset_of!(Streams, compact) == 0 && offset_of!(Streams, vertex) == 8);
     assert!(offset_of!(Streams, params) == 16);
     assert!(size_of::<AtomicBool>() == 1 && align_of::<AtomicBool>() == 1);
-    assert!(align_of::<Setup>() == 8);
-    assert!(offset_of!(Setup, device) == 0 && offset_of!(Setup, client) == 8);
-    assert!(offset_of!(Setup, initialized) == 16 && offset_of!(Setup, slots) == 24);
-    assert!(offset_of!(Setup, streams) == 32);
-    assert!(size_of::<Setup>() == 40);
 };
 
 impl Setup {
@@ -237,7 +224,7 @@ impl Setup {
     }
 
     /// # Safety
-    /// Hold g_lock and supply the runtime.h resources. No live queue borrow
+    /// Hold g_lock and supply the compositor resources. No live queue borrow
     /// may overlap this call. Retain a first connection through device teardown.
     pub(crate) unsafe fn initialize(&self, connection: u32) -> bool {
         let started = self.started();
@@ -282,7 +269,7 @@ impl Setup {
 
 #[cfg(any(native_failure_test, native_window_test, native_shared_jobs))]
 /// # Safety
-/// Supply the locked runtime.h setup and a live backend with no outstanding
+/// Supply the locked compositor setup and a live backend with no outstanding
 /// jobs. The optional log and cache paths must be NUL-terminated. Keep the
 /// backend and operations table live through teardown.
 pub(crate) unsafe fn install_backend(

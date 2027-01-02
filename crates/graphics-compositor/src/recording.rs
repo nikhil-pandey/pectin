@@ -25,7 +25,7 @@ pub struct Recording {
     pub(crate) progress: Progress,
     pub(crate) target: Target,
     pub(crate) active: bool,
-    parts: u32,
+    pub(crate) parts: u32,
     pub(crate) small: u32,
     pub(crate) large: u32,
     pub(crate) uploads: u32,

@@ -1,8 +1,8 @@
-//! Private storage.h exports. Upload pool ownership is disjoint from the
+//! Upload pool ownership is disjoint from the
 //! recording and queue state that can change during a wait.
 #![allow(
     unsafe_code,
-    reason = "Borrow native buffer wrappers and export the storage ABI"
+    reason = "Borrow buffer wrappers and retained GPU mappings"
 )]
 
 use crate::storage::StreamBuffers;
@@ -30,19 +30,11 @@ const _: () = {
 
 /// Stable native addresses. The active slot may change across a wait,
 /// replay or submission. Each consumer selects it again at the point of use.
-#[repr(C)]
 pub(crate) struct StreamStorage {
-    current: *const i32,
-    slots: *mut SubmissionSlot,
-    compact: *mut Handle,
+    pub(crate) current: *const i32,
+    pub(crate) slots: *mut SubmissionSlot,
+    pub(crate) compact: *mut Handle,
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<StreamStorage>() == 24 && align_of::<StreamStorage>() == 8);
-    assert!(offset_of!(StreamStorage, current) == 0 && offset_of!(StreamStorage, slots) == 8);
-    assert!(offset_of!(StreamStorage, compact) == 16);
-};
 
 impl StreamStorage {
     /// # Safety
@@ -94,16 +86,9 @@ pub(crate) unsafe fn mapped(buffer: Handle, offset: u32) -> *mut u8 {
     unsafe { base.cast::<u8>().as_ptr().add(offset as usize) }
 }
 
-#[repr(C)]
 pub(crate) struct UploadOps {
     pub(crate) device: *mut core::ffi::c_void,
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(align_of::<UploadOps>() == 8);
-    assert!(offset_of!(UploadOps, device) == 0 && size_of::<UploadOps>() == 8);
-};
 
 impl UploadOps {
     /// # Safety
@@ -156,7 +141,7 @@ impl UploadOps {
     /// # Safety
     /// Lend the initialized pool exclusively under g_lock with a validated plan
     /// and the current slot in 0..NSUB. Retire all readers before replacing the
-    /// cache. For large buffer reuse, supply the locked flight.h operations and
+    /// cache. For large buffer reuse, supply the locked queue operations and
     /// live backend with no outstanding queue or recording borrow. Callbacks
     /// must not access the pool, even during failure recovery.
     pub(crate) unsafe fn acquire(

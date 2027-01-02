@@ -1,8 +1,10 @@
-//! The locked compositor queue in flight.h. Device calls can inspect a
+//! The locked compositor queue. Device calls can inspect a
 //! borrowed BO. Failure recovery runs only after the queue borrow ends.
-#![allow(unsafe_code, reason = "Export the compositor flight.h ABI")]
+#![allow(
+    unsafe_code,
+    reason = "Borrow live queue slots, buffer wrappers and backend storage"
+)]
 
-use crate::draw_plan_ffi::MappedMixer;
 use crate::flight::{self, Completions, Device, Queue};
 use crate::order::Jobs;
 use crate::order_ffi::Native;
@@ -16,14 +18,13 @@ use core::ffi::{CStr, c_void};
 
 type Client = *mut c_void;
 
-#[repr(C)]
 pub(crate) struct Operations {
-    queue: *mut Queue,
-    parts: *const u32,
-    order: *const Native,
-    drawn: *mut [Drawn; 256],
-    recovery: *mut crate::submission::Recovery,
-    client: *const c_void,
+    pub(crate) queue: *mut Queue,
+    pub(crate) parts: *const u32,
+    pub(crate) order: *const Native,
+    pub(crate) drawn: *mut [Drawn; 256],
+    pub(crate) recovery: *mut crate::submission::Recovery,
+    pub(crate) client: *const c_void,
 }
 
 // The command list is borrowed only for dependency checks. V3D retains
@@ -139,29 +140,18 @@ impl Operations {
     }
 }
 
-const _: () = {
-    use core::mem::offset_of;
-    assert!(align_of::<Operations>() == 8);
-    assert!(offset_of!(Operations, queue) == 0 && offset_of!(Operations, parts) == 8);
-    assert!(offset_of!(Operations, order) == 16 && offset_of!(Operations, drawn) == 24);
-    assert!(offset_of!(Operations, recovery) == 32 && offset_of!(Operations, client) == 40);
-    assert!(size_of::<Operations>() == 48);
-};
-
-#[repr(C)]
 pub(crate) struct Finish<'a> {
     pub(crate) waits: &'a Operations,
     pub(crate) client: *const Client,
-    sources: *const Foreign,
-    synced: *mut crate::batch::SyncHistory,
-    target: *const Buffer,
-    twin: *const u32,
-    pub(crate) mix: MappedMixer,
-    uploads: *const UploadPool,
-    streams: &'a crate::storage_ffi::StreamStorage,
+    pub(crate) sources: *const Foreign,
+    pub(crate) synced: *mut crate::batch::SyncHistory,
+    pub(crate) target: *const Buffer,
+    pub(crate) twin: *const u32,
+    pub(crate) uploads: *const UploadPool,
+    pub(crate) streams: &'a crate::storage_ffi::StreamStorage,
     pub(crate) job: *mut c_void,
     pub(crate) device: *mut c_void,
-    job_failed: *const bool,
+    pub(crate) job_failed: *const bool,
 }
 
 // Only the encoded list and measurements survive recording destruction.
@@ -365,7 +355,7 @@ impl flight::Commands for Batch<'_> {
 }
 
 /// # Safety
-/// Supply flight.h's operations under g_lock for the closed recording.
+/// Supply the queue operations under g_lock for the closed recording.
 /// Lend separate picture history and the initialized color of any clear.
 /// Each present stream and upload BO in the current slot permits an
 /// exclusive upload_bytes write until V3D consumes those lengths. Keep the backend,
@@ -385,18 +375,3 @@ pub(crate) unsafe fn finish(order: &Native, ops: &Finish<'_>, discard: bool, big
     };
     flight::finish(&mut jobs, &Batch { ops, order, client }, closed);
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    type Ops = Finish<'static>;
-    assert!(align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, waits) == 0 && offset_of!(Ops, client) == 8);
-    assert!(offset_of!(Ops, sources) == 16 && offset_of!(Ops, synced) == 24);
-    assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, twin) == 40);
-    assert!(offset_of!(Ops, mix) == 48);
-    {
-        assert!(offset_of!(Ops, uploads) == 56 && offset_of!(Ops, streams) == 64);
-        assert!(offset_of!(Ops, job) == 72 && offset_of!(Ops, device) == 80);
-        assert!(offset_of!(Ops, job_failed) == 88 && size_of::<Ops>() == 96);
-    }
-};

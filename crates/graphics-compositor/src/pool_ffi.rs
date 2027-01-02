@@ -1,4 +1,4 @@
-//! pool.h adapters. The caller holds g_lock across slot and attachment
+//! The caller holds g_lock across slot and attachment
 //! operations. Inline BO wrappers stay at the same addresses until retirement.
 #![allow(
     unsafe_code,
@@ -19,17 +19,16 @@ use core::ptr::null;
 
 type Surface = *const c_void;
 
-#[repr(C)]
 pub(crate) struct Operations<'a> {
     pub(crate) order: &'a Native,
-    displays: *const Displays,
+    pub(crate) displays: *const Displays,
     pub(crate) held: *mut ClientSurface,
     pub(crate) saved: *mut ClientSurface,
-    streams: &'a crate::storage_ffi::StreamStorage,
-    dst: *mut Buffer,
-    twin: *mut Buffer,
-    foreign_count: *mut u32,
-    blur: *mut u8,
+    pub(crate) streams: &'a crate::storage_ffi::StreamStorage,
+    pub(crate) dst: *mut Buffer,
+    pub(crate) twin: *mut Buffer,
+    pub(crate) foreign_count: *mut u32,
+    pub(crate) blur: *mut u8,
 }
 
 impl Operations<'_> {
@@ -125,7 +124,7 @@ impl Pool for Destination<'_> {
                 crate::v3d::R8_UINT,
             ));
         }
-        // SAFETY: Locked pool.h supplies a retired slot and live device.
+        // SAFETY: The locked pool supplies a retired slot and live device.
         // V3D copies the descriptors and clear, retaining only the BOs.
         unsafe {
             let finish = &*ops.order.finish;
@@ -165,7 +164,7 @@ impl Pool for Destination<'_> {
 }
 
 /// # Safety
-/// Supply locked pool.h operations and a live target. The part must be a
+/// Supply locked pool operations and a live target. The part must be a
 /// distinct, initialized V3D job available exclusively during attach. Per
 /// mfws.h the caller maintains its BOs, storage and disjoint aligned receipt
 /// until publication and completion, using acquire loads for the receipt.
@@ -176,7 +175,7 @@ pub(crate) unsafe fn join_part(
     part: *mut c_void,
     receipt: Option<Receipt>,
 ) -> bool {
-    // SAFETY: The caller grants order.h access between native callbacks.
+    // SAFETY: The caller lends the queue exclusively between callbacks.
     let mut jobs = unsafe { ops.order.driver() };
     let pool = Destination { ops, dst };
     // SAFETY: The pairing table remains read-only through any new pass.
@@ -189,30 +188,17 @@ pub(crate) unsafe fn join_part(
 }
 
 /// # Safety
-/// Supply locked pool.h operations and a live target for the entire call.
+/// Supply locked pool operations and a live target for the entire call.
 pub(crate) unsafe fn submit_others(ops: &Operations<'_>, dst: Surface) {
-    // SAFETY: The caller grants order.h access between native callbacks.
+    // SAFETY: The caller lends the queue exclusively between callbacks.
     let mut jobs = unsafe { ops.order.driver() };
     pool::submit_others(&mut jobs, &Destination { ops, dst });
 }
 
 /// # Safety
-/// Supply the initialized order.h controller under g_lock.
+/// Supply the initialized job controller under g_lock.
 pub(crate) unsafe fn end_encoding(order: &Native) -> bool {
     // SAFETY: The caller grants exclusive access to this status snapshot.
     let mut jobs = unsafe { order.driver() };
     runtime::end_encoding(jobs.state().status())
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    type Ops = Operations<'static>;
-    assert!(align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, displays) == 8);
-    {
-        assert!(offset_of!(Ops, held) == 16 && offset_of!(Ops, saved) == 24);
-        assert!(offset_of!(Ops, streams) == 32 && offset_of!(Ops, dst) == 40);
-        assert!(offset_of!(Ops, twin) == 48 && offset_of!(Ops, foreign_count) == 56);
-        assert!(offset_of!(Ops, blur) == 64 && size_of::<Ops>() == 72);
-    }
-};

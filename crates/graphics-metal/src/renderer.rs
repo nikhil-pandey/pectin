@@ -22,28 +22,7 @@ const STUBS: &[&str] = &[
     "Metal.tbd",
 ];
 
-const COMPOSITOR_HEADERS: &[&str] = &[
-    "mfws.h",
-    "batch.h",
-    "display.h",
-    "draw_plan.h",
-    "drawing.h",
-    "flight.h",
-    "order.h",
-    "params.h",
-    "picture.h",
-    "pipeline.h",
-    "pool.h",
-    "recording.h",
-    "render.h",
-    "runtime.h",
-    "scanout.h",
-    "schedule.h",
-    "storage.h",
-    "submission.h",
-    "upload.h",
-    "stream.h",
-];
+const COMPOSITOR_HEADERS: &[&str] = &["mfws.h", "drawing.h", "params.h", "stream.h"];
 
 const COMPILER_HEADERS: &[&str] = &[
     "mfcs.h",

@@ -57,6 +57,7 @@ COMPOSITOR_SRCS = DAMAGE_SRCS + STREAM_SRCS + [
     "src/drawing_ffi/render.rs",
     "src/drawing_ffi/surface.rs",
     "src/entry_ffi.rs",
+    "src/entry_ffi/storage.rs",
     "src/flight.rs",
     "src/flight_ffi.rs",
     "src/fragment.rs",

@@ -1,25 +1,9 @@
-/* Locked draw operations. Rust projects fields from one live draw.
- * Texture metadata is disjoint from order.h storage.
- * Inline wrappers and mappings stay live until the job retires. */
+/* Metal and V3D data projected by the Rust compositor. */
 #ifndef PECTIN_DRAWING_H
 #define PECTIN_DRAWING_H
-#include "order.h"
-
-struct pectin_texture_ops {
-   const struct pectin_order *order;
-   struct pectin_foreign *foreign;
-   const struct pectin_history *synced;
-   struct pectin_snapshot *uploads, *cache;
-   struct pectin_upload_pool *pool;
-   const struct pectin_upload_ops *allocator;
-};
-
-/* Enter unlocked. The draw stays live until submission returns. */
-struct pectin_draw_ops {
-   const struct pectin_setup *setup;
-   const struct pectin_render_ops *render;
-   const struct pectin_session *session;
-};
+#include "mfws.h"
+#include "mfv3d.h"
+#include <stddef.h>
 
 _Static_assert(MFWS_OPEN == -1, "open drawing status");
 #define CHECK_LAYOUT(type, size, alignment) \
@@ -121,18 +105,57 @@ CHECK_FIELD(mfws_draw, count, 1336);
 CHECK_FIELD(mfws_draw, strip, 1340);
 _Static_assert(MFWS_OP_COLOR == 0 && MFWS_BLEND_NONE == 0 && MFWS_BLEND_STATE == 2 && MF_LOAD_CLEAR == 2,
                "draw and clear state");
-CHECK_FIELD(pectin_draw_ops, setup, 0);
-CHECK_LAYOUT(pectin_draw_ops, 24, 8);
-CHECK_FIELD(pectin_draw_ops, render, 8);
-CHECK_FIELD(pectin_draw_ops, session, 16);
-CHECK_FIELD(pectin_texture_ops, order, 0);
-CHECK_FIELD(pectin_texture_ops, foreign, 8);
-CHECK_FIELD(pectin_texture_ops, synced, 16);
-CHECK_FIELD(pectin_texture_ops, uploads, 24);
-CHECK_FIELD(pectin_texture_ops, cache, 32);
-CHECK_FIELD(pectin_texture_ops, pool, 40);
-CHECK_LAYOUT(pectin_texture_ops, 56, 8);
-CHECK_FIELD(pectin_texture_ops, allocator, 48);
+
+/* Shared V3D buffer, command record and receipt fields. */
+_Static_assert(MF_MAX_JOB_BOS == 64, "job BO capacity");
+
+_Static_assert(MF_FORMAT_BGRA8_UNORM == 0 && MF_FORMAT_RGBA8_UNORM == 1 && MF_FORMAT_R32_UINT == 2 &&
+               MF_FORMAT_RGBA16F == 3 && MF_FORMAT_BGR10A2_UNORM == 20, "raster formats");
+CHECK_LAYOUT(mf_bo, 72, 8);
+CHECK_FIELD(mf_bo, handle, 0);
+CHECK_FIELD(mf_bo, offset, 4);
+CHECK_FIELD(mf_bo, size, 8);
+CHECK_FIELD(mf_bo, map, 16);
+CHECK_FIELD(mf_bo, no_sync, 24);
+CHECK_FIELD(mf_bo, no_post_sync, 25);
+CHECK_FIELD(mf_bo, client_mapped, 26);
+CHECK_FIELD(mf_bo, shared_read, 27);
+CHECK_FIELD(mf_bo, binning, 28);
+CHECK_FIELD(mf_bo, upload_bytes, 32);
+CHECK_FIELD(mf_bo, name, 36);
+CHECK_FIELD(mf_bo, surface_id, 68);
+_Static_assert(offsetof(struct mf_draw, depth_enable) == 1008 && _Alignof(struct mf_draw) == 8, "draw prefix");
+CHECK_FIELD(mf_draw, pipeline, 0);
+CHECK_FIELD(mf_draw, vb.bo, 8);
+CHECK_FIELD(mf_draw, vb.offset, 16);
+CHECK_FIELD(mf_draw, vb.stride, 20);
+CHECK_FIELD(mf_draw, attr_offsets, 24);
+CHECK_FIELD(mf_draw, first_vertex, 88);
+CHECK_FIELD(mf_draw, vertex_count, 92);
+CHECK_FIELD(mf_draw, ubo_bo, 96);
+CHECK_FIELD(mf_draw, ubo_offset, 160);
+CHECK_FIELD(mf_draw, textures[0].surface, 192);
+CHECK_FIELD(mf_draw, textures[0].linear_filter, 200);
+CHECK_FIELD(mf_draw, textures[0].clamp_to_edge, 201);
+CHECK_FIELD(mf_draw, textures[0].sampler_explicit, 202);
+CHECK_FIELD(mf_draw, num_textures, 960);
+CHECK_FIELD(mf_draw, vp_x, 964);
+CHECK_FIELD(mf_draw, has_scissor, 980);
+CHECK_FIELD(mf_draw, sc_x0, 984);
+CHECK_FIELD(mf_draw, blend_custom, 1000);
+CHECK_FIELD(mf_draw, blend_src_rgb, 1001);
+CHECK_FIELD(mf_draw, write_disable, 1007);
+_Static_assert(sizeof(struct mf_rect) == sizeof(int[4]) && offsetof(struct mf_rect, x0) == 0 &&
+               offsetof(struct mf_rect, y0) == sizeof(int) && offsetof(struct mf_rect, x1) == 2 * sizeof(int) &&
+               offsetof(struct mf_rect, y1) == 3 * sizeof(int), "scanout damage rectangles");
+_Static_assert(sizeof(enum mf_load_action) == 4 && _Alignof(enum mf_load_action) == 4 && MF_LOAD_CLEAR == 2,
+               "native clear action");
+_Static_assert(MF_PART_FAILED == UINT64_MAX && _Alignof(uint64_t) == 8, "AIR receipt");
+_Static_assert(MF_PART_DONE == 1, "synchronous receipt");
+_Static_assert(MF_LOAD_LOAD == 1, "load action");
+_Static_assert(sizeof(struct mf_render_pipeline) == 256 && _Alignof(struct mf_render_pipeline) == 8,
+               "native pipeline array stride");
+
 #undef CHECK_LAYOUT
 #undef CHECK_FIELD
 #endif

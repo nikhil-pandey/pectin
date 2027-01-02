@@ -58,7 +58,7 @@ impl Inputs {
     /// texture slot, including any intervening slot without a sampler.
     pub(crate) unsafe fn references(&self, reads: &mut [SurfaceRef]) {
         for (out, source) in reads.iter_mut().zip(self.textures) {
-            // SAFETY: render.h checks the two identity words at offset zero.
+            // SAFETY: drawing.h checks the two identity words at offset zero.
             *out = unsafe { (*source).reference };
         }
     }
@@ -247,7 +247,7 @@ impl CoverageInputs {
         opaque: bool,
         clip: Rect,
     ) {
-        // SAFETY: render.h projects the admitted geometry and scratch arrays.
+        // SAFETY: The locked draw owns the geometry and scratch arrays.
         let coverage = unsafe { self.measure(count, opaque, clip) };
         let (touch, touched, full) = if coverage.touched < 0 {
             (core::ptr::from_ref(&clip).cast(), 1, core::ptr::null())

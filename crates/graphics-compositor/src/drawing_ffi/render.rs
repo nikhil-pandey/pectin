@@ -1,4 +1,4 @@
-//! render.h operations. A native frame keeps the client draw live. The
+//! A draw frame keeps the client draw live. The
 //! encoder holds the mapped stream addresses and optional tiled surface.
 
 use super::descriptor::{ClientDraw, Source};
@@ -35,10 +35,9 @@ impl Bound {
 
 type Device = *mut c_void;
 
-#[repr(C)]
-struct Blur {
-    device: Device,
-    streams: *const crate::storage_ffi::StreamStorage,
+pub(crate) struct Blur {
+    pub(crate) device: Device,
+    pub(crate) streams: *const crate::storage_ffi::StreamStorage,
 }
 
 impl Blur {
@@ -71,14 +70,13 @@ impl Blur {
     }
 }
 
-#[repr(C)]
-pub(super) struct Commands<'a> {
-    pub(super) textures: &'a Operations<'a>,
-    pipelines: &'a crate::pipeline_ffi::Pipelines,
-    job: &'a DrawJob,
-    blur: &'a Blur,
-    touch: *mut [Rect; crate::geometry::MAX_TRIANGLES],
-    full: *mut [Rect; crate::geometry::MAX_TRIANGLES / 2],
+pub(crate) struct Commands<'a> {
+    pub(crate) textures: &'a Operations<'a>,
+    pub(crate) pipelines: &'a crate::pipeline_ffi::Pipelines,
+    pub(crate) job: &'a DrawJob,
+    pub(crate) blur: &'a Blur,
+    pub(crate) touch: *mut [Rect; crate::geometry::MAX_TRIANGLES],
+    pub(crate) full: *mut [Rect; crate::geometry::MAX_TRIANGLES / 2],
 }
 
 // Only a nonempty emission can be tiled or encoded. Keep raw addresses,
@@ -312,8 +310,7 @@ impl Renderer for Encoder<'_> {
                         bound.samples,
                         self.stages.count as usize,
                     );
-                    let mix = (*order.finish).mix;
-                    crate::draw_plan_ffi::hash_draw(initial, plan, record, raster, &pixels, mix)
+                    crate::draw_plan_ffi::hash_draw(initial, plan, record, raster, &pixels)
                 };
                 jobs.state().open.hash = hash;
             }
@@ -373,16 +370,16 @@ impl Renderer for Encoder<'_> {
 }
 
 /// # Safety
-/// Hold g_lock. Supply render.h operations, a validated client draw, its
+/// Hold g_lock. Supply render operations, a validated client draw, its
 /// normalized stages and the same target key. Keep the disjoint client
-/// data, callbacks and order.h storage live throughout.
+/// data, callbacks and queue storage live throughout.
 pub(super) unsafe fn record(
     ops: &Commands<'_>,
     draw: Draw,
     stages: &Stages,
     target: Target,
 ) -> Result<bool, Failure> {
-    // SAFETY: The caller grants order.h access between native operations.
+    // SAFETY: The caller lends the queue exclusively between operations.
     let mut jobs = unsafe { ops.textures.order.driver() };
     let mut textures = SourceDraw {
         ops: ops.textures,
@@ -454,17 +451,3 @@ pub(crate) unsafe fn submit_clear(
         |quad| unsafe { ClientDraw::clear(ops, conn, dst, quad) },
     )
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    type Ops = Commands<'static>;
-    assert!(align_of::<Blur>() == 8);
-    assert!(offset_of!(Blur, device) == 0);
-    assert!(offset_of!(Blur, streams) == 8);
-    assert!(align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, textures) == 0);
-    assert!(offset_of!(Ops, pipelines) == 8 && offset_of!(Ops, job) == 16);
-    assert!(offset_of!(Ops, blur) == 24 && offset_of!(Ops, touch) == 32);
-    assert!(offset_of!(Ops, full) == 40 && size_of::<Ops>() == 48);
-    assert!(size_of::<Blur>() == 16);
-};

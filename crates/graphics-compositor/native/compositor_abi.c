@@ -1,22 +1,13 @@
-/* Native storage and platform calls for the Rust compositor. Adapted from
- * graphics/compositor/mfws.c at b2f5a42. All pointers in pectin_ws_context
- * are stationary. */
-#include "mfws.h"
-#include "batch.h"
+/* Mesa inline interfaces and platform operations for the Rust compositor.
+ * Adapted from graphics/compositor/mfws.c at b2f5a42. */
+#include "drawing.h"
 #include "params.h"
-#include "pool.h"
-#include "render.h"
-#include "runtime.h"
-#include "scanout.h"
 
 #include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include "mfv3d.h"
-#include "mfv3d_iokit.h"
 
 #include "compiler/nir/nir.h"
 #include "compiler/nir/nir_builder.h"
@@ -180,101 +171,14 @@ void (*const pectin_color_finish)(struct blob *) = blob_finish;
 
 #else
 
-static struct mf_device g_dev;
-static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static _Atomic bool g_inited;
-
-static struct pectin_recovery g_recovery = {.next_pause = 1000000000ull};
-static struct pectin_held_clear g_pclear;
-static struct mf_iokit g_kio;
-
-struct batch {
-   struct pectin_recording record;
-   struct mfws_surface dst;
-   struct mf_bo dst_bo;
-   struct mf_bo twin_bo;                /* onepass: the BGRA copy of dst, RT1 or a second store of RT0 */
-   struct mf_job job;
-   struct pectin_foreign foreign;
-   struct pectin_snapshot uploads[PECTIN_UPLOAD_SNAPSHOTS];
-   char blur[80];  /* perf: the batch's first MFWS_OP_BLUR draw (taps, sym, source, area, reach) */
-};
-_Static_assert(sizeof(struct batch) == 8272 && _Alignof(struct batch) == 8 &&
-               offsetof(struct batch, record) == 0 && offsetof(struct batch, dst) == 192 &&
-               offsetof(struct batch, dst_bo) == 376 && offsetof(struct batch, twin_bo) == 448 &&
-               offsetof(struct batch, job) == 520 && offsetof(struct batch, foreign) == 2680 &&
-               offsetof(struct batch, uploads) == 5888 && offsetof(struct batch, blur) == 8192,
-               "order_ffi.rs batch storage");
-static struct batch g_batch;
-static struct batch g_parked;
-static struct drawn g_drawn[256];
-
-struct sub_slot {
-   struct mf_job_pool pool;
-   struct mf_bo *blur_uif;  /* reused only after wait_slot_locked */
-   struct mf_bo *vb, *params;
-};
-_Static_assert(sizeof(struct sub_slot) == 80 && _Alignof(struct sub_slot) == 8 &&
-               offsetof(struct sub_slot, pool) == 0 && offsetof(struct sub_slot, blur_uif) == 56 &&
-               offsetof(struct sub_slot, vb) == 64 && offsetof(struct sub_slot, params) == 72,
-               "storage_ffi.rs submission slot");
-static struct sub_slot g_slots[24];
-_Static_assert(sizeof(g_slots) / sizeof(g_slots[0]) == sizeof(((struct pectin_flights *)0)->pending) / sizeof(bool),
-               "submission slot count");
-static struct pectin_flights g_queue = {.slots.parked = -1};
-static struct pectin_upload_pool g_uploads;
-static const struct pectin_stream_storage g_streams = {
-   .current = &g_queue.slots.current, .slots = g_slots, .compact = g_uploads.compact,
-};
-
-static struct {
-   struct pectin_snapshot snapshot;
-   bool used_in_batch;
-} g_big_cache;
-
-static const struct pectin_session g_session = {
-   .lock = &g_lock, .recovery = &g_recovery,
-};
-
-static const struct pectin_setup g_setup = {
-   .device = &g_dev, .client = &g_kio, .initialized = &g_inited, .slots = &g_queue.slots,
-   .streams = &g_streams,
-};
-
-static struct pectin_switches g_switches;
-
-static const struct pectin_order g_order;
-
-/* ---- shaders ---------------------------------------------------------------- */
-
-static uint32_t g_cprogs[31]; /* opcode lists seen, under g_lock */
-
-#include "pipeline.h"
-
-/* The locked cache owns the same slot in both arrays for the life of the device. */
-static struct pectin_pipeline_slot g_pipe_slots[PECTIN_PIPELINE_SLOTS];
-static struct mf_render_pipeline g_pipes[PECTIN_PIPELINE_SLOTS];
-_Static_assert(sizeof(struct mf_render_pipeline) == 256 && _Alignof(struct mf_render_pipeline) == 8,
-               "native pipeline array stride");
-
-static const struct pectin_pipelines g_pipelines = {
-   .programs = &g_cprogs, .slots = &g_pipe_slots, .device = &g_dev, .pipelines = g_pipes,
-};
-
-/* ---- batches ---------------------------------------------------------------- */
-
-static const struct pectin_wait_ops g_wait = {
-   .queue = &g_queue, .parts = &g_batch.record.parts,
-   .order = &g_order, .drawn = g_drawn, .recovery = &g_recovery,
-   .client = &g_kio,
-};
-
-static struct mfws_surface g_clear_dst; /* native surface for replay while g_pclear.active */
+pthread_mutex_t pectin_compositor_lock = PTHREAD_MUTEX_INITIALIZER;
+const bool pectin_ws_diagnostics = PECTIN_GRAPHICS_DIAGNOSTICS;
 
 /* Rust mixes initialized picture fields directly. Uploaded texels, unused
  * vertex attributes and reserved program tails may be unwritten. Keep the
  * native byte operation here for those mappings. */
-static uint64_t
-hash_bytes(uint64_t h, const void *data, size_t n)
+uint64_t
+pectin_mapped_hash(uint64_t h, const void *data, size_t n)
 {
    const uint8_t *p = data;
    while (n) {
@@ -289,76 +193,14 @@ hash_bytes(uint64_t h, const void *data, size_t n)
    return h ? h : 1;
 }
 
-static struct pectin_history g_synced;
-
-static const struct pectin_finish g_finish = {
-   .waits = &g_wait, .client = &g_dev.backend, .sources = &g_batch.foreign, .synced = &g_synced,
-   .target = &g_batch.dst_bo, .twin = &g_batch.twin_bo.handle, .mix = hash_bytes,
-   .uploads = &g_uploads,
-   .streams = &g_streams,
-   .job = &g_batch.job, .device = &g_dev, .job_failed = &g_batch.job.failed,
-};
-
-static const struct pectin_pool g_pool;
-static const struct pectin_order g_order = {
-   .queue = &g_queue, .held = &g_pclear,
-   .cache = &g_big_cache.used_in_batch, .load = &g_batch.job.load, .color = &g_batch.job.clear_color,
-   .switches = &g_switches, .switch_file = PECTIN_GRAPHICS_DIAGNOSTICS ? "/private/tmp/pectin_off" : NULL,
-   .open = &g_batch, .parked = &g_parked,
-   .pool = &g_pool, .finish = &g_finish,
-};
-
-static struct pectin_displays g_twins; /* onepass, under g_lock */
-
-static const struct pectin_pool g_pool = {
-   .order = &g_order, .displays = &g_twins,
-   .held = &g_clear_dst, .saved = &g_batch.dst, .streams = &g_streams,
-   .dst = &g_batch.dst_bo, .twin = &g_batch.twin_bo, .foreign_count = &g_batch.foreign.count, .blur = g_batch.blur,
-};
-
-static const struct pectin_upload_ops g_allocator = {.device = &g_dev};
-
-static const struct pectin_texture_ops g_textures = {
-   .order = &g_order, .foreign = &g_batch.foreign, .synced = &g_synced, .uploads = g_batch.uploads,
-   .cache = &g_big_cache.snapshot, .pool = &g_uploads, .allocator = &g_allocator,
-};
-
-static const struct pectin_draw_job g_draw_job = {
-   .job = &g_batch.job, .buffers = g_batch.job.bos, .count = &g_batch.job.bo_count,
-   .foreign = &g_batch.foreign.count, .second_store = &g_batch.job.color1_store, .copy = &g_batch.job.has_copy,
-   .streams = &g_streams,
-};
-
-static const struct pectin_blur_ops g_blur = {
-   .device = &g_dev,
-   .streams = &g_streams,
-};
-
-static struct mf_rect g_touch[512], g_full[256]; /* under g_lock */
-
-static const struct pectin_render_ops g_render = {
-   .textures = &g_textures, .job = &g_draw_job,
-   .blur = &g_blur,
-   .pipelines = &g_pipelines, .touch = &g_touch, .full = &g_full,
-};
-
-static const struct pectin_draw_ops g_draw = {
-   .setup = &g_setup, .render = &g_render, .session = &g_session,
-};
-
-static const struct pectin_scanout_ops g_scanout = {
-   .order = &g_order, .displays = &g_twins, .job = &g_draw_job,
-   .pipelines = &g_pipelines, .twin = &g_batch.twin_bo, .second = &g_batch.job.color1_out,
-};
-
-const struct pectin_context pectin_ws_context = {
-   .draw = &g_draw, .pool = &g_pool, .scanout = &g_scanout,
-};
+/* The native caller address belongs to the Metal call site. */
+void pectin_flush(uintptr_t caller);
+bool pectin_try_flush_for(uintptr_t caller, const uint32_t *handles, uint32_t count, bool diagnostics);
 
 void
 mfws_flush(void)
 {
-   pectin_flush(&pectin_ws_context, (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)));
+   pectin_flush((uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)));
 }
 
 /* Switch word in pectin_off: "clearkeep" makes this an ordinary mfws_flush again. */
@@ -366,7 +208,7 @@ void
 mfws_flush_for(const uint32_t *handles, unsigned n)
 {
    const uintptr_t caller = (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0));
-   if (!pectin_try_flush_for(&pectin_ws_context, caller, handles, n, PECTIN_GRAPHICS_DIAGNOSTICS))
+   if (!pectin_try_flush_for(caller, handles, n, PECTIN_GRAPHICS_DIAGNOSTICS))
       mfws_flush();
 }
 

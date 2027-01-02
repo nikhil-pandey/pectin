@@ -98,7 +98,7 @@ pub fn raster(format: i32, offset: u32, alpha: u32) -> Raster {
 pub struct Foreign {
     pub(crate) buffers: [Buffer; FOREIGN],
     generations: [u64; FOREIGN],
-    count: u32,
+    pub(crate) count: u32,
 }
 
 impl Foreign {
@@ -328,7 +328,7 @@ pub struct UploadPool {
     attempted: [bool; SLOTS as usize],
     cache: Handle,
     pub(crate) capacity: u32,
-    compact: [Handle; SLOTS as usize],
+    pub(crate) compact: [Handle; SLOTS as usize],
 }
 
 pub struct UploadSlot {

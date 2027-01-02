@@ -13,7 +13,7 @@ pub(crate) mod failure_test;
 mod frame;
 pub(crate) mod inputs;
 mod parameters;
-mod render;
+pub(crate) mod render;
 pub(crate) use render::submit_clear;
 #[cfg(native_shared_jobs)]
 pub mod shared;
@@ -33,15 +33,14 @@ use core::ptr::NonNull;
 pub(crate) use descriptor::Source;
 use descriptor::{ClientDraw, Draw};
 
-#[repr(C)]
-struct Operations<'a> {
-    order: &'a Native,
-    foreign: *mut Foreign,
-    synced: *const SyncHistory,
-    uploads: *mut [Snapshot; MAX_UPLOADS],
-    cache: *mut Snapshot,
-    pool: *mut UploadPool,
-    allocator: &'a UploadOps,
+pub(crate) struct Operations<'a> {
+    pub(crate) order: &'a Native,
+    pub(crate) foreign: *mut Foreign,
+    pub(crate) synced: *const SyncHistory,
+    pub(crate) uploads: *mut [Snapshot; MAX_UPLOADS],
+    pub(crate) cache: *mut Snapshot,
+    pub(crate) pool: *mut UploadPool,
+    pub(crate) allocator: &'a UploadOps,
 }
 
 impl Operations<'_> {
@@ -63,7 +62,7 @@ struct SourceDraw<'a> {
 
 impl Textures for SourceDraw<'_> {
     fn tables(&mut self) -> Tables<'_> {
-        // SAFETY: drawing.h lends disjoint initialized globals. This borrow
+        // SAFETY: The locked compositor lends disjoint initialized globals. This borrow
         // ends before any allocation, submission, copy or wait.
         unsafe {
             Tables {
@@ -137,10 +136,9 @@ impl Textures for SourceDraw<'_> {
     }
 }
 
-#[repr(C)]
 pub(crate) struct DrawOps<'a> {
     pub(crate) setup: &'a crate::runtime_ffi::Setup,
-    render: &'a render::Commands<'a>,
+    pub(crate) render: &'a render::Commands<'a>,
     pub(crate) session: &'a crate::runtime_ffi::Session,
 }
 
@@ -188,7 +186,7 @@ unsafe fn log_decline(number: u32, reason: &CStr, draw: Draw) {
 }
 
 /// # Safety
-/// Enter unlocked with a live client draw and the operations in drawing.h.
+/// Enter unlocked with a live client draw and the process-wide draw operations.
 /// Initialize the diagnostic metadata for both texture slots, even if unused.
 /// A non-null sequence output must stay writable until the call returns.
 pub(crate) unsafe fn submit(
@@ -220,7 +218,7 @@ pub(crate) unsafe fn submit(
 }
 
 /// # Safety
-/// Hold g_lock with the controller and client storage required by drawing.h.
+/// Hold g_lock with the controller and client draw storage.
 unsafe fn submit_locked(ops: &DrawOps<'_>, connection: u32, draw: Draw, alone: bool) -> ResultCode {
     // SAFETY: g_lock grants access between native operations.
     let mut jobs = unsafe { ops.render.textures.order.driver() };
@@ -243,19 +241,3 @@ unsafe fn submit_locked(ops: &DrawOps<'_>, connection: u32, draw: Draw, alone: b
         |number, reason| unsafe { log_decline(number, reason, draw) },
     )
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    type Request = DrawOps<'static>;
-    assert!(offset_of!(Request, setup) == 0 && align_of::<Request>() == 8);
-    assert!(size_of::<Request>() == 24 && offset_of!(Request, render) == 8);
-    assert!(offset_of!(Request, session) == 16);
-    type Ops = Operations<'static>;
-    assert!(align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, foreign) == 8);
-    assert!(offset_of!(Ops, synced) == 16 && offset_of!(Ops, uploads) == 24);
-    assert!(offset_of!(Ops, cache) == 32 && offset_of!(Ops, pool) == 40);
-    {
-        assert!(offset_of!(Ops, allocator) == 48 && size_of::<Ops>() == 56);
-    }
-};

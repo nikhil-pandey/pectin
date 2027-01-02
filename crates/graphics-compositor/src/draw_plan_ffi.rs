@@ -1,4 +1,4 @@
-//! draw_plan.h ABI for the WindowServer compositor. Every borrow is scoped
+//! Draw planning for the WindowServer compositor. Every borrow is scoped
 //! to one planning operation under g_lock, ending before submission or reuse.
 #![allow(
     unsafe_code,
@@ -14,10 +14,9 @@ use core::mem::MaybeUninit;
 
 // Borrow just the fields that the compositor needs. V3D checks the two
 // command lists on the original job, including its failure flag.
-#[repr(C)]
 pub(crate) struct DrawJob {
     pub(crate) active: ActiveJob,
-    streams: *const crate::storage_ffi::StreamStorage,
+    pub(crate) streams: *const crate::storage_ffi::StreamStorage,
 }
 
 impl DrawJob {
@@ -82,17 +81,13 @@ impl DrawJob {
     }
 }
 
-const _: () = {
-    use core::mem::offset_of;
-    assert!(align_of::<DrawJob>() == 8);
-    assert!(offset_of!(DrawJob, active) == 0);
-    assert!(offset_of!(DrawJob, streams) == 48);
-    assert!(size_of::<DrawJob>() == 56);
-};
-
 // Uploaded texels, unused vertex attributes and program tails can be
-// unwritten. Keep their native byte reads behind this single callback.
-pub(crate) type MappedMixer = unsafe extern "C" fn(u64, *const c_void, usize) -> u64;
+// unwritten. Keep their native byte reads isolated in compositor_abi.c.
+// SAFETY: This native mixer reads exactly the supplied byte range and
+// neither modifies nor retains the GPU mapping.
+unsafe extern "C" {
+    fn pectin_mapped_hash(hash: u64, bytes: *const c_void, size: usize) -> u64;
+}
 
 #[repr(C)]
 pub(crate) struct NativePixels {
@@ -153,7 +148,6 @@ pub(crate) unsafe fn hash_draw(
     record: &Record,
     raster: &Raster,
     source: &NativePixels,
-    mix: MappedMixer,
 ) -> u64 {
     let packed = core::array::from_fn(|slot| {
         let start = source.packed[slot];
@@ -175,7 +169,7 @@ pub(crate) unsafe fn hash_draw(
         sources: &source.sources,
     };
     plan.picture(initial, record, raster, pixels, |hash, bytes| {
-        // SAFETY: Each range is live for this synchronous call to hash_bytes.
-        unsafe { mix(hash, bytes.as_ptr().cast(), bytes.len()) }
+        // SAFETY: Each range is live for this synchronous call to pectin_mapped_hash.
+        unsafe { pectin_mapped_hash(hash, bytes.as_ptr().cast(), bytes.len()) }
     })
 }

@@ -1,4 +1,4 @@
-//! recording.h ABI. The compositor mutex serializes recording changes.
+//! The compositor mutex serializes recording changes.
 //! The AIR renderer observes a separate release/acquire handoff per receipt.
 #![allow(
     unsafe_code,
@@ -15,7 +15,7 @@ use crate::storage::Foreign;
 use crate::submission::Recovery;
 
 /// # Safety
-/// Supply the order.h controller under g_lock after a successful submit.
+/// Supply the job controller under g_lock after a successful submit.
 /// The closed recording owns valid pending receipts as in mfws.h. The
 /// initialized source wrappers and exclusive history are disjoint from
 /// controller state and remain untouched during the diagnostic query.

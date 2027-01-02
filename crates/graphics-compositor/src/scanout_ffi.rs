@@ -1,4 +1,4 @@
-//! scanout.h adapters. Keep native surfaces opaque until a request selects
+//! Keep native surfaces opaque until a request selects
 //! the active fields. All callbacks are synchronous under the compositor lock.
 #![allow(
     unsafe_code,
@@ -31,14 +31,13 @@ impl Scanout {
     }
 }
 
-#[repr(C)]
 pub(crate) struct Operations<'a> {
-    order: &'a Native,
+    pub(crate) order: &'a Native,
     pub(crate) displays: *mut Displays,
-    job: &'a DrawJob,
-    pipelines: &'a crate::pipeline_ffi::Pipelines,
-    twin: *mut crate::storage::Buffer,
-    second: *const bool,
+    pub(crate) job: &'a DrawJob,
+    pub(crate) pipelines: &'a crate::pipeline_ffi::Pipelines,
+    pub(crate) twin: *mut crate::storage::Buffer,
+    pub(crate) second: *const bool,
 }
 
 impl Operations<'_> {
@@ -132,7 +131,7 @@ impl Request for Call<'_> {
 
     fn store(&self, damage: &[Rect]) {
         // SAFETY: The exclusive conversion job owns its second target.
-        // display.h verifies the borrowed damage list's mf_rect layout.
+        // drawing.h verifies the borrowed damage list's mf_rect layout.
         unsafe {
             crate::v3d::store_scanout(
                 self.ops.job.active.job,
@@ -155,10 +154,10 @@ impl Request for Call<'_> {
 }
 
 /// # Safety
-/// Hold g_lock, supply scanout.h operations and lend the initialized display
+/// Hold g_lock, supply scanout operations and lend the initialized display
 /// table exclusively. Keep the display live while detach drains affected jobs.
 pub(crate) unsafe fn detach_scanout(ops: &Operations<'_>, initialized: bool, handle: u32) {
-    // SAFETY: The caller grants order.h access between native callbacks.
+    // SAFETY: The caller lends the queue exclusively between callbacks.
     let mut jobs = unsafe { ops.order.driver() };
     scanout::detach(&mut jobs, initialized, handle, || {
         // SAFETY: The open job is active after any parked job restoration.
@@ -169,7 +168,7 @@ pub(crate) unsafe fn detach_scanout(ops: &Operations<'_>, initialized: bool, han
 }
 
 /// # Safety
-/// Hold g_lock and supply scanout.h operations. The two surfaces remain live
+/// Hold g_lock and supply scanout operations. The two surfaces remain live
 /// for the call. For accepted damage, supply count readable int[4] entries
 /// disjoint from the order controller and the display table.
 pub(crate) unsafe fn copy_scanout(
@@ -180,7 +179,7 @@ pub(crate) unsafe fn copy_scanout(
     rects: *const Rect,
     count: i32,
 ) -> bool {
-    // SAFETY: The caller grants order.h access between native callbacks.
+    // SAFETY: The caller lends the queue exclusively between callbacks.
     let mut jobs = unsafe { ops.order.driver() };
     let call = Call {
         ops,
@@ -206,7 +205,7 @@ pub(crate) unsafe fn copy_scanout(
 }
 
 /// # Safety
-/// Hold g_lock and supply scanout.h operations, a live source raster and an
+/// Hold g_lock and supply scanout operations, a live source raster and an
 /// initialized, read-only display table. For accepted damage, supply count
 /// readable int[4] entries disjoint from native job state.
 pub(crate) unsafe fn present_scanout(
@@ -217,9 +216,9 @@ pub(crate) unsafe fn present_scanout(
     rects: *const Rect,
     count: i32,
 ) -> bool {
-    // SAFETY: The caller grants order.h access between native callbacks.
+    // SAFETY: The caller lends the queue exclusively between callbacks.
     let mut jobs = unsafe { ops.order.driver() };
-    // SAFETY: No callbacks in scanout.h change the pairing table.
+    // SAFETY: No scanout callbacks change the pairing table.
     let displays = unsafe { &*ops.displays };
     let call = Call {
         ops,
@@ -229,15 +228,3 @@ pub(crate) unsafe fn present_scanout(
     };
     scanout::present(&mut jobs, &call, displays, initialized, handle, count)
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    type Ops = Operations<'static>;
-    assert!(align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, displays) == 8);
-    {
-        assert!(offset_of!(Ops, job) == 16 && offset_of!(Ops, pipelines) == 24);
-        assert!(offset_of!(Ops, twin) == 32 && offset_of!(Ops, second) == 40);
-        assert!(size_of::<Ops>() == 48);
-    }
-};

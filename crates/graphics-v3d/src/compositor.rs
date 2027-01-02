@@ -1,5 +1,5 @@
 //! Access to the compositor's native device, command list and job storage.
-//! The compositor owns the underlying C records. Display completion can
+//! The compositor owns the underlying records. Display completion can
 //! wait on the stable IOKit client outside the compositor's queue lock.
 //! Keep raw pointers at that boundary and interpret them only in this crate.
 #![allow(
@@ -25,10 +25,28 @@ pub use crate::job::format::{BGRA8_UNORM, R8_UINT, RGBA16F};
 #[cfg(native_window_test)]
 pub use crate::offline_ffi::window;
 pub use crate::shader::builder::Builder as ShaderBuilder;
-pub use crate::shader::ffi::compile_compositor as compile_pipeline;
+pub use crate::shader::ffi::{RenderStorage, compile_compositor as compile_pipeline};
 pub use crate::shader::{
     set_variable_location, set_variable_smooth, variable_mode, variable_width,
 };
+
+/// Stationary compositor storage. Setup initializes the selected backend
+/// and owns its lifetime through all asynchronous submissions.
+#[repr(transparent)]
+pub struct DeviceStorage(MaybeUninit<Device>);
+
+#[repr(transparent)]
+pub struct ClientStorage(MaybeUninit<Client>);
+
+impl DeviceStorage {
+    /// # Safety
+    /// Supply stationary device storage. Read the returned slot only after
+    /// setup and keep the backend live through the end of each operation.
+    pub const unsafe fn backend(storage: *mut Self) -> *const *mut c_void {
+        // SAFETY: Take the field address without reading the device.
+        unsafe { &raw const (*storage.cast::<Device>()).backend }
+    }
+}
 
 /// Opaque, stationary mf_job_pool storage embedded in each submission slot.
 /// Only the V3D job implementation accesses the pool's fields.
@@ -40,7 +58,40 @@ pub struct PoolStorage(MaybeUninit<crate::job::render::Pool>);
 #[repr(transparent)]
 pub struct JobStorage(MaybeUninit<Job>);
 
+/// Addresses within the open recording. A parked job must be restored to
+/// this same address before reading its command lists or status fields.
+pub struct JobFields {
+    pub buffers: *const *mut c_void,
+    pub count: *const u32,
+    pub second_store: *const bool,
+    pub second: *const bool,
+    pub copy: *const bool,
+    pub load: *const u32,
+    pub color: *const [f32; 4],
+    pub failed: *const bool,
+}
+
 impl JobStorage {
+    /// # Safety
+    /// Supply stationary, aligned job storage. Only read initialized fields
+    /// under the compositor lock and limit BO access to the active prefix.
+    pub const unsafe fn fields(storage: *mut Self) -> JobFields {
+        let job = storage.cast::<Job>();
+        // SAFETY: These raw projections borrow no bytes of the inactive job.
+        unsafe {
+            JobFields {
+                buffers: (&raw const (*job).bos).cast(),
+                count: &raw const (*job).bo_count,
+                second_store: &raw const (*job).color1_store,
+                second: &raw const (*job).color1_out,
+                copy: &raw const (*job).has_copy,
+                load: &raw const (*job).load,
+                color: &raw const (*job).clear_color,
+                failed: &raw const (*job).failed,
+            }
+        }
+    }
+
     /// # Safety
     /// Own an initialized job exclusively. The encoder can trim trailing
     /// color targets when the retained pass has empty attachment slots.
@@ -90,18 +141,6 @@ pub unsafe fn job_view(open: *const JobStorage, selected: *const JobStorage) -> 
 
 mod target;
 pub use target::PipelineTarget;
-
-/// # Safety
-/// Supply a stationary native mf_render_pipeline array containing slot.
-pub unsafe fn pipeline_at(table: *mut c_void, slot: u32) -> *mut c_void {
-    // SAFETY: The caller has bounded the slot against this layout-checked array.
-    unsafe {
-        table
-            .cast::<crate::shader::RenderPipeline>()
-            .add(slot as usize)
-            .cast()
-    }
-}
 
 /// Build a description without accessing the borrowed mf_bo.
 pub fn raster(

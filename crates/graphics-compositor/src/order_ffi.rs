@@ -1,4 +1,4 @@
-//! order.h ABI. The native compositor lends its locked job storage anew
+//! The compositor lends its locked job storage anew
 //! between operations. A callback may replace either recording.
 #![allow(
     unsafe_code,
@@ -16,7 +16,13 @@ use crate::runtime_ffi::Session;
 use crate::schedule::HeldClear;
 use crate::storage::Buffer;
 use access::{Buffers, Incoming};
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_void};
+
+// SAFETY: The native renderer selects this immutable diagnostic setting
+// at build time, including for the production selective flush entry.
+unsafe extern "C" {
+    safe static pectin_ws_diagnostics: bool;
+}
 
 // The parked batch is a byte copy of the open batch. Its embedded BO
 // addresses still refer to the original. Never borrow this whole record.
@@ -24,11 +30,11 @@ use core::ffi::{CStr, c_char, c_void};
 pub(crate) struct BatchStorage {
     pub(crate) record: Recording,
     pub(crate) dst: crate::drawing_ffi::Source,
-    dst_bo: Buffer,
-    twin_bo: Buffer,
-    job: crate::v3d::JobStorage,
-    foreign: crate::storage::Foreign,
-    uploads: [crate::storage::Snapshot; crate::recording::MAX_UPLOADS],
+    pub(crate) dst_bo: Buffer,
+    pub(crate) twin_bo: Buffer,
+    pub(crate) job: crate::v3d::JobStorage,
+    pub(crate) foreign: crate::storage::Foreign,
+    pub(crate) uploads: [crate::storage::Snapshot; crate::recording::MAX_UPLOADS],
     pub(crate) blur: [u8; 80],
 }
 
@@ -41,18 +47,16 @@ const _: () = {
     assert!(offset_of!(BatchStorage, uploads) == 5888 && offset_of!(BatchStorage, blur) == 8192);
 };
 
-#[repr(C)]
 pub(crate) struct Native {
     pub(crate) open: *mut BatchStorage,
-    parked: *mut BatchStorage,
-    queue: *mut Queue,
-    held: *mut HeldClear,
-    cache: *mut bool,
+    pub(crate) parked: *mut BatchStorage,
+    pub(crate) queue: *mut Queue,
+    pub(crate) held: *mut HeldClear,
+    pub(crate) cache: *mut bool,
     pub(crate) load: *const u32,
     pub(crate) color: *const [f32; 4],
-    switches: *mut crate::runtime::Switches,
-    switch_file: *const c_char,
-    pool: *const crate::pool_ffi::Operations<'static>,
+    pub(crate) switches: *mut crate::runtime::Switches,
+    pub(crate) pool: *const crate::pool_ffi::Operations<'static>,
     pub(crate) finish: *const crate::flight_ffi::Finish<'static>,
 }
 
@@ -88,7 +92,7 @@ impl Native {
 
     /// # Safety
     /// Hold g_lock for this driver's lifetime. Grant exclusive access to the
-    /// state between synchronous native callbacks as specified by order.h.
+    /// state between synchronous operations under the compositor lock.
     /// Nested access may occur only while no state borrow is live.
     pub(crate) unsafe fn driver(&self) -> Driver<'_> {
         Driver(self)
@@ -98,7 +102,7 @@ impl Native {
 impl Jobs for Driver<'_> {
     fn state(&mut self) -> State<'_> {
         let native = self.0;
-        // SAFETY: order.h requires disjoint initialized globals under g_lock.
+        // SAFETY: The compositor owns disjoint initialized globals under g_lock.
         // The exclusive borrow of this driver ends before any native callback.
         // begin_color and mfws_clear initialize all four clear components for
         // MF_LOAD_CLEAR (2). Never inspect an inactive job's load or color.
@@ -124,15 +128,14 @@ impl Jobs for Driver<'_> {
     }
 
     fn off(&self, word: &CStr) -> bool {
-        let path = self.0.switch_file;
-        if path.is_null() {
+        if !pectin_ws_diagnostics {
             return false;
         }
         // SAFETY: The diagnostic build supplies a static terminated path.
         // The cache is exclusively available under g_lock through the read.
         unsafe {
             (*self.0.switches).off(self.clock(), word.to_bytes(), |bytes| {
-                crate::runtime_ffi::read_switches(CStr::from_ptr(path), bytes)
+                crate::runtime_ffi::read_switches(c"/private/tmp/pectin_off", bytes)
             })
         }
     }
@@ -204,7 +207,7 @@ struct View {
 
 impl View {
     /// # Safety
-    /// The caller supplies the completed native job projection in order.h.
+    /// The caller supplies the completed job at its original address.
     /// Inline BO addresses are relative to home even when the job is parked.
     /// External BOs and the read list must remain live during these queries.
     unsafe fn passes(&self, target: Raster, incoming: &Incoming<'_>) -> bool {
@@ -304,7 +307,7 @@ impl Native {
 }
 
 /// # Safety
-/// Supply locked order.h storage. The independent caller lends nreads
+/// Supply locked queue storage. The independent caller lends nreads
 /// initialized references through any read query. Null is valid at zero.
 pub(crate) unsafe fn submit_before(
     native: &Native,
@@ -325,7 +328,7 @@ pub(crate) unsafe fn submit_before(
 
 /// # Safety
 /// Enter without g_lock. Supply a synchronous, non-reentrant flush operation
-/// and a session with the compositor mutex required by runtime.h.
+/// and a session with the process-wide compositor mutex.
 unsafe fn timed_flush(session: &Session, caller: usize, work: impl FnOnce() -> bool) {
     // Start before acquiring the mutex to include any contention.
     let start = crate::now_ns();
@@ -336,7 +339,7 @@ unsafe fn timed_flush(session: &Session, caller: usize, work: impl FnOnce() -> b
 }
 
 /// # Safety
-/// Supply an unlocked session protecting the order.h storage. The caller
+/// Supply an unlocked session protecting the recording and queue storage. The caller
 /// address is an opaque performance key captured in the public native entry.
 pub(crate) unsafe fn flush(session: &Session, native: &Native, caller: usize) {
     // SAFETY: Only the locked body accesses the job state.
@@ -383,17 +386,3 @@ unsafe fn flush_for(native: &Native, handles: *const u32, count: u32) -> bool {
         held.needed(0, true, reads)
     })
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(align_of::<Native>() == 8);
-    assert!(offset_of!(Native, open) == 0 && offset_of!(Native, parked) == 8);
-    assert!(offset_of!(Native, queue) == 16 && offset_of!(Native, held) == 24);
-    assert!(offset_of!(Native, cache) == 32 && offset_of!(Native, load) == 40);
-    assert!(offset_of!(Native, color) == 48);
-    {
-        assert!(offset_of!(Native, pool) == 72 && offset_of!(Native, finish) == 80);
-        assert!(offset_of!(Native, switches) == 56 && offset_of!(Native, switch_file) == 64);
-        assert!(size_of::<Native>() == 88);
-    }
-};

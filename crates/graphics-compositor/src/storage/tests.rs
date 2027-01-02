@@ -8,7 +8,7 @@ use core::ptr::NonNull;
 
 #[test]
 fn target_formats_and_wrappers() {
-    // Native raster values in mfws.h order, checked against mfv3d.h in storage.h.
+    // Native raster values in mfws.h order, checked against mfv3d.h in drawing.h.
     let formats = [0, 1, 0, 0, 2, 3, 0, 0, 2, 2, 0, 20, 0, 0, 0, 0, 2];
     for (fmt, expected) in formats.into_iter().enumerate() {
         let r = raster(fmt as i32, u32::MAX - 1, 19);
