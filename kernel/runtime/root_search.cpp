@@ -2,7 +2,7 @@
 #include "addon_slot.h"
 #include "aes_accel.hpp"
 #include "keystore_identity.hpp"
-#include "bluetooth_cyw43455.hpp"
+#include "../../crates/kernel-runtime/native/vmm_identity.hpp"
 #include "boot_device.hpp"
 #include "cam_rp1_csi.hpp"
 #include "display_bcm2712.hpp"
@@ -36,6 +36,8 @@ extern "C" bool pectin_rtc_register(const mbox::property::Channel *, const uint3
                                     const uint32_t (*slots)[9]) noexcept;
 extern "C" bool pectin_nvram_register(uint32_t count, uint32_t d0, uint32_t d1, uint32_t meta,
                                       uint32_t sync, uint32_t read, uint32_t write) noexcept;
+extern "C" bool pectin_bluetooth_register(const mbox::property::Channel *, uint32_t (*revision)() noexcept,
+                                           bool (*ethernet)(uint8_t *) noexcept, const uint32_t (*slots)[16]) noexcept;
 extern "C" bool pectin_fan_init(const fan::Config *, const mbox::property::Channel *, const IoMapping *,
                                 uint64_t (*rp1_base)() noexcept) noexcept;
 namespace {
@@ -147,7 +149,20 @@ void connect_peripherals() {
     pectin_fan_init(&bootdev::cooling(), mbox::board_channel(), mbox::avs_mapping(), rp1::base);
     // Complete the WLAN probe before Bluetooth takes over the shared GPIO words.
     wifi::probe();
-    bt::register_bluetooth();
+    pectin_runtime_enable_bluetooth();
+    static constexpr uint32_t serial[16] = {
+        kpi::kVtableSlotsIORS232SerialStreamSync, kpi::kSlotGetMetaClass, kpi::kSlotFree, kpi::kSlotSerAttach,
+        kpi::kSlotSerAcquirePort, kpi::kSlotSerReleasePort, kpi::kSlotSerSetState, kpi::kSlotSerGetState,
+        kpi::kSlotSerWatchState, kpi::kSlotSerNextEvent, kpi::kSlotSerExecuteEvent, kpi::kSlotSerRequestEvent,
+        kpi::kSlotSerEnqueueEvent, kpi::kSlotSerDequeueEvent, kpi::kSlotSerEnqueueData, kpi::kSlotSerDequeueData,
+    };
+    static_assert([] {
+        for (unsigned i = 1; i < 16; ++i) {
+            if (serial[i] >= serial[0]) return false;
+        }
+        return true;
+    }());
+    pectin_bluetooth_register(mbox::board_channel(), mbox::cached_board_revision, eth::get_mac_address, &serial);
 }
 
 // The serial BSD startup path can retry root selection. Consume the one

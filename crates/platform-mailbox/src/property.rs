@@ -5,20 +5,6 @@ pub(crate) use pectin_platform_mailbox_channel::property::{frame, query, single}
 
 const RESPONSE: u32 = 0x8000_0000;
 
-// The caller reports the tag status even when transport fails. An answered
-// all-zero address is copied to the caller before it is rejected.
-pub(crate) fn board_mac(sender: &Sender<'_>) -> (u32, Option<[u8; 6]>) {
-    let mut words = [0; 8];
-    let success = single(&mut words, 0x10003, 0, false, |w| sender.send(w));
-    let status = words[4];
-    if !success || status & RESPONSE == 0 {
-        return (status, None);
-    }
-    let [a, b, c, d] = words[5].to_le_bytes();
-    let [e, f, ..] = words[6].to_le_bytes();
-    (status, Some([a, b, c, d, e, f]))
-}
-
 pub(crate) fn board_serial(sender: &Sender<'_>) -> u64 {
     let mut words = [0; 8];
     if !single(&mut words, 0x10004, 0, false, |w| sender.send(w))

@@ -6,6 +6,7 @@ BLUETOOTH_SRCS = [
     "src/ffi.rs",
     "src/ffi/boot.rs",
     "src/ffi/port.rs",
+    "src/ffi/register.rs",
     "src/ffi/uart.rs",
     "src/h4.rs",
     "src/hcd.rs",
@@ -24,7 +25,9 @@ rust_static_library(
     deps = [
         "//crates/driver-serial-stream",
         "//crates/kernel-iokit:registration",
+        "//crates/platform-bcm2712:aon",
         "//crates/platform-firmware",
+        "//crates/platform-mailbox-channel",
     ],
 )
 
@@ -45,7 +48,9 @@ rust_test(
     deps = [
         "//crates/driver-serial-stream",
         "//crates/kernel-iokit:registration",
+        "//crates/platform-bcm2712:aon",
         "//crates/platform-firmware",
+        "//crates/platform-mailbox-channel",
     ],
 )
 

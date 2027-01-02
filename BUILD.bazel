@@ -113,7 +113,6 @@ filegroup(
     testonly = True,
     srcs = [
         "drivers/audio/hdmi_audio_bcm2712.hpp",
-        "drivers/bluetooth/bluetooth_cyw43455.hpp",
         "drivers/camera/cam_rp1_csi.hpp",
         "drivers/camera/cam_rp1_regs.hpp",
         "drivers/display/display_bcm2712.hpp",

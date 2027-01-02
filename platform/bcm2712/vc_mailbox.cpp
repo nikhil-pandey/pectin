@@ -322,6 +322,7 @@ bool init() noexcept {
 }
 
 bool is_ready() noexcept { return g.ready; }
+uint32_t cached_board_revision() noexcept { return g.board_rev; }
 
 bool hevc_clocks_owned() noexcept {
     const bool is_bcm2712 = ((g.board_rev & (1u << 23)) != 0u) && (((g.board_rev >> 12) & 0xfu) == 4u);

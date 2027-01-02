@@ -1,4 +1,4 @@
-//! C linkage for firmware upload and native/h4.hpp. The port lock protects the wire state.
+//! UART service registration, kernel methods and private bring-up operations.
 #![allow(
     unsafe_code,
     reason = "C linkage, borrowed OSData and UART state, and the kernel panic trap"
@@ -17,6 +17,7 @@ macro_rules! log {
 
 mod boot;
 mod port;
+mod register;
 mod uart;
 
 use core::mem::{align_of, offset_of, size_of};

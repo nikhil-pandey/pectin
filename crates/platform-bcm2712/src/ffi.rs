@@ -15,7 +15,7 @@ use crate::identity::{self, BoardRevision};
 // SAFETY: Pin control callers supply the firmware board revision by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_board_is_d0(revision: u32) -> bool {
-    identity::is_d0(revision)
+    crate::is_d0(revision)
 }
 
 #[repr(C)]

@@ -1,7 +1,10 @@
 # CYW43455 Bluetooth
 
-The [bring-up thread](../../drivers/bluetooth/bluetooth_cyw43455.cpp) starts the
-[Rust firmware loader](src/ffi/boot.rs) before enabling UART interrupts. It checks the retained
+The [startup path](../../kernel/runtime/root_search.cpp) probes Wi-Fi before enabling Bluetooth. It supplies
+the [Rust service](src/ffi/register.rs) with the release's serial method slots, mailbox channel and native
+accessors for the cached board revision and Ethernet address. Class registration runs synchronously under
+the host module's load scope. The 1,048-byte service, serial vtable and rings live for the boot. A separate
+thread runs the [Rust firmware loader](src/ffi/boot.rs) before enabling UART interrupts. It checks the retained
 [HCD property](src/hcd.rs), releases it and maps only the fixed Stage 1 reservation with the
 [IOKit page mapper](../kernel-iokit/src/mmio.rs). The shared radio CRC reader verifies exactly 63,806 bytes.
 The loader selects the C0 or D0 pin layout once and power cycles GPIO 29 before each of up to two attempts.
@@ -11,11 +14,15 @@ before requesting its payload through the [shared radio reader](../platform-firm
 an aligned 32-bit device access, including the final partial word. After launch, Rust returns to 115,200 baud
 and reads the running firmware version.
 
-The driver then asks the board mailbox for the address and falls back to Ethernet if necessary. This happens
-between the two [Rust calls](src/ffi/boot.rs) because the mailbox uses its own Rust transport. Rust applies the
-original address adjustment when lookup succeeded, programs the address in little-endian order and verifies
-the operational 3 Mbps link. Rust accesses UARTA directly and shares the
-[ARM timer delay](../kernel-iokit/src/timer.rs) with the fan driver. XNU provides uptime, sleeps and logging.
+Rust samples the six [telemetry properties](../platform-mailbox-channel/src/lib.rs) before selecting
+the pin layout from the cached revision. After upload, the [MAC query](../platform-mailbox-channel/src/property.rs)
+checks the response and retains the returned bytes even for an all-zero address. The driver still tries
+Ethernet when the mailbox does not supply a usable address. It adjusts the last byte on success, programs
+the address in little-endian order and verifies the operational 3 Mbps link. UARTA uses the
+[ARM timer delay](../kernel-iokit/src/timer.rs) shared with the fan. XNU provides uptime, sleeps and logging.
+
+The UARTA handler masks the interrupt and wakes the worker under the IRQ lock. A failed enable or relay
+unregisters the handler. The driver starts the worker before publishing BLTH to IOSerialBSDClient.
 
 The receive loop drains each event and keeps the prefix that fits the caller's 16 or 32 scratch bytes. This avoids
 a freestanding copy that used XNU's reserved x18 register. Every caller can inspect the four-byte completion header.

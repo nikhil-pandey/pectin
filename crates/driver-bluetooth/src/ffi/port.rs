@@ -17,15 +17,8 @@ const _: () = {
     assert!(offset_of!(Session, acquired) == 26 && offset_of!(Session, active) == 27);
 };
 
-// SAFETY: The driver lends its zeroed session before service publication.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_initialize(session: &mut Session) -> u32 {
-    session.initialize()
-}
-
 // SAFETY: IOCreateThread receives the permanent service after IRQ setup.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_worker(context: *mut c_void) {
+pub(super) unsafe extern "C" fn worker(context: *mut c_void) {
     // SAFETY: This worker owns the sole UARTA pump for the entire boot.
     let io = unsafe { Uart::new(context.cast()) };
     let mut last_io = io.now();
@@ -33,8 +26,7 @@ unsafe extern "C" fn pectin_bluetooth_worker(context: *mut c_void) {
 }
 
 // SAFETY: The serial vtable supplies its initialized service and sleep flag.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_acquire(service: *mut Service, sleep: bool) -> i32 {
+pub(super) unsafe extern "C" fn acquire(service: *mut Service, sleep: bool) -> i32 {
     // SAFETY: All fields were installed before publication. The process
     // name is a local terminated copy, and the log reads a single flag.
     unsafe {
@@ -59,8 +51,7 @@ unsafe extern "C" fn pectin_bluetooth_acquire(service: *mut Service, sleep: bool
 }
 
 // SAFETY: The serial vtable supplies its initialized service.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_release(service: *mut Service) -> i32 {
+pub(super) unsafe extern "C" fn release(service: *mut Service) -> i32 {
     // SAFETY: Service and counters remain live after releasing the lock.
     unsafe {
         let io = Uart::new(service);
@@ -78,12 +69,7 @@ unsafe extern "C" fn pectin_bluetooth_release(service: *mut Service) -> i32 {
 }
 
 // SAFETY: The serial vtable supplies the service and two state masks.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_set_state(
-    service: *mut Service,
-    state: u32,
-    mask: u32,
-) -> i32 {
+pub(super) unsafe extern "C" fn set_state(service: *mut Service, state: u32, mask: u32) -> i32 {
     // SAFETY: The published service and its locks remain live.
     let io = unsafe { Uart::new(service) };
     if io.lock().with_port(|port| port.set(&io, state, mask)) {
@@ -94,16 +80,14 @@ unsafe extern "C" fn pectin_bluetooth_set_state(
 }
 
 // SAFETY: The serial vtable supplies the initialized service.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_get_state(service: *mut Service) -> u32 {
+pub(super) unsafe extern "C" fn get_state(service: *mut Service) -> u32 {
     // SAFETY: The published service and its locks remain live.
     let io = unsafe { Uart::new(service) };
     io.lock().with_port(|port| *port.flags)
 }
 
 // SAFETY: XNU lends an optional initialized, exclusively writable state word.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_watch(
+pub(super) unsafe extern "C" fn watch(
     service: *mut Service,
     state: Option<&mut u32>,
     mask: u32,
@@ -133,27 +117,20 @@ unsafe extern "C" fn pectin_bluetooth_watch(
 }
 
 // SAFETY: The serial vtable supplies the initialized service.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_next(service: *mut Service) -> u32 {
+pub(super) unsafe extern "C" fn next(service: *mut Service) -> u32 {
     // SAFETY: The published service and its locks remain live.
     let io = unsafe { Uart::new(service) };
     io.lock().with_port(|p| p.session.next(p.rx.count()))
 }
 
 // SAFETY: Both event arguments are scalars provided by IOSerialFamily.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_execute(service: *mut Service, event: u32, data: u32) -> i32 {
+pub(super) unsafe extern "C" fn execute(service: *mut Service, event: u32, data: u32) -> i32 {
     // SAFETY: The published service and its locks remain live.
     worker::execute(&unsafe { Uart::new(service) }, event, data)
 }
 
 // SAFETY: IOSerialFamily passes a null or writable event result.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_request(
-    service: *mut Service,
-    event: u32,
-    data: *mut u32,
-) -> i32 {
+pub(super) unsafe extern "C" fn request(service: *mut Service, event: u32, data: *mut u32) -> i32 {
     if data.is_null() {
         return BAD_ARGUMENT;
     }
@@ -167,8 +144,7 @@ unsafe extern "C" fn pectin_bluetooth_request(
 }
 
 // SAFETY: Queued events share the immediate event path, including its lock.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_enqueue_event(
+pub(super) unsafe extern "C" fn enqueue_event(
     service: *mut Service,
     event: u32,
     data: u32,
@@ -179,8 +155,7 @@ unsafe extern "C" fn pectin_bluetooth_enqueue_event(
 }
 
 // SAFETY: IOSerialFamily supplies optional writable event and byte outputs.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_dequeue_event(
+pub(super) unsafe extern "C" fn dequeue_event(
     service: *mut Service,
     kind: *mut u32,
     data: *mut u32,
@@ -227,8 +202,7 @@ unsafe extern "C" fn pectin_bluetooth_dequeue_event(
 
 // SAFETY: IOSerialFamily lends the immutable input and disjoint count
 // through the last possible wait. Neither is part of the UART state.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_enqueue(
+pub(super) unsafe extern "C" fn enqueue(
     service: *mut Service,
     bytes: *const u8,
     size: u32,
@@ -252,8 +226,7 @@ unsafe extern "C" fn pectin_bluetooth_enqueue(
 
 // SAFETY: IOSerialFamily lends the separate buffer and count exclusively
 // until the method returns. The caller consumes only the initialized prefix.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_dequeue(
+pub(super) unsafe extern "C" fn dequeue(
     service: *mut Service,
     bytes: *mut MaybeUninit<u8>,
     size: u32,

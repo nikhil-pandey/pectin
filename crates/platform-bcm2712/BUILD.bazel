@@ -13,6 +13,7 @@ rust_library(
     crate_name = "pectin_platform_bcm2712",
     edition = "2024",
     visibility = [
+        "//crates/driver-bluetooth:__pkg__",
         "//crates/driver-power:__pkg__",
         "//crates/driver-sdhci:__pkg__",
     ],

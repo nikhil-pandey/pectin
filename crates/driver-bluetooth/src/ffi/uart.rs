@@ -11,7 +11,7 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use pectin_kernel_iokit::Mapping;
 
-type Object = *mut c_void;
+pub(super) type Object = *mut c_void;
 const DATA: usize = 0;
 const ENABLE: usize = 4;
 const STATUS: usize = 0x14;
@@ -28,8 +28,8 @@ unsafe extern "C" {
     fn kpi_IOLockSleep(lock: Object, event: Object, kind: u32) -> i32;
     fn kpi_IOLockSleepDeadline(lock: Object, event: Object, deadline: u64, kind: u32) -> i32;
     fn kpi_IOLockWakeup(lock: Object, event: Object, single: bool);
-    fn kpi_IOSimpleLockLock(lock: Object);
-    fn kpi_IOSimpleLockUnlock(lock: Object);
+    pub(super) fn kpi_IOSimpleLockLock(lock: Object);
+    pub(super) fn kpi_IOSimpleLockUnlock(lock: Object);
     fn kpi_ml_set_interrupts_enabled(enable: bool) -> bool;
     fn kpi_clock_get_uptime(time: *mut u64);
     fn kpi_absolutetime_to_nanoseconds(time: u64, result: *mut u64);
@@ -50,26 +50,26 @@ unsafe extern "C" {
 #[repr(C)]
 pub(super) struct Service {
     base: [MaybeUninit<u8>; 256],
-    lock: Object,
+    pub(super) lock: Object,
     pub(super) pinctrl: Mapping,
     pub(super) gpio: Mapping,
     pub(super) uart: Mapping,
-    rx: *mut [MaybeUninit<u8>; RX],
+    pub(super) rx: *mut [MaybeUninit<u8>; RX],
     rx_head: u32,
     rx_tail: u32,
     rx_count: u32,
-    tx: *mut [MaybeUninit<u8>; TX],
+    pub(super) tx: *mut [MaybeUninit<u8>; TX],
     tx_head: u32,
     tx_tail: u32,
     tx_count: u32,
-    flags: u32,
-    session: Session,
+    pub(super) flags: u32,
+    pub(super) session: Session,
     bluetool: AtomicBool,
-    ready: bool,
-    irq_enabled: bool,
-    pending: bool,
-    irq_lock: Object,
-    irq_nub: Object,
+    pub(super) ready: bool,
+    pub(super) irq_enabled: bool,
+    pub(super) pending: bool,
+    pub(super) irq_lock: Object,
+    pub(super) irq_nub: Object,
     packet: [u8; 264],
     used: u32,
     receiver: H4Receive,
@@ -81,7 +81,7 @@ pub(super) struct Service {
     state_chan: u32,
     rx_chan: u32,
     tx_chan: u32,
-    worker_chan: u32,
+    pub(super) worker_chan: u32,
     total_tx: AtomicU64,
     total_rx: AtomicU64,
 }

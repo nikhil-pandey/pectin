@@ -11,4 +11,6 @@ crate-type = ["staticlib"]
 [dependencies]
 pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-driver-serial-stream = { path = "../driver-serial-stream" }
+pectin-platform-bcm2712 = { path = "../platform-bcm2712", default-features = false }
+pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }
 pectin-platform-firmware = { path = "../platform-firmware" }

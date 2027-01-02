@@ -20,6 +20,7 @@ rust_library(
     crate_name = "pectin_platform_mailbox_channel",
     edition = "2024",
     visibility = [
+        "//crates/driver-bluetooth:__pkg__",
         "//crates/driver-display:__pkg__",
         "//crates/driver-power:__pkg__",
         "//crates/driver-gpu:__pkg__",

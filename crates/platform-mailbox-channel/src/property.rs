@@ -5,6 +5,20 @@
 
 const RESPONSE: u32 = 0x8000_0000;
 
+// The caller reports the tag status even when transport fails. An answered
+// all-zero address is copied to the caller before it is rejected.
+pub fn board_mac(send: impl FnMut(&mut [u32]) -> bool) -> (u32, Option<[u8; 6]>) {
+    let mut words = [0; 8];
+    let success = single(&mut words, 0x10003, 0, false, send);
+    let status = words[4];
+    if !success || status & RESPONSE == 0 {
+        return (status, None);
+    }
+    let [a, b, c, d] = words[5].to_le_bytes();
+    let [e, f, ..] = words[6].to_le_bytes();
+    (status, Some([a, b, c, d, e, f]))
+}
+
 pub fn frame(words: &[u32], tag: u32, capacity: u32, required: u32) -> bool {
     let [size, response, id, bytes, flags, data @ .., end] = words else {
         return false;

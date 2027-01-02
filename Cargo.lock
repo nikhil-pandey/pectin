@@ -184,7 +184,9 @@ version = "0.1.0"
 dependencies = [
  "pectin-driver-serial-stream",
  "pectin-kernel-iokit",
+ "pectin-platform-bcm2712",
  "pectin-platform-firmware",
+ "pectin-platform-mailbox-channel",
 ]
 
 [[package]]

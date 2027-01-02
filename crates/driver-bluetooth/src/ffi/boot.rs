@@ -10,13 +10,13 @@ type Object = *mut c_void;
 
 // SAFETY: These declarations match the 26B131 bindings in darwin_abi.hpp.
 unsafe extern "C" {
-    fn kpi_IOBSDRegistryEntryForDeviceTree(path: *const c_char) -> Object;
+    pub(super) fn kpi_IOBSDRegistryEntryForDeviceTree(path: *const c_char) -> Object;
     fn kpi_IORegistryEntry_copyProperty(entry: Object, name: *const c_char) -> Object;
-    fn kpi_OSMetaClassBase_metaCast(object: Object, name: *const c_char) -> Object;
+    pub(super) fn kpi_OSMetaClassBase_metaCast(object: Object, name: *const c_char) -> Object;
     fn kpi_OSData_getLength(data: Object) -> u32;
     fn kpi_OSData_getBytesNoCopy(data: Object) -> *const u8;
-    fn kpi_OSObject_release(object: Object);
-    fn kpi_ml_io_map(physical: u64, bytes: u64) -> usize;
+    pub(super) fn kpi_OSObject_release(object: Object);
+    pub(super) fn kpi_ml_io_map(physical: u64, bytes: u64) -> usize;
     fn kpi_IOSleep(ms: u32);
 }
 
@@ -49,8 +49,7 @@ fn valid_handoff() -> bool {
 
 // SAFETY: The bring-up thread supplies its own initialized IoMapping. It
 // only lends the result to upload after this function validates the CRC.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_map_hcd(image: &mut Mapping) -> bool {
+pub(super) unsafe fn map_hcd(image: &mut Mapping) -> bool {
     if !valid_handoff()
         || !image.map(hcd::ADDRESS.into(), hcd::SIZE as usize, |start, length| {
             // SAFETY: The page plan covers only the fixed Stage 1 reservation.
@@ -198,10 +197,9 @@ unsafe fn replace(region: &Mapping, offset: usize, mask: u32, value: u32) {
     }
 }
 
-// SAFETY: The native thread lends permanent initialized mappings before
+// SAFETY: The startup thread lends permanent initialized mappings before
 // interrupt registration. GPIOs 24–27 select UARTA, GPIO 29 remains GPIO.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_pins(service: *const Service, d0: bool) {
+pub(super) unsafe fn pins(service: *const Service, d0: bool) {
     // SAFETY: Both revisions map 64 bytes. Only RX and CTS get pull-ups.
     unsafe {
         let pins = &(*service).pinctrl;
@@ -216,9 +214,8 @@ unsafe extern "C" fn pectin_bluetooth_pins(service: *const Service, d0: bool) {
 }
 
 // SAFETY: The bring-up thread owns the mapped GIO and UART and supplies
-// the verified HCD from pectin_bluetooth_map_hcd through both attempts.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_upload(service: *const Service, image: &Mapping) -> bool {
+// the verified HCD from map_hcd through both attempts.
+pub(super) unsafe fn upload(service: *const Service, image: &Mapping) -> bool {
     const BT_ON: u32 = 1 << 29;
     // SAFETY: GIO bank 0 controls BT_ON. Select push-pull, drive low for
     // 50 ms and let the controller start for 150 ms after asserting power.
@@ -240,12 +237,7 @@ unsafe extern "C" fn pectin_bluetooth_upload(service: *const Service, image: &Ma
 
 // SAFETY: The same thread lends its six initialized address bytes after
 // mailbox and Ethernet lookup, still before UART interrupt registration.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_finish(
-    service: *const Service,
-    mac: &[u8; 6],
-    found: bool,
-) -> bool {
+pub(super) unsafe fn finish(service: *const Service, mac: &[u8; 6], found: bool) -> bool {
     // SAFETY: The initialized UART window remains exclusively owned here.
     unsafe { boot::finish(&Controller(&(*service).uart), *mac, found) }
 }

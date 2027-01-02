@@ -262,7 +262,8 @@ pub unsafe extern "C" fn pectin_mailbox_board_mac(
     output: &mut MaybeUninit<[u8; 6]>,
     response: Option<&mut MaybeUninit<u32>>,
 ) -> bool {
-    let (status, address) = property::board_mac(&sender);
+    let (status, address) =
+        pectin_platform_mailbox_channel::property::board_mac(|words| sender.send(words));
     if let Some(response) = response {
         response.write(status);
     }

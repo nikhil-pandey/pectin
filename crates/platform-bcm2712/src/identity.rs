@@ -8,16 +8,6 @@ pub(crate) const MIN_PRODUCT_NAME_CAPACITY: u32 = 32;
 
 pub(crate) struct BoardRevision(u32);
 
-/// Select the smaller D0 pin controller from the model and PCB fields.
-/// Like platform.hpp, this also accepts a revision without the new-format bit.
-pub(crate) fn is_d0(revision: u32) -> bool {
-    match (revision >> 4) & 0xff {
-        0x17 => revision & 0xf != 0, // Pi 5 revision 1.1 and later
-        0x18..=0x1a => true,         // CM5, Pi 500 and CM5 Lite
-        _ => false,
-    }
-}
-
 // Inlining the literal prefixes turns some copies into calls to the target's
 // memcpy, which clobbers XNU's reserved x18. Keep a single bounded byte loop.
 #[inline(never)]

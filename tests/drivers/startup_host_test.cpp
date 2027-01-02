@@ -150,7 +150,12 @@ extern "C" bool pectin_fan_init(const fan::Config *, const mbox::property::Chann
     return record("fan");
 }
 void wifi::probe() noexcept { record("wifi"); }
-bool bt::register_bluetooth() noexcept { return record("bt"); }
+uint32_t mbox::cached_board_revision() noexcept { return 0; }
+bool eth::get_mac_address(uint8_t *) noexcept { return false; }
+extern "C" bool pectin_bluetooth_register(const mbox::property::Channel *, uint32_t (*)() noexcept,
+                                           bool (*)(uint8_t *) noexcept, const uint32_t (*)[16]) noexcept {
+    return record("bt");
+}
 uint64_t bootdev::root_resolved(const char *path) noexcept {
     assert(path == name && strcmp(path, "disk0s4") == 0);
     record("media");

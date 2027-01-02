@@ -107,6 +107,7 @@ struct EdidMode {
 bool prepare() noexcept;
 bool init() noexcept;
 bool is_ready() noexcept;
+uint32_t cached_board_revision() noexcept;
 // Switches the HEVC and ISP clocks on, once per start, after the caller has
 // validated the device tree. Then the decoder's version and registers are valid.
 [[nodiscard]] bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept;

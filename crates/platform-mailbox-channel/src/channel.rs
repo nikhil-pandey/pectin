@@ -133,6 +133,11 @@ impl Mailbox for Channel {
 }
 
 impl Channel {
+    /// Snapshot availability before issuing a complete telemetry sequence.
+    pub fn ready(&self) -> bool {
+        (self.ready)()
+    }
+
     /// Vote for one HEVC or ISP clock after the native owner has claimed
     /// both. Only the rate request must recheck the thermal limit. The
     /// predicate runs under the mailbox lock and must never reenter it.
