@@ -546,15 +546,9 @@ void service_link_quality(NativeStation &station, int16_t rssi, uint64_t now) no
 
 bool start_firmware(NativeStation &station) noexcept {
     auto &endpoint = station.endpoint;
-    if (!pectin_wifi_identify(&station.radio.transport, true)) return false;
-    station.host.begin_firmware_probe();
-    if (!pectin_wifi_start_radio(station.radio.worker(), &station.firmware.mapping(), &station.descriptor,
-                                 endpoint.address) ||
-        !pectin_wifi_link_prepare(station.radio.worker(), receive_frame, on_roam_started, &station)) return false;
     station.tx_service = {endpoint.lock, &endpoint.tx, &endpoint.tx_rings, &station.tx_ok, &endpoint.tx_packets};
-    station.radio.state.service = &station.tx_service;
-    pectin_wifi_initial_channels(station.radio.worker(), &endpoint);
-    return true;
+    return pectin_wifi_start_firmware(station.radio.worker(), &station.firmware.mapping(), &station.descriptor,
+                                      &endpoint, &station.tx_service, receive_frame, on_roam_started, &station);
 }
 
 // The firmware halted or the bus stopped answering. Tells macOS that the connection is gone, starts the

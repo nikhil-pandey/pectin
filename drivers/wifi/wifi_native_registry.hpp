@@ -91,7 +91,10 @@ static_assert(static_cast<uint32_t>(kIOReturnOffline) == 0xe00002d9u);
 static_assert(static_cast<uint32_t>(kIOReturnError) == 0xe00002bcu);
 static_assert(offsetof(StationEndpoint, wcl) == 13752 && offsetof(StationEndpoint, pool) == 13776);
 
-extern "C" void pectin_wifi_initial_channels(LinkWorker, StationEndpoint *) noexcept;
+extern "C" void pectin_wifi_board_address(const StationEndpoint *, uint8_t *) noexcept;
+extern "C" bool pectin_wifi_start_firmware(LinkWorker, const IoMapping *, const FirmwareDescriptor *,
+                                           StationEndpoint *, const TxService *, ControlLink::ReceiveData,
+                                           ControlLink::RoamStarted, void *) noexcept;
 extern "C" bool pectin_wifi_service_power(LinkWorker, StationEndpoint *) noexcept;
 extern "C" void pectin_wifi_service_country(LinkWorker, StationEndpoint *) noexcept;
 extern "C" void pectin_wifi_service_address(LinkWorker, StationEndpoint *) noexcept;

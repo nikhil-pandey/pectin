@@ -130,6 +130,17 @@ the worker verifies firmware 7.45.265 and the board MAC, then sends regulatory d
 The optional passive probe owns a separate DAT1 filter and registration. It completes teardown before releasing
 the controller buffers, including on partial interrupt setup or scan failure.
 
+[Native firmware startup](src/link_ffi/station/endpoint.rs) follows `wifi_native_boot.cpp` at `ad5e0632`.
+Both startup and restart identify the controller, renew the deadline and read the verified board MAC before
+uploading the firmware. The worker installs the receiver, roam handler and Skywalk service only after station
+configuration succeeds. The polling loop still renews its own deadline through the native host interface.
+
+The two native address getters may run during restart. The previous implementation copied six bytes without
+synchronizing with the upload's output slot. Rust uses relaxed byte atomics on both sides because these getters
+publish no other state and their callers have no verified sleeping contract. The initial registration reads the
+address before restart is possible. The layout and publication point are unchanged. A getter could still observe
+a mix of old and new bytes if the board MAC changes during a read. Check this during final hardware verification.
+
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
 [Power, address and country requests](src/link_ffi/station/endpoint.rs) follow the same sequence as
 `drivers/wifi/wifi_native_boot.cpp` at `120255f4`. Rust borrows only the selected fields of the 26B131 endpoint.

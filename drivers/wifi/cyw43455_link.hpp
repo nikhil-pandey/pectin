@@ -70,7 +70,6 @@ static_assert(kSdpcmHeader == 12 && kBcdcHeader == 16 && kControlPayloadMax == 2
 static_assert(kStationFrameMax == 1514 && kStationFrameHead == 16 && kSdioF2Block == 512);
 static_assert(sdpcm_round_block(kStationFrameHead + kStationFrameMax) == 1536);
 
-extern "C" bool pectin_wifi_identify(LinkTransport *, bool keep_alp) noexcept;
 extern "C" void pectin_wifi_link_close(LinkTransport *) noexcept;
 
 struct LinkWorker;
@@ -172,7 +171,6 @@ static_assert(unsigned(ControlLink::TxRing::Idle) == 0 && unsigned(ControlLink::
 static_assert(unsigned(ControlLink::TxRing::Retry) == 2 && sizeof(ControlLink::TxRing) == 1);
 extern "C" bool pectin_wifi_link_join(LinkWorker, ByteView ssid, ByteView rsn, const uint8_t *bssid,
                                       StationBss *, bool sae, bool open, bool has_pmk, native::WclJoinPlan *) noexcept;
-extern "C" bool pectin_wifi_start_radio(LinkWorker, const IoMapping *, const FirmwareDescriptor *, uint8_t *mac) noexcept;
 extern "C" bool pectin_wifi_link_service(LinkWorker) noexcept;
 extern "C" bool pectin_wifi_link_set_ccmp_key(LinkWorker, bool pairwise, unsigned index,
                                               const uint8_t *key, const uint8_t *rsc) noexcept;
@@ -188,9 +186,6 @@ extern "C" unsigned pectin_wifi_link_association_rsn(LinkWorker, uint8_t *, uint
 extern "C" bool pectin_wifi_link_confirm_roam(LinkWorker, StationBss *, uint8_t *, unsigned *) noexcept;
 // The firmware still holds the association, so it received a beacon within its beacon timeout.
 extern "C" bool pectin_wifi_link_confirms_peer(LinkWorker) noexcept;
-extern "C" bool pectin_wifi_link_prepare(LinkWorker, ControlLink::ReceiveData,
-                                         ControlLink::RoamStarted, void *) noexcept;
-
 static_assert(unsigned(ControlLink::Station::Joining) == 1 && unsigned(ControlLink::Station::Associated) == 2 &&
               unsigned(ControlLink::Station::Connected) == 3 && sizeof(ControlLink::Station) == 1);
 static_assert(unsigned(ControlLink::Tx::Sent) == 0 && unsigned(ControlLink::Tx::Blocked) == 1 &&

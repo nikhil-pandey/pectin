@@ -200,20 +200,14 @@ impl Image<'_> {
     }
 }
 
-/// # Safety
-/// The mapping and descriptor must be the verified firmware pair from
-/// boot, covering the entire image including its final padded word.
-pub(super) unsafe fn upload(
-    mut bus: Backplane<'_>,
-    mapping: &Mapping,
-    descriptor: &Descriptor,
-    mac: &mut MaybeUninit<[u8; 6]>,
-) -> Option<u32> {
+// Verify the exact production bundle and device before consulting the
+// firmware tree for the board address sent in this upload.
+pub(super) fn firmware_address(device: u16, descriptor: &Descriptor) -> Option<[u8; 6]> {
     if descriptor.binary_bytes != 609309
         || descriptor.nvram_bytes != 2074
         || descriptor.clm_bytes != 2676
         || descriptor.crc32 != 0xce06ea3c
-        || bus.host.device != 0x4345
+        || device != 0x4345
     {
         // SAFETY: Literal diagnostic without conversions.
         unsafe {
@@ -231,7 +225,19 @@ pub(super) unsafe fn upload(
         }
         return None;
     };
-    mac.write(address);
+    Some(address)
+}
+
+/// # Safety
+/// The mapping and descriptor must be the verified firmware pair from
+/// boot, covering the entire image including its final padded word. Pass
+/// the address returned by firmware_address for this device and image.
+pub(super) unsafe fn upload(
+    mut bus: Backplane<'_>,
+    mapping: &Mapping,
+    descriptor: &Descriptor,
+    address: &[u8; 6],
+) -> Option<u32> {
     // SAFETY: Literal diagnostic without conversions.
     unsafe {
         log_words(c"[pectin:wifi] board Wi-Fi MAC verified from FDT\n", &[]);
@@ -269,7 +275,7 @@ pub(super) unsafe fn upload(
         mapping,
         descriptor,
     };
-    if ram == 0 || image.upload(&mut bus, ram, &address).is_none() {
+    if ram == 0 || image.upload(&mut bus, ram, address).is_none() {
         return None;
     }
     let vector = image.word(0);

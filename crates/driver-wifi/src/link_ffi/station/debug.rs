@@ -256,10 +256,12 @@ pub(in crate::link_ffi) unsafe fn start(
                 events: &raw mut (*station).events,
             };
             let mut active = Active::new(&link);
-            let mut mac = MaybeUninit::uninit();
-            if active.start_radio(image, descriptor, &mut mac) && active.configure() {
+            if let Some(mac) = active.board_address(descriptor)
+                && active.start_radio(image, descriptor, &mac)
+                && active.configure()
+            {
                 let inbox = (*station).inbox.get();
-                (*inbox).mac = mac.assume_init();
+                (*inbox).mac = mac;
                 (*station).events.context = (&raw mut (*station).inbox).cast();
                 if network::attach(station) {
                     pectin_kernel_iokit::log_words(

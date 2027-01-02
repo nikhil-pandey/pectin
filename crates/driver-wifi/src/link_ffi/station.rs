@@ -203,6 +203,7 @@ impl Active<'_> {
     }
 }
 
+#[cfg(any(native_wifi_link, not(feature = "debug-station")))]
 impl Worker {
     /// # Safety
     /// Supply the live exclusive controller as for service. Keep all callback
@@ -231,20 +232,6 @@ impl Worker {
         events.context = context;
         true
     }
-}
-
-// SAFETY: The native station retains its callback records
-// until shutdown, including after a failed station preparation.
-#[cfg(target_os = "none")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_prepare(
-    worker: Worker,
-    input: Receive,
-    roam: Option<Roam>,
-    context: Context,
-) -> bool {
-    // SAFETY: The caller owns the controller and the callbacks as a unit.
-    unsafe { worker.prepare(input, roam, context) }
 }
 
 impl Active<'_> {

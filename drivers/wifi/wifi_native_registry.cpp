@@ -246,7 +246,7 @@ template <typename T, typename P> void stop_capture_service(T *object, P *provid
 
 IOReturn controller_address(const void *, uint8_t *address) noexcept {
     if (!address) return kIOReturnBadArgument;
-    mem_copy(address, registry.endpoint->address, sizeof(registry.endpoint->address));
+    pectin_wifi_board_address(registry.endpoint, address);
     return kIOReturnSuccess;
 }
 
@@ -387,7 +387,7 @@ IOReturn station_set_mac_address(void *self, const uint8_t *mlo_addrs) noexcept 
 IOReturn station_hw_addr(void *, uint8_t *data) noexcept {
     if (!data) return kIOReturnBadArgument;
     store_le32(data, 1);
-    mem_copy(data + 4, registry.endpoint->address, sizeof(registry.endpoint->address));
+    pectin_wifi_board_address(registry.endpoint, data + 4);
     return kIOReturnSuccess;
 }
 

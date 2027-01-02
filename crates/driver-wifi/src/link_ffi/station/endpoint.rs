@@ -9,6 +9,7 @@ use crate::wcl_ffi::{self, Target};
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
+use core::sync::atomic::{AtomicU8, Ordering};
 use pectin_kernel_iokit::log_words;
 
 #[cfg(not(feature = "debug-station"))]
@@ -24,7 +25,7 @@ type Object = *mut c_void;
 #[repr(C)]
 struct Fields {
     lock: Object,
-    address: [u8; 6],
+    address: [AtomicU8; 6],
     radio_address: [u8; 6],
     pending_address: [u8; 6],
     mac_pending: bool,
@@ -59,6 +60,7 @@ struct Fields {
 struct Endpoint(UnsafeCell<Fields>);
 
 const _: () = {
+    assert!(size_of::<AtomicU8>() == 1 && align_of::<AtomicU8>() == 1);
     assert!(size_of::<Endpoint>() == 17944 && align_of::<Endpoint>() == 8);
     assert!(offset_of!(Fields, lock) == 0 && offset_of!(Fields, address) == 8);
     assert!(offset_of!(Fields, radio_address) == 14 && offset_of!(Fields, pending_address) == 20);
@@ -98,13 +100,24 @@ impl Endpoint {
         unsafe { &(*self.0.get()).wcl }
     }
 
+    // Registry getters can run during a restart and need no other
+    // state from the worker. Keep their existing byte-wise snapshots
+    // without taking a sleeping lock or racing ordinary Rust accesses.
+    fn address(&self) -> &[AtomicU8; 6] {
+        // SAFETY: The station owns this fixed array until registry teardown.
+        // During registration the initial publication has already finished.
+        unsafe { &(*self.0.get()).address }
+    }
+
     fn publish_channels(&self, channels: &Inventory, initial: bool) {
         self.locked(|fields| {
             // SAFETY: Radio address and channel inventory publication are
             // serialized with the registry's per-interface getters.
             unsafe {
                 if initial {
-                    (*fields).radio_address = (*fields).address;
+                    for (dst, src) in (*fields).radio_address.iter_mut().zip(self.address()) {
+                        *dst = src.load(Ordering::Relaxed);
+                    }
                 }
                 let current = &mut (*fields).channels;
                 current.count = channels.count;
@@ -143,11 +156,58 @@ fn inventory(worker: &Worker, endpoint: &Endpoint, initial: bool) {
     }
 }
 
-// SAFETY: Startup and restart retain the prepared radio and the initialized
-// endpoint until the controller inventory has been published.
+// SAFETY: The two native getters provide distinct writable six-byte
+// output slots and hold the registered endpoint alive for the copy.
+#[cfg(not(feature = "debug-station"))]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_initial_channels(worker: Worker, endpoint: &Endpoint) {
+unsafe extern "C" fn pectin_wifi_board_address(
+    endpoint: &Endpoint,
+    out: &mut [MaybeUninit<u8>; 6],
+) {
+    for (dst, src) in out.iter_mut().zip(endpoint.address()) {
+        dst.write(src.load(Ordering::Relaxed));
+    }
+}
+
+// Native startup and restart from wifi_native_boot.cpp at ad5e0632.
+// SAFETY: The station owns a fresh controller, the verified mapping and
+// all worker records through teardown. Only the native receiver, roam
+// handler and Skywalk service keep the stable station context after return.
+#[cfg(not(feature = "debug-station"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_wifi_start_firmware(
+    worker: Worker,
+    image: &pectin_kernel_iokit::Mapping,
+    descriptor: &crate::firmware::Descriptor,
+    endpoint: &Endpoint,
+    service: *const super::Service,
+    input: super::Receive,
+    roam: super::Roam,
+    context: super::Context,
+) -> bool {
+    let mut active = Active::new(&worker);
+    if !crate::backplane_ffi::identify(active.transport().split().1, true) {
+        return false;
+    }
+    active.transport().split().1.host.begin_probe();
+    let Some(mac) = active.board_address(descriptor) else {
+        return false;
+    };
+    // Publish immediately after reading the board MAC, before CR4 halt,
+    // just as the original upload's output slot did on a later failure.
+    for (dst, value) in endpoint.address().iter().zip(mac) {
+        dst.store(value, Ordering::Relaxed);
+    }
+    // SAFETY: All firmware and callback inputs belong to this pinned
+    // station. The service becomes reachable only after configuration.
+    if !unsafe {
+        active.start_radio(image, descriptor, &mac) && worker.prepare(input, Some(roam), context)
+    } {
+        return false;
+    }
+    active.events().service = service;
     inventory(&worker, endpoint, true);
+    true
 }
 
 // SAFETY: Called only by the station worker on its current radio. The

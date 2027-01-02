@@ -1,19 +1,11 @@
 //! CYW43455 startup, regulatory data and diagnostic probe from
 //! drivers/wifi/cyw43455_firmware.cpp at 93214c84.
-use super::{Active, Transport, Worker};
+use super::{Active, Worker};
 use crate::backplane_ffi;
 use crate::boot_ffi;
 use crate::dat1_ffi::{self, Filter, Registration};
 use crate::firmware::Descriptor;
-use core::mem::MaybeUninit;
 use pectin_kernel_iokit::{Mapping, log_words};
-
-// SAFETY: The worker owns the initialized or restarted host and fresh card
-// state. A successful EROM read publishes the discovered core records.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_identify(transport: &mut Transport, keep_alp: bool) -> bool {
-    backplane_ffi::identify(transport.split().1, keep_alp)
-}
 
 impl Active<'_> {
     fn version_matches(&mut self, mac: &[u8; 6]) -> bool {
@@ -114,14 +106,19 @@ impl Active<'_> {
         true
     }
 
+    pub(super) fn board_address(&mut self, descriptor: &Descriptor) -> Option<[u8; 6]> {
+        backplane_ffi::firmware_address(self.transport().split().1.host.device, descriptor)
+    }
+
     /// # Safety
     /// The worker owns this new controller and its identified host. The
     /// mapping covers the entire descriptor and the final aligned word.
+    /// Supply the board address validated for this controller and bundle.
     pub(super) unsafe fn start_radio(
         &mut self,
         image: &Mapping,
         descriptor: &Descriptor,
-        mac: &mut MaybeUninit<[u8; 6]>,
+        mac: &[u8; 6],
     ) -> bool {
         let (_, bus) = self.transport().split();
         // SAFETY: The station holds its validated mapping throughout startup.
@@ -140,9 +137,8 @@ impl Active<'_> {
             }
             return false;
         }
-        // SAFETY: A successful upload wrote the six-byte board address and
-        // checked the binary, NVRAM and CLM sizes in this live mapping.
-        unsafe { self.version_matches(mac.assume_init_ref()) && self.load_clm(image, descriptor) }
+        // SAFETY: The verified binary, NVRAM and CLM sizes describe this live mapping.
+        self.version_matches(mac) && unsafe { self.load_clm(image, descriptor) }
     }
 
     fn probe_scan(&mut self, irq: bool) -> bool {
@@ -179,19 +175,6 @@ impl Active<'_> {
     }
 }
 
-// SAFETY: The station owns the identified host, mapped firmware and
-// independent six-byte output through the synchronous startup sequence.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_start_radio(
-    worker: Worker,
-    image: &Mapping,
-    descriptor: &Descriptor,
-    mac: &mut MaybeUninit<[u8; 6]>,
-) -> bool {
-    // SAFETY: The station holds both the controller and validated image.
-    unsafe { Active::new(&worker).start_radio(image, descriptor, mac) }
-}
-
 /// # Safety
 /// The diagnostic owner pins the host and card until the probe
 /// returns. The original mapping and validated descriptor remain live.
@@ -203,9 +186,11 @@ pub(super) unsafe fn probe_radio(
     irq: bool,
 ) -> bool {
     let mut active = Active::new(&worker);
-    let mut mac = MaybeUninit::uninit();
-    // SAFETY: The probe has a fresh controller and an exclusive MAC slot.
-    if !unsafe { active.start_radio(image, descriptor, &mut mac) } {
+    let Some(mac) = active.board_address(descriptor) else {
+        return false;
+    };
+    // SAFETY: The probe holds this verified image and its identified controller.
+    if !unsafe { active.start_radio(image, descriptor, &mac) } {
         return false;
     }
     !scan || active.probe_scan(irq)
