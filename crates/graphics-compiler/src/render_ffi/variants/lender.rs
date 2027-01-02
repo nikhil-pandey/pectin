@@ -175,7 +175,8 @@ impl Context<'_> {
                             super::fragment::compile(job, self.pipeline, key);
                         }
                         PackXr => {
-                            let Ok(output) = instructions::run(ops.open, job, Kind::Xr) else {
+                            let mask = u32::from((*p).color[0].write_mask);
+                            let Ok(output) = instructions::run((*frame).fs, Kind::Xr, mask) else {
                                 return false;
                             };
                             packed = output;
@@ -185,13 +186,15 @@ impl Context<'_> {
                             v3d::NirOptimization::EliminateDeadCode.run((*frame).fs);
                             v3d::NirOptimization::RemoveDeadOutputs.run((*frame).fs);
                         }
-                        FlipPoints => return instructions::run(ops.open, job, Kind::Point).is_ok(),
+                        FlipPoints => {
+                            return instructions::run((*frame).fs, Kind::Point, 0).is_ok();
+                        }
                         FreeFragment => nir_ffi::ralloc_free((*frame).fs),
                         FreeVertex => nir_ffi::ralloc_free((*frame).vs),
                         CloneVertex => {
                             (*frame).vs = super::clone_vertex(self.pipeline);
                             v3d::NirOptimization::LowerReturns.run((*frame).vs);
-                            return instructions::run(ops.open, job, Kind::Base).is_ok();
+                            return instructions::run((*frame).vs, Kind::Base, 0).is_ok();
                         }
                         LowerFragment => return nir_ffi::textures(ops.open, job, Kind::Fragment),
                         LowerVertex => return nir_ffi::textures(ops.open, job, Kind::Vertex),

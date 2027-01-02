@@ -56,7 +56,7 @@ pub(crate) enum Jump {
 // SAFETY: compiler_abi.c verifies the live builder and indices, and exposes
 // Mesa's inline operations. Only the address of the GLSL singleton is used.
 unsafe extern "C" {
-    static glsl_type_builtin_uint: u8;
+    pub(crate) static glsl_type_builtin_uint: u8;
     pub(crate) fn nir_local_variable_create(
         implementation: Ptr,
         ty: *const c_void,

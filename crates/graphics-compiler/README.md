@@ -353,8 +353,10 @@ The [Rust builders](src/sampling_nir/primitives.rs) insert each immediate before
 reports progress to Mesa for every function, including those without a replacement.
 [Render instructions](src/render_ffi/variants/instructions.rs) replace base vertex reads, flip point coordinates
 and reuse one output for all valid XR stores. An invalid XR store fails the variant after the traversal.
-Rust checks the variable mode before reading its location and reads the tile component only for a constant
-target of zero. The [attribute passes](src/render_ffi/variants/attributes.rs) check both point outputs before
+These passes use the [shared Mesa variable accessors](../graphics-v3d/src/shader/nir/variables.rs) and
+[intrinsic operands](src/sampling_nir/lower/intrinsic.rs). They check the variable mode before reading its
+location and read the tile component only for a constant target of zero. The
+[attribute passes](src/render_ffi/variants/attributes.rs) check both point outputs before
 loading the size, then restore its width before storing it and reading the position. Stencil lowering visits
 each output in list order and preserves the sample mask in the shader's written-output bits. The
 [shader variable walk](../graphics-v3d/src/shader/nir/variables.rs) keeps each output linked through the last mode change.

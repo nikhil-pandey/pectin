@@ -411,8 +411,9 @@ SAMPLE_INLINE(scalar_is_intrinsic);
 SAMPLE_INLINE(scalar_as_intrinsic);
 SAMPLE_INLINE(scalar_is_const);
 SAMPLE_INLINE(scalar_as_float);
-SAMPLE_INLINE(intrinsic_get_var);
 #endif
+SAMPLE_INLINE(intrinsic_get_var);
+SAMPLE_INLINE(intrinsic_component);
 #undef SAMPLE_INLINE
 
 typedef struct _nir_load_tlb_color_brcm_indices sample_tile;
@@ -1027,33 +1028,28 @@ const qos_class_t pectin_compile_unspecified = QOS_CLASS_UNSPECIFIED;
 const qos_class_t pectin_compile_interactive = QOS_CLASS_USER_INTERACTIVE;
 const int pectin_compile_detached = PTHREAD_CREATE_DETACHED;
 
-/* Metal BGR10_XR uses B:G:R in bits 0:10:20 and has no alpha.
- * Use a single uint tile word. The AIR template stays format-independent
- * for disk caching. Specialize its clone before V3D lowers shader I/O. */
-#include "render_pass.h"
+_Static_assert(nir_var_shader_in == 4 && nir_var_shader_out == 8 && VARYING_SLOT_PNTC == 25 &&
+               FRAG_RESULT_DATA0 == 4 && GLSL_TYPE_FLOAT == 2, "Mesa render intrinsic fields");
 
 struct rp_compile_job {
-   struct rp_render_source source;
    struct lower_ctx lower;
    struct mfrp_pipeline *p;
    struct rp_variant *v;
    nir_shader *fs, *vs;
 };
-_Static_assert(sizeof(struct rp_compile_job) == 192 && _Alignof(struct rp_compile_job) == 8 &&
-               offsetof(struct rp_compile_job, source) == 0 &&
-               offsetof(struct rp_compile_job, lower) == 16 && offsetof(struct rp_compile_job, p) == 160 &&
-               offsetof(struct rp_compile_job, v) == 168 && offsetof(struct rp_compile_job, fs) == 176 &&
-               offsetof(struct rp_compile_job, vs) == 184,
+_Static_assert(sizeof(struct rp_compile_job) == 176 && _Alignof(struct rp_compile_job) == 8 &&
+               offsetof(struct rp_compile_job, lower) == 0 && offsetof(struct rp_compile_job, p) == 144 &&
+               offsetof(struct rp_compile_job, v) == 152 && offsetof(struct rp_compile_job, fs) == 160 &&
+               offsetof(struct rp_compile_job, vs) == 168,
                "render variant compilation frame");
 
 _Static_assert(VARYING_SLOT_POS == 0 && VARYING_SLOT_PSIZ == 12 && FRAG_RESULT_STENCIL == 1 &&
                FRAG_RESULT_SAMPLE_MASK == 3, "Mesa output locations");
 
 /* The selected render stage lends its shader and original binding table.
- * Rust invokes Mesa's instruction or intrinsic pass on that shader. */
+ * Rust lowers texture instructions on that shader. */
 enum {
    PECTIN_NIR_FRAGMENT = 1, PECTIN_NIR_VERTEX = 2,
-   PECTIN_NIR_XR = 8, PECTIN_NIR_POINT = 9, PECTIN_NIR_BASE = 10,
 };
 struct pectin_nir_pass {
    nir_shader *shader;
@@ -1086,18 +1082,6 @@ rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
          .tex_mem_base = RP_UBO_VS_TEX, .tex_param_base = 0, .err = v->err, .err_size = sizeof(v->err),
       };
       *pass = (struct pectin_nir_pass){job->vs, &job->lower};
-      break;
-   case PECTIN_NIR_XR:
-      job->source = (struct rp_render_source){ &rp_render_ops, job->p->color[0].write_mask };
-      *pass = (struct pectin_nir_pass){job->fs, &job->source};
-      break;
-   case PECTIN_NIR_POINT:
-      job->source = (struct rp_render_source){ .ops = &rp_render_ops };
-      *pass = (struct pectin_nir_pass){job->fs, &job->source};
-      break;
-   case PECTIN_NIR_BASE:
-      job->source = (struct rp_render_source){ .ops = &rp_render_ops };
-      *pass = (struct pectin_nir_pass){job->vs, &job->source};
       break;
    default: abort();
    }

@@ -350,7 +350,7 @@ pub struct Color {
     pub(crate) pixel_format: u32,
     blend: u8,
     factors: Blend,
-    write_mask: u8,
+    pub(crate) write_mask: u8,
 }
 
 #[repr(C)]

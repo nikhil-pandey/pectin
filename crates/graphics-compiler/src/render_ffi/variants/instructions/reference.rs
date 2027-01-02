@@ -2,9 +2,10 @@
 //! 1666b124 (graphics/compiler/mfcs.c at 9ae9698 and 38e8def). This pass
 //! keeps its own packing state and emits its own pre-optimization graph.
 
-use super::{Alu, Def, Kind, Open, Scratch, Source, nir_ffi};
-use core::ffi::CStr;
-use core::mem::MaybeUninit;
+use super::{
+    Alu, Def, Inputs, Kind, Scratch, instruction, nir_def_rewrite_uses_after_instr, nir_ffi,
+    pectin_ib_store_var, variable_location, variable_mode, variable_type, word_output,
+};
 
 fn half<'a>(b: Alu<'a>, value: Def<'a>) -> Def<'a> {
     let packed = b.pack_half_2x16_split(value, b.imm_float(0.));
@@ -54,87 +55,77 @@ fn pack<'a>(b: Alu<'a>, rgba: Def<'a>, mask: u32) -> Def<'a> {
 /// Lend the original shader and its private cursor for this complete pass.
 /// Kind selects the original vertex or fragment stage and matching operands.
 pub(in crate::render_ffi::variants) unsafe fn expected(
-    open: Open,
-    job: Scratch,
+    shader: Scratch,
     kind: Kind,
     mask: u32,
 ) -> (bool, bool) {
     let mut packed = None;
     let mut invalid = false;
-    // SAFETY: Only render intrinsics are visited. The immutable native
-    // table belongs to this pass. Each edit consumes the current instruction
-    // before the cursor advances, retaining only its newly created output.
+    // SAFETY: This reference traversal owns the original shader. Keep
+    // only its new XR output between visits, never an unlinked instruction.
     unsafe {
-        let pass = nir_ffi::begin(open, job, kind);
-        let context = pass.context;
-        pass.run(|b, instr| {
-            let ops = (*context.cast::<Source<'_>>()).ops;
-            let intrinsic = CStr::from_ptr((ops.intrinsic)(instr)).to_bytes();
+        nir_ffi::Pass::intrinsics(shader).run(|b, instr| {
+            let input = Inputs::new(instr);
+            let intrinsic = input.name();
             if matches!(kind, Kind::Base) {
                 if intrinsic != b"load_base_vertex" {
                     return false;
                 }
                 b.before(instr);
-                (ops.replace)(instr, b.parameter(0, 1));
+                instruction::remove(instr, Some(b.parameter(0, 1)));
                 return true;
             }
-            let mut mode = 0;
             if matches!(kind, Kind::Point) {
                 if intrinsic != b"load_deref" {
                     return false;
                 }
-                let Some(var) = (ops.variable)(instr, &mut mode) else {
-                    return false;
-                };
-                if mode != 4 || (ops.location)(var) != 25 {
+                let var = input.variable();
+                if var.is_null() || variable_mode(var) != 4 || variable_location(var) != 25 {
                     return false;
                 }
-                let mut channels = 0;
-                let value = (ops.point)(instr, &mut channels);
-                if channels != 2 {
+                let value = input.result();
+                if value.shape().0 != 2 {
                     return false;
                 }
-                (ops.after)(b.nir, instr);
+                b.after(instr);
                 let x = b.channel(value, 0);
                 let y = b.fsub_imm(1., b.channel(value, 1));
-                (ops.rewrite_after)(value, b.vec2(x, y));
+                let adjusted = b.vec2(x, y);
+                nir_def_rewrite_uses_after_instr(value, adjusted, adjusted.instruction());
                 return true;
             }
             if intrinsic == b"load_tlb_color_brcm" {
-                let mut target = 0;
-                if !(ops.target)(instr, &mut target) || target != 0 {
+                if input.unsigned(0) != Some(0) {
                     return false;
                 }
                 b.before(instr);
-                let component = (ops.component)(instr);
-                (ops.tile)(instr, fetch(b, component));
+                let component = input.component();
+                instruction::remove(instr, Some(fetch(b, component)));
                 return true;
             }
             if intrinsic != b"store_deref" {
                 return false;
             }
-            let Some(var) = (ops.variable)(instr, &mut mode) else {
-                return false;
-            };
-            if mode != 8 || (ops.location)(var) != 4 {
+            let var = input.variable();
+            if var.is_null() || variable_mode(var) != 8 || variable_location(var) != 4 {
                 return false;
             }
-            let mut source = MaybeUninit::uninit();
-            (ops.color)(instr, var, &mut source);
-            let source = source.assume_init();
-            if source.base != 2
-                || source.components < 3
-                || source.bits != 32
-                || source.write_mask & 7 != 7
+            let rgba = input.value(1);
+            let (components, bits) = rgba.shape();
+            if nir_ffi::glsl_base_type(variable_type(var)) != 2
+                || components < 3
+                || bits != 32
+                || input.write_mask() & 7 != 7
             {
                 invalid = true;
                 return false;
             }
             b.before(instr);
             if packed.is_none() {
-                packed = (ops.output)(b.nir, 4);
+                packed = word_output(b, 4);
             }
-            (ops.store)(b.nir, instr, packed.unwrap(), pack(b, source.rgba, mask));
+            pectin_ib_store_var(b.nir, packed.unwrap().as_ptr(), pack(b, rgba, mask), 1);
+            instruction::remove(instr, None);
             true
         });
     }

@@ -22,7 +22,6 @@ unsafe extern "C" {
     safe static pectin_sample_inline_intrinsic_align_mul: unsafe extern "C" fn(*mut c_void) -> u32;
     safe static pectin_sample_inline_intrinsic_align_offset:
         unsafe extern "C" fn(*mut c_void) -> u32;
-    safe static pectin_sample_inline_intrinsic_write_mask: unsafe extern "C" fn(*mut c_void) -> u32;
 }
 
 struct Access<'a> {
@@ -60,7 +59,7 @@ impl<'a> Access<'a> {
                 base: pectin_sample_inline_intrinsic_base(raw) as u32,
                 alignment: pectin_sample_inline_intrinsic_align_mul(raw),
                 offset: pectin_sample_inline_intrinsic_align_offset(raw),
-                full: !store || pectin_sample_inline_intrinsic_write_mask(raw) == mask(value),
+                full: !store || inputs.write_mask() == mask(value),
                 store,
             })
         }

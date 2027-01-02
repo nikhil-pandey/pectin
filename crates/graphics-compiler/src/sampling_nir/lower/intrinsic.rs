@@ -47,6 +47,9 @@ const _: () = {
 // intrinsic identifiers and takes the addresses of Mesa's inline operations.
 unsafe extern "C" {
     static nir_intrinsic_infos: [Info; 965];
+    safe static pectin_sample_inline_intrinsic_write_mask: unsafe extern "C" fn(Ptr) -> u32;
+    safe static pectin_sample_inline_intrinsic_get_var: unsafe extern "C" fn(Ptr, u32) -> Ptr;
+    safe static pectin_sample_inline_intrinsic_component: unsafe extern "C" fn(Ptr) -> u32;
     safe static pectin_texture_load_ubo: u32;
     safe static pectin_load_shared: u32;
     safe static pectin_store_shared_op: u32;
@@ -122,6 +125,38 @@ impl<'a> Inputs<'a> {
             NonNull::new(self.source(source).value).expect("linked intrinsic operand"),
             PhantomData,
         )
+    }
+
+    /// # Safety
+    /// Select a live result-producing intrinsic. Keep its definition
+    /// linked through the last consumer of this value.
+    pub(crate) unsafe fn result(&self) -> Def<'a> {
+        // SAFETY: Header matches Mesa's inline intrinsic destination.
+        let slot = unsafe { &raw mut (*self.instruction.cast::<Header>()).definition };
+        // SAFETY: Only an intrinsic with a live destination reaches here.
+        unsafe { Def::from_raw(slot.cast()).expect("intrinsic result") }
+    }
+
+    /// # Safety
+    /// The first operand must be a dereference. A non-null result is
+    /// borrowed from this same shader until the variable is removed.
+    pub(crate) unsafe fn variable(&self) -> Ptr {
+        // SAFETY: Only a checked load_deref or store_deref reaches here.
+        unsafe { pectin_sample_inline_intrinsic_get_var(self.instruction, 0) }
+    }
+
+    /// # Safety
+    /// Select a store operation with a write-mask index.
+    pub(crate) unsafe fn write_mask(&self) -> u32 {
+        // SAFETY: The generated operation supplies the requested index.
+        unsafe { pectin_sample_inline_intrinsic_write_mask(self.instruction) }
+    }
+
+    /// # Safety
+    /// Select an operation with a component index.
+    pub(crate) unsafe fn component(&self) -> u32 {
+        // SAFETY: The generated operation supplies the requested index.
+        unsafe { pectin_sample_inline_intrinsic_component(self.instruction) }
     }
 
     pub(crate) fn shared_store(&self) -> Option<bool> {

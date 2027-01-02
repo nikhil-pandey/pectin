@@ -75,26 +75,25 @@ impl Shader {
         // SAFETY: The original builder is no longer borrowed. Its shader
         // and the clone receive disjoint builders and traversal state.
         let graphs = unsafe { pectin_attribute_clone(self.0, mask) };
-        let ops = graphs.ops;
         // SAFETY: Each stage selects the same initialized shader in both
         // jobs. Complete each pass before acquiring the next cursor.
         unsafe {
             match kind {
                 Kind::Base => {
-                    instructions::expected(ops.open, graphs.original, kind, 0);
-                    instructions::run(ops.open, graphs.clone, kind).unwrap();
+                    instructions::expected(graphs.reference, kind, 0);
+                    instructions::run(graphs.lowered, kind, 0).unwrap();
                     attributes::reference::point(graphs.reference);
                     attributes::point(graphs.lowered);
                 }
                 Kind::Point => {
                     attributes::reference::stencil(graphs.reference, step);
                     attributes::stencil(graphs.lowered, step);
-                    instructions::expected(ops.open, graphs.original, kind, 0);
-                    instructions::run(ops.open, graphs.clone, kind).unwrap();
+                    instructions::expected(graphs.reference, kind, 0);
+                    instructions::run(graphs.lowered, kind, 0).unwrap();
                 }
                 Kind::Xr => {
-                    let expected = instructions::expected(ops.open, graphs.original, kind, mask);
-                    let result = instructions::lower(ops.open, graphs.clone, kind);
+                    let expected = instructions::expected(graphs.reference, kind, mask);
+                    let result = instructions::lower(graphs.lowered, kind, mask);
                     assert_eq!(
                         result, expected,
                         "XR output state mismatch variant={variant} mask={mask}"

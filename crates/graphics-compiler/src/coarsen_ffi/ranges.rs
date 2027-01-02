@@ -14,8 +14,9 @@ use crate::nir_ffi::next_instruction;
 use crate::sampling_nir::{
     imageblock::{nir_pop_if, nir_push_if},
     instruction::{
-        self, Body, Cursor, nir_cf_extract, nir_cf_reinsert, pectin_sample_inline_before_impl,
-        pectin_sample_inline_before_instr, pectin_sample_inline_builder_at,
+        self, Body, Cursor, nir_cf_extract, nir_cf_reinsert, pectin_sample_inline_after_instr,
+        pectin_sample_inline_before_impl, pectin_sample_inline_before_instr,
+        pectin_sample_inline_builder_at,
     },
 };
 use core::ffi::c_void;
@@ -30,7 +31,6 @@ type Ptr = *mut c_void;
 // and branches. compiler_abi.c checks their shared headers and cursor size.
 unsafe extern "C" {
     pub(super) safe static pectin_sample_inline_before_cf_node: unsafe extern "C" fn(Ptr) -> Cursor;
-    pub(super) safe static pectin_sample_inline_after_instr: unsafe extern "C" fn(Ptr) -> Cursor;
     safe static pectin_sample_inline_after_cf_node: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(super) safe static pectin_sample_inline_after_phis: unsafe extern "C" fn(Ptr) -> Cursor;
 }

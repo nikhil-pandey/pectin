@@ -49,6 +49,7 @@ unsafe extern "C" {
         unsafe extern "C" fn(Cursor) -> NirBuilder;
     pub(crate) fn nir_cf_extract(body: *mut Body, begin: Cursor, end: Cursor) -> Cursor;
     pub(crate) fn nir_cf_reinsert(body: *mut Body, position: Cursor) -> Cursor;
+    pub(crate) safe static pectin_sample_inline_after_instr: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(crate) safe static pectin_sample_inline_before_instr: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(crate) safe static pectin_sample_inline_src_rewrite: unsafe extern "C" fn(Ptr, Def<'_>);
     safe static pectin_sample_inline_imm_zero:
@@ -128,7 +129,7 @@ impl<'a> Alu<'a> {
         }
     }
 
-    pub(super) fn shader_ptr(self) -> Ptr {
+    pub(crate) fn shader_ptr(self) -> Ptr {
         // SAFETY: This builder borrows its active shader for the whole pass.
         unsafe { (*self.nir.cast::<MesaBuilder>()).shader }
     }
@@ -149,6 +150,15 @@ impl<'a> Alu<'a> {
         // SAFETY: The cursor targets the live instruction supplied by the caller.
         unsafe {
             (*self.nir.cast::<MesaBuilder>()).cursor = pectin_sample_inline_before_instr(instr)
+        };
+    }
+
+    /// # Safety
+    /// Retain the linked instruction in the builder's live function.
+    pub(crate) unsafe fn after(self, instr: Ptr) {
+        // SAFETY: The point-coordinate rewrite keeps its original load.
+        unsafe {
+            (*self.nir.cast::<MesaBuilder>()).cursor = pectin_sample_inline_after_instr(instr)
         };
     }
 }

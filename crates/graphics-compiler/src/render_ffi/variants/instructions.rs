@@ -7,52 +7,52 @@ mod reference;
 pub(super) use reference::expected;
 
 use super::Scratch;
-use crate::nir_ffi::{self, Kind, Open};
+use crate::nir_ffi::{self, Kind};
 use crate::render::xr;
-use crate::sampling_nir::{Alu, Def};
-use core::ffi::{CStr, c_char, c_void};
-use core::mem::{MaybeUninit, offset_of};
+use crate::sampling_nir::{
+    Alu, Def,
+    imageblock::{glsl_type_builtin_uint, pectin_ib_store_var},
+    instruction,
+    lower::Inputs,
+};
+use core::ffi::c_void;
 use core::ptr::NonNull;
+use pectin_graphics_v3d::compiler::{
+    set_variable_location, variable_location, variable_mode, variable_type,
+};
 
-// Checked against Mesa in native/render_pass.h.
+// Checked against Mesa in native/compiler_abi.c.
 const SHADER_IN: u32 = 4;
 const SHADER_OUT: u32 = 8;
 const POINT_COORD: i32 = 25;
 const COLOR_ZERO: i32 = 4;
 const FLOAT: u8 = 2;
 
-#[repr(C)]
-struct Color<'a> {
-    rgba: Def<'a>,
-    write_mask: u32,
-    components: u8,
-    bits: u8,
-    base: u8,
-}
-
 type Variable = NonNull<c_void>;
 
-#[repr(C)]
-struct Ops<'a> {
-    intrinsic: unsafe extern "C" fn(Scratch) -> *const c_char,
-    variable: unsafe extern "C" fn(Scratch, &mut u32) -> Option<Variable>,
-    location: unsafe extern "C" fn(Variable) -> i32,
-    point: unsafe extern "C" fn(Scratch, &mut u8) -> Def<'a>,
-    target: unsafe extern "C" fn(Scratch, &mut u64) -> bool,
-    component: unsafe extern "C" fn(Scratch) -> u32,
-    color: unsafe extern "C" fn(Scratch, Variable, &mut MaybeUninit<Color<'a>>),
-    after: unsafe extern "C" fn(Scratch, Scratch),
-    replace: unsafe extern "C" fn(Scratch, Def<'a>),
-    rewrite_after: unsafe extern "C" fn(Def<'a>, Def<'a>),
-    tile: unsafe extern "C" fn(Scratch, Def<'a>),
-    output: unsafe extern "C" fn(Scratch, i32) -> Option<Variable>,
-    store: unsafe extern "C" fn(Scratch, Scratch, Variable, Def<'a>),
+// SAFETY: Mesa 26.3.2 nir.h rewrites only uses following the new definition.
+// Keeping the point-coordinate load linked preserves its original consumers.
+unsafe extern "C" {
+    fn nir_def_rewrite_uses_after_instr(value: Def<'_>, new: Def<'_>, after: Scratch);
 }
 
-#[repr(C)]
-struct Source<'a> {
-    ops: &'a Ops<'a>,
-    mask: u32,
+/// # Safety
+/// Lend a private live shader and a valid fragment result location. Retain
+/// the returned output through the last store emitted by this traversal.
+unsafe fn word_output(b: Alu<'_>, location: i32) -> Option<Variable> {
+    // SAFETY: The shader owns its variables. The name and GLSL singleton
+    // have static lifetime. A failed allocation has no location to update.
+    unsafe {
+        let variable = nir_ffi::nir_variable_create(
+            b.shader_ptr(),
+            SHADER_OUT,
+            (&raw const glsl_type_builtin_uint).cast(),
+            c"xr_word".as_ptr(),
+        );
+        let output = NonNull::new(variable)?;
+        set_variable_location(variable, location);
+        Some(output)
+    }
 }
 
 #[derive(Default)]
@@ -62,134 +62,100 @@ struct Xr {
     invalid: bool,
 }
 
-const _: () = {
-    assert!(size_of::<Color>() == 16 && align_of::<Color>() == 8);
-    assert!(offset_of!(Color, rgba) == 0 && offset_of!(Color, write_mask) == 8);
-    assert!(
-        offset_of!(Color, components) == 12
-            && offset_of!(Color, bits) == 13
-            && offset_of!(Color, base) == 14
-    );
-    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, intrinsic) == 0 && offset_of!(Ops, variable) == 8);
-    assert!(offset_of!(Ops, location) == 16 && offset_of!(Ops, point) == 24);
-    assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, component) == 40);
-    assert!(offset_of!(Ops, color) == 48);
-    assert!(offset_of!(Ops, after) == 56 && offset_of!(Ops, replace) == 64);
-    assert!(offset_of!(Ops, rewrite_after) == 72 && offset_of!(Ops, tile) == 80);
-    assert!(offset_of!(Ops, output) == 88 && offset_of!(Ops, store) == 96);
-    assert!(size_of::<Source>() == 16 && align_of::<Source>() == 8);
-    assert!(offset_of!(Source, ops) == 0 && offset_of!(Source, mask) == 8);
-};
-
-impl<'a> Ops<'a> {
-    /// # Safety
-    /// Lend the current linked intrinsic, the matching builder and the
-    /// state of this same traversal. Any existing output belongs to this
-    /// private shader. Do not revisit an unlinked instruction.
-    unsafe fn visit(&self, alu: Alu<'a>, instr: Scratch, kind: Kind, state: &mut Xr) -> bool {
-        let b = alu.nir;
-        // SAFETY: All reads refer to the current intrinsic and live operands.
-        // Only a matching kind can emit or replace an instruction. The
-        // builder is positioned afresh and no removed SSA value is reused.
-        unsafe {
-            // The Mesa intrinsic table supplies static NUL-terminated names.
-            let name = CStr::from_ptr((self.intrinsic)(instr)).to_bytes();
-            match (kind, name) {
-                (Kind::Base, b"load_base_vertex") => {
-                    alu.before(instr);
-                    (self.replace)(instr, alu.base_vertex());
-                }
-                (Kind::Point, b"load_deref") => {
-                    let mut mode = 0;
-                    let Some(var) = (self.variable)(instr, &mut mode) else {
-                        return false;
-                    };
-                    if mode != SHADER_IN || (self.location)(var) != POINT_COORD {
-                        return false;
-                    }
-                    let mut components = 0;
-                    let coord = (self.point)(instr, &mut components);
-                    if components != 2 {
-                        return false;
-                    }
-                    (self.after)(b, instr);
-                    (self.rewrite_after)(coord, alu.point_coord(coord));
-                }
-                (Kind::Xr, b"load_tlb_color_brcm") => {
-                    let mut target = 0;
-                    if !(self.target)(instr, &mut target) || target != 0 {
-                        return false;
-                    }
-                    let component = (self.component)(instr);
-                    alu.before(instr);
-                    (self.tile)(instr, alu.xr_load(component));
-                }
-                (Kind::Xr, b"store_deref") => {
-                    let mut mode = 0;
-                    let Some(var) = (self.variable)(instr, &mut mode) else {
-                        return false;
-                    };
-                    if mode != SHADER_OUT || (self.location)(var) != COLOR_ZERO {
-                        return false;
-                    }
-                    let mut color = MaybeUninit::uninit();
-                    (self.color)(instr, var, &mut color);
-                    let color = color.assume_init();
-                    if !xr::valid_store(
-                        color.base == FLOAT,
-                        color.components,
-                        color.bits,
-                        color.write_mask,
-                    ) {
-                        state.invalid = true;
-                        return false;
-                    }
-                    alu.before(instr);
-                    let output = *state
-                        .packed
-                        .get_or_insert_with(|| (self.output)(b, COLOR_ZERO).expect("XR output"));
-                    (self.store)(b, instr, output, alu.xr_store(color.rgba, state.mask));
-                }
-                _ => return false,
+/// # Safety
+/// Lend the linked intrinsic, its builder and this traversal's state.
+/// Any retained tile output belongs to the same private fragment shader.
+unsafe fn visit(alu: Alu<'_>, instr: Scratch, kind: Kind, state: &mut Xr) -> bool {
+    // SAFETY: The pass visits only intrinsics. Test the operation before
+    // projecting its sources or indices, then finish emission before
+    // removing the instruction. Each visit starts with a fresh cursor.
+    unsafe {
+        let input = Inputs::new(instr);
+        match (kind, input.name()) {
+            (Kind::Base, b"load_base_vertex") => {
+                alu.before(instr);
+                instruction::remove(instr, Some(alu.base_vertex()));
             }
+            (Kind::Point, b"load_deref") => {
+                let var = input.variable();
+                if var.is_null()
+                    || variable_mode(var) != SHADER_IN
+                    || variable_location(var) != POINT_COORD
+                {
+                    return false;
+                }
+                let coord = input.result();
+                if coord.shape().0 != 2 {
+                    return false;
+                }
+                alu.after(instr);
+                let value = alu.point_coord(coord);
+                nir_def_rewrite_uses_after_instr(coord, value, value.instruction());
+            }
+            (Kind::Xr, b"load_tlb_color_brcm") => {
+                if input.unsigned(0) != Some(0) {
+                    return false;
+                }
+                let component = input.component();
+                alu.before(instr);
+                instruction::remove(instr, Some(alu.xr_load(component)));
+            }
+            (Kind::Xr, b"store_deref") => {
+                let var = input.variable();
+                if var.is_null()
+                    || variable_mode(var) != SHADER_OUT
+                    || variable_location(var) != COLOR_ZERO
+                {
+                    return false;
+                }
+                let rgba = input.value(1);
+                let (components, bits) = rgba.shape();
+                if !xr::valid_store(
+                    nir_ffi::glsl_base_type(variable_type(var)) == FLOAT,
+                    components,
+                    bits,
+                    input.write_mask(),
+                ) {
+                    state.invalid = true;
+                    return false;
+                }
+                // The packed BGR10_XR tile stores one unsigned word per
+                // pixel. Create that output only for the first valid store.
+                alu.before(instr);
+                let output = *state
+                    .packed
+                    .get_or_insert_with(|| word_output(alu, COLOR_ZERO).expect("XR output"));
+                pectin_ib_store_var(alu.nir, output.as_ptr(), alu.xr_store(rgba, state.mask), 1);
+                instruction::remove(instr, None);
+            }
+            _ => return false,
         }
-        true
     }
+    true
 }
 
 /// # Safety
-/// Select the matching private render clone with rp_open_pass. The job
-/// owns the builder, graph and mask through completion. Return whether a
-/// packed XR output was emitted, or failure after an invalid color store.
-pub(super) unsafe fn run(open: Open, job: Scratch, kind: Kind) -> Result<bool, ()> {
-    // SAFETY: Forward exclusive access to this job for the full traversal.
-    let (invalid, packed) = unsafe { lower(open, job, kind) };
+/// Retain exclusive access to the selected render clone during all edits.
+/// Supply the first color attachment's write mask for XR stores.
+pub(super) unsafe fn run(shader: Scratch, kind: Kind, mask: u32) -> Result<bool, ()> {
+    // SAFETY: Forward exclusive access to this graph for the full traversal.
+    let (invalid, packed) = unsafe { lower(shader, kind, mask) };
     if invalid { Err(()) } else { Ok(packed) }
 }
 
 /// # Safety
-/// Uphold run's private shader and cursor contract. The attribute comparison
-/// checks both flags independently, even for an invalid store.
-pub(super) unsafe fn lower(open: Open, job: Scratch, kind: Kind) -> (bool, bool) {
+/// Uphold run's private shader contract. The attribute comparison checks
+/// both flags independently, even for an invalid store.
+pub(super) unsafe fn lower(shader: Scratch, kind: Kind, mask: u32) -> (bool, bool) {
     assert!(matches!(kind, Kind::Base | Kind::Point | Kind::Xr));
-    // SAFETY: These three kinds supply the same immutable render source.
-    let pass = unsafe { nir_ffi::begin(open, job, kind) };
-    let pass_context = pass.context;
-    // SAFETY: The stage's immutable source is disjoint from the shader.
-    let source = unsafe { &*pass_context.cast::<Source<'_>>() };
     let mut state = Xr {
-        mask: source.mask,
+        mask,
         ..Xr::default()
     };
-    // SAFETY: Each visited intrinsic belongs to the selected shader. This
-    // pass alone owns any output, including across function boundaries.
+    // SAFETY: Each intrinsic belongs to this private graph. The pass owns
+    // any generated output across all functions of the shader.
     unsafe {
-        pass.run(|alu, instr| {
-            (*pass_context.cast::<Source<'_>>())
-                .ops
-                .visit(alu, instr, kind, &mut state)
-        })
+        nir_ffi::Pass::intrinsics(shader).run(|alu, instr| visit(alu, instr, kind, &mut state))
     };
     (state.invalid, state.packed.is_some())
 }

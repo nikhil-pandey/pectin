@@ -143,11 +143,10 @@ type State = *const c_void;
 type Entry = *mut c_void;
 type Scratch = *mut c_void;
 
-// Each compiler owns its private Mesa graphs. The
-// coordinate and predicted vertex workers receive independent clones.
+// Each compiler owns its private Mesa graphs. The coordinate and
+// predicted vertex workers receive independent clones.
 #[repr(C)]
 struct CompileJob {
-    source: [MaybeUninit<u64>; 2],
     lower: [MaybeUninit<u64>; 18],
     pipeline: Pipeline,
     variant: Entry,
@@ -156,11 +155,10 @@ struct CompileJob {
 }
 
 const _: () = {
-    assert!(size_of::<CompileJob>() == 192 && align_of::<CompileJob>() == 8);
-    assert!(offset_of!(CompileJob, source) == 0);
-    assert!(offset_of!(CompileJob, lower) == 16 && offset_of!(CompileJob, pipeline) == 160);
-    assert!(offset_of!(CompileJob, variant) == 168 && offset_of!(CompileJob, fs) == 176);
-    assert!(offset_of!(CompileJob, vs) == 184);
+    assert!(size_of::<CompileJob>() == 176 && align_of::<CompileJob>() == 8);
+    assert!(offset_of!(CompileJob, lower) == 0 && offset_of!(CompileJob, pipeline) == 144);
+    assert!(offset_of!(CompileJob, variant) == 152 && offset_of!(CompileJob, fs) == 160);
+    assert!(offset_of!(CompileJob, vs) == 168);
 };
 
 /// # Safety

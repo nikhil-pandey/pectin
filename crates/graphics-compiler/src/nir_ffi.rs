@@ -61,10 +61,10 @@ unsafe extern "C" {
 
 /// # Safety
 /// Lend the immutable GLSL type of a live shader input.
-pub(crate) unsafe fn is_float(ty: *const c_void) -> bool {
+pub(crate) unsafe fn glsl_base_type(ty: *const c_void) -> u8 {
     // SAFETY: Mesa packs the eight-bit base_type immediately after the
     // 32-bit GL enum. The native header checks this prefix and GLSL_TYPE_FLOAT.
-    unsafe { *ty.cast::<u8>().add(4) == 2 }
+    unsafe { *ty.cast::<u8>().add(4) }
 }
 
 /// # Safety
@@ -96,6 +96,12 @@ unsafe extern "C" {
     fn nir_convert_to_lcssa(shader: Ptr, skip_invariants: bool, skip_bool_invariants: bool)
     -> bool;
     fn nir_divergence_analysis(shader: Ptr);
+    pub(crate) fn nir_variable_create(
+        shader: Ptr,
+        mode: u32,
+        ty: *const c_void,
+        name: *const core::ffi::c_char,
+    ) -> Ptr;
     pub(crate) fn nir_shader_clone(parent: Ptr, shader: Ptr) -> Ptr;
     pub(crate) fn ralloc_free(shader: Ptr);
 }

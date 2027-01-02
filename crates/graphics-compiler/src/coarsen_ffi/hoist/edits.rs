@@ -8,14 +8,14 @@ use super::{Builder, Ctx, Descriptor, Flow, Instr};
 use crate::coarsen_ffi::{
     edges::{self, Control},
     nodes::nir_instr_move,
-    ranges::{pectin_sample_inline_after_instr, pectin_sample_inline_before_cf_node},
+    ranges::pectin_sample_inline_before_cf_node,
 };
 use crate::nir_ffi::{first_instruction, next_instruction};
 use crate::sampling_nir::{
     Alu,
     instruction::{
-        self, Cursor, nir_instr_remove_v, pectin_sample_inline_before_instr,
-        pectin_sample_inline_builder_at,
+        self, Cursor, nir_instr_remove_v, pectin_sample_inline_after_instr,
+        pectin_sample_inline_before_instr, pectin_sample_inline_builder_at,
     },
     lower::Inputs,
 };

@@ -14,7 +14,7 @@ use crate::sampling_nir::{
 };
 use crate::texture::tmu::DRAW_UNITS;
 use crate::tmu_ffi::scan;
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 use core::ptr;
 use core::sync::atomic::Ordering;
 use pectin_graphics_air::compiler::{Info, Stage};
@@ -28,12 +28,6 @@ type Handle = *mut c_void;
 unsafe extern "C" {
     static glsl_type_builtin_vec4: u8;
     fn nir_find_variable_with_location(shader: Handle, mode: u32, location: u32) -> Handle;
-    fn nir_variable_create(
-        shader: Handle,
-        mode: u32,
-        ty: *const c_void,
-        name: *const c_char,
-    ) -> Handle;
     safe fn abort() -> !;
 }
 
@@ -153,7 +147,7 @@ impl Context {
                 },
                 |i| {
                     let input = nir_find_variable_with_location(shader, 4, 15 + u32::from(i));
-                    !input.is_null() && nir_ffi::is_float(variable_type(input))
+                    !input.is_null() && nir_ffi::glsl_base_type(variable_type(input)) == 2
                 },
                 |i, kind, components| {
                     let attr = &d.state.attr[usize::from(i)];
@@ -223,7 +217,7 @@ unsafe fn disable_rasterization(shader: Handle) {
         let entry = nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader);
         let mut position = nir_find_variable_with_location(shader, 8, 0);
         if position.is_null() {
-            position = nir_variable_create(
+            position = nir_ffi::nir_variable_create(
                 shader,
                 8,
                 (&raw const glsl_type_builtin_vec4).cast(),

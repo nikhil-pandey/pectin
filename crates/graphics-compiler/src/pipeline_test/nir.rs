@@ -7,17 +7,10 @@ use crate::nir_ffi;
 pub(super) use crate::nir_ffi::ralloc_free;
 use crate::sampling_nir::{Def, instruction, lower::Inputs};
 use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::offset_of;
 use core::ptr::NonNull;
 
 type Ptr = *mut c_void;
-
-#[repr(C, align(8))]
-struct Variable {
-    _data: [MaybeUninit<u8>; 68],
-    location: i32,
-    _flags: [MaybeUninit<u8>; 104],
-}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -37,8 +30,6 @@ enum Kind {
 }
 
 const _: () = {
-    assert!(size_of::<Variable>() == 176 && align_of::<Variable>() == 8);
-    assert!(offset_of!(Variable, location) == 68);
     assert!(size_of::<Scalar>() == 16 && offset_of!(Scalar, def) == 0);
     assert!(offset_of!(Scalar, component) == 8);
 };
@@ -56,8 +47,6 @@ unsafe extern "C" {
     safe static pectin_sample_inline_scalar_as_intrinsic: unsafe extern "C" fn(Scalar) -> Ptr;
     safe static pectin_sample_inline_scalar_is_const: unsafe extern "C" fn(Scalar) -> bool;
     safe static pectin_sample_inline_scalar_as_float: unsafe extern "C" fn(Scalar) -> f64;
-    safe static pectin_sample_inline_intrinsic_get_var:
-        unsafe extern "C" fn(Ptr, u32) -> *const Variable;
     fn nir_scalar_chase_movs(value: Scalar) -> Scalar;
     fn nir_opt_constant_folding(shader: Ptr) -> bool;
 }
@@ -258,9 +247,9 @@ unsafe fn position_channel(shader: Ptr, channel: u32) -> f64 {
     for (kind, instruction) in unsafe { intrinsics(shader) } {
         if matches!(kind, Kind::StoreDeref) {
             // SAFETY: The deref store at zero supplies a live variable.
-            let variable = unsafe { pectin_sample_inline_intrinsic_get_var(instruction.raw(), 0) };
+            let variable = unsafe { instruction.variable() };
             // SAFETY: The variable is part of the same retained vertex shader.
-            if unsafe { (*variable).location } == 0 {
+            if unsafe { pectin_graphics_v3d::compiler::variable_location(variable) } == 0 {
                 return constant(instruction.value(1), channel).unwrap_or(-1.0);
             }
         }

@@ -103,7 +103,7 @@ pub(super) struct PipelineStorage {
     pub(super) prefix: PipelinePrefix,
     pub(super) cacheable: bool,
     pub(super) digest: [u8; 32],
-    color: [Color; 8],
+    pub(super) color: [Color; 8],
     pub(super) rt_fmt: [u32; 8],
     pub(super) nrt: u32,
     pub(super) samples: u32,
