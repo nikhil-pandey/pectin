@@ -110,6 +110,7 @@ CHECK_INFO(ver, 0, uint8_t);
 CHECK_INFO(rev, 1, uint8_t);
 CHECK_INFO(vpm_size, 4, int32_t);
 CHECK_INFO(qpu_count, 8, int32_t);
+CHECK_INFO(clipper_xy_granularity, 16, float);
 CHECK_INFO(cle_readahead, 20, uint32_t);
 #undef CHECK_INFO
 

@@ -146,7 +146,7 @@ impl Client {
         self.service = 0;
     }
 
-    pub(super) fn get_info(&mut self) -> (u32, usize) {
+    pub(crate) fn get_info(&mut self) -> (u32, usize) {
         let mut size = size_of::<GpuInfo>();
         // SAFETY: GET_INFO takes no input and writes at most the supplied
         // capacity. All bit patterns are valid for the identity and counters.

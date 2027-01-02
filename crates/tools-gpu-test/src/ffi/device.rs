@@ -15,7 +15,7 @@ use crate::{
     workload::{self, Target},
 };
 use core::ffi::{CStr, c_char, c_void};
-use pectin_graphics_v3d::diagnostic::{self as v3d, Context, Draw, Image};
+use pectin_graphics_v3d::diagnostic::{self as v3d, Context, Draw};
 pub(crate) use pectin_graphics_v3d::diagnostic::{Buffer, Pipeline, Surface};
 use std::ffi::CString;
 
@@ -29,10 +29,8 @@ pub(crate) enum Format {
     DepthStencil = v3d::D24S8,
 }
 
-// SAFETY: gpu_test_abi.c tiles a borrowed surface synchronously.
-// gpu_nir_abi.c implements deserialization with the pinned Mesa version.
+// SAFETY: gpu_nir_abi.c deserializes with the pinned Mesa version.
 unsafe extern "C" {
-    fn pectin_gpu_tile(uif: *const Image, linear: *mut u32, store: bool);
     fn pectin_gpu_deserialize(device: Handle, bytes: *const u8, size: usize) -> Handle;
     fn ralloc_free(data: Handle);
 }
@@ -260,7 +258,7 @@ pub(crate) fn tile(surface: &mut Surface<'_>, linear: &mut [u32], store: bool) {
     assert_eq!(linear.len(), (image.width * image.height) as usize);
     // SAFETY: The allocated UIF image and the distinct raster have
     // matching dimensions and four-byte elements. Mesa retains neither.
-    unsafe { pectin_gpu_tile(image, linear.as_mut_ptr(), store) }
+    unsafe { v3d::tile(image, linear.as_mut_ptr().cast(), image.width * 4, store) }
 }
 
 impl Job<'_> {

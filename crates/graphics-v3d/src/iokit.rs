@@ -21,11 +21,11 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 pub(crate) struct Client {
     service: u32,
     pub(crate) conn: u32,
-    info: GpuInfo,
+    pub(crate) info: GpuInfo,
     pub(crate) last_job_us: AtomicU64,
     pub(crate) last_kr: AtomicU32,
     last_fault: AtomicU32,
-    live_bos: AtomicU32,
+    pub(crate) live_bos: AtomicU32,
     pub(crate) has_v2: bool,
     queued_compute: bool,
     render_pending: AtomicU32,
@@ -34,12 +34,12 @@ pub(crate) struct Client {
 }
 
 // drivers/gpu/jobs.h. Only the seven identity registers are needed for
-// Mesa. Keep newer GET_INFO fields accessible to the native caller.
+// Mesa. The diagnostic reads the additional GET_INFO fields after a probe.
 #[repr(C)]
-struct GpuInfo {
-    ident: [u32; 7],
-    details: [u32; 19],
-    counters: [u64; 4],
+pub(crate) struct GpuInfo {
+    pub(crate) ident: [u32; 7],
+    pub(crate) details: [u32; 19],
+    pub(crate) counters: [u64; 4],
 }
 
 impl GpuInfo {

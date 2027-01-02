@@ -1,7 +1,7 @@
 //! The native ABI handles Mesa builders and the signal-aware mapping probe.
 #![allow(
     unsafe_code,
-    reason = "Native launcher, mapped GPU buffers, Mesa builders and libc calls"
+    reason = "Process entry point, mapped GPU buffers, Mesa builders and libc calls"
 )]
 use core::ffi::{CStr, c_char, c_ulong};
 use core::ptr::null_mut;
@@ -31,6 +31,7 @@ mod native {
     use core::ffi::c_void;
     use core::ptr::null;
     use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering::SeqCst};
+    use pectin_graphics_v3d::compiler::now_ns;
 
     // pthread.h uses an opaque pointer on Darwin and unsigned long on Linux.
     #[cfg(target_vendor = "apple")]
@@ -42,12 +43,17 @@ mod native {
     static DEADLINE: AtomicU64 = AtomicU64::new(0);
     static PHASE: AtomicPtr<c_char> = AtomicPtr::new(null_mut());
 
-    // SAFETY: gpu_test_abi.c supplies the launcher's reporting and clock.
-    // pthread.h, unistd.h and math.h provide the other signatures on LP64.
+    // SAFETY: stdio.h, pthread.h, unistd.h and math.h on Darwin and Linux.
+    // gpu_test_abi.c checks the line buffering mode on both platforms.
     unsafe extern "C" {
-        fn pectin_gpu_usage(name: *const c_char);
-        safe fn pectin_gpu_now_ns() -> u64;
-        fn pectin_gpu_timeout(phase: *const c_char, ms: u32) -> !;
+        #[cfg_attr(target_vendor = "apple", link_name = "__stdoutp")]
+        static stdout: *mut c_void;
+        #[cfg_attr(target_vendor = "apple", link_name = "__stderrp")]
+        static stderr: *mut c_void;
+        fn setvbuf(file: *mut c_void, buffer: *mut c_char, mode: i32, size: usize) -> i32;
+        fn fprintf(file: *mut c_void, format: *const c_char, ...) -> i32;
+        fn fflush(file: *mut c_void) -> i32;
+        fn _exit(status: i32) -> !;
         fn pthread_create(
             thread: *mut Thread,
             attributes: *const c_void,
@@ -60,25 +66,32 @@ mod native {
 
     /// # Safety
     /// argv contains argc readable, non-null C strings including the program name.
-    /// The native launcher calls this once and lends argv and stdout until return.
-    /// Any MFAP payload must come from test_air2nir using the same Mesa build.
-    // SAFETY: Sole entry point called by the native tool's main.
+    /// The process runtime lends argv and stdout until return. Any MFAP
+    /// payload must come from test_air2nir using the same Mesa build.
+    // SAFETY: This archive provides the standalone executable's sole main.
     #[unsafe(no_mangle)]
-    unsafe extern "C" fn pectin_gpu_main(
-        argc: i32,
-        argv: *const *const c_char,
-        log: *mut c_void,
-    ) -> i32 {
+    unsafe extern "C" fn main(argc: i32, argv: *const *const c_char) -> i32 {
+        // SAFETY: No I/O has used stdout yet. _IOLBF requests line buffering.
+        let log = unsafe {
+            setvbuf(stdout, null_mut(), 1, 0);
+            stdout
+        };
         if argc < 1 {
             return 2;
         }
-        // SAFETY: argc is positive and the launcher supplies the argv array.
+        // SAFETY: argc is positive and the runtime supplies the argv array.
         let args = unsafe { core::slice::from_raw_parts(argv, argc as usize) };
         // SAFETY: Native arguments are terminated and live for this call.
         let args_iter = args[1..].iter().map(|&s| unsafe { CStr::from_ptr(s) });
         let Some(options) = crate::cli::parse(args_iter) else {
             // SAFETY: args[0] is the program name supplied by the launcher.
-            unsafe { pectin_gpu_usage(args[0]) };
+            unsafe {
+                fprintf(
+                    stderr,
+                    c"usage: %s [--offline] [--timeout-ms N] [--air FILE] [--dump DIR]\n".as_ptr(),
+                    args[0],
+                );
+            }
             return 2;
         };
         TIMEOUT.store(options.timeout_ms, SeqCst);
@@ -105,11 +118,11 @@ mod native {
         if let Some(name) = phase {
             PHASE.store(name.as_ptr().cast_mut(), SeqCst);
             let delta = u64::from(TIMEOUT.load(SeqCst)) * 1_000_000;
-            DEADLINE.store(pectin_gpu_now_ns().wrapping_add(delta), SeqCst);
+            DEADLINE.store(now_ns().wrapping_add(delta), SeqCst);
         }
-        let start = pectin_gpu_now_ns();
+        let start = now_ns();
         let ok = submit();
-        let elapsed = pectin_gpu_now_ns().wrapping_sub(start);
+        let elapsed = now_ns().wrapping_sub(start);
         if phase.is_some() {
             DEADLINE.store(0, SeqCst);
         }
@@ -120,10 +133,22 @@ mod native {
         loop {
             usleep(10000);
             let deadline = DEADLINE.load(SeqCst);
-            if deadline != 0 && pectin_gpu_now_ns() > deadline {
+            if deadline != 0 && now_ns() > deadline {
                 // SAFETY: A nonzero deadline follows publication of a static phase.
                 unsafe {
-                    pectin_gpu_timeout(PHASE.load(SeqCst), TIMEOUT.load(SeqCst));
+                    fprintf(
+                        stdout,
+                        cr#"TIMEOUT  %s: no answer from the kernel within %u ms.
+         The kernel aborts a stuck job on its own (~0.5 s per CL phase) and resets
+         V3D; check the UART log for "[pectin:gpu] ... timeout" and
+         "reset after fault: ok". Exiting.
+"#
+                        .as_ptr(),
+                        PHASE.load(SeqCst),
+                        TIMEOUT.load(SeqCst),
+                    );
+                    fflush(stdout);
+                    _exit(3);
                 }
             }
         }

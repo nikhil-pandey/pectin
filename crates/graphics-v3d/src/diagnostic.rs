@@ -14,6 +14,7 @@ use core::ptr::NonNull;
 pub use crate::job::Surface as Image;
 pub use crate::job::format::{BGRA8_UNORM, D24S8, D32F};
 pub use crate::job::{RASTER, UIF_XOR};
+pub use crate::tiling::transfer as tile;
 
 mod device;
 mod pipeline;
@@ -25,7 +26,7 @@ pub use render::{Depth, Draw, Index, Job, Stencil};
 pub struct Context {
     device: NonNull<abi::Device>,
     log: *mut c_void,
-    report_counters: Option<unsafe extern "C" fn(&crate::iokit::Client)>,
+    report_counters: bool,
 }
 
 // SAFETY: libc provides fallible storage with the alignment required for

@@ -5,7 +5,7 @@
     reason = "Stationary offline device, mapped buffers and command lists"
 )]
 
-use crate::abi::{Buffer, Device, DeviceInfo, SubmitCl, SubmitTfu};
+use crate::abi::{Buffer, Device, SubmitCl, SubmitTfu};
 use crate::device_ffi::{self, allocate_buffer, release_buffer};
 use crate::job::{
     self, Surface,
@@ -53,13 +53,6 @@ pub(crate) use check;
 pub(crate) fn failure(file: &str, line: u32, message: core::fmt::Arguments<'_>) {
     FAILURES.fetch_add(1, Ordering::Relaxed);
     eprintln!("FAIL {file}:{line}: {message}");
-}
-
-// SAFETY: The fixture in device_mesa.c uses the pinned Mesa device layout
-// and pipe_box. Both surfaces are 32-bit pixels and borrow separate mappings.
-unsafe extern "C" {
-    fn pectin_cl_granularity(info: *const DeviceInfo) -> f32;
-    fn pectin_cl_tile(dst: &Surface, src: &Surface);
 }
 
 struct Scene<'a> {
@@ -170,7 +163,7 @@ unsafe fn texture(dev: *mut Device) -> (*mut Buffer, Surface) {
             "TFU: {SIZE}x{SIZE} raster -> {tiling} (padded height {} UIF blocks): icfg=0x{:08x} iia=0x{:08x} iis={} ioa=0x{:08x} ios=0x{:08x} ioc=0x{:08x}",
             tiled.padded_height_ub, t.icfg, t.iia, t.iis, t.ioa, t.ios, t.v71_ioc
         );
-        pectin_cl_tile(&tiled, &linear);
+        crate::tiling::transfer(&tiled, (*src).map, linear.stride, true);
         (src, tiled)
     }
 }
@@ -210,7 +203,7 @@ unsafe fn run(dev: *mut Device, dir: &Path) -> bool {
             info.revision,
             info.qpu_count,
             info.vpm_size.assume_init(),
-            pectin_cl_granularity(info),
+            info.clipper_xy_granularity.assume_init(),
             info.cle_readahead,
             if (*dev).has_draw_index_record {
                 "yes"

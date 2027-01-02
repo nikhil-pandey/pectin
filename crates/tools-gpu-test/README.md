@@ -9,12 +9,15 @@ Use `--dump DIR` to write a CLIF file for each render pass.
 
 Without `--offline`, run the binary only on the Pi with the Pectin driver installed. It submits jobs using its
 own offscreen buffers and reports pixel comparisons. It does not target the live framebuffer.
-The [Rust workloads](src/workload.rs) use [V3D directly](../graphics-v3d/src/diagnostic.rs) for mapped buffers,
+The [entry point](src/ffi.rs) sets line buffering before argument parsing and starts the watchdog with
+the backend's uptime clock. The [Rust workloads](src/workload.rs) use [V3D directly](../graphics-v3d/src/diagnostic.rs) for mapped buffers,
 surface layout, texture transfers, [pipeline ownership](../graphics-v3d/src/diagnostic/pipeline.rs) and
 [stationary render jobs](../graphics-v3d/src/diagnostic/render.rs). The [device owner](../graphics-v3d/src/diagnostic/device.rs)
-opens the offline or IOKit backend, allocates the probe buffer and releases scratch buffers before the final counter
-query. The [native probe](native/gpu_test_abi.c) keeps signal recovery in a single C frame. On a signal fault,
-the launcher leaves the faulting mapping alone and exits before submission.
+opens the offline or IOKit backend, reports the device identity, allocates the probe buffer and releases scratch
+buffers before the final counter query. The [native probe](native/gpu_test_abi.c) checks the kernel record
+layout and keeps signal recovery in a single C frame. On a signal fault,
+the launcher leaves the faulting mapping alone and exits before submission. The
+[image transfers](../graphics-v3d/src/tiling.rs) call Mesa's tiled load and store operations directly.
 
 The [launcher](native/build.sh) builds the ARM64 workload library and the
 [`assemble-gpu-test` host command](src/assemble.rs) with Bazel. The command compiles Mesa's decoder

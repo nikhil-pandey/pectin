@@ -6,6 +6,8 @@
 #include "broadcom/clif/clif_dump.h"
 #include "broadcom/qpu/qpu_instr.h"
 #include "drm-uapi/v3d_drm.h"
+#include "broadcom/common/v3d_tiling.h"
+#include "util/box.h"
 #include <stddef.h>
 #include <string.h>
 
@@ -17,6 +19,14 @@
 #define V3D_VERSION 71
 #include "broadcom/common/v3d_macros.h"
 #include "broadcom/cle/v3dx_pack.h"
+
+/* The diagnostic and command-list workload share the same image transfers. */
+_Static_assert(sizeof(enum v3d_tiling_mode) == 4 && V3D_TILING_UIF_NO_XOR == 4 &&
+               V3D_TILING_UIF_XOR == 5, "Mesa tiling modes");
+_Static_assert(sizeof(struct pipe_box) == 20 && _Alignof(struct pipe_box) == 4 &&
+               offsetof(struct pipe_box, x) == 0 && offsetof(struct pipe_box, width) == 4 &&
+               offsetof(struct pipe_box, y) == 8 && offsetof(struct pipe_box, height) == 12 &&
+               offsetof(struct pipe_box, z) == 16 && offsetof(struct pipe_box, depth) == 18, "Mesa region");
 
 _Static_assert(sizeof(struct clif_output) == 40 && _Alignof(struct clif_output) == 8 &&
                offsetof(struct clif_output, log) == 0 && offsetof(struct clif_output, file) == 32, "CLIF stream");

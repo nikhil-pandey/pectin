@@ -95,6 +95,8 @@ mod offline_ffi;
 #[cfg(native_device_test)]
 #[path = "device_test/commands.rs"]
 mod reference_commands;
+#[cfg(any(native_command_list, all(feature = "diagnostic", not(test))))]
+mod tiling;
 #[cfg(native_failure_test)]
 pub use offline_ffi::failures;
 #[cfg_attr(

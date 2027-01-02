@@ -20,9 +20,6 @@ void pectin_test_live_edges(struct ra_graph *g, unsigned count, int *start, int 
 }
 #elif defined(PECTIN_COMMAND_LIST_TEST)
 #include "mfv3d.h"
-#include "broadcom/common/v3d_device_info.h"
-#include "broadcom/common/v3d_tiling.h"
-#include "pipe/p_state.h"
 #include "compiler/nir/nir_builder.h"
 #include "texel_fetch.h"
 
@@ -94,15 +91,6 @@ bool pectin_cl_base(nir_tex_instr *tex, bool fetch, bool lod, nir_def *source)
     return fetches_base_level(tex);
 }
 
-float pectin_cl_granularity(const struct v3d_device_info *info) { return info->clipper_xy_granularity; }
-
-void pectin_cl_tile(const struct mf_surface *dst, const struct mf_surface *src)
-{
-    struct pipe_box box = {.width = src->width, .height = src->height, .depth = 1};
-    v3d_store_tiled_image(dst->bo->map, dst->stride, src->bo->map, src->stride,
-                          dst->tiling == MF_TILING_UIF_XOR ? V3D_TILING_UIF_XOR : V3D_TILING_UIF_NO_XOR,
-                          4, dst->padded_height_ub * 8, &box);
-}
 #elif defined(PECTIN_PREPARED_TEST)
 #include "mfv3d.h"
 #include "compiler/nir/nir_builder.h"

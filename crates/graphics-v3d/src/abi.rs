@@ -103,7 +103,8 @@ pub(crate) struct DeviceInfo {
     _configuration: [core::mem::MaybeUninit<u8>; 2],
     pub vpm_size: core::mem::MaybeUninit<i32>,
     pub qpu_count: i32,
-    _capabilities: [core::mem::MaybeUninit<u8>; 8],
+    _capabilities: [core::mem::MaybeUninit<u8>; 4],
+    pub clipper_xy_granularity: core::mem::MaybeUninit<f32>,
     pub cle_readahead: u32,
     _limits: [core::mem::MaybeUninit<u8>; 12],
 }
@@ -119,6 +120,7 @@ const _: () = {
     assert!(offset_of!(DeviceInfo, version) == 0 && offset_of!(DeviceInfo, revision) == 1);
     assert!(offset_of!(DeviceInfo, vpm_size) == 4);
     assert!(offset_of!(DeviceInfo, qpu_count) == 8 && offset_of!(DeviceInfo, cle_readahead) == 20);
+    assert!(offset_of!(DeviceInfo, clipper_xy_granularity) == 16);
 };
 
 // Mesa 26.3.2 src/broadcom/compiler/v3d_compiler.h, Copyright © 2016 Broadcom.

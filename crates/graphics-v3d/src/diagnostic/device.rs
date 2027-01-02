@@ -1,12 +1,12 @@
-//! The standalone launcher borrows the native records for reporting and
-//! fault recovery. All device and buffer operations stay in this backend.
+//! Open the GPU diagnostic's offline or hardware backend. Keep the original
+//! device and counter reports in submission order around the signal probe.
 
 use super::{Context, calloc, free};
 use crate::abi::{Buffer, Device};
 use crate::device_ffi::{allocate_buffer, finish, initialize, release_buffer};
 use crate::iokit::{self, Client};
 use crate::offline_ffi::{self, Offline};
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use core::ptr::NonNull;
 use core::sync::atomic::Ordering::Relaxed;
 
@@ -19,14 +19,51 @@ struct Storage {
     offline: Offline,
 }
 
-// SAFETY: gpu_test_abi.c reads the mfv3d.h and mfv3d_iokit.h records only
-// during these calls. The signal probe accepts a null allocation and catches
-// faults entirely within its C frame, without jumping over a Rust frame.
+// SAFETY: stdio.h uses the process-wide line-buffered stdout. The native
+// probe accepts a null allocation and catches faults within its own C frame.
 unsafe extern "C" {
-    fn pectin_gpu_identify(client: &Client, failed: bool);
-    fn pectin_gpu_describe(device: &Device);
+    fn printf(format: *const c_char, ...) -> i32;
     fn pectin_gpu_probe(bo: *mut Buffer) -> i32;
-    fn pectin_gpu_counters(client: &Client);
+}
+
+fn identify(client: &Client) {
+    // PectinGpuInfo in drivers/gpu/jobs.h. The native probe checks the
+    // offsets of every identity, frequency, temperature and counter field.
+    let [ver, iprev, qpus, va_width, ..] = client.info.details;
+    let hz = client.info.details[9];
+    let temperature = client.info.details[12];
+    let self_test = client.info.details[14];
+    let csd_self_test = client.info.details[16];
+    let [_, tfu, cl, _] = client.info.counters;
+    // SAFETY: GET_INFO supplies unsigned words and two 64-bit job counts.
+    unsafe {
+        printf(
+            c"device:  hub_ident0=0x%08x ver=%u iprev=%u qpus=%u va_width=%u v3d=%u MHz temp=%u.%u C self_test=%u csd_self_test=%u jobs: cl=%llu tfu=%llu\n".as_ptr(),
+            client.info.ident[0], ver, iprev, qpus, va_width, hz / 1_000_000,
+            temperature / 1000, (temperature % 1000) / 100, self_test, csd_self_test, cl, tfu,
+        );
+    }
+}
+
+fn counters(client: &mut Client) {
+    let [_, before_tfu, before_cl, _] = client.info.counters;
+    // The client is about to close. Its original identity and counters are
+    // no longer needed after this final synchronous GET_INFO.
+    if client.get_info().0 == 0 {
+        let [_, after_tfu, after_cl, _] = client.info.counters;
+        // SAFETY: The four job counts are 64-bit and live_bos is unsigned.
+        unsafe {
+            printf(
+                c"\nkernel job counters: cl %llu -> %llu, tfu %llu -> %llu; BOs still held: %u\n"
+                    .as_ptr(),
+                before_cl,
+                after_cl,
+                before_tfu,
+                after_tfu,
+                client.live_bos.load(Relaxed),
+            );
+        }
+    }
 }
 
 impl Context {
@@ -53,7 +90,7 @@ impl Context {
         Some(Self {
             device,
             log: core::ptr::null_mut(),
-            report_counters: None,
+            report_counters: false,
         })
     }
 
@@ -77,7 +114,23 @@ impl Context {
         // SAFETY: The new device is idle. The probe borrows only this private
         // allocation and returns after restoring the process signal handlers.
         let result = unsafe {
-            pectin_gpu_describe(device.as_ref());
+            // Mesa initializes VPM size with the other V3D 7.1 identity fields.
+            let info = &*device.as_ref().devinfo;
+            let draw_index = if device.as_ref().has_draw_index_record {
+                c"yes"
+            } else {
+                c"no"
+            };
+            printf(
+                c"device:  V3D %u.%u rev %u, %d QPUs, VPM %d bytes, draw-index record: %s\n"
+                    .as_ptr(),
+                u32::from(info.version / 10),
+                u32::from(info.version % 10),
+                u32::from(info.revision),
+                info.qpu_count,
+                info.vpm_size.assume_init(),
+                draw_index.as_ptr(),
+            );
             let bo = allocate_buffer(device.as_ptr(), 8192, c"probe".as_ptr(), true);
             let result = pectin_gpu_probe(bo);
             // As in the native launcher, leave a faulting mapping alone.
@@ -103,9 +156,12 @@ impl Context {
                 free(storage.as_ptr().cast());
                 return None;
             }
-            pectin_gpu_identify(&*client, false);
+            identify(&*client);
             if !initialize(device.as_ptr(), iokit::ffi::IOKIT.table, client.cast()) {
-                pectin_gpu_identify(&*client, true);
+                printf(
+                    c"FAIL     device init: not a V3D 7.1 (core_ident0=0x%08x core_ident1=0x%08x)\n".as_ptr(),
+                    (*client).info.ident[4], (*client).info.ident[5],
+                );
                 (*client).close();
                 free(storage.as_ptr().cast());
                 return None;
@@ -114,7 +170,7 @@ impl Context {
         Some(Self {
             device,
             log,
-            report_counters: None,
+            report_counters: false,
         })
     }
 
@@ -133,7 +189,7 @@ impl Context {
     }
 
     pub fn report_counters_on_close(&mut self) {
-        self.report_counters = Some(pectin_gpu_counters);
+        self.report_counters = true;
     }
 }
 
@@ -146,8 +202,8 @@ impl Drop for Context {
         unsafe {
             finish(self.device.as_ptr());
             let client = &mut (*storage).client;
-            if let Some(report) = self.report_counters {
-                report(client);
+            if self.report_counters {
+                counters(client);
             }
             client.close();
             free(storage.cast());

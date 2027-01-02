@@ -3,39 +3,30 @@
 #include "mfv3d.h"
 #include "mfv3d_iokit.h"
 
-#include <IOKit/IOKitLib.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stddef.h>
-#include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
-#include <time.h>
-#include <unistd.h>
 
-#include "broadcom/common/v3d_device_info.h"
-#include "broadcom/common/v3d_tiling.h"
-#include "pipe/p_state.h"
-#include "util/ralloc.h"
-
-extern int pectin_gpu_main(int argc, const char *const *argv, FILE *log);
-
-uint64_t
-pectin_gpu_now_ns(void)
-{
-   return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-}
-
-_Noreturn void
-pectin_gpu_timeout(const char *phase, uint32_t timeout_ms)
-{
-   fprintf(stdout,
-           "TIMEOUT  %s: no answer from the kernel within %u ms.\n"
-           "         The kernel aborts a stuck job on its own (~0.5 s per CL phase) and resets\n"
-           "         V3D; check the UART log for \"[pectin:gpu] ... timeout\" and\n"
-           "         \"reset after fault: ok\". Exiting.\n", phase, timeout_ms);
-   fflush(stdout);
-   _exit(3);
-}
+_Static_assert(_IOLBF == 1, "diagnostic line buffering");
+_Static_assert(PECTIN_GPU_INFO == 0 && sizeof(PectinGpuInfo) == 136 && _Alignof(PectinGpuInfo) == 8,
+               "diagnostic kernel information");
+#define GPU_INFO(field, offset) _Static_assert(offsetof(PectinGpuInfo, field) == (offset), #field)
+GPU_INFO(hub_ident0, 0);
+GPU_INFO(core_ident0, 16);
+GPU_INFO(core_ident1, 20);
+GPU_INFO(ver, 28);
+GPU_INFO(iprev, 32);
+GPU_INFO(total_qpus, 36);
+GPU_INFO(va_width, 40);
+GPU_INFO(v3d_cur_hz, 64);
+GPU_INFO(temp_millic, 76);
+GPU_INFO(self_test_pass, 84);
+GPU_INFO(csd_self_test_pass, 92);
+GPU_INFO(tfu_jobs, 112);
+GPU_INFO(cl_jobs, 120);
+#undef GPU_INFO
 
 /* Every CPU access to BO memory in this tool and in libmfv3d (memset/memcpy,
  * CL packing, shader upload, the validator's reads, Mesa's NEON tiler, the
@@ -93,56 +84,6 @@ pectin_gpu_probe(struct mf_bo *bo)
    return sig == 0 ? ok : -1;
 }
 
-int
-main(int argc, char **argv)
-{
-   setvbuf(stdout, NULL, _IOLBF, 0);
-   return pectin_gpu_main(argc, (const char *const *)argv, stdout);
-}
-
-void
-pectin_gpu_usage(const char *name)
-{
-   fprintf(stderr, "usage: %s [--offline] [--timeout-ms N] [--air FILE] [--dump DIR]\n", name);
-}
-
-void
-pectin_gpu_identify(const struct mf_iokit *kio, bool failed)
-{
-   const PectinGpuInfo *info = &kio->info;
-   if (failed)
-      printf("FAIL     device init: not a V3D 7.1 (core_ident0=0x%08x core_ident1=0x%08x)\n",
-             info->core_ident0, info->core_ident1);
-   else
-      printf("device:  hub_ident0=0x%08x ver=%u iprev=%u qpus=%u va_width=%u v3d=%u MHz temp=%u.%u C "
-             "self_test=%u csd_self_test=%u jobs: cl=%llu tfu=%llu\n",
-             info->hub_ident0, info->ver, info->iprev, info->total_qpus,
-             info->va_width, info->v3d_cur_hz / 1000000, info->temp_millic / 1000,
-             (info->temp_millic % 1000) / 100, info->self_test_pass,
-             info->csd_self_test_pass, (unsigned long long)info->cl_jobs,
-             (unsigned long long)info->tfu_jobs);
-}
-
-void
-pectin_gpu_describe(const struct mf_device *dev)
-{
-   printf("device:  V3D %u.%u rev %u, %d QPUs, VPM %d bytes, draw-index record: %s\n",
-          dev->devinfo->ver / 10, dev->devinfo->ver % 10, dev->devinfo->rev, dev->devinfo->qpu_count,
-          dev->devinfo->vpm_size, dev->has_draw_index_record ? "yes" : "no");
-}
-
-void
-pectin_gpu_counters(const struct mf_iokit *kio)
-{
-   PectinGpuInfo after;
-   size_t sz = sizeof(after);
-   if (IOConnectCallStructMethod(kio->conn, 0, NULL, 0, &after, &sz) == KERN_SUCCESS)
-      printf("\nkernel job counters: cl %llu -> %llu, tfu %llu -> %llu; BOs still held: %u\n",
-             (unsigned long long)kio->info.cl_jobs, (unsigned long long)after.cl_jobs,
-             (unsigned long long)kio->info.tfu_jobs, (unsigned long long)after.tfu_jobs,
-             kio->live_bos);
-}
-
 /* Match the shared Rust V3D records in job.rs and abi.rs. */
 _Static_assert(sizeof(struct mf_surface) == 40 && _Alignof(struct mf_surface) == 8 &&
                offsetof(struct mf_surface, bo) == 0 && offsetof(struct mf_surface, offset) == 8 &&
@@ -156,17 +97,3 @@ _Static_assert(sizeof(struct mf_submit_tfu) == 72 && _Alignof(struct mf_submit_t
                "mf_submit_tfu ABI");
 _Static_assert(MF_FORMAT_BGRA8_UNORM == 0 && MF_FORMAT_D32F == 5 && MF_FORMAT_D24S8 == 6 &&
                MF_TILING_UIF_XOR == 2, "surface constants");
-
-void
-pectin_gpu_tile(const struct mf_surface *uif, uint32_t *linear, bool store)
-{
-   const enum v3d_tiling_mode mode =
-      uif->tiling == MF_TILING_UIF_XOR ? V3D_TILING_UIF_XOR : V3D_TILING_UIF_NO_XOR;
-   const struct pipe_box box = { .width = uif->width, .height = uif->height, .depth = 1 };
-   if (store)
-      v3d_store_tiled_image(uif->bo->map, uif->stride, linear, uif->width * 4,
-                            mode, 4, uif->padded_height_ub * 8, &box);
-   else
-      v3d_load_tiled_image(linear, uif->width * 4, uif->bo->map, uif->stride,
-                           mode, 4, uif->padded_height_ub * 8, &box);
-}
