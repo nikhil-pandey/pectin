@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `ebfacc23` the 58 input trees, 462 exclusions and 22 fixed inputs all resolved. The platform cases
+use the existing pin and polling test paths in the exclusion list. The new fan, audio notification and
+shader modules participate in production builds.
+
 At `b9aeb5d9` the 58 roots, 462 excluded paths and 22 fixed inputs resolved. The Ethernet and HEVC
 assertion generators and mapped audio fixture are test inputs. The shared kernel records, compute dispatch,
 GPIO activity state and production packed Ethernet accesses remain runtime inputs.

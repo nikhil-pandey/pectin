@@ -77,7 +77,7 @@ and `ae766158`. The [supertile calculation](crates/graphics-layout/src/lib.rs) m
 The [Rust HDMI audio planner](crates/driver-audio/src/format.rs) translates stream setup from
 [`hdmi_audio_bcm2712.cpp`](drivers/audio/hdmi_audio_bcm2712.cpp) and clock recovery from
 [`hdmi_packets.hpp`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/hdmi_packets.hpp) at `3d268fa`. It retains the
-[format header’s](drivers/audio/hdmi_audio_format.hpp) references to
+[format header’s](crates/driver-audio/native/format.hpp) references to
 [Cam396’s Project Malum](https://github.com/Cam396/ProjectMalum/commit/bf11e5c) and the
 [Raspberry Pi Linux HDMI driver](https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/gpu/drm/vc4/vc4_hdmi.c).
 
@@ -101,6 +101,13 @@ Thank you to the ravynOS community and the developers of the open-source project
   `src/compiler/nir/nir.h` and the instruction and intrinsic walks in `src/compiler/nir/nir_builder.h`.
   The adapter preserves Mesa validation and metadata handling while Rust selects and processes instructions.
   See the [archive pin](third_party/mesa/build.sh) and [Mesa MIT notices](third_party/licenses/mesa.txt).
+- The [color builder](crates/graphics-compositor/src/color_nir/primitives.rs) and
+  [texture setup](crates/graphics-compositor/src/color_nir/texture.rs) use Mesa 26.3.2
+  `src/compiler/nir/{nir.h,nir_builder.h,nir_builder_opcodes_h.py}`. The
+  [color comparison](crates/graphics-compositor/src/color_nir/test_ffi.rs) uses `src/util/blob.h` and
+  `src/compiler/nir/nir_serialize.h`. The [AIR builder](crates/graphics-air/src/nir/builder.rs) uses
+  `src/compiler/list.h`, Copyright © 2008, 2010 Intel Corporation. See the
+  [Mesa runtime notices](third_party/licenses/mesa-runtime.txt).
 - [AIR graph storage](crates/graphics-air/src/llvm/graph.rs) uses the Mesa 26.3.2 builder and shader layouts from
   `src/compiler/nir/nir_builder.h` and `src/compiler/shader_info.h` (Copyright © 2016 Intel Corporation)
   and the pointer table entry layout from

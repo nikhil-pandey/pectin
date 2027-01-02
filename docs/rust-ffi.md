@@ -5,6 +5,20 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [RP1 fan and render completion](rust-migration.md#fan-worker-hdmi-and-render-completion).**
+At `f6a49c39` the 26 pairs shared 528 names. The kernel adds two assembly entries. The 40 native sources
+selected 485 project functions, no data exports and two registration wrappers, with 1,108 and 1,109 branch
+sites. Eight of 71 callback roots merit review. Seven still reach only the log trampoline.
+The [fan worker](../crates/driver-sensors/src/fan_driver.rs) schedules native
+[GPU reporting](../drivers/gpu/v3d_service.cpp) on alternate polls. The linker shows paths through that
+callback to service lookup, utilization, scanout snapshots, mailbox telemetry and client usage. Its
+scheduling is asynchronous. Move these calls to shared Rust interfaces before closing the callback audit.
+
+At `a1c1ed4c` the default and all-feature LLVM scans each covered 55 packages, with 177 Linux ARM64,
+177 Intel Darwin and 178 ARM64 Darwin units. All six found zero direct Rust calls through C exports.
+Each Darwin configuration linked 74 executables with no undefined symbols. The single indirect candidate
+was the four-byte `mock::YES` data flag. No callbacks were executed.
+
 **January 2, 2027 · [ACT, Ethernet and SDK checks](rust-migration.md#activity-led-ethernet-and-sdk-checks).**
 At `b9aeb5d9` the 26 paired archives shared 527 names. The freestanding logger and HDMI IRQ entry brought
 the kernel set to 529. The 41 native driver sources selected 484 project functions, no data exports and

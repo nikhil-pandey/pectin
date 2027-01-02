@@ -46,6 +46,22 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## RP1 cooling, platform waits and audio sessions
+
+The [fan worker](../crates/driver-sensors/src/fan_driver.rs) retains the order of five mappings, full
+cooling before PWM, 4,000 GPIO samples, initial poll before launch and rollback on worker failure. The 12
+direct XNU imports match the former driver object. The shared [mailbox](../crates/platform-mailbox-channel/src/lib.rs)
+handles AVS and firmware temperature. Rust snapshots only the fields used after unlock. Building in place
+removed a compiler copy that used XNU's reserved `w18`. Both synthetic objects passed the unchanged checks.
+
+The [poller](../crates/kernel-iokit/src/mmio.rs) reads before testing its wrapping deadline. PCIe MDIO
+waits up to 1,000 µs and Ethernet TX waits up to 2,000 µs with the same 10 µs interval. Audio session
+cases cover 56 configurations in both diagnostic modes, 1,680 interruption points and 112 complete
+snapshots. The 43 log strings and nine native argument signatures were compared at build time.
+Review the nine-byte rate snapshot during hot-plug before hardware sign-off. The primary display serializes
+EDID writers, but an audio reader can check the generation before loading the rates. Reader exclusion
+across that interval remains unverified.
+
 ## ACT, Ethernet and mapped HDMI samples
 
 The [worker](../crates/driver-power/src/led_ffi.rs) keeps the 500 ms timer and samples `vm.loadavg` once
@@ -289,7 +305,7 @@ kernel links still need the private 26B131 image.
 ## CPU and driver workloads through 7fe014b1
 
 The `3f5d1430` follow-up moves PCIe link speed and DMA boundary cases into [Rust](../crates/platform-pcie/src/tests.rs).
-Pin control, timing, IOKit descriptor lifetime and locks stay in the [native fixture](../tests/drivers/platform_host_test.cpp).
+Pin revision and timeout checks moved to Rust at `44da3cb0`. The [lock fixture](../tests/drivers/hdmi_kms_notify_test.cpp) still exercises the native guard.
 
 The [complex instruction probe](../crates/kernel-el1/src/mac_test/probe.rs) checks the interrupted PC and the
 probing thread's snapshot in X10. A reserved instruction resumes at the adjacent RET. Darwin signal return
@@ -525,7 +541,7 @@ The table already counts these functions.
   select full cooling on probe failure and compute the registry values from a locked snapshot.
   The [SMC directory](../crates/driver-sensors/src/smc.rs) holds 13 keys. HID rejects missing live
   readings. AppleSMC keeps the zero-initialized NVMe value on a failed read. Check both interfaces.
-  [The driver](../drivers/sensors/fan_rp1.cpp) serializes updates, reads the tachometer and
+  [The driver](../crates/driver-sensors/src/fan_driver.rs) serializes updates, reads the tachometer and
   writes PWM. On hardware compare clock changes, temperature, RPM and manual control together, including a
   missing tachometer. [Direct governor cases](../crates/driver-power/src/tests.rs) complement the native fixtures.
 - **GPIO and buses.** [Rust](../crates/driver-gpio/src/events.rs) counts rising and falling edges with saturation

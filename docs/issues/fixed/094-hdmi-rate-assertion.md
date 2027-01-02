@@ -8,7 +8,7 @@
 
 GCC 13.2 rejected the [HDMI slot fixture](../../../tests/drivers/hdmi_audio_slot_test.cpp) while evaluating
 its seven sample rates at compile time. With `-fsanitize=undefined`, checking the address of an element of
-[`kPcmRates`](../../../drivers/audio/hdmi_audio_format.hpp) against null was no longer a constant expression.
+[`kPcmRates`](https://github.com/nikhil-pandey/pectin/blob/52d928b246d40f49f6d92a7e8b60c626a6ea7a7b/drivers/audio/hdmi_audio_format.hpp) against null was no longer a constant expression.
 The first failure was the 32,000 Hz lookup. Both the C++ reference and Rust driver targets failed to build.
 
 The fixture now binds a reference to the selected rate and compares its MAI divider. A missing rate fails
