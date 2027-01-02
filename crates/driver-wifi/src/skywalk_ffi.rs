@@ -9,12 +9,15 @@ use crate::boot_ffi::{kpi_IOLockLock, kpi_IOLockUnlock};
 use crate::link::Tx as RadioResult;
 use crate::link_ffi::Transport;
 use crate::skywalk::queues::{Ring, Rings};
-use crate::skywalk_packet::{self as packet, Completion, FRAME_MAX, Fragment, Receive, Transmit};
-use crate::station_ffi::ByteView;
+#[cfg(not(feature = "debug-station"))]
+use crate::skywalk_packet::Receive;
+use crate::skywalk_packet::{self as packet, Completion, FRAME_MAX, Fragment, Transmit};
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::mem::offset_of;
-use core::ptr::{self, NonNull};
+#[cfg(not(feature = "debug-station"))]
+use core::ptr;
+use core::ptr::NonNull;
 use core::slice;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -24,8 +27,11 @@ type Handle = NonNull<c_void>;
 // SAFETY: Signatures from wifi_native_skywalk.cpp at 67c66f0e. A queue
 // receives one packet at a time. Pointers to local arrays never escape.
 unsafe extern "C" {
+    #[cfg(not(feature = "debug-station"))]
     fn kpi_SkywalkPool_allocatePacket(pool: Object, out: *mut Object, flags: u32) -> i32;
+    #[cfg(not(feature = "debug-station"))]
     fn kpi_SkywalkPool_deallocatePacket(pool: Object, packet: Object);
+    #[cfg(not(feature = "debug-station"))]
     fn kpi_SkywalkPacket_prepare(packet: Object, queue: Object, value: u64, flags: u32) -> i32;
     fn kpi_SkywalkPacket_getPacketBuffers(
         packet: Object,
@@ -33,6 +39,7 @@ unsafe extern "C" {
         capacity: u32,
     ) -> u32;
     fn kpi_SkywalkPacket_getPacketBufferCount(packet: Object) -> u32;
+    #[cfg(not(feature = "debug-station"))]
     fn kpi_SkywalkPacket_setDataOffsetAndLength(packet: Object, offset: u16, size: u32) -> i32;
     fn kpi_SkywalkBuffer_getBufferSize(buffer: Object) -> u32;
     fn kpi_SkywalkBuffer_getDataLength(buffer: Object) -> u32;
@@ -40,6 +47,7 @@ unsafe extern "C" {
     fn kpi_SkywalkBuffer_getMemorySegment(buffer: Object) -> Object;
     fn kpi_SkywalkBuffer_getMemorySegmentOffset(buffer: Object) -> usize;
     fn kpi_SkywalkMemorySegment_getVirtualAddress(segment: Object) -> *mut u8;
+    #[cfg(not(feature = "debug-station"))]
     fn kpi_SkywalkRxQueue_enqueuePackets(
         queue: Object,
         packets: *const Object,
@@ -66,11 +74,13 @@ unsafe fn address(buffer: Handle) -> Option<*mut u8> {
     }
 }
 
+#[cfg(not(feature = "debug-station"))]
 struct Rx {
     pool: Object,
     queue: Object,
 }
 
+#[cfg(not(feature = "debug-station"))]
 impl Receive for Rx {
     type Packet = Handle;
     type Buffer = Handle;
@@ -202,20 +212,12 @@ impl Completion for CompletionQueue {
     }
 }
 
-// SAFETY: The radio lends a readable input and live pool and queue on their
-// owning worker. Reject invalid sizes before borrowing any frame bytes.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_skywalk_receive(
-    pool: Object,
-    queue: Object,
-    frame: ByteView,
-) -> bool {
-    if frame.bytes.is_null() || !packet::valid_frame(frame.count) {
-        return false;
-    }
-    // SAFETY: The bounded input remains live through the synchronous copy.
-    let data = unsafe { slice::from_raw_parts(frame.bytes, frame.count) };
-    packet::receive(&mut Rx { pool, queue }, data)
+/// # Safety
+/// The radio worker holds the registered pool and completion queue
+/// through the synchronous frame copy and ownership transfer.
+#[cfg(not(feature = "debug-station"))]
+pub(crate) unsafe fn receive(pool: Object, queue: Object, frame: &[u8]) -> bool {
+    packet::receive(&mut Rx { pool, queue }, frame)
 }
 
 // SAFETY: The Skywalk submission callback holds the endpoint lock and

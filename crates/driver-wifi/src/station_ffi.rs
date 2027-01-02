@@ -147,15 +147,6 @@ pub unsafe extern "C" fn pectin_wifi_mac_number(mac: &[u8; 6]) -> u64 {
 }
 
 /// # Safety
-/// Lend an initialized packet immutably for this call.
-// SAFETY: The worker retains the frame while deciding whether to deliver it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_eapol_frame(frame: ByteView) -> bool {
-    // SAFETY: The packet stays live through classification.
-    unsafe { frame.as_slice() }.is_some_and(station::eapol_frame)
-}
-
-/// # Safety
 /// Supply a readable list and three separate, exclusively writable code bytes.
 // SAFETY: router_country passes its own char[3] and the beacon information.
 #[unsafe(no_mangle)]

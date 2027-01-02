@@ -17,9 +17,9 @@ unsafe extern "C" {
 // delivery during a firmware query can update tx and rx. Read both after
 // confirming the peer and again after the command gate has returned.
 #[repr(C)]
-struct Activity {
+pub(super) struct Activity {
     tx: Cell<u64>,
-    rx: Cell<u64>,
+    pub(super) rx: Cell<u64>,
     reported_us: Cell<u64>,
     reported_tx: Cell<u64>,
     reported_rx: Cell<u64>,

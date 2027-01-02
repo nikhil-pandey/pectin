@@ -86,6 +86,8 @@ static_assert(offsetof(StationEndpoint, accepting) == 27 && offsetof(StationEndp
 static_assert(offsetof(StationEndpoint, scan_running) == 37 && offsetof(StationEndpoint, cached_noise) == 3610);
 static_assert(offsetof(StationEndpoint, cached_rssi) == 3608 && offsetof(StationEndpoint, cached_rate_mbps) == 3612);
 static_assert(offsetof(StationEndpoint, cached_nrate) == 3616);
+static_assert(offsetof(StationEndpoint, tx_packets) == 3624 && offsetof(StationEndpoint, rx_packets) == 3632);
+static_assert(offsetof(StationEndpoint, rx) == 13784 && offsetof(StationEndpoint, tx) == 13792);
 static_assert(offsetof(StationEndpoint, scan_request) == 3640 && offsetof(StationEndpoint, scan_event) == 9096);
 static_assert(offsetof(StationEndpoint, join_request) == 11212);
 static_assert(static_cast<uint32_t>(kIOReturnBadArgument) == 0xe00002c2u);
@@ -94,9 +96,6 @@ static_assert(static_cast<uint32_t>(kIOReturnError) == 0xe00002bcu);
 static_assert(offsetof(StationEndpoint, wcl) == 13752 && offsetof(StationEndpoint, pool) == 13776);
 
 extern "C" void pectin_wifi_board_address(const StationEndpoint *, uint8_t *) noexcept;
-extern "C" bool pectin_wifi_start_firmware(LinkWorker, const IoMapping *, const FirmwareDescriptor *,
-                                           StationEndpoint *, const TxService *, ControlLink::ReceiveData,
-                                           ControlLink::RoamStarted, void *) noexcept;
 extern "C" bool pectin_wifi_service_power(LinkWorker, StationEndpoint *) noexcept;
 extern "C" void pectin_wifi_service_country(LinkWorker, StationEndpoint *) noexcept;
 extern "C" void pectin_wifi_service_address(LinkWorker, StationEndpoint *) noexcept;

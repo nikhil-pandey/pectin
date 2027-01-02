@@ -2,7 +2,6 @@
 #include "wifi_native_registry.hpp"
 
 #include "aes_accel.hpp"
-#include "wpa2.hpp"
 #include "apple_wcl.hpp"
 #include "worker.hpp"
 
@@ -11,139 +10,22 @@ inline void *operator new(size_t, void *memory) noexcept { return memory; }
 namespace pectin::wifi::native {
 namespace {
 
-// A copy of the supplicant's result while the reply waits for the radio. The
-// key fields have its sizes, the counter the six bytes CCMP uses.
-struct PendingEapolReply {
-    using Result = Wpa2Supplicant::Result;
-    bool active;
-    uint8_t frame[Wpa2Supplicant::kMaxReplyBytes];
-    size_t frame_len;
-    Wpa2Supplicant::Action action;
-    uint8_t tk[sizeof(Result::tk)];
-    uint8_t gtk[sizeof(Result::gtk)];
-    uint8_t rsc[6];
-    uint8_t gtk_index;
-    bool have_gtk;
-    unsigned attempts;
-};
-
 struct NativeStation {
     sdio::Bcm2712Host host;
     sdio::Dat1Interrupt irq{host};
     ControlLink radio{host};
     MmioRegion firmware;
     FirmwareDescriptor descriptor{};
-    Wpa2Supplicant wpa2;
-    PendingEapolReply pending_eapol{};
-    uint8_t last_join_request[kWclAssociateBytes]{};
-    bool have_last_join{};
-    bool join_retry_pending{};
-    uint8_t join_retries{};
-    bool roam_pending{};
-    WorkerActivity activity{};
-    StationEndpoint endpoint;
-    TxService tx_service{};
+    WorkerSession session;
 };
 
-void flush_pending_eapol(NativeStation &station) noexcept {
-    auto &p = station.pending_eapol;
-    if (!p.active) return;
-    const auto tx = pectin_wifi_link_send(&station.radio.transport, station.radio.station(), {p.frame, p.frame_len});
-    if (tx == ControlLink::Tx::Blocked && ++p.attempts < 100u) return;
-
-    if (p.action == Wpa2Supplicant::Action::SendM2) {
-        klog("[pectin:wifi] native WPA2 M1->M2 tx=%u bytes=%zu attempts=%u\n",
-             static_cast<unsigned>(tx), p.frame_len, p.attempts);
-    } else if (p.action == Wpa2Supplicant::Action::InstallPtkGtkAndSendM4) {
-        bool auth_ok = false;
-        if (tx == ControlLink::Tx::Sent) {
-            const bool ptk_ok = pectin_wifi_link_set_ccmp_key(station.radio.worker(), true, 0, p.tk, nullptr);
-            const bool gtk_ok = !p.have_gtk ||
-                pectin_wifi_link_set_ccmp_key(station.radio.worker(), false, p.gtk_index, p.gtk, p.rsc);
-            auth_ok = ptk_ok && gtk_ok && pectin_wifi_link_authorize(&station.radio.state);
-            klog("[pectin:wifi] native WPA2 M3->M4 tx=%u ptk=%u gtk=%u(idx=%u) auth=%u\n",
-                 static_cast<unsigned>(tx), ptk_ok, gtk_ok, p.gtk_index, auth_ok);
-        }
-    } else if (p.action == Wpa2Supplicant::Action::InstallGtkAndSendG2) {
-        const bool gtk_ok = (tx == ControlLink::Tx::Sent) &&
-            pectin_wifi_link_set_ccmp_key(station.radio.worker(), false, p.gtk_index, p.gtk, p.rsc);
-        klog("[pectin:wifi] native WPA2 G1->G2 tx=%u gtk=%u(idx=%u)\n",
-             static_cast<unsigned>(tx), gtk_ok, p.gtk_index);
-    }
-    erase_secret(&p, sizeof(p));
-}
-
-void send_reply(NativeStation &station, const Wpa2Supplicant::Result &res) noexcept {
-    if (res.action == Wpa2Supplicant::Action::SendM2 ||
-        res.action == Wpa2Supplicant::Action::InstallPtkGtkAndSendM4 ||
-        res.action == Wpa2Supplicant::Action::InstallGtkAndSendG2) {
-        auto &p = station.pending_eapol;
-        erase_secret(&p, sizeof(p));
-        if (res.reply_len <= sizeof(p.frame)) {
-            p.active = true;
-            mem_copy(p.frame, res.reply, res.reply_len);
-            p.frame_len = res.reply_len;
-            p.action = res.action;
-            mem_copy(p.tk, res.tk, sizeof(p.tk));
-            mem_copy(p.gtk, res.gtk, sizeof(p.gtk));
-            mem_copy(p.rsc, res.rsc, sizeof(p.rsc));
-            p.gtk_index = res.gtk_index;
-            p.have_gtk = res.have_gtk;
-            p.attempts = 0;
-            flush_pending_eapol(station);
-        }
-    } else if (res.action == Wpa2Supplicant::Action::MicMismatch) {
-        klog("[pectin:wifi] native WPA2 EAPOL MIC mismatch (wrong password?)\n");
-    }
-}
-
-// The router drops message 2 unless it repeats the RSN element of the association request bit for bit. In the
-// first request after the firmware starts, the firmware sets its own capabilities, so read back what it sent.
-void confirm_assoc_rsn(NativeStation &station) noexcept {
-    uint8_t rsn[kRsnIeMax], rsnxe[kRsnxeMax];
-    unsigned rsnxe_bytes = 0;
-    const unsigned rsn_bytes = pectin_wifi_link_association_rsn(station.radio.worker(), rsn, rsnxe, &rsnxe_bytes);
-    if (!rsn_bytes) {
-        klog("[pectin:wifi] native WPA2 association RSNE unavailable\n");
-        return;
-    }
-    Wpa2Supplicant::Result res{};
-    pectin_wifi_wpa2_associated(&station.wpa2, {rsn, rsn_bytes}, &res);
-    send_reply(station, res);
-    erase_secret(&res, sizeof(res));
-}
-
-void receive_frame(void *context, ByteView frame) noexcept {
-    auto &station = *static_cast<NativeStation *>(context);
-    auto &endpoint = station.endpoint;
-    const auto st = station.radio.station();
-    const bool is_eapol = pectin_wifi_eapol_frame(frame);
-    if (is_eapol && station.wpa2.armed) {
-        Wpa2Supplicant::Result res{};
-        pectin_wifi_wpa2_receive(&station.wpa2, frame, pectin::aes::aes128_decrypt_block, &res);
-        send_reply(station, res);
-        erase_secret(&res, sizeof(res));
-        return;
-    }
-    if ((st == ControlLink::Station::Connected ||
-         (st == ControlLink::Station::Associated && is_eapol)) &&
-        endpoint.pool && endpoint.rx) {
-        const bool ok = pectin_wifi_skywalk_receive(endpoint.pool, endpoint.rx, frame);
-        if (ok) {
-            ++station.activity.rx;
-            endpoint.rx_packets = station.activity.rx;
-        }
-        if (is_eapol) klog("[pectin:wifi] native EAPOL RX bytes=%zu enqueued=%u\n", frame.count, ok);
-    }
-}
-
 [[gnu::cold, clang::minsize]] void dispose(NativeStation *station) noexcept {
-    pectin_wifi_wpa2_reset(&station->wpa2);
-    erase_secret(&station->pending_eapol, sizeof(station->pending_eapol));
-    erase_secret(station->last_join_request, sizeof(station->last_join_request));
-    erase_secret(station->endpoint.cached_pmk, sizeof(station->endpoint.cached_pmk));
-    erase_secret(station->endpoint.key_ring, sizeof(station->endpoint.key_ring));
-    if (station->endpoint.lock) kpi_IOLockFree(station->endpoint.lock);
+    pectin_wifi_wpa2_reset(&station->session.wpa2);
+    erase_secret(&station->session.pending_eapol, sizeof(station->session.pending_eapol));
+    erase_secret(station->session.last_join_request, sizeof(station->session.last_join_request));
+    erase_secret(station->session.endpoint.cached_pmk, sizeof(station->session.endpoint.cached_pmk));
+    erase_secret(station->session.endpoint.key_ring, sizeof(station->session.endpoint.key_ring));
+    if (station->session.endpoint.lock) kpi_IOLockFree(station->session.endpoint.lock);
     station->~NativeStation();
     kpi_IOFreeData(station, sizeof(NativeStation));
 }
@@ -154,7 +36,7 @@ bool is_broadcast_or_zero(const uint8_t *mac) noexcept {
 }
 
 void service_cipher_keys(NativeStation &station) noexcept {
-    auto &endpoint = station.endpoint;
+    auto &endpoint = station.session.endpoint;
     for (;;) {
         PendingCipherKey item{};
         bool have = false;
@@ -203,14 +85,10 @@ void service_cipher_keys(NativeStation &station) noexcept {
     }
 }
 
-void on_roam_started(void *context) noexcept {
-    if (context) static_cast<NativeStation *>(context)->roam_pending = true;
-}
-
 void service_roam(NativeStation &station, ControlLink::Station &prev_state) noexcept {
-    if (!station.roam_pending) return;
-    station.roam_pending = false;
-    auto &endpoint = station.endpoint;
+    if (!station.session.roam_pending) return;
+    station.session.roam_pending = false;
+    auto &endpoint = station.session.endpoint;
     uint8_t pmk[32];
     uint8_t active_mac[6];
     uint8_t old_bssid[6];
@@ -228,9 +106,9 @@ void service_roam(NativeStation &station, ControlLink::Station &prev_state) noex
     uint8_t rsn[kRsnIeMax];
     unsigned rsn_len = 0;
     if (have_pmk && pectin_wifi_link_confirm_roam(station.radio.worker(), &new_bss, rsn, &rsn_len)) {
-        erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
-        pectin_wifi_wpa2_reset(&station.wpa2);
-        const bool armed = pectin_wifi_wpa2_arm(&station.wpa2, pmk, new_bss.bssid, active_mac, {rsn, rsn_len}, now_usec());
+        erase_secret(&station.session.pending_eapol, sizeof(station.session.pending_eapol));
+        pectin_wifi_wpa2_reset(&station.session.wpa2);
+        const bool armed = pectin_wifi_wpa2_arm(&station.session.wpa2, pmk, new_bss.bssid, active_mac, {rsn, rsn_len}, now_usec());
         erase_secret(pmk, sizeof(pmk));
         if (armed) {
             kpi_IOLockLock(endpoint.lock);
@@ -244,8 +122,8 @@ void service_roam(NativeStation &station, ControlLink::Station &prev_state) noex
         }
     }
     erase_secret(pmk, sizeof(pmk));
-    pectin_wifi_wpa2_reset(&station.wpa2);
-    erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
+    pectin_wifi_wpa2_reset(&station.session.wpa2);
+    erase_secret(&station.session.pending_eapol, sizeof(station.session.pending_eapol));
     (void)pectin_wifi_link_disconnect(station.radio.worker());
     kpi_IOLockLock(endpoint.lock);
     endpoint.associated = false;
@@ -259,7 +137,7 @@ void service_roam(NativeStation &station, ControlLink::Station &prev_state) noex
 }
 
 void service_leave_and_abort(NativeStation &station, ControlLink::Station &prev_state) noexcept {
-    auto &endpoint = station.endpoint;
+    auto &endpoint = station.session.endpoint;
     kpi_IOLockLock(endpoint.lock);
     const bool leave = endpoint.leave_pending;
     const bool abort = endpoint.join_abort_pending;
@@ -273,12 +151,12 @@ void service_leave_and_abort(NativeStation &station, ControlLink::Station &prev_
     const bool was_joining = (prev_state == ControlLink::Station::Joining);
     const bool was_up = (prev_state == ControlLink::Station::Associated ||
                          prev_state == ControlLink::Station::Connected);
-    pectin_wifi_wpa2_reset(&station.wpa2);
-    erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
-    erase_secret(station.last_join_request, sizeof(station.last_join_request));
-    station.have_last_join = false;
-    station.join_retry_pending = false;
-    station.join_retries = 0;
+    pectin_wifi_wpa2_reset(&station.session.wpa2);
+    erase_secret(&station.session.pending_eapol, sizeof(station.session.pending_eapol));
+    erase_secret(station.session.last_join_request, sizeof(station.session.last_join_request));
+    station.session.have_last_join = false;
+    station.session.join_retry_pending = false;
+    station.session.join_retries = 0;
     (void)pectin_wifi_link_disconnect(station.radio.worker());
     kpi_IOLockLock(endpoint.lock);
     endpoint.associated = false;
@@ -298,7 +176,7 @@ void service_leave_and_abort(NativeStation &station, ControlLink::Station &prev_
 }
 
 void service_join(NativeStation &station, ControlLink::Station &prev_state) noexcept {
-    auto &endpoint = station.endpoint;
+    auto &endpoint = station.session.endpoint;
     uint8_t request[kWclAssociateBytes];
     uint8_t pmk[64];
     unsigned pmk_len = 0;
@@ -308,11 +186,11 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
     bool is_retry = false;
     kpi_IOLockLock(endpoint.lock);
     const auto source = pectin_wifi_join_source(endpoint.join_pending, endpoint.associated, endpoint.connected,
-                                               station.join_retry_pending, station.have_last_join, endpoint.radio_up);
+                                               station.session.join_retry_pending, station.session.have_last_join, endpoint.radio_up);
     pending = source != JoinSource::None;
     if (pending) {
         is_retry = source == JoinSource::Retry;
-        mem_copy(request, is_retry ? station.last_join_request : endpoint.join_request, sizeof(request));
+        mem_copy(request, is_retry ? station.session.last_join_request : endpoint.join_request, sizeof(request));
         pmk_len = endpoint.cached_pmk_len;
         if (pmk_len) mem_copy(pmk, endpoint.cached_pmk, pmk_len);
         if (!is_retry) {
@@ -324,15 +202,15 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
     kpi_IOLockUnlock(endpoint.lock);
     if (!pending) return;
 
-    station.join_retry_pending = false;
+    station.session.join_retry_pending = false;
     if (!is_retry) {
-        mem_copy(station.last_join_request, request, sizeof(request));
-        station.have_last_join = true;
-        station.join_retries = 0;
+        mem_copy(station.session.last_join_request, request, sizeof(request));
+        station.session.have_last_join = true;
+        station.session.join_retries = 0;
     }
-    station.roam_pending = false;
-    pectin_wifi_wpa2_reset(&station.wpa2);
-    erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
+    station.session.roam_pending = false;
+    pectin_wifi_wpa2_reset(&station.session.wpa2);
+    erase_secret(&station.session.pending_eapol, sizeof(station.session.pending_eapol));
     if (was_up) {
         kpi_IOLockLock(endpoint.lock);
         endpoint.associated = false;
@@ -353,14 +231,14 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
         kpi_IOLockLock(endpoint.lock);
         mem_copy(active_mac, endpoint.radio_address, sizeof(active_mac));
         kpi_IOLockUnlock(endpoint.lock);
-        (void)pectin_wifi_wpa2_arm(&station.wpa2, pmk, selected.bssid, active_mac, {}, now_usec());
+        (void)pectin_wifi_wpa2_arm(&station.session.wpa2, pmk, selected.bssid, active_mac, {}, now_usec());
     }
     erase_secret(pmk, sizeof(pmk));
     if (!submitted) {
         klog("[pectin:wifi] native WCL join submit failed\n");
-        erase_secret(station.last_join_request, sizeof(station.last_join_request));
-        station.have_last_join = false;
-        station.join_retries = 0;
+        erase_secret(station.session.last_join_request, sizeof(station.session.last_join_request));
+        station.session.have_last_join = false;
+        station.session.join_retries = 0;
         pectin_wifi_notify(&endpoint.wcl, WclNotice::AssociationFailed, plan.first_bssid, 1);
         prev_state = ControlLink::Station::Idle;
         return;
@@ -402,14 +280,14 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
 }
 
 void service_station_state(NativeStation &station, ControlLink::Station &prev_state) noexcept {
-    auto &endpoint = station.endpoint;
+    auto &endpoint = station.session.endpoint;
     const auto cur = station.radio.station();
     if (cur == prev_state) return;
 
     uint8_t bssid[6];
     mem_copy(bssid, station.radio.bssid(), 6);
     if (cur == ControlLink::Station::Associated) {
-        if (station.wpa2.armed) confirm_assoc_rsn(station);
+        if (station.session.wpa2.armed) pectin_wifi_confirm_assoc(station.radio.worker(), &station.session);
         int16_t noise = 0;
         const bool got_noise = pectin_wifi_link_read_noise(station.radio.worker(), &noise);
         const bool host_rsn = !station.radio.fw_supplicant();
@@ -422,10 +300,10 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
              static_cast<unsigned long long>(pectin_wifi_mac_number(bssid)), host_rsn);
         pectin_wifi_notify(&endpoint.wcl, host_rsn ? WclNotice::AssociatedAndConnected : WclNotice::Associated, bssid, 0);
     } else if (cur == ControlLink::Station::Connected) {
-        erase_secret(station.last_join_request, sizeof(station.last_join_request));
-        station.have_last_join = false;
-        station.join_retry_pending = false;
-        station.join_retries = 0;
+        erase_secret(station.session.last_join_request, sizeof(station.session.last_join_request));
+        station.session.have_last_join = false;
+        station.session.join_retry_pending = false;
+        station.session.join_retries = 0;
         int16_t rssi = 0, noise = 0;
         uint32_t rate = 0;
         const bool got_rssi = pectin_wifi_link_read_rssi(station.radio.worker(), &rssi);
@@ -474,7 +352,7 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         const bool is_deauth = station.radio.last_disconnect_deauth();
         kpi_IOLockLock(endpoint.lock);
         const auto failure = pectin_wifi_join_failure({
-            endpoint.connect_complete_sent, endpoint.associated, station.have_last_join, station.join_retries,
+            endpoint.connect_complete_sent, endpoint.associated, station.session.have_last_join, station.session.join_retries,
             endpoint.radio_up, endpoint.leave_pending, endpoint.join_abort_pending, endpoint.join_pending,
         });
         const bool can_retry = failure == JoinFailure::Retry;
@@ -488,20 +366,20 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         endpoint.active_rsn_len = 0;
         kpi_IOLockUnlock(endpoint.lock);
         if (can_retry) {
-            ++station.join_retries;
+            ++station.session.join_retries;
             klog("[pectin:wifi] native WCL association failed (reason=%u), retrying (%u/2)\n",
-                 reason, station.join_retries);
-            pectin_wifi_wpa2_reset(&station.wpa2);
-            erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
+                 reason, station.session.join_retries);
+            pectin_wifi_wpa2_reset(&station.session.wpa2);
+            erase_secret(&station.session.pending_eapol, sizeof(station.session.pending_eapol));
             (void)pectin_wifi_link_disconnect(station.radio.worker());
             kpi_IOSleep(100);
-            station.join_retry_pending = true;
+            station.session.join_retry_pending = true;
             prev_state = ControlLink::Station::Idle;
             return;
         }
-        erase_secret(station.last_join_request, sizeof(station.last_join_request));
-        station.have_last_join = false;
-        station.join_retries = 0;
+        erase_secret(station.session.last_join_request, sizeof(station.session.last_join_request));
+        station.session.have_last_join = false;
+        station.session.join_retries = 0;
         if (failure == JoinFailure::Handshake) {
             klog("[pectin:wifi] native WCL handshake failed reason=%u bssid=%012llx\n",
                  reason, static_cast<unsigned long long>(pectin_wifi_mac_number(bssid)));
@@ -516,7 +394,7 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
             const auto notice = is_deauth ? WclNotice::Deauthenticated : WclNotice::Disassociated;
             pectin_wifi_notify(&endpoint.wcl, notice, bssid, reason);
         }
-        pectin_wifi_wpa2_reset(&station.wpa2);
+        pectin_wifi_wpa2_reset(&station.session.wpa2);
         (void)pectin_wifi_link_disconnect(station.radio.worker());
         prev_state = ControlLink::Station::Idle;
         return;
@@ -525,16 +403,18 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
 }
 
 bool start_firmware(NativeStation &station) noexcept {
-    auto &endpoint = station.endpoint;
-    station.tx_service = {endpoint.lock, &endpoint.tx, &endpoint.tx_rings, &station.activity.tx, &endpoint.tx_packets};
+    auto &endpoint = station.session.endpoint;
+    station.session.tx_service = {endpoint.lock, &endpoint.tx, &endpoint.tx_rings,
+                                  &station.session.activity.tx, &endpoint.tx_packets};
+    station.session.decrypt = pectin::aes::aes128_decrypt_block;
     return pectin_wifi_start_firmware(station.radio.worker(), &station.firmware.mapping(), &station.descriptor,
-                                      &endpoint, &station.tx_service, receive_frame, on_roam_started, &station);
+                                      &station.session);
 }
 
 // The firmware halted or the bus stopped answering. Tells macOS that the connection is gone, starts the
 // firmware again with the settings macOS chose, and reports the driver as available, so that macOS can rejoin.
 bool restart_firmware(NativeStation &station, bool irq_ok, ControlLink::Station &prev_state) noexcept {
-    auto &endpoint = station.endpoint;
+    auto &endpoint = station.session.endpoint;
     klog("[pectin:wifi] native firmware transport stopped, restarting\n");
     pectin_wifi_stop_requests(&endpoint);
     kpi_IOLockLock(endpoint.lock);
@@ -561,13 +441,13 @@ bool restart_firmware(NativeStation &station, bool irq_ok, ControlLink::Station 
     erase_secret(endpoint.key_ring, sizeof(endpoint.key_ring));
     endpoint.key_head = endpoint.key_tail = 0;
     kpi_IOLockUnlock(endpoint.lock);
-    pectin_wifi_wpa2_reset(&station.wpa2);
-    erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
-    erase_secret(station.last_join_request, sizeof(station.last_join_request));
-    station.have_last_join = false;
-    station.join_retry_pending = false;
-    station.join_retries = 0;
-    station.roam_pending = false;
+    pectin_wifi_wpa2_reset(&station.session.wpa2);
+    erase_secret(&station.session.pending_eapol, sizeof(station.session.pending_eapol));
+    erase_secret(station.session.last_join_request, sizeof(station.session.last_join_request));
+    station.session.have_last_join = false;
+    station.session.join_retry_pending = false;
+    station.session.join_retries = 0;
+    station.session.roam_pending = false;
     prev_state = ControlLink::Station::Idle;
     if (was_up) pectin_wifi_notify(&endpoint.wcl, WclNotice::Deauthenticated, bssid, 1);
     else if (joining) pectin_wifi_notify(&endpoint.wcl, WclNotice::AssociationFailed, bssid, 1);
@@ -604,54 +484,54 @@ void wake_native_station(void *context) noexcept {
 
 void worker(void *context) noexcept {
     auto *station = static_cast<NativeStation *>(context);
-    if (!start_mac80211_service(station->endpoint)) {
+    if (!start_mac80211_service(station->session.endpoint)) {
         dispose(station);
         kpi_IOExitThread();
         return;
     }
     const bool irq_ok = station->irq.start();
     if (irq_ok) {
-        station->endpoint.wake_context = &station->irq;
-        station->endpoint.wake_worker = wake_native_station;
+        station->session.endpoint.wake_context = &station->irq;
+        station->session.endpoint.wake_worker = wake_native_station;
     }
     auto prev_state = ControlLink::Station::Idle;
     for (;;) {
         station->host.begin_firmware_probe();
         service_leave_and_abort(*station, prev_state);
         // airportd may have missed the first availability event before attachment.
-        if (pectin_wifi_service_power(station->radio.worker(), &station->endpoint))
+        if (pectin_wifi_service_power(station->radio.worker(), &station->session.endpoint))
             (void)publish_mac80211_availability(true);
-        pectin_wifi_service_address(station->radio.worker(), &station->endpoint);
+        pectin_wifi_service_address(station->radio.worker(), &station->session.endpoint);
         service_cipher_keys(*station);
         service_join(*station, prev_state);
-        const uint64_t rx_before = station->activity.rx;
-        const uint64_t tx_before = station->activity.tx;
+        const uint64_t rx_before = station->session.activity.rx;
+        const uint64_t tx_before = station->session.activity.tx;
         if (!pectin_wifi_link_service(station->radio.worker())) {
             if (restart_firmware(*station, irq_ok, prev_state)) continue;
-            kpi_IOLockLock(station->endpoint.lock);
-            station->endpoint.radio_up = false;
-            kpi_IOLockUnlock(station->endpoint.lock);
+            kpi_IOLockLock(station->session.endpoint.lock);
+            station->session.endpoint.radio_up = false;
+            kpi_IOLockUnlock(station->session.endpoint.lock);
             klog("[pectin:wifi] native firmware restart failed, Wi-Fi stays off\n");
             break;
         }
-        flush_pending_eapol(*station);
+        pectin_wifi_flush_reply(station->radio.worker(), &station->session);
         service_roam(*station, prev_state);
         service_station_state(*station, prev_state);
         const auto tx_state = pectin_wifi_skywalk_service(station->radio.worker());
         const bool rx_more = station->radio.has_rx_pending();
-        if (irq_ok && (station->activity.rx != rx_before || station->activity.tx != tx_before))
+        if (irq_ok && (station->session.activity.rx != rx_before || station->session.activity.tx != tx_before))
             station->irq.note_progress();
         const auto cur_st = station->radio.station();
         if (cur_st != ControlLink::Station::Joining && cur_st != ControlLink::Station::Associated &&
-            !station->pending_eapol.active) {
-            pectin_wifi_service_country(station->radio.worker(), &station->endpoint);
-            pectin_wifi_service_scan(station->radio.worker(), &station->endpoint,
+            !station->session.pending_eapol.active) {
+            pectin_wifi_service_country(station->radio.worker(), &station->session.endpoint);
+            pectin_wifi_service_scan(station->radio.worker(), &station->session.endpoint,
                                      irq_ok ? station->irq.view() : sdio::Dat1View{});
         }
 
-        pectin_wifi_finish_pass(station->radio.worker(), &station->endpoint, &station->activity,
+        pectin_wifi_finish_pass(station->radio.worker(), &station->session.endpoint, &station->session.activity,
                                 irq_ok ? station->irq.view() : sdio::Dat1View{},
-                                tx_state, rx_more, station->join_retry_pending);
+                                tx_state, rx_more, station->session.join_retry_pending);
     }
     kpi_IOExitThread();
 }
@@ -663,14 +543,14 @@ extern "C" bool pectin_wifi_start_station(bool is_d0, const IoMapping *firmware,
     void *memory = kpi_IOMallocData(sizeof(NativeStation));
     if (!memory) return false;
     auto *station = new (memory) NativeStation;
-    mem_zero(&station->endpoint, sizeof(station->endpoint));
-    station->endpoint.lock = kpi_IOLockAlloc();
+    mem_zero(&station->session.endpoint, sizeof(station->session.endpoint));
+    station->session.endpoint.lock = kpi_IOLockAlloc();
     station->firmware.mapping() = *firmware;
     station->descriptor = *descriptor;
-    if (station->endpoint.lock && station->host.initialize(is_d0) && start_firmware(*station)) {
+    if (station->session.endpoint.lock && station->host.initialize(is_d0) && start_firmware(*station)) {
         int16_t noise = 0;
-        if (pectin_wifi_link_read_noise(station->radio.worker(), &noise)) station->endpoint.cached_noise = noise;
-        station->endpoint.radio_up = true;
+        if (pectin_wifi_link_read_noise(station->radio.worker(), &noise)) station->session.endpoint.cached_noise = noise;
+        station->session.endpoint.radio_up = true;
         if (kpi_IOCreateThread(worker, station)) return true;
     }
     dispose(station);

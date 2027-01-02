@@ -324,6 +324,11 @@ pub fn parse_sae_request(payload: &[u8], ssid: &[u8], bssid: &[u8; 6]) -> SaeReq
     }
 }
 
+#[cfg(any(
+    test,
+    target_os = "none",
+    all(native_wifi_link, not(native_wifi_reference))
+))]
 pub fn eapol_frame(frame: &[u8]) -> bool {
     let Some((header, body)) = frame.split_first_chunk::<18>() else {
         return false;

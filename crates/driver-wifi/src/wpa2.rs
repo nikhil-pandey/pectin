@@ -9,7 +9,7 @@ use crate::wpa2_auth::{self, Block, Decrypt, derive_ptk, hmac};
 pub const RSN_MAX: usize = 257;
 const HEADER: usize = 113;
 
-#[derive(PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Action {
     None,

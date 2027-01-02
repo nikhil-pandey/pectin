@@ -212,7 +212,7 @@ impl Active<'_> {
 
     fn roam(&mut self, event: &FirmwareEvent<'_>) {
         let state = self.events();
-        let debug = state.debug_receiver();
+        let can_roam = cfg!(target_os = "none") && state.receiving();
         let current = &mut state.association;
         #[cfg(target_os = "none")]
         // SAFETY: Two unsigned words followed by two 64-bit peer addresses.
@@ -228,21 +228,17 @@ impl Active<'_> {
         if event.status != 0 || event.peer == peer {
             return;
         }
-        if state.phase == CONNECTED
-            && !state.sae
-            && profile::unicast_bssid(event.peer)
-            && (state.roam.is_some() || debug)
+        if state.phase == CONNECTED && !state.sae && profile::unicast_bssid(event.peer) && can_roam
         {
             crate::station::write_field(&mut current.roam_peer, event.peer);
             current.generation = current.generation.wrapping_add(1);
             state.phase = ROAMING;
-            let context = state.context;
-            if let Some(roam) = state.roam {
-                // SAFETY: The native station only marks a pending roam.
-                unsafe { roam(context) }
+            #[cfg(all(target_os = "none", not(feature = "debug-station")))]
+            if let Some(session) = state.session() {
+                session.roam_pending.set(true);
             }
             #[cfg(all(target_os = "none", feature = "debug-station"))]
-            if debug {
+            {
                 // SAFETY: This worker lent its inbox exclusively during dispatch.
                 unsafe { super::debug::inbox(&mut state.context).roam() }
             }

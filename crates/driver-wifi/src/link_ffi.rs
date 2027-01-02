@@ -255,22 +255,6 @@ impl Transport {
     }
 }
 
-// SAFETY: The native supplicant owns its reply and the transport for
-// this synchronous best-effort send. The worker retains no packet bytes.
-#[cfg(target_os = "none")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_send(
-    transport: &mut Transport,
-    station: u8,
-    packet: crate::station_ffi::ByteView,
-) -> Tx {
-    // SAFETY: The worker owns the initialized packet throughout submission.
-    let Some(bytes) = (unsafe { packet.as_slice() }) else {
-        return Tx::Failed;
-    };
-    transport.send(station, bytes, 0)
-}
-
 // SAFETY: The native worker pins the queue bindings and the controller.
 // No event dispatch runs while the worker is draining this queue.
 #[cfg(target_os = "none")]

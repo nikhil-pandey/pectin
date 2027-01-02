@@ -100,7 +100,12 @@ pub(crate) mod queues {
             transmit: bool,
             blocked: impl Fn(u8) -> bool,
         ) -> Option<(usize, Packet)> {
-            let cursors = self.categories.each_ref().map(|ring| ring.cursor);
+            // Fill the four slots in place. Moving an intermediate array
+            // can call the freestanding memcpy that clobbers XNU's x18.
+            let mut cursors = [Cursor::default(); CATEGORIES];
+            for (cursor, ring) in cursors.iter_mut().zip(&self.categories) {
+                *cursor = ring.cursor;
+            }
             let mut skipped = 0;
             while let Some(index) = select(&cursors, transmit, skipped) {
                 let ring = self.categories.get(index)?;

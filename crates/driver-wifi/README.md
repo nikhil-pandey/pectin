@@ -35,7 +35,7 @@ borrows its SSID and information elements through synchronous join selection or 
 pointer or event dispatch method crosses the receive boundary.
 
 [Station setup](src/link_ffi/station.rs) preserves the existing event mask, then enables the seven association
-events and installs the callbacks only after all required commands succeed. Data delivery requires a primary
+events and attaches the station only after all required commands succeed. Data delivery requires a primary
 interface and a valid Ethernet frame. Before connection, the worker delivers only EAPOL. Both hosted profiles
 call the Rust traffic receiver directly. The reference profile uses its own BDC and EAPOL parsers.
 
@@ -94,8 +94,11 @@ capabilities and signal measurements. Both groups call the same Rust record writ
 These cases replace the remaining SDIO fixture from `tests/wifi/test_wifi_sdio.cpp` at `175d7bb3`.
 
 The [WPA2 station](src/wpa2.rs) and [packet authentication](src/wpa2_auth.rs) use the key provided by
-macOS for firmware 7.45.265. The [worker boundary](src/wpa2_ffi.rs) borrows each frame and retains the
-existing platform AES block operation. The seed counter survives reset. The station waits for the
+macOS for firmware 7.45.265. The [native session](src/link_ffi/station/endpoint/session.rs) follows
+`drivers/wifi/wifi_native_boot.cpp` at `d7e0f1ed` and retains the existing platform AES block operation.
+The worker ends the RX frame borrow before a key command can deliver another frame into the same buffer.
+It keeps one pending reply for up to 100 blocked sends, wipes the original response after copying the required
+fields and wipes each key copy after its command returns. The seed counter survives reset. The station waits for the
 association request's RSN element before sending message 2. The [three original cases](src/tests/wpa2.rs)
 cover both arrival orders, replacement of a pending message and a fresh join.
 [P057](../../docs/issues/open/057-wifi-association-read.md) tracks missing firmware association data.
@@ -185,9 +188,11 @@ The [four transmit rings](src/skywalk.rs) and bounded 64-packet pass follow `wif
 under the endpoint lock. The worker locks only for selection and removal. It keeps the selected packet at the
 head through assembly, radio submission and completion. A blocked send leaves the packet in its ring.
 
-The worker publishes the transmit count with a relaxed atomic store. The registry reads it with a relaxed
-atomic load outside the endpoint lock. Neither side relies on the counter to publish any other state, and
-the transmit and receive totals remain independent snapshots.
+The worker publishes each packet count with a relaxed atomic store. The registry uses relaxed atomic loads
+outside the endpoint lock. Neither side relies on a counter to publish any other state. These independent
+snapshots avoid the previous unsynchronized receive count access. Only the native profile links the five
+Skywalk operations exclusive to receive. The synthetic archive check retains all transmit operations used by
+the remaining native entry points.
 
 The [packet fixture](src/tests/skywalk.rs) checks RX transfers and cleanup, fragment offsets, retry and completion.
 The [queue fixture](src/tests.rs) checks priority and ring limits. The [WCL fixture](src/tests/wcl.rs)

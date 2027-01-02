@@ -85,10 +85,7 @@ public:
 
     LinkTransport transport;
     enum class Station : uint8_t { Idle, Joining, Associated, Connected, Roaming, Failed };
-    enum class Tx : uint8_t { Sent, Blocked, Failed };
     enum class TxRing : uint8_t { Idle, More, Retry };
-    using ReceiveData = void (*)(void *, ByteView);
-    using RoamStarted = void (*)(void *);
     struct ScanState {
         uint16_t id = 0x1233;
         bool pending{};
@@ -107,8 +104,6 @@ public:
         unsigned ssid_bytes{}, mgmt_id{};
     };
     struct Events {
-        ReceiveData input{};
-        RoamStarted roam{};
         const native::TxService *service{};
         void *context{};
         Station phase = Station::Idle;
@@ -141,14 +136,13 @@ inline LinkWorker ControlLink::worker() noexcept { return {&transport, &state}; 
 
 static_assert(sizeof(LinkWorker) == 16 && alignof(LinkWorker) == 8);
 static_assert(offsetof(LinkWorker, transport) == 0 && offsetof(LinkWorker, events) == 8);
-static_assert(sizeof(ControlLink::Events) == 400 && alignof(ControlLink::Events) == 8);
-static_assert(offsetof(ControlLink::Events, rsn) == 124 && offsetof(ControlLink::Events, rsn_len) == 384);
-static_assert(offsetof(ControlLink::Events, failure) == 392);
-static_assert(offsetof(ControlLink::Events, input) == 0);
-static_assert(offsetof(ControlLink::Events, roam) == 8 && offsetof(ControlLink::Events, service) == 16);
-static_assert(offsetof(ControlLink::Events, context) == 24 && offsetof(ControlLink::Events, phase) == 32);
-static_assert(offsetof(ControlLink::Events, sae) == 33 && offsetof(ControlLink::Events, sae_logs) == 36);
-static_assert(offsetof(ControlLink::Events, scan) == 40 && offsetof(ControlLink::Events, association) == 60);
+static_assert(sizeof(ControlLink::Events) == 384 && alignof(ControlLink::Events) == 8);
+static_assert(offsetof(ControlLink::Events, rsn) == 108 && offsetof(ControlLink::Events, rsn_len) == 368);
+static_assert(offsetof(ControlLink::Events, failure) == 376);
+static_assert(offsetof(ControlLink::Events, service) == 0);
+static_assert(offsetof(ControlLink::Events, context) == 8 && offsetof(ControlLink::Events, phase) == 16);
+static_assert(offsetof(ControlLink::Events, sae) == 17 && offsetof(ControlLink::Events, sae_logs) == 20);
+static_assert(offsetof(ControlLink::Events, scan) == 24 && offsetof(ControlLink::Events, association) == 44);
 static_assert(sizeof(ControlLink::Association) == 64 && alignof(ControlLink::Association) == 4);
 static_assert(offsetof(ControlLink::Association, bssid) == 0 && offsetof(ControlLink::Association, roam_peer) == 6);
 static_assert(offsetof(ControlLink::Association, generation) == 12 && offsetof(ControlLink::Association, sae_started) == 16);
@@ -182,13 +176,9 @@ extern "C" bool pectin_wifi_link_read_noise(LinkWorker, int16_t *dbm) noexcept;
 extern "C" bool pectin_wifi_link_read_rate(LinkWorker, uint32_t *mbps) noexcept;
 extern "C" bool pectin_wifi_link_read_nrate(LinkWorker, uint32_t *word) noexcept;
 extern "C" bool pectin_wifi_link_read_chanspec(LinkWorker, uint16_t *chanspec) noexcept;
-extern "C" unsigned pectin_wifi_link_association_rsn(LinkWorker, uint8_t *, uint8_t *, unsigned *) noexcept;
 extern "C" bool pectin_wifi_link_confirm_roam(LinkWorker, StationBss *, uint8_t *, unsigned *) noexcept;
 
 static_assert(unsigned(ControlLink::Station::Joining) == 1 && unsigned(ControlLink::Station::Associated) == 2 &&
               unsigned(ControlLink::Station::Connected) == 3 && sizeof(ControlLink::Station) == 1);
-static_assert(unsigned(ControlLink::Tx::Sent) == 0 && unsigned(ControlLink::Tx::Blocked) == 1 &&
-              unsigned(ControlLink::Tx::Failed) == 2 && sizeof(ControlLink::Tx) == 1);
-extern "C" ControlLink::Tx pectin_wifi_link_send(LinkTransport *, ControlLink::Station, ByteView) noexcept;
 
 } // namespace pectin::wifi

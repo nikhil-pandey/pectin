@@ -9,11 +9,15 @@ use crate::wcl_ffi::{self, Target};
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use pectin_kernel_iokit::log_words;
 
 #[cfg(not(feature = "debug-station"))]
 mod scan;
+#[cfg(not(feature = "debug-station"))]
+mod session;
+#[cfg(not(feature = "debug-station"))]
+pub(super) use session::Session;
 #[cfg(not(feature = "debug-station"))]
 mod telemetry;
 #[cfg(not(feature = "debug-station"))]
@@ -53,12 +57,15 @@ struct Fields {
     cached_noise: i16,
     cached_rate_mbps: u32,
     cached_nrate: u32,
-    counters: [MaybeUninit<u8>; 3640 - 3620],
+    tx_packets: u64,
+    rx_packets: AtomicU64,
     scan_request: [u8; crate::apple::SCAN_BYTES],
     scan_event: [MaybeUninit<u8>; crate::apple::BEACON_HEADER + crate::apple::BEACON_IE_MAX],
     join: [MaybeUninit<u8>; 13752 - 11212],
     wcl: Target,
-    queues: [MaybeUninit<u8>; 17944 - 13776],
+    pool: Object,
+    rx: Object,
+    queues: [MaybeUninit<u8>; 17944 - 13792],
 }
 
 #[repr(transparent)]
@@ -83,9 +90,11 @@ const _: () = {
         offset_of!(Fields, cached_rssi) == 3608 && offset_of!(Fields, cached_rate_mbps) == 3612
     );
     assert!(offset_of!(Fields, cached_nrate) == 3616);
+    assert!(offset_of!(Fields, tx_packets) == 3624 && offset_of!(Fields, rx_packets) == 3632);
     assert!(offset_of!(Fields, scan_request) == 3640 && offset_of!(Fields, scan_event) == 9096);
     assert!(offset_of!(Fields, join) == 11212);
-    assert!(offset_of!(Fields, wcl) == 13752 && offset_of!(Fields, queues) == 13776);
+    assert!(offset_of!(Fields, wcl) == 13752 && offset_of!(Fields, pool) == 13776);
+    assert!(offset_of!(Fields, rx) == 13784 && offset_of!(Fields, queues) == 13792);
 };
 
 impl Endpoint {
@@ -180,20 +189,19 @@ unsafe extern "C" fn pectin_wifi_board_address(
 
 // Native startup and restart from wifi_native_boot.cpp at ad5e0632.
 // SAFETY: The station owns a fresh controller, the verified mapping and
-// all worker records through teardown. Only the native receiver, roam
-// handler and Skywalk service keep the stable station context after return.
+// all worker records through teardown. The worker pins the session until
+// radio shutdown, including all receive, roam and Skywalk operations.
 #[cfg(not(feature = "debug-station"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_start_firmware(
     worker: Worker,
     image: &pectin_kernel_iokit::Mapping,
     descriptor: &crate::firmware::Descriptor,
-    endpoint: &Endpoint,
-    service: *const super::Service,
-    input: super::Receive,
-    roam: super::Roam,
-    context: super::Context,
+    session: *mut Session,
 ) -> bool {
+    // SAFETY: The station constructed the complete session before this call.
+    // Keep the original pinned pointers for use after registration.
+    let endpoint = unsafe { &(*session).endpoint };
     let mut active = Active::new(&worker);
     if !crate::backplane_ffi::identify(active.transport().split().1, true) {
         return false;
@@ -207,14 +215,15 @@ unsafe extern "C" fn pectin_wifi_start_firmware(
     for (dst, value) in endpoint.address().iter().zip(mac) {
         dst.store(value, Ordering::Relaxed);
     }
-    // SAFETY: All firmware and callback inputs belong to this pinned
-    // station. The service becomes reachable only after configuration.
-    if !unsafe {
-        active.start_radio(image, descriptor, &mac) && worker.prepare(input, Some(roam), context)
-    } {
+    // SAFETY: The station holds the live mapping and verified bundle.
+    if !unsafe { active.start_radio(image, descriptor, &mac) } || !active.configure() {
         return false;
     }
-    active.events().service = service;
+    let events = active.events();
+    events.context = session.cast();
+    // SAFETY: Only successful configuration enables synchronous dispatch.
+    // The native owner initialized the service before starting the radio.
+    events.service = unsafe { &raw const (*session).service };
     inventory(&worker, endpoint, true);
     true
 }

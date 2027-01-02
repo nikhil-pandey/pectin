@@ -61,7 +61,6 @@ static_assert(offsetof(StationBss, rsn) == 32);
 extern "C" {
 bool pectin_wifi_unicast_bssid(const uint8_t *) noexcept;
 uint64_t pectin_wifi_mac_number(const uint8_t *) noexcept;
-bool pectin_wifi_eapol_frame(ByteView) noexcept;
 bool pectin_wifi_router_country(ByteView, char *) noexcept;
 }
 

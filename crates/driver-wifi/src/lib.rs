@@ -56,11 +56,11 @@ mod wcl_ffi;
 #[cfg(any(test, target_os = "none", native_wifi_link))]
 mod wipe;
 mod worker;
-#[cfg(any(test, target_os = "none"))]
+#[cfg(any(test, all(target_os = "none", not(feature = "debug-station"))))]
 mod wpa2;
-#[cfg(any(test, target_os = "none"))]
+#[cfg(any(test, all(target_os = "none", not(feature = "debug-station"))))]
 mod wpa2_auth;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", not(feature = "debug-station")))]
 mod wpa2_ffi;
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ pub fn valid_frame(bytes: usize) -> bool {
     (14..=FRAME_MAX).contains(&bytes)
 }
 
+#[cfg(any(test, not(feature = "debug-station")))]
 pub trait Receive {
     type Packet: Copy;
     type Buffer: Copy;
@@ -30,6 +31,7 @@ pub trait Receive {
 
 /// A successful enqueue transfers ownership. Every other path after
 /// allocation returns exactly one packet to the same pool.
+#[cfg(any(test, not(feature = "debug-station")))]
 pub fn receive(pool: &mut impl Receive, frame: &[u8]) -> bool {
     if !valid_frame(frame.len()) {
         return false;

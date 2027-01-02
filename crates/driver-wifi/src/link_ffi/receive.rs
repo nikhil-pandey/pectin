@@ -96,7 +96,10 @@ impl Active<'_> {
         let frame = unsafe { slice::from_raw_parts(transport.rx.cast::<u8>(), header.size.into()) };
         if header.channel != AGGREGATE {
             let body = frame.get(header.offset as usize..)?;
-            self.dispatch(body, header.channel);
+            if self.dispatch(body, header.channel) {
+                #[cfg(all(target_os = "none", not(feature = "debug-station")))]
+                self.flush_reply();
+            }
             return Some(header);
         }
         // Unlike ordinary frames, aggregate descriptors begin immediately
@@ -142,7 +145,10 @@ impl Active<'_> {
             let part = buffer.get(start..end)?;
             let sub = profile::subframe(part)?;
             let body = part.get(sub.offset as usize..sub.size as usize)?;
-            self.dispatch(body, sub.channel);
+            if self.dispatch(body, sub.channel) {
+                #[cfg(all(target_os = "none", not(feature = "debug-station")))]
+                self.flush_reply();
+            }
             start = end;
         }
         Some(header)

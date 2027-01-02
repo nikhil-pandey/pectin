@@ -1,8 +1,6 @@
 //! Radio worker callbacks and station setup from cyw43455_link.cpp at 1924529e.
 
 use super::{Active, Worker};
-#[cfg(target_os = "none")]
-use crate::station_ffi::ByteView;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
@@ -20,9 +18,6 @@ mod metrics;
 mod settings;
 
 type Context = *mut c_void;
-#[cfg(target_os = "none")]
-type Receive = unsafe extern "C" fn(Context, ByteView);
-type Roam = unsafe extern "C" fn(Context);
 #[cfg(target_os = "none")]
 type Service = crate::skywalk_ffi::Service;
 #[cfg(native_wifi_link)]
@@ -58,11 +53,6 @@ struct Association {
 
 #[repr(C)]
 pub(crate) struct Events {
-    #[cfg(target_os = "none")]
-    input: Option<Receive>,
-    #[cfg(native_wifi_link)]
-    input: bool,
-    roam: Option<Roam>,
     pub(crate) service: *const Service,
     pub(super) context: Context,
     pub(crate) phase: u8,
@@ -73,17 +63,18 @@ pub(crate) struct Events {
     rsn: [u8; 257],
     rsn_len: usize,
     failure: u32,
+    #[cfg(native_wifi_link)]
+    input: bool,
 }
 
 const _: () = {
-    assert!(size_of::<Events>() == 400 && align_of::<Events>() == 8);
-    assert!(offset_of!(Events, rsn) == 124 && offset_of!(Events, rsn_len) == 384);
-    assert!(offset_of!(Events, failure) == 392);
-    assert!(offset_of!(Events, input) == 0);
-    assert!(offset_of!(Events, roam) == 8 && offset_of!(Events, service) == 16);
-    assert!(offset_of!(Events, context) == 24 && offset_of!(Events, phase) == 32);
-    assert!(offset_of!(Events, sae) == 33 && offset_of!(Events, sae_logs) == 36);
-    assert!(offset_of!(Events, scan) == 40 && offset_of!(Events, association) == 60);
+    assert!(size_of::<Events>() == 384 && align_of::<Events>() == 8);
+    assert!(offset_of!(Events, rsn) == 108 && offset_of!(Events, rsn_len) == 368);
+    assert!(offset_of!(Events, failure) == 376);
+    assert!(offset_of!(Events, service) == 0);
+    assert!(offset_of!(Events, context) == 8 && offset_of!(Events, phase) == 16);
+    assert!(offset_of!(Events, sae) == 17 && offset_of!(Events, sae_logs) == 20);
+    assert!(offset_of!(Events, scan) == 24 && offset_of!(Events, association) == 44);
     assert!(size_of::<Association>() == 64 && align_of::<Association>() == 4);
     assert!(offset_of!(Association, bssid) == 0 && offset_of!(Association, roam_peer) == 6);
     assert!(
@@ -108,9 +99,6 @@ impl Events {
         Self {
             #[cfg(native_wifi_link)]
             input: false,
-            #[cfg(target_os = "none")]
-            input: None,
-            roam: None,
             service: core::ptr::null(),
             context: null_mut(),
             phase: 0,
@@ -149,7 +137,7 @@ impl Events {
     fn debug_receiver(&self) -> bool {
         #[cfg(all(target_os = "none", feature = "debug-station"))]
         {
-            self.input.is_none() && !self.context.is_null()
+            !self.context.is_null()
         }
         #[cfg(not(all(target_os = "none", feature = "debug-station")))]
         {
@@ -157,10 +145,17 @@ impl Events {
         }
     }
 
+    #[cfg(all(target_os = "none", not(feature = "debug-station")))]
+    fn session(&self) -> Option<&endpoint::Session> {
+        // SAFETY: Only successful native startup attaches this session.
+        // The worker releases its controller before disposing the owner.
+        unsafe { self.context.cast::<endpoint::Session>().as_ref() }
+    }
+
     pub(super) fn receiving(&self) -> bool {
         #[cfg(target_os = "none")]
         {
-            self.input.is_some() || self.debug_receiver()
+            !self.context.is_null()
         }
         #[cfg(native_wifi_link)]
         {
@@ -203,53 +198,40 @@ impl Active<'_> {
     }
 }
 
-#[cfg(any(native_wifi_link, not(feature = "debug-station")))]
+#[cfg(native_wifi_link)]
 impl Worker {
     /// # Safety
-    /// Supply the live exclusive controller as for service. Keep all callback
-    /// addresses and their shared context valid through controller shutdown.
-    pub(crate) unsafe fn prepare(
-        &self,
-        #[cfg(target_os = "none")] input: Receive,
-        #[cfg(target_os = "none")] roam: Option<Roam>,
-        context: Context,
-    ) -> bool {
+    /// The hosted fixture keeps the traffic context alive through shutdown.
+    pub(crate) unsafe fn prepare(&self, context: Context) -> bool {
         let mut active = Active::new(self);
         if !active.configure() {
             return false;
         }
-        // Install the callbacks only after all required commands succeed.
         let events = active.events();
-        #[cfg(target_os = "none")]
-        {
-            events.input = Some(input);
-            events.roam = roam;
-        }
-        #[cfg(native_wifi_link)]
-        {
-            events.input = true;
-        }
+        events.input = true;
         events.context = context;
         true
     }
 }
 
 impl Active<'_> {
-    pub(super) fn dispatch(&mut self, body: &[u8], channel: u8) {
+    // Finish dispatch before the reply can start a nested firmware read
+    // into the same RX buffer. The pending slot owns all bytes it needs.
+    pub(super) fn dispatch(&mut self, body: &[u8], channel: u8) -> bool {
         #[cfg(native_wifi_reference)]
         use crate::link_host::reference::{frames::eapol_frame, scan::parse_bdc};
         #[cfg(not(native_wifi_reference))]
         use crate::station::{eapol_frame, parse_bdc};
         if channel == 1 {
             self.receive_event(body);
-            return;
+            return false;
         }
         let events = self.events();
         if !events.receiving() {
-            return;
+            return false;
         }
         if channel != 2 || matches!(events.phase, 0 | 5) {
-            return;
+            return false;
         }
         let frame = parse_bdc(body);
         let Some(data) = frame
@@ -267,29 +249,43 @@ impl Active<'_> {
                     ],
                 )
             }
-            return;
+            return false;
         };
-        if events.phase == 3 || eapol_frame(data.ethernet) {
-            let context = events.context;
-            // SAFETY: prepare installed the receiver and its live context.
-            // The native input borrows the Ethernet frame synchronously.
-            unsafe {
-                #[cfg(target_os = "none")]
-                if let Some(input) = events.input {
-                    input(context, data.ethernet.into());
-                }
-                #[cfg(all(target_os = "none", feature = "debug-station"))]
-                if events.debug_receiver() {
-                    let expected = if events.phase == 4 {
-                        &events.association.roam_peer
-                    } else {
-                        &events.association.bssid
-                    };
-                    debug::inbox(&mut events.context).input(data.ethernet, expected);
-                }
-                #[cfg(native_wifi_link)]
-                crate::link_host::session::receive(context);
-            }
+        let eapol = eapol_frame(data.ethernet);
+        if events.phase != 3 && !eapol {
+            return false;
+        }
+        #[cfg(all(target_os = "none", not(feature = "debug-station")))]
+        return events
+            .session()
+            .is_some_and(|session| session.receive(events.phase, data.ethernet, eapol));
+
+        #[cfg(all(target_os = "none", feature = "debug-station"))]
+        {
+            let expected = if events.phase == 4 {
+                &events.association.roam_peer
+            } else {
+                &events.association.bssid
+            };
+            // SAFETY: The active diagnostic receiver owns this live inbox.
+            unsafe { debug::inbox(&mut events.context).input(data.ethernet, expected) };
+            false
+        }
+        #[cfg(native_wifi_link)]
+        {
+            // SAFETY: The hosted session retains its traffic record through dispatch.
+            unsafe { crate::link_host::session::receive(events.context) };
+            false
+        }
+    }
+
+    #[cfg(all(target_os = "none", not(feature = "debug-station")))]
+    pub(super) fn flush_reply(&mut self) {
+        let context = self.events().context;
+        // SAFETY: The worker pins the attached station through every
+        // synchronous command. No borrow of Events crosses this send.
+        if let Some(session) = unsafe { context.cast::<endpoint::Session>().as_ref() } {
+            session.flush(self);
         }
     }
 }

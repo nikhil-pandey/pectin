@@ -856,8 +856,9 @@ WCL_IMPORTS = frozenset({
     "kpi_IO80211Controller_postMessage",
     "native_CommandGate_runAction",
 })
-# Only native 26B131 Wi-Fi callers select Skywalk queue operations.
-SKYWALK_IMPORTS = frozenset({
+# The diagnostic image has no Skywalk receiver. Its synthetic archive
+# audit also reaches the TX entry points retained for native C++ callers.
+SKYWALK_TX_IMPORTS = frozenset({
     "kpi_SkywalkBuffer_getBufferSize",
     "kpi_SkywalkBuffer_getDataLength",
     "kpi_SkywalkBuffer_getDataOffset",
@@ -866,13 +867,15 @@ SKYWALK_IMPORTS = frozenset({
     "kpi_SkywalkMemorySegment_getVirtualAddress",
     "kpi_SkywalkPacket_getPacketBufferCount",
     "kpi_SkywalkPacket_getPacketBuffers",
+    "kpi_SkywalkTxQueue_completePackets",
+    "kpi_SkywalkTxQueue_enqueuePackets",
+})
+SKYWALK_RX_IMPORTS = frozenset({
     "kpi_SkywalkPacket_prepare",
     "kpi_SkywalkPacket_setDataOffsetAndLength",
     "kpi_SkywalkPool_allocatePacket",
     "kpi_SkywalkPool_deallocatePacket",
     "kpi_SkywalkRxQueue_enqueuePackets",
-    "kpi_SkywalkTxQueue_completePackets",
-    "kpi_SkywalkTxQueue_enqueuePackets",
 })
 # Every archive sending property requests uses the same mailbox state.
 # Audit the direct Rust transport in each owner, including its wait path.
@@ -1141,7 +1144,7 @@ def check_startup_owners(
         owner_imports = KERNEL_IMPORTS[name]
         if name == "driver-wifi":
             if native_wifi:
-                owner_imports |= SKYWALK_IMPORTS | WCL_IMPORTS | {
+                owner_imports |= SKYWALK_TX_IMPORTS | SKYWALK_RX_IMPORTS | WCL_IMPORTS | {
                     "kpi_mach_absolute_time", "pectin_wifi_start_station",
                 }
             else:
@@ -1152,7 +1155,7 @@ def check_startup_owners(
                 wifi_exports = {symbol for symbol in defined if re.fullmatch(r"pectin_[A-Za-z0-9_]+", symbol)}
                 all_wifi = build / "driver_wifi_abi.o"
                 link_rust_object(archive, sorted(roots | wifi_exports), all_wifi)
-                check_rust_object(all_wifi, owner_imports | SKYWALK_IMPORTS | WCL_IMPORTS)
+                check_rust_object(all_wifi, owner_imports | SKYWALK_TX_IMPORTS | WCL_IMPORTS)
         check_rust_object(inspection, owner_imports)
         expected |= owner_imports
     return expected

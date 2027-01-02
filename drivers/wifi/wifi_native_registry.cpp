@@ -411,7 +411,7 @@ IOReturn station_traffic_counters(void *, uint8_t *data) noexcept {
     const auto &station = *registry.endpoint;
     // The worker publishes individual counts without nesting the queue lock.
     const auto tx = __atomic_load_n(&station.tx_packets, __ATOMIC_RELAXED);
-    const auto rx = station.rx_packets;
+    const auto rx = __atomic_load_n(&station.rx_packets, __ATOMIC_RELAXED);
     pectin_wifi_traffic_counters(data, tx, rx, now_usec());
     return kIOReturnSuccess;
 }

@@ -5,7 +5,10 @@ use core::mem::MaybeUninit;
 use pectin_kernel_iokit::log_words;
 
 impl Active<'_> {
-    fn association<'a>(&mut self, ies: &'a mut [u8; 512]) -> Option<(&'a [u8], &'a [u8])> {
+    pub(super) fn association<'a>(
+        &mut self,
+        ies: &'a mut [u8; 512],
+    ) -> Option<(&'a [u8], &'a [u8])> {
         let count = self.query(262, Some(c"assoc_info"), ies, true, &[])?;
         if count < 8 {
             return None;
@@ -36,23 +39,10 @@ impl Active<'_> {
     }
 }
 
-// SAFETY: The worker owns the controller for both queries. The station
-// supplies disjoint output storage for two complete IEs and the extension
-// length. Use the outputs only after the last synchronous callback.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_association_rsn(
-    worker: Worker,
-    out: *mut [MaybeUninit<u8>; 257],
-    rsnxe: *mut [MaybeUninit<u8>; 17],
-    rsnxe_bytes: *mut u32,
-) -> u32 {
-    // SAFETY: The native worker and output slots satisfy the same exclusive borrow.
-    unsafe { association_rsn(&worker, out, rsnxe, rsnxe_bytes) }
-}
-
 /// # Safety
 /// The active worker owns its radio exclusively. The writable outputs must
 /// be disjoint from each other and from the event dispatch context.
+#[cfg(feature = "debug-station")]
 pub(super) unsafe fn association_rsn(
     worker: &Worker,
     out: *mut [MaybeUninit<u8>; 257],

@@ -43,8 +43,6 @@ static_assert(offsetof(TxService, rings) == 16 && offsetof(TxService, sent) == 2
 static_assert(offsetof(TxService, published) == 32);
 static_assert(__atomic_always_lock_free(sizeof(uint64_t), nullptr));
 
-extern "C" bool pectin_wifi_skywalk_receive(IOSkywalkPacketBufferPool *, IOSkywalkRxCompletionQueue *,
-                                            ByteView frame) noexcept;
 extern "C" unsigned pectin_wifi_skywalk_submit(PacketRing *, IOSkywalkPacket *const *, unsigned) noexcept;
 extern "C" ControlLink::TxRing pectin_wifi_skywalk_service(LinkWorker) noexcept;
 
