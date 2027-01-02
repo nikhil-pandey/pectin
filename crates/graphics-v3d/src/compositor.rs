@@ -10,7 +10,7 @@
 use crate::abi::{Device, SubmitCl};
 use crate::iokit::Client;
 use crate::job::draw::Draw;
-use crate::job::render::Job;
+use crate::job::render::{DepthTarget, Job, Target};
 use crate::{device_ffi, job_ffi};
 use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
@@ -36,6 +36,25 @@ pub struct PoolStorage(MaybeUninit<crate::job::render::Pool>);
 /// pointers relative to the open batch and cannot be submitted in place.
 #[repr(transparent)]
 pub struct JobStorage(MaybeUninit<Job>);
+
+impl JobStorage {
+    /// # Safety
+    /// Own an initialized job exclusively. The encoder can trim trailing
+    /// color targets when the retained pass has empty attachment slots.
+    pub unsafe fn colors(&mut self) -> &mut [Target] {
+        // SAFETY: Job creation validates the active prefix of its eight slots.
+        let job = unsafe { self.0.assume_init_mut() };
+        &mut job.rt[..job.nrt as usize]
+    }
+
+    /// # Safety
+    /// Own the initialized job exclusively through this store update.
+    pub unsafe fn aspects(&mut self) -> &mut [DepthTarget; 2] {
+        // SAFETY: Both slots stay initialized even for an absent attachment.
+        let job = unsafe { self.0.assume_init_mut() };
+        &mut job.zs
+    }
+}
 
 pub struct JobView {
     pub buffers: *const *const c_void,

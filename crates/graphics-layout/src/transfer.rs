@@ -89,6 +89,54 @@ const _: () = {
     assert!(offset_of!(Surface, levels) == 36);
 };
 
+/// Shared by the retained Metal pass and each V3D job (mf_rt_target).
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct RenderTarget {
+    pub surf: Surface,
+    pub load: u32,
+    pub store: bool,
+    pub clear: [f64; 4],
+    pub resolve: Surface,
+    pub layer_stride: u32,
+}
+
+/// One depth or stencil aspect of the job (mf_zs_target).
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct DepthTarget {
+    pub surf: Surface,
+    pub layer_stride: u32,
+    pub load: bool,
+    pub store: bool,
+}
+
+const _: () = {
+    assert!(size_of::<RenderTarget>() == 128 && align_of::<RenderTarget>() == 8);
+    assert!(offset_of!(RenderTarget, surf) == 0 && offset_of!(RenderTarget, load) == 40);
+    assert!(offset_of!(RenderTarget, store) == 44 && offset_of!(RenderTarget, clear) == 48);
+    assert!(
+        offset_of!(RenderTarget, resolve) == 80 && offset_of!(RenderTarget, layer_stride) == 120
+    );
+    assert!(size_of::<DepthTarget>() == 48 && align_of::<DepthTarget>() == 8);
+    assert!(offset_of!(DepthTarget, surf) == 0 && offset_of!(DepthTarget, layer_stride) == 40);
+    assert!(offset_of!(DepthTarget, load) == 44 && offset_of!(DepthTarget, store) == 45);
+};
+
+impl RenderTarget {
+    pub fn loaded(&self) -> bool {
+        self.load == 1 // MF_LOAD_LOAD
+    }
+
+    pub fn stored(&self) -> bool {
+        !self.surf.bo.is_null() && self.store
+    }
+
+    pub fn resolves(&self) -> bool {
+        !self.resolve.bo.is_null()
+    }
+}
+
 fn level_surface(level: &Level, bo: *mut Buffer, base: u32, format: u32, levels: u32) -> Surface {
     Surface {
         bo,

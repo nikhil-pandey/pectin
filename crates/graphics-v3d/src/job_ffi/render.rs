@@ -68,13 +68,12 @@ pub(super) unsafe fn add_buffer(job: &mut Job, bo: *mut Buffer) {
 #[cfg(not(test))]
 pub unsafe fn attach_compiler_aspects(
     job: *mut core::ffi::c_void,
-    targets: *const core::ffi::c_void,
+    targets: &[DepthTarget; 2],
     format: u32,
     clear_depth: f32,
     clear_stencil: u8,
 ) -> bool {
-    // SAFETY: Copy both targets before borrowing the job exclusively.
-    let targets = unsafe { targets.cast::<[DepthTarget; 2]>().read() };
+    let targets = *targets;
     // SAFETY: The job is initialized, stationary and exclusively lent.
     let job = unsafe { &mut *job.cast::<Job>() };
     // SAFETY: The pass retains both target BOs until completion.

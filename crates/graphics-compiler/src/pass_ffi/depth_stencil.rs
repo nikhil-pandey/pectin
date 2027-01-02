@@ -44,7 +44,6 @@ unsafe extern "C" {
         format: &mut u32,
     ) -> *const [Aspect; 2];
     fn pectin_depth_unpack(bytes: *const u8, store: bool) -> Transfer;
-    fn mfrp_pass_set_zs_store(pass: Ptr, stencil: u8, store: u8) -> c_int;
     fn mfrp_s8_move(
         image: *mut u8,
         width: u32,
@@ -167,8 +166,8 @@ impl<'a> Pass<'a, '_> {
         for i in 0..2 {
             // SAFETY: Only the live job and plan are updated. Supply the
             // original unnormalized stencil mask (0 or 2).
-            let ok = unsafe { mfrp_pass_set_zs_store(self.raw.as_ptr(), i, mask & (1 << i)) };
-            assert_ne!(ok, 0, "set store: {:?}", self.fixture.diagnostic());
+            let ok = unsafe { super::set_zs_store(self.raw.as_ptr(), i, mask & (1 << i)) };
+            assert!(ok, "set store: {:?}", self.fixture.diagnostic());
         }
     }
 

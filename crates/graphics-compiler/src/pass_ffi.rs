@@ -454,74 +454,112 @@ unsafe extern "C" fn mfrp_metal_error(
     code
 }
 
-use crate::pass::targets::{Aspect, Color, Surface};
+use crate::pass::targets::{self, Color, Surface};
+use core::ffi::c_int;
+use record::Record;
 
 /// # Safety
-/// Lend the encoder's initialized pass and active job aspects exclusively.
-/// The two scratch slots are disjoint and remain live for the call.
-// SAFETY: Unique late depth/stencil action declared in mfcs_pass.h.
+/// The encoder exclusively owns the live pass and keeps the preparation
+/// context valid until completion or replacement.
+// SAFETY: Metal supplies the nullable mirror callback declared in mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_set_aspect_store(
-    pass: &mut [Aspect; 2],
-    job: &mut [Aspect; 2],
-    scratch: &[*mut c_void; 2],
-    stencil: u8,
-    store: bool,
-) -> bool {
-    crate::pass::targets::set_aspect_store(pass, job, scratch, stencil, store)
+unsafe extern "C" fn mfrp_pass_set_prepare_split(
+    pass: *mut c_void,
+    prepare: Option<unsafe extern "C" fn(*mut c_void)>,
+    context: *mut c_void,
+) {
+    let pass = pass.cast::<Record>();
+    // SAFETY: Neither field is accessed by a split during registration.
+    unsafe {
+        (*pass).prepare_split = prepare;
+        (*pass).prepare_ctx = context;
+    }
 }
 
 /// # Safety
-/// Lend the encoder's disjoint color and resolve arrays for the full count
-/// (at most eight). Both may be null with zero count. The lock callback
-/// only takes the compiler mutex and exposes the distinct, initialized job
-/// prefix. Unlock releases that mutex. The separate error span must have
-/// a writable first byte even for a zero formatting limit.
-// SAFETY: Unique late color action declared in mfcs_pass.h.
+/// Supply null or a live pass whose aspects the encoder owns exclusively.
+// SAFETY: The byte arguments match the late depth/stencil entry in mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_set_color_store(
-    pass: *mut Color,
-    resolves: *const Surface,
-    count: u32,
+unsafe extern "C" fn mfrp_pass_set_zs_store(pass: *mut c_void, stencil: u8, store: u8) -> c_int {
+    // SAFETY: Forward both unnormalized bytes with the same pass ownership.
+    unsafe { set_zs_store(pass, stencil, store) }.into()
+}
+
+/// # Safety
+/// A non-null recording owns its initialized job and disjoint scratch slots.
+unsafe fn set_zs_store(pass: *mut c_void, stencil: u8, store: u8) -> bool {
+    if pass.is_null() {
+        return false;
+    }
+    let pass = pass.cast::<Record>();
+    // SAFETY: The pass and job hold distinct aspect pairs. Neither can be
+    // replaced before the encoder has applied the requested store action.
+    unsafe {
+        targets::set_aspect_store(
+            &mut (*pass).zs,
+            (*pass).job.aspects(),
+            &(*pass).zs_scratch,
+            stencil,
+            store != 0,
+        )
+    }
+}
+
+/// # Safety
+/// Enter unlocked. A non-null pass owns initialized color and resolve
+/// prefixes of at most eight targets. Its current job stays live through
+/// the update. The separate diagnostic needs a writable first byte even
+/// when the formatting limit is zero.
+// SAFETY: The Metal encoder supplies the signature declared in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_pass_set_color_store(
+    pass: *mut c_void,
     index: u32,
-    store: bool,
-    resolve: bool,
-    context: *mut c_void,
-    lock: unsafe extern "C" fn(*mut c_void, *mut u32) -> *mut Color,
-    unlock: unsafe extern "C" fn(),
+    store: u8,
+    resolve: u8,
     error: *mut u8,
     size: usize,
-) -> bool {
-    // SAFETY: The native entry always requires a writable first byte.
+) -> c_int {
+    let pass = pass.cast::<Record>();
+    // SAFETY: Clear the diagnostic before validating any attachment.
     unsafe { error.write(0) };
-    let (colors, surfaces): (&mut [Color], &[Surface]) = if count == 0 {
+    let (colors, surfaces): (&mut [Color], &[Surface]) = if pass.is_null() {
         (&mut [], &[])
     } else {
-        // SAFETY: The caller retains both initialized prefixes. Resolving a
-        // target copies its descriptor, without dereferencing the retained BO.
+        // SAFETY: The encoder owns both disjoint prefixes through the update.
         unsafe {
-            (
-                core::slice::from_raw_parts_mut(pass, count as usize),
-                core::slice::from_raw_parts(resolves, count as usize),
-            )
+            let count = (*pass).nrt as usize;
+            let colors = &mut (*pass).rts;
+            let resolves = &(*pass).resolve_surf;
+            (&mut colors[..count], &resolves[..count])
         }
     };
+    let mut lock = None;
     let reason =
-        crate::pass::targets::set_color_store(colors, surfaces, index, store, resolve, || {
-            let mut used = 0;
-            // SAFETY: Called once after validation. Even an empty job returns
-            // the aligned base of its embedded array with the mutex held.
+        targets::set_color_store(colors, surfaces, index, store != 0, resolve != 0, || {
+            // SAFETY: Only a validated attachment reaches this point. The job is
+            // distinct from the retained targets and remains locked until return.
             unsafe {
-                let job = lock(context, &mut used);
-                core::slice::from_raw_parts_mut(job, used as usize)
+                lock = Some(crate::compiler_ffi::startup::acquire());
+                (*pass).job.colors()
             }
         });
     if reason.text[0] != 0 {
-        // SAFETY: A rejected request holds no lock and lends its own diagnostic span.
+        // SAFETY: Rejections precede locking and retain the diagnostic span.
         unsafe { report_diagnostic(error, size, &reason) };
-        return false;
+        return 0;
     }
-    // SAFETY: Success acquired the mutex once. The job borrow has ended.
-    unsafe { unlock() };
-    true
+    drop(lock);
+    1
+}
+
+/// # Safety
+/// Read only a live pass between draws or pass null.
+#[cfg(native_mfcs_test)]
+pub(crate) unsafe fn barrier_count(pass: *const c_void) -> u32 {
+    if pass.is_null() {
+        return 0;
+    }
+    // SAFETY: The fixture owns this recording between synchronous draws.
+    unsafe { (*pass.cast::<Record>()).barriers }
 }

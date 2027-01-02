@@ -33,6 +33,10 @@ The [compiler](../graphics-compiler/src/shadow_ffi/transfer.rs), [compositor](..
 and [GPU diagnostic](../graphics-v3d/src/diagnostic.rs) share this encoder. Each records the counts on the
 V3D backend that owns the buffers.
 
+The same module defines the color and depth/stencil targets shared by the [Metal pass](../graphics-compiler/src/pass/targets.rs)
+and [V3D job](../graphics-v3d/src/job/render.rs). Both retain their own attachment copies. The compiler updates
+late store actions on both copies and keeps the resolve surface available for later changes.
+
 Stencil dimensions are in sample pixels. Four samples double each dimension before layout. A zero dimension
 returns pitch zero. Even a 1 × 1 stencil mip needs a full padded UIF S8 image. The pitch in bytes is rounded
 up to 64 bytes. Combined depth and stencil images hold two equal halves, each large enough for the padded

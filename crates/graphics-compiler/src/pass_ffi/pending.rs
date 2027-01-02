@@ -145,11 +145,11 @@ impl Damage {
         // SAFETY: Every job initializes its first color slot, including
         // a zeroed attachment when there is no color target.
         let target = unsafe { &*self.target };
-        let bo = target.buffer();
+        let bo = target.surf.bo;
         if bo.is_null() {
             return false;
         }
-        let surface = target.surface();
+        let surface = &target.surf;
         Store {
             job: self.job,
             // SAFETY: A bound attachment retains its BO through marking.
@@ -381,7 +381,7 @@ impl Pass<'_> {
         for (i, handle) in handles[..targets.count as usize].iter_mut().enumerate() {
             // SAFETY: All initialized color slots retain any attached BO.
             unsafe {
-                let bo = (*targets.colors)[i].buffer();
+                let bo = (*targets.colors)[i].surf.bo;
                 if !bo.is_null() {
                     *handle = Some((*bo).handle);
                 }

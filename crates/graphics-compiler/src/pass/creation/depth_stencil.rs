@@ -69,7 +69,7 @@ fn transfers(
     pd.stencil.load = if load & 2 != 0 { 1 } else { 2 };
     let mut pass = fixture.begin(&pd);
     let [depth, stencil] = pass.state().aspects;
-    assert_eq!(depth.fields().0.bo, stencil.fields().0.bo);
+    assert_eq!(depth.surf.bo, stencil.surf.bo);
     pass.stores(store);
     let mut packets = pass.finish(true);
     assert_eq!(packets.opcode(), 125);
@@ -177,14 +177,13 @@ pub(crate) fn passes(fixture: &mut Fixture<'_>, (handle, va): (u32, u32)) {
         pd.depth.load = 1;
         pd.stencil.store = 0;
         let mut pass = fixture.begin(&pd);
-        assert!(pass.state().aspects[1].fields().0.bo.is_null());
+        assert!(pass.state().aspects[1].surf.bo.is_null());
         pass.split();
         let state = pass.state();
-        let (_, _, load, store) = state.aspects[0].fields();
-        assert!(load && store);
-        let (stencil, _, load, store) = state.aspects[1].fields();
-        assert!(load && !store);
-        assert_eq!(stencil.bo, state.scratch);
+        let [depth, stencil] = state.aspects;
+        assert!(depth.load && depth.store);
+        assert!(stencil.load && !stencil.store);
+        assert_eq!(stencil.surf.bo, state.scratch);
         assert!(!state.scratch.is_null());
         pass.finish(false);
     }
@@ -250,9 +249,9 @@ pub(crate) fn passes(fixture: &mut Fixture<'_>, (handle, va): (u32, u32)) {
     assert_eq!(pd.stencil.pitch, 192);
     let pass = fixture.begin(&pd);
     let [depth, stencil] = pass.state().aspects;
-    assert_eq!(depth.fields().1, 16384);
-    let (surface, stride, _, _) = stencil.fields();
-    assert_eq!(stride, 12288);
+    assert_eq!(depth.layer_stride, 16384);
+    let surface = stencil.surf;
+    assert_eq!(stencil.layer_stride, 12288);
     assert_eq!((surface.offset, surface.stride), (32768, 128));
     assert_eq!((surface.tiling, surface.padded_height_ub), (1, 3));
     pass.finish(true);
@@ -314,7 +313,7 @@ pub(crate) fn passes(fixture: &mut Fixture<'_>, (handle, va): (u32, u32)) {
     assert!(pd.stencil.pitch * 156 >= uif_size(131, 156, S8));
     let pass = fixture.begin(&pd);
     let [depth, stencil] = pass.state().aspects;
-    assert!(depth.fields().0.bo.is_null() && !stencil.fields().0.bo.is_null());
+    assert!(depth.surf.bo.is_null() && !stencil.surf.bo.is_null());
     let mut packets = pass.finish(true);
     assert_eq!(packets.opcode(), 125);
     packets.skip(1);

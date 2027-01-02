@@ -2,18 +2,8 @@
 //! do not have the render-pass barriers under test here.
 use super::*;
 use crate::pass::Texture;
-use crate::pass_ffi::barrier;
+use crate::pass_ffi::{barrier, barrier_count};
 use crate::render::Color;
-use core::ffi::c_void;
-
-type Ptr = *mut c_void;
-
-// SAFETY: Only the active pass owner calls these native operations. The
-// counter is part of the native pass and is inspected between draws.
-unsafe extern "C" {
-    fn mfrp_debug_pass_barriers(pass: Ptr) -> u32;
-}
-
 pub(super) fn run(run: &mut Run, section: Section<'_>) {
     let label = "render pass barriers";
     let Some(list) = section.list(label) else {
@@ -108,7 +98,7 @@ pub(super) fn run(run: &mut Run, section: Section<'_>) {
                     {
                         return false;
                     }
-                    let jobs = mfrp_debug_pass_barriers(pass);
+                    let jobs = barrier_count(pass);
                     check!(
                         run,
                         jobs == 1,
@@ -144,7 +134,7 @@ pub(super) fn run(run: &mut Run, section: Section<'_>) {
                     {
                         return false;
                     }
-                    let jobs = mfrp_debug_pass_barriers(pass);
+                    let jobs = barrier_count(pass);
                     check!(
                         run,
                         jobs == 2,

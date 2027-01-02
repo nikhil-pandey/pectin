@@ -282,12 +282,6 @@ _Static_assert(sizeof(struct pectin_air_stage) == 88 && _Alignof(struct pectin_a
                offsetof(struct pectin_air_stage, error) == 72 && offsetof(struct pectin_air_stage, capacity) == 80,
                "pectin_air_stage");
 
-static void
-compiler_unlock(void)
-{
-   pthread_mutex_unlock(&g_lock);
-}
-
 static struct cs_scan_source
 cs_template_source(void *storage)
 {
@@ -3688,13 +3682,6 @@ rp_publish_submission(void *data, const struct mf_submit_cl *commands)
 #endif
 }
 
-void
-mfrp_pass_set_prepare_split(struct mfrp_pass *ps, void (*prepare)(void *), void *ctx)
-{
-   ps->prepare_split = prepare;
-   ps->prepare_ctx = ctx;
-}
-
 static struct pectin_preserve
 rp_preserve(void *data)
 {
@@ -4215,44 +4202,6 @@ mfrp_ws_bound_draws(struct mfrp_pass *ps, mfrp_ws_lookup lookup, void *ctx)
    (void)pectin_bound_draws(&bounds);
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-uint32_t
-mfrp_debug_pass_barriers(const struct mfrp_pass *ps)
-{
-   return ps ? ps->barriers : 0;
-}
-#endif
-
-struct pectin_barrier
-pectin_barrier_state(void *pass)
-{
-   struct mfrp_pass *ps = pass;
-   return (struct pectin_barrier){&ps->failed, &ps->barriers, &ps->job.draw_count, ps->prepare_split != NULL};
-}
-
-int
-mfrp_pass_set_zs_store(struct mfrp_pass *ps, uint8_t stencil, uint8_t store)
-{
-   return ps && pectin_set_aspect_store(&ps->zs, &ps->job.zs, &ps->zs_scratch, stencil, store);
-}
-
-static struct mf_rt_target *
-rp_lock_colors(void *context, uint32_t *count)
-{
-   struct mfrp_pass *ps = context;
-   pthread_mutex_lock(&g_lock);
-   *count = ps->job.nrt;
-   return ps->job.rt;
-}
-
-int
-mfrp_pass_set_color_store(struct mfrp_pass *ps, unsigned index, uint8_t store, uint8_t resolve, char *err,
-                          size_t err_size)
-{
-   return pectin_set_color_store(ps ? ps->rts : NULL, ps ? ps->resolve_surf : NULL, ps ? ps->nrt : 0,
-                                 index, store, resolve, ps, rp_lock_colors, compiler_unlock, err, err_size);
-}
-
 static struct pectin_colors
 rp_color_state(void *data)
 {
@@ -4274,15 +4223,9 @@ rp_depth_state(void *data)
    return (struct pectin_depth){ps->job.zs, ps->zs_scratch};
 }
 
-static void
-rp_prepare_mirrors(struct mfrp_pass *ps)
-{
-   ps->prepare_split(ps->prepare_ctx);
-}
-
 const struct pectin_completion_ops pectin_completion_ops = {
    .log = logf_,
-   .prepare = rp_prepare_mirrors, .copies = { .status = rp_copy_status, .reader = rp_copy_reader },
+   .copies = { .status = rp_copy_status, .reader = rp_copy_reader },
    .submit = rp_in_flight,
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,

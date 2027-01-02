@@ -70,13 +70,7 @@ impl Targets {
         // SAFETY: The clear values are disjoint from the job and the targets
         // have the checked layout of two mf_zs_target records.
         unsafe {
-            v3d::attach_compiler_aspects(
-                self.job,
-                aspects.as_ptr().cast(),
-                self.format,
-                *self.depth,
-                *self.stencil,
-            )
+            v3d::attach_compiler_aspects(self.job, aspects, self.format, *self.depth, *self.stencil)
         }
     }
 
@@ -92,7 +86,7 @@ impl Targets {
                 self.device,
                 self.job,
                 *self.pool,
-                colors.as_ptr().cast(),
+                colors,
                 v3d::RenderConfig {
                     targets: *self.count,
                     width: self.width,

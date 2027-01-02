@@ -2,7 +2,7 @@
 //! A completion owns the temporary submission, counters and timing. Native
 //! projections borrow the live pass after earlier waits, copies and publication.
 
-use super::{Pass, Texture, pending, read_visibility};
+use super::{Pass, Texture, pending, read_visibility, record::Record};
 use crate::compiler_ffi::startup;
 use crate::pass::{
     self,
@@ -82,7 +82,6 @@ struct Visibility {
 
 #[repr(C)]
 struct Ops {
-    prepare: unsafe extern "C" fn(*mut c_void),
     submit: unsafe extern "C" fn(*mut c_void),
     copies: CopyOps,
     share: unsafe extern "C" fn(*mut c_void) -> Share,
@@ -130,22 +129,21 @@ const _: () = {
     assert!(size_of::<Visibility>() == 32 && align_of::<Visibility>() == 8);
     assert!(offset_of!(Visibility, modes) == 0 && offset_of!(Visibility, buffers) == 8);
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
-    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, prepare) == 0 && offset_of!(Ops, submit) == 8);
-    assert!(offset_of!(Ops, copies) == 16);
-    assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
-    assert!(offset_of!(Ops, pending) == 48 && offset_of!(Ops, recording) == 56);
-    assert!(offset_of!(Ops, publish) == 64 && offset_of!(Ops, preserve) == 72);
-    assert!(offset_of!(Ops, colors) == 80 && offset_of!(Ops, mip) == 88);
-    assert!(offset_of!(Ops, depth) == 96 && offset_of!(Ops, visibility) == 104);
-    assert!(offset_of!(Ops, fail_ticket) == 112 && offset_of!(Ops, log) == 120);
+    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, submit) == 0);
+    assert!(offset_of!(Ops, copies) == 8);
+    assert!(offset_of!(Ops, share) == 24 && offset_of!(Ops, queue) == 32);
+    assert!(offset_of!(Ops, pending) == 40 && offset_of!(Ops, recording) == 48);
+    assert!(offset_of!(Ops, publish) == 56 && offset_of!(Ops, preserve) == 64);
+    assert!(offset_of!(Ops, colors) == 72 && offset_of!(Ops, mip) == 80);
+    assert!(offset_of!(Ops, depth) == 88 && offset_of!(Ops, visibility) == 96);
+    assert!(offset_of!(Ops, fail_ticket) == 104 && offset_of!(Ops, log) == 112);
 };
 
 // SAFETY: compiler_abi.c owns this immutable set of projections into a
-// locked mfrp_pass. mfcs_pass.h checks their layouts and the barrier fields.
+// locked mfrp_pass. mfcs_pass.h checks their layouts.
 unsafe extern "C" {
     static pectin_completion_ops: Ops;
-    fn pectin_barrier_state(pass: *mut c_void) -> Barrier;
 }
 
 // mfv3d_device_abi.c checks the four frame counter reasons against mfv3d.h.
@@ -444,9 +442,13 @@ impl Completion {
                 true
             }
             PrepareMirrors => {
+                let pass = self.context.cast::<Record>();
                 // SAFETY: Only a split with a registered hook reaches this
-                // step. The native pass still owns its preparation context.
-                unsafe { (self.ops.prepare)(self.context) };
+                // step. The encoder keeps the callback and context live.
+                unsafe {
+                    let prepare = (*pass).prepare_split.expect("registered split preparation");
+                    prepare((*pass).prepare_ctx);
+                }
                 true
             }
             CopyShadows => {
@@ -499,7 +501,7 @@ impl Completion {
                 let d = unsafe { (self.ops.depth)(self.context) };
                 // SAFETY: Both arrays are initialized and stable under the
                 // compiler lock. Copy the handles before mutating cache state.
-                let buffers = unsafe { Aspect::invalidations(&*d.aspects, &*d.scratch) };
+                let buffers = unsafe { targets::invalidations(&*d.aspects, &*d.scratch) };
                 for buffer in buffers.into_iter().flatten() {
                     // SAFETY: Each stored non-temporary aspect owns a live BO.
                     let handle = unsafe { (*buffer).handle };
@@ -532,7 +534,7 @@ impl Completion {
                             };
                         } else {
                             // SAFETY: This selected color target has a live BO.
-                            let handle = unsafe { (*target.buffer()).handle };
+                            let handle = unsafe { (*target.surf.bo).handle };
                             cache.invalidate(handle, state.sid);
                         }
                     }
@@ -704,7 +706,7 @@ pub(super) unsafe fn split(
     size: usize,
 ) -> bool {
     // SAFETY: Snapshot the registered hook before replacing the current job.
-    let prepare = unsafe { pectin_barrier_state(pass) }.prepare;
+    let prepare = unsafe { (*pass.cast::<Record>()).prepare_split.is_some() };
     // SAFETY: The draw retains this recording through the synchronous restart.
     let mut job = unsafe { Completion::new(pass, reason, error, size) };
     resources::split(prepare, |step| job.step(step))
@@ -818,20 +820,6 @@ impl Completion {
     }
 }
 
-#[repr(C)]
-struct Barrier {
-    failed: *mut bool,
-    barriers: *mut u32,
-    draws: *const u32,
-    prepare: bool,
-}
-
-const _: () = {
-    assert!(size_of::<Barrier>() == 32 && align_of::<Barrier>() == 8);
-    assert!(offset_of!(Barrier, failed) == 0 && offset_of!(Barrier, barriers) == 8);
-    assert!(offset_of!(Barrier, draws) == 16 && offset_of!(Barrier, prepare) == 24);
-};
-
 /// # Safety
 /// Enter unlocked with a live pass or null. Retain all pass storage across
 /// preparation and restart. Supply an exclusive diagnostic with a writable
@@ -861,20 +849,14 @@ pub(crate) unsafe fn barrier(pass: *mut c_void, error: *mut u8, size: usize) -> 
 /// # Safety
 /// The live pass and diagnostic must stay exclusive under the compiler lock.
 unsafe fn locked_barrier(pass: *mut c_void, error: *mut u8, size: usize) -> bool {
-    // SAFETY: The pass stays live until the barrier flags are published.
-    let Barrier {
-        failed,
-        barriers,
-        draws,
-        prepare,
-    } = unsafe { pectin_barrier_state(pass) };
-    // SAFETY: Snapshot the prior job before any callback may replace it.
-    let prior_failure = unsafe { *failed };
+    let record = pass.cast::<Record>();
+    // SAFETY: The locked pass stays live until the barrier flags are published.
+    let (prepare, prior_failure) = unsafe { ((*record).prepare_split.is_some(), (*record).failed) };
     let count = if prior_failure {
         0
     } else {
-        // SAFETY: A live recording owns an initialized job.
-        unsafe { *draws }
+        // SAFETY: Snapshot the initialized job before any callback can replace it.
+        unsafe { v3d::job_draw_count((&raw const (*record).job).cast()) }
     };
     // SAFETY: The barrier holds the lock through any split and restart.
     let mut job = unsafe { Completion::new(pass, Reason::Barrier, error.cast(), size) };
@@ -892,7 +874,7 @@ unsafe fn locked_barrier(pass: *mut c_void, error: *mut u8, size: usize) -> bool
     }
     // SAFETY: All callbacks have returned. No references to these pass
     // fields are held across any call that could read or replace them.
-    unsafe { result.record(&mut *failed, &mut *barriers) }
+    unsafe { result.record(&mut (*record).failed, &mut (*record).barriers) }
 }
 
 /// # Safety

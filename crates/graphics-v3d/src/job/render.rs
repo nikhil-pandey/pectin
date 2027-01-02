@@ -6,6 +6,7 @@ use super::Surface;
 use crate::abi::{Buffer, Device, MAX_JOB_BOS, SubmitCl};
 use core::mem::{align_of, offset_of, size_of};
 pub(crate) use pectin_graphics_layout::Grid;
+pub(crate) use pectin_graphics_layout::transfer::{DepthTarget, RenderTarget as Target};
 
 pub(crate) const LOAD: u32 = 1;
 
@@ -37,26 +38,6 @@ impl ControlList {
     fn fits(&self, bytes: u32) -> bool {
         self.offset().wrapping_add(bytes) < self.size
     }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub(crate) struct DepthTarget {
-    pub surf: Surface,
-    pub layer_stride: u32,
-    pub load: bool,
-    pub store: bool,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct Target {
-    pub surf: Surface,
-    pub load: u32,
-    pub store: bool,
-    pub clear: [f64; 4],
-    pub resolve: Surface,
-    pub layer_stride: u32,
 }
 
 #[repr(C)]

@@ -266,7 +266,7 @@ pub unsafe fn begin_compiler_job(
     device: *mut c_void,
     job: *mut c_void,
     pool: *mut c_void,
-    colors: *const c_void,
+    colors: &[Target; 8],
     config: RenderConfig,
 ) -> bool {
     let job = job.cast::<Job>();
@@ -277,7 +277,7 @@ pub unsafe fn begin_compiler_job(
             device.cast(),
             job,
             pool.cast(),
-            (colors.cast(), config.targets),
+            (colors.as_ptr(), config.targets),
             [config.width, config.height],
             config.samples,
             config.layers,
