@@ -3,7 +3,7 @@
 #include "sdio_bcm2712_dat1.hpp"
 
 #include "cyw43455_debug.hpp"
-#include "cyw43455_firmware.hpp"
+#include "cyw43455_link.hpp"
 #include "vc_mailbox.hpp"
 #if PECTIN_WIFI_NATIVE_RUNTIME
 #include "wifi_native_registry.hpp"
@@ -93,20 +93,24 @@ void probe() noexcept {
     }
 #endif
     sdio::Bcm2712Host host;
-    Backplane bus(host);
-    if (!host.initialize(is_d0) || !bus.identify(run_firmware)) {
-        klog("[pectin:wifi] SDIO probe stopped; releasing WLAN pins\n");
-        return;
+    bool success;
+    {
+        ControlLink control(host);
+        if (!host.initialize(is_d0) || !pectin_wifi_identify(&control.transport, run_firmware)) {
+            klog("[pectin:wifi] SDIO probe stopped; releasing WLAN pins\n");
+            return;
+        }
+        if (!run_firmware) {
+            klog("[pectin:wifi] CYW43455 transport identified; ending probe before firmware upload\n");
+            return;
+        }
+        int scan = 0, irq = 0;
+        kpi_PE_parse_boot_argn("pi5_wifi_scan", &scan, sizeof(scan));
+        kpi_PE_parse_boot_argn("pi5_wifi_irq", &irq, sizeof(irq));
+        host.begin_firmware_probe();
+        success = pectin_wifi_probe_radio(control.worker(), &firmware.mapping(), &descriptor, scan == 1, irq == 1);
     }
-    if (!run_firmware) {
-        klog("[pectin:wifi] CYW43455 transport identified; ending probe before firmware upload\n");
-        return;
-    }
-    int scan = 0, irq = 0;
-    kpi_PE_parse_boot_argn("pi5_wifi_scan", &scan, sizeof(scan));
-    kpi_PE_parse_boot_argn("pi5_wifi_irq", &irq, sizeof(irq));
-    host.begin_firmware_probe();
-    if (run_firmware_probe(host, bus, firmware, descriptor, scan == 1, irq == 1)) {
+    if (success) {
         klog("[pectin:wifi] firmware probe PASS; releasing WLAN pins\n");
     } else {
         klog("[pectin:wifi] firmware probe stopped; releasing WLAN pins\n");

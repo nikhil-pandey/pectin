@@ -1,6 +1,7 @@
 #pragma once
 
-#include "cyw43455_firmware.hpp"
+#include "firmware.hpp"
+#include "vma2_kpi.hpp"
 
 namespace pectin::wifi {
 

@@ -116,7 +116,12 @@ The [backplane](src/backplane.rs) owns F1 windows, the F2 FIFO, clock requests, 
 and TCM sizing. The [image loader](src/backplane_ffi.rs) retains the checks in `wifi_cyw43455.cpp`
 and `cyw43455_firmware.cpp` at `e15c9aa1`. It verifies the chip, revision and interconnect before
 enumeration, restores the prior clock request on identification failure and checks each TCM write
-before releasing the processor. Rebuilding the card after a power cycle clears the window and core state.
+before releasing the processor. Reconstructing the controller after a power cycle clears its card window and core state.
+
+[Radio startup](src/link_ffi/firmware.rs) follows `cyw43455_firmware.cpp` at `93214c84`. After the SDPCM handshake
+the worker verifies firmware 7.45.265 and the board MAC, then sends regulatory data in chunks of up to 400 bytes.
+The optional passive probe owns a separate DAT1 filter and registration. It completes teardown before releasing
+the controller buffers, including on partial interrupt setup or scan failure.
 
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
 [Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing

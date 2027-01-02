@@ -32,8 +32,7 @@ struct PendingEapolReply {
 struct NativeStation {
     sdio::Bcm2712Host host;
     sdio::Dat1Interrupt irq{host};
-    Backplane bus{host};
-    ControlLink radio{bus};
+    ControlLink radio{host};
     MmioRegion firmware;
     FirmwareDescriptor descriptor{};
     Wpa2Supplicant wpa2;
@@ -668,10 +667,10 @@ void service_link_quality(NativeStation &station, int16_t rssi, uint64_t now) no
 
 bool start_firmware(NativeStation &station) noexcept {
     auto &endpoint = station.endpoint;
-    if (!station.bus.identify(true)) return false;
+    if (!pectin_wifi_identify(&station.radio.transport, true)) return false;
     station.host.begin_firmware_probe();
-    if (!start_radio(station.bus, station.firmware, station.descriptor, station.radio,
-                     endpoint.address) ||
+    if (!pectin_wifi_start_radio(station.radio.worker(), &station.firmware.mapping(), &station.descriptor,
+                                 endpoint.address) ||
         !pectin_wifi_link_prepare(station.radio.worker(), receive_frame, nullptr, on_roam_started, &station)) return false;
     station.radio.send_during_scans([](void *context) noexcept {
         return service_tx_ring(*static_cast<NativeStation *>(context));
@@ -730,9 +729,7 @@ bool restart_firmware(NativeStation &station, bool irq_ok, ControlLink::Station 
 
     station.irq.pause();
     station.radio.~ControlLink();
-    station.bus.~Backplane();
-    new (&station.bus) Backplane(station.host);
-    new (&station.radio) ControlLink(station.bus);
+    new (&station.radio) ControlLink(station.host);
     if (!station.host.restart() || !start_firmware(station) || (irq_ok && !station.irq.resume())) return false;
 
     kpi_IOLockLock(endpoint.lock);

@@ -2,14 +2,13 @@
 //! drivers/wifi/{wifi_cyw43455,cyw43455_firmware}.cpp at e15c9aa1.
 #![allow(
     unsafe_code,
-    reason = "XNU allocations, mapped image reads, Darwin logging and C++ control-link calls"
+    reason = "XNU allocations, mapped image reads and Darwin logging"
 )]
 
 use crate::backplane::{Backplane, CLOCK_CSR, Card, TCM_BASE};
 use crate::boot_ffi::{board_mac, kpi_IOFreeData, kpi_IOMallocData};
 use crate::firmware::{self, Descriptor};
 use crate::sdio::BASE;
-use crate::sdio_ffi::Radio;
 use crate::sdio_host::Payload;
 use core::mem::MaybeUninit;
 use core::slice;
@@ -68,18 +67,11 @@ fn identity(bus: &mut Backplane<'_>) -> Option<()> {
     Some(())
 }
 
-// SAFETY: The single worker owns the newly initialized or restarted radio
-// and its fresh card state. Only a successful EROM publishes new cores.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_identify(
-    host: &mut Radio,
-    card: &mut Card,
-    keep_alp: bool,
-) -> bool {
-    let Some(original) = host.read(1, CLOCK_CSR) else {
+// Only a successful EROM read publishes the discovered cores.
+pub(super) fn identify(mut bus: Backplane<'_>, keep_alp: bool) -> bool {
+    let Some(original) = bus.host.read(1, CLOCK_CSR) else {
         return false;
     };
-    let mut bus = Backplane { host, card };
     let identified = bus.request_alp().is_some() && identity(&mut bus).is_some();
     if (!identified || !keep_alp) && bus.host.write(1, CLOCK_CSR, original & 0x3f).is_none() {
         // SAFETY: Literal diagnostic without conversions.
@@ -208,23 +200,20 @@ impl Image<'_> {
     }
 }
 
-// SAFETY: The worker supplies its identified card and the same 26B131
-// firmware mapping and descriptor checked at boot, including the final
-// padded word. The MAC and SDIO outputs are separate writable records.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_start_firmware(
-    host: &mut Radio,
-    card: &mut Card,
+/// # Safety
+/// The mapping and descriptor must be the verified firmware pair from
+/// boot, covering the entire image including its final padded word.
+pub(super) unsafe fn upload(
+    mut bus: Backplane<'_>,
     mapping: &Mapping,
     descriptor: &Descriptor,
     mac: &mut MaybeUninit<[u8; 6]>,
-    sdio: &mut MaybeUninit<u32>,
-) -> bool {
+) -> Option<u32> {
     if descriptor.binary_bytes != 609309
         || descriptor.nvram_bytes != 2074
         || descriptor.clm_bytes != 2676
         || descriptor.crc32 != 0xce06ea3c
-        || host.device != 0x4345
+        || bus.host.device != 0x4345
     {
         // SAFETY: Literal diagnostic without conversions.
         unsafe {
@@ -233,23 +222,22 @@ pub unsafe extern "C" fn pectin_wifi_start_firmware(
                 &[],
             );
         }
-        return false;
+        return None;
     }
     let Some(address) = board_mac() else {
         // SAFETY: Literal diagnostic without conversions.
         unsafe {
             log_words(c"[pectin:wifi] invalid or missing FDT wifi0 MAC\n", &[]);
         }
-        return false;
+        return None;
     };
     mac.write(address);
     // SAFETY: Literal diagnostic without conversions.
     unsafe {
         log_words(c"[pectin:wifi] board Wi-Fi MAC verified from FDT\n", &[]);
     }
-    let count = card.cores.d11_count;
-    let base = card.cores.sdio.registers;
-    let mut bus = Backplane { host, card };
+    let count = bus.card.cores.d11_count;
+    let base = bus.card.cores.sdio.registers;
     if bus.halt().is_none() {
         // SAFETY: The D11 count occupies one unsigned word.
         unsafe {
@@ -258,7 +246,7 @@ pub unsafe extern "C" fn pectin_wifi_start_firmware(
                 &[count.into()],
             );
         }
-        return false;
+        return None;
     }
     for index in 0..count {
         if bus.reset_phy(index).is_none() {
@@ -266,7 +254,7 @@ pub unsafe extern "C" fn pectin_wifi_start_firmware(
             unsafe {
                 log_words(c"[pectin:wifi] D11%u reset failed\n", &[index.into()]);
             }
-            return false;
+            return None;
         }
     }
     let ram = bus.tcm_size().unwrap_or(0);
@@ -282,7 +270,7 @@ pub unsafe extern "C" fn pectin_wifi_start_firmware(
         descriptor,
     };
     if ram == 0 || image.upload(&mut bus, ram, &address).is_none() {
-        return false;
+        return None;
     }
     let vector = image.word(0);
     if bus.release(vector).is_none() {
@@ -293,7 +281,7 @@ pub unsafe extern "C" fn pectin_wifi_start_firmware(
                 &[],
             );
         }
-        return false;
+        return None;
     }
     // SAFETY: The vector occupies one unsigned word.
     unsafe {
@@ -307,7 +295,7 @@ pub unsafe extern "C" fn pectin_wifi_start_firmware(
         unsafe {
             log_words(c"[pectin:wifi] HT clock or F2 setup failed\n", &[]);
         }
-        return false;
+        return None;
     }
     // SAFETY: Literal diagnostic without conversions.
     unsafe {
@@ -316,6 +304,5 @@ pub unsafe extern "C" fn pectin_wifi_start_firmware(
             &[],
         );
     }
-    sdio.write(base);
-    true
+    Some(base)
 }

@@ -18,6 +18,8 @@ use core::ffi::c_void as Radio;
 use core::mem::{MaybeUninit, offset_of};
 
 mod command;
+#[cfg(target_os = "none")]
+mod firmware;
 mod receive;
 mod scan;
 mod station;
@@ -221,14 +223,6 @@ impl Transport {
         let (mailbox, mut bus) = self.split();
         mailbox.handshake(&mut bus)
     }
-}
-
-#[cfg(target_os = "none")]
-// SAFETY: The uploader owns the newly constructed controller and live bus.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_ready(transport: &mut Transport, core: u32) -> bool {
-    // SAFETY: start_radio supplies the initialized, stationary SDIO state.
-    unsafe { transport.ready(core) }
 }
 
 // SAFETY: The ControlLink destructor runs once, after the final synchronous

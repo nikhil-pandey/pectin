@@ -154,6 +154,20 @@ impl Active<'_> {
         }
     }
 
+    #[cfg(target_os = "none")]
+    pub(super) fn probe_passive(&mut self, dat1: Option<(&Filter, &mut Registration)>) -> bool {
+        self.scan(&mut Request {
+            interrupt: dat1.map(|(filter, registration)| Interrupt {
+                filter,
+                registration,
+            }),
+            report: None,
+            context: ptr::null_mut(),
+            completion: None,
+            target: &PASSIVE,
+        })
+    }
+
     pub(super) fn scan_for_join(&mut self, selection: super::station::join::Selection<'_>) -> bool {
         // WCL holds at most ten channels in the same plan that receives
         // the selected beacon. Keep an independent copy while scanning so

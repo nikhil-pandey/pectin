@@ -36,6 +36,11 @@ const _: () = {
 };
 
 impl Kernel {
+    // DAT1 shares the separate mapping until its interrupt is unregistered.
+    pub(super) fn controller(&self) -> *const Mapping {
+        self.controller
+    }
+
     fn window(&self, bank: Bank, offset: u32, width: usize) -> Option<&Mapping> {
         let offset = offset as usize;
         if !offset.is_multiple_of(width) || offset > bank.range().1 - width {

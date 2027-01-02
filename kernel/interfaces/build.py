@@ -73,7 +73,6 @@ SOURCES = [
     "apple_usb.cpp",
     "apple_usb_dma.cpp",
     "wifi_cyw43455.cpp",
-    "cyw43455_firmware.cpp",
     "cyw43455_debug.cpp",
     "aes_accel.cpp",
 ]
@@ -1053,7 +1052,7 @@ def main() -> None:
     }
     size_opt_sources = {
         "v3d_service.cpp", "v3d71_hw.cpp",
-        "cyw43455_firmware.cpp", "wifi_native_registry.cpp",
+        "wifi_native_registry.cpp",
         "hevc_engine.cpp", "hevc_service.cpp",
     }
     active_sources = [s for s in SOURCES if not (native_wifi and s == "cyw43455_debug.cpp")]

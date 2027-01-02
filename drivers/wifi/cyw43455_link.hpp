@@ -1,12 +1,21 @@
 #pragma once
 
-#include "cyw43455_firmware.hpp"
+#include "firmware.hpp"
 #include "cyw43455_scan.hpp"
 #include "cyw43455_station.hpp"
 #include "sdio_bcm2712_dat1.hpp"
 
 namespace pectin::wifi {
 namespace native { struct WclJoinPlan; struct FirmwareScanChannels; }
+
+// The Rust card carries the window and discovered cores. Reconstruction
+// after a radio reset invalidates both before the next identification.
+struct CardStorage {
+    uint32_t window = 0xffffffffu;
+    uint32_t cores[13]{};
+};
+static_assert(sizeof(CardStorage) == 56 && alignof(CardStorage) == 4);
+static_assert(offsetof(CardStorage, window) == 0 && offsetof(CardStorage, cores) == 4);
 
 // The worker owns both SDIO records and all three buffers through
 // destruction. A restart reconstructs the link after its backplane.
@@ -49,14 +58,16 @@ static_assert(kSdpcmHeader == 12 && kBcdcHeader == 16 && kControlPayloadMax == 2
 static_assert(kStationFrameMax == 1514 && kStationFrameHead == 16 && kSdioF2Block == 512);
 static_assert(sdpcm_round_block(kStationFrameHead + kStationFrameMax) == 1536);
 
-extern "C" bool pectin_wifi_link_ready(LinkTransport *, uint32_t core) noexcept;
+extern "C" bool pectin_wifi_identify(LinkTransport *, bool keep_alp) noexcept;
 extern "C" void pectin_wifi_link_close(LinkTransport *) noexcept;
 
 struct LinkWorker;
 
 class ControlLink {
+    CardStorage card_{};
+
 public:
-    explicit ControlLink(Backplane &bus) noexcept : transport{&bus.host_.state_, &bus.card_} {}
+    explicit ControlLink(sdio::Bcm2712Host &host) noexcept : transport{&host.state_, &card_} {}
     ~ControlLink() { pectin_wifi_link_close(&transport); }
     ControlLink(const ControlLink &) = delete;
     ControlLink &operator=(const ControlLink &) = delete;
@@ -173,8 +184,9 @@ extern "C" bool pectin_wifi_link_scan(LinkWorker, sdio::Dat1View, ControlLink::S
                                       ControlLink::ScanCompletion *, const EscanTarget *) noexcept;
 extern "C" bool pectin_wifi_link_join(LinkWorker, ByteView ssid, ByteView rsn, const uint8_t *bssid,
                                       StationBss *, bool sae, bool open, bool has_pmk, native::WclJoinPlan *) noexcept;
-extern "C" bool pectin_wifi_link_iovar(LinkWorker, uint32_t, const char *, uint8_t *, uint32_t,
-                                       bool allow_short = false) noexcept;
+extern "C" bool pectin_wifi_start_radio(LinkWorker, const IoMapping *, const FirmwareDescriptor *, uint8_t *mac) noexcept;
+extern "C" bool pectin_wifi_probe_radio(LinkWorker, const IoMapping *, const FirmwareDescriptor *,
+                                        bool scan, bool irq) noexcept;
 extern "C" bool pectin_wifi_link_service(LinkWorker) noexcept;
 extern "C" bool pectin_wifi_link_set_ccmp_key(LinkWorker, bool pairwise, unsigned index,
                                               const uint8_t *key, const uint8_t *rsc) noexcept;

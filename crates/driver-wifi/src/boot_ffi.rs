@@ -114,7 +114,7 @@ pub unsafe extern "C" fn pectin_wifi_map_firmware(
 /// # Safety
 /// Retain a mapping covering all aligned words touched by the requested
 /// byte range. Lend a disjoint writable output for the whole copy.
-unsafe fn copy(image: &Mapping, offset: u32, dest: *mut MaybeUninit<u8>, size: u32) {
+pub(super) unsafe fn copy(image: &Mapping, offset: u32, dest: *mut MaybeUninit<u8>, size: u32) {
     if size == 0 {
         return;
     }
@@ -123,21 +123,6 @@ unsafe fn copy(image: &Mapping, offset: u32, dest: *mut MaybeUninit<u8>, size: u
     let output = unsafe { core::slice::from_raw_parts_mut(dest, size as usize) };
     // SAFETY: The reader requests only aligned words intersecting the range.
     radio::copy_bytes(|off| unsafe { image.read32(off as usize) }, offset, output);
-}
-
-/// # Safety
-/// Supply a live firmware mapping and a range inside the verified image.
-/// Exclusively lend a separate output allocation for size bytes.
-// SAFETY: The upload and CLM loops retain the image and their private scratch buffers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_radio_copy_bytes(
-    image: &Mapping,
-    offset: u32,
-    dest: *mut MaybeUninit<u8>,
-    size: u32,
-) {
-    // SAFETY: The mapping covers the selected words including any tail padding.
-    unsafe { copy(image, offset, dest, size) };
 }
 
 pub(super) fn board_mac() -> Option<[u8; 6]> {

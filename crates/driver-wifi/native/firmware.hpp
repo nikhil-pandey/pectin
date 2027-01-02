@@ -20,9 +20,6 @@ static_assert(offsetof(FirmwareDescriptor, bytes) == 0 && offsetof(FirmwareDescr
 static_assert(offsetof(FirmwareDescriptor, nvram_bytes) == 8 && offsetof(FirmwareDescriptor, clm_bytes) == 12);
 static_assert(offsetof(FirmwareDescriptor, crc32) == 16);
 
-extern "C" {
-bool pectin_wifi_map_firmware(IoMapping *, FirmwareDescriptor *) noexcept;
-void pectin_radio_copy_bytes(const IoMapping *, uint32_t, uint8_t *, uint32_t) noexcept;
-}
+extern "C" bool pectin_wifi_map_firmware(IoMapping *, FirmwareDescriptor *) noexcept;
 
 } // namespace pectin::wifi

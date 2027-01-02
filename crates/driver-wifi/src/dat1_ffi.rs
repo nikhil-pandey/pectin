@@ -48,6 +48,7 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct Filter {
     lock: Object,
     controller: *const Mapping,
@@ -58,6 +59,7 @@ pub(crate) struct Filter {
 
 // The callback never accesses this worker-owned portion of Dat1Interrupt.
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct Registration {
     nub: Object,
     original: u8,
@@ -208,6 +210,19 @@ pub unsafe extern "C" fn pectin_wifi_dat1_start(
     host: &mut Radio,
     controller: *const Mapping,
 ) -> bool {
+    // SAFETY: The native station owns these records through unregister.
+    unsafe { start(filter, registration, host, controller) }
+}
+
+/// # Safety
+/// Start once with a zeroed filter and registration. Keep both and the
+/// controller mapping stationary until release drains the handler.
+pub(super) unsafe fn start(
+    filter: *mut Filter,
+    registration: &mut Registration,
+    host: &mut Radio,
+    controller: *const Mapping,
+) -> bool {
     // SAFETY: The worker is the sole writer until registration. The
     // retained nub and lock are released even after partial setup.
     let filter = unsafe {
@@ -266,6 +281,14 @@ pub unsafe extern "C" fn pectin_wifi_dat1_release(
     registration: &Registration,
     host: &mut Radio,
 ) {
+    // SAFETY: The native station owns these records through unregister.
+    unsafe { release(filter, registration, host) }
+}
+
+/// # Safety
+/// Call once after the last wake and worker operation. The filter,
+/// registration, mapping and host must remain live until this returns.
+pub(super) unsafe fn release(filter: &Filter, registration: &Registration, host: &mut Radio) {
     // SAFETY: Registration flags track each completed setup step. A final
     // active handler can only mask the signal. Disable drains it before
     // unregister, card restoration and freeing either retained resource.

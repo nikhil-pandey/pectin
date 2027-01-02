@@ -12,7 +12,7 @@ use crate::sdio::BASE;
 pub(crate) const CLOCK_CSR: u32 = 0x1000e;
 
 // The native owner initializes only the invalid window sentinel and zeros
-// the core records. Rebuilding Backplane after power loss invalidates both.
+// the core records. Rebuilding ControlLink after power loss invalidates both.
 #[repr(C)]
 pub(crate) struct Card {
     pub(super) window: u32,

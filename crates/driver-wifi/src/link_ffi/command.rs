@@ -1,14 +1,10 @@
 //! Synchronous BCDC transactions from cyw43455_link.cpp at e696f017.
 
-#[cfg(target_os = "none")]
-use super::Worker;
 use super::{Active, Port, TX, Transport};
 use crate::control::Header;
 use crate::link_command::Command;
 use crate::station_ffi::ByteView;
 use core::ffi::CStr;
-#[cfg(target_os = "none")]
-use core::ffi::c_char;
 use core::mem::MaybeUninit;
 use core::slice;
 #[cfg(target_os = "none")]
@@ -163,40 +159,6 @@ impl Active<'_> {
             }
         }
     }
-}
-
-// SAFETY: The firmware loader lends the worker and a terminated iovar
-// name. Set commands supply initialized payload bytes. Get commands lend
-// a writable destination with the indicated capacity.
-#[cfg(target_os = "none")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_iovar(
-    worker: Worker,
-    code: u32,
-    name: *const c_char,
-    data: *mut u8,
-    bytes: u32,
-    allow_short: bool,
-) -> bool {
-    // SAFETY: Firmware commands supply static NUL-terminated names.
-    let name = unsafe { CStr::from_ptr(name) };
-    let set = code == 263;
-    let command = Command {
-        code,
-        name: Some(name),
-        set,
-        bytes: bytes as usize,
-        allow_short,
-    };
-    if !command.fits(0) || (bytes != 0 && data.is_null()) {
-        return false;
-    }
-    let buffers = Buffers {
-        input: ByteView::new(data, if set { bytes as usize } else { 0 }),
-        output: data.cast(),
-        read_bytes: core::ptr::null_mut(),
-    };
-    Active::new(&worker).exchange(&command, &buffers)
 }
 
 impl Active<'_> {

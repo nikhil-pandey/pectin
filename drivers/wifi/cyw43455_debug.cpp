@@ -35,8 +35,7 @@ struct SaeFrame {
 
 struct DebugStation {
     sdio::Bcm2712Host host;
-    Backplane bus{host};
-    ControlLink link{bus};
+    ControlLink link{host};
     IOSimpleLock *lock = nullptr;
     IOLock *request_lock = nullptr;
     ifnet_t interface = nullptr;
@@ -596,9 +595,9 @@ bool start_debug_station(bool is_d0, const MmioRegion &firmware, const FirmwareD
     station->request_lock = kpi_IOLockAlloc();
     station->lock = kpi_IOSimpleLockAlloc();
     if (station->request_lock && station->lock && station->host.initialize(is_d0) &&
-        station->bus.identify(true)) {
+        pectin_wifi_identify(&station->link.transport, true)) {
         station->host.begin_firmware_probe();
-        if (start_radio(station->bus, firmware, descriptor, station->link, station->mac) &&
+        if (pectin_wifi_start_radio(station->link.worker(), &firmware.mapping(), &descriptor, station->mac) &&
             pectin_wifi_link_prepare(station->link.worker(), input, input_sae, roam_started, station) &&
             attach(*station, station->mac)) {
             klog("[pectin:wifi] wifi-debug ready (BSD interface " WIFI_DEBUG_IFNAME ")\n");
