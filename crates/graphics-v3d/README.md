@@ -229,6 +229,8 @@ layouts and exposes Mesa's generated packet unpackers. [Rust](src/decoder/unpack
 and reads the checked fields from each unpacked record, preserving the bits of the depth limits and
 sampler LODs. The decoder and byte-dot workload share the QPU interface with the reporter and apply
 their own checks to each instruction.
+Metal and the offline workloads [copy UIF regions](src/tiling.rs) through Mesa. Stencil transfers use
+one byte per sample and the actual region origin. The diagnostic copies a whole four-byte image.
 The offline TFU records the submission. Mesa tiles
 the pixels before any draw reads them, as in the C workload at `80058580`.
 

@@ -479,7 +479,6 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/graphics-v3d/src/register_intervals.rs",
     "crates/graphics-v3d/src/shader/nir/prepared_test.rs",
     "crates/graphics-v3d/src/shader/tests.rs",
-    "crates/graphics-v3d/src/tiling.rs",
     "crates/graphics-v3d/test_support/packet_bindings.rs",
     "crates/hevc-bitstream/src/commands.rs",
     "crates/hevc-bitstream/src/contexts.rs",

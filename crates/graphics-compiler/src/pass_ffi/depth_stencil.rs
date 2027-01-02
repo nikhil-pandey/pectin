@@ -1,7 +1,7 @@
 //! Private Metal pass state, the compiler's own split operations and
 //! Mesa's V3D 7.1 unpackers for the offline depth/stencil workload.
 
-use super::finish;
+use super::{Record, finish};
 use crate::pass::creation::{Descriptor, depth_stencil};
 use crate::pass::targets::Aspect;
 use crate::pass::{Formats, Texture, V3d};
@@ -10,12 +10,10 @@ use core::marker::PhantomData;
 use core::ptr::{self, NonNull};
 use pectin_graphics_layout::binding::Texture as TextureBinding;
 use pectin_graphics_layout::transfer::Buffer;
-use pectin_graphics_v3d::compiler::OfflineDevice;
+use pectin_graphics_v3d::compiler::{self as v3d, OfflineDevice};
 
-type Ptr = *mut c_void;
 type Error = [u8; 256];
 
-#[repr(C)]
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Transfer {
     pub buffer: u32,
@@ -24,37 +22,6 @@ pub(crate) struct Transfer {
     pub memory: u32,
     pub stride: u32,
     pub decimate: u32,
-}
-
-const _: () = {
-    assert!(size_of::<Transfer>() == 24 && align_of::<Transfer>() == 4);
-};
-
-// SAFETY: compiler_abi.c lends its global device and checks the packet
-// sizes against the Mesa headers.
-// mfcs.h declares the pass lifetime and tiled row operations.
-unsafe extern "C" {
-    fn pectin_depth_ready() -> Ptr;
-    fn pectin_depth_state(
-        pass: Ptr,
-        scratch: &mut *mut Buffer,
-        list: &mut *const u8,
-        capacity: &mut u32,
-        format: &mut u32,
-    ) -> *const [Aspect; 2];
-    fn pectin_depth_unpack(bytes: *const u8, store: bool) -> Transfer;
-    fn mfrp_s8_move(
-        image: *mut u8,
-        width: u32,
-        height: u32,
-        x: u32,
-        y: u32,
-        w: u32,
-        h: u32,
-        rows: *mut u8,
-        pitch: u32,
-        load: c_int,
-    );
 }
 
 pub(crate) fn bind_depth(view: &mut Texture) {
@@ -80,24 +47,19 @@ pub(crate) fn move_rows(
     // SAFETY: The non-overlapping buffers cover every selected sample
     // and its padded UIF allocation. Neither mapping escapes this call.
     unsafe {
-        mfrp_s8_move(
-            image.as_mut_ptr(),
-            width,
-            height,
-            x,
-            y,
-            w,
-            h,
-            rows.as_mut_ptr(),
+        v3d::stencil_transfer(
+            image.as_mut_ptr().cast(),
+            dimensions,
+            region,
+            rows.as_mut_ptr().cast(),
             pitch,
-            load.into(),
+            load,
         )
     }
 }
 
 pub(crate) struct Fixture<'a> {
     device: &'a OfflineDevice,
-    log: Ptr,
     error: Error,
 }
 
@@ -139,25 +101,20 @@ impl<'d> Fixture<'d> {
 
 impl<'a> Pass<'a, '_> {
     pub(crate) fn state(&self) -> State {
-        let (mut scratch, mut list) = (ptr::null_mut(), ptr::null());
-        let (mut capacity, mut format) = (0, 0);
-        // SAFETY: Read both initialized attachments while this pass is
-        // stationary. Copy the values before allowing a split or finish.
-        let aspects = unsafe {
-            *pectin_depth_state(
-                self.raw.as_ptr(),
-                &mut scratch,
-                &mut list,
-                &mut capacity,
-                &mut format,
-            )
-        };
-        State {
-            aspects,
-            scratch,
-            format,
-            list,
-            capacity,
+        let record = self.raw.as_ptr().cast::<Record>();
+        // SAFETY: The pass owns a stationary recording job. Copy the same
+        // two attached aspects before allowing a split or finish. Its pool
+        // keeps the indirect list mapped through packet validation.
+        unsafe {
+            let job = (&raw const (*record).job).cast();
+            let (list, capacity) = v3d::indirect_mapping(job);
+            State {
+                aspects: v3d::job_aspects(job),
+                scratch: (*record).zs_scratch[1],
+                format: (*record).zs_fmt,
+                list,
+                capacity,
+            }
         }
     }
 
@@ -194,7 +151,7 @@ impl<'a> Pass<'a, '_> {
         if validate {
             // SAFETY: The device retains the finished job's command pool
             // and buffers. The original fixture sends diagnostics to stderr.
-            let errors = unsafe { self.fixture.device.validate_last(self.fixture.log) };
+            let errors = unsafe { self.fixture.device.validate_last() };
             assert_eq!(errors, 0, "validate: {:?}", self.fixture.diagnostic());
         }
         Packets {
@@ -231,7 +188,16 @@ impl Packets<'_> {
         assert_eq!(self.opcode(), if store { 29 } else { 30 });
         self.skip(13);
         // SAFETY: The matching Mesa unpacker reads one 13-byte packet.
-        unsafe { pectin_depth_unpack(bytes, store) }
+        let [buffer, format, address, memory, stride, decimate] =
+            unsafe { v3d::depth_transfer(bytes, store) };
+        Transfer {
+            buffer,
+            format,
+            address,
+            memory,
+            stride,
+            decimate,
+        }
     }
 }
 
@@ -239,18 +205,17 @@ impl Packets<'_> {
 #[unsafe(export_name = "main")]
 extern "C" fn run() -> c_int {
     depth_stencil::rows();
-    // SAFETY: This process owns the unused global device. Publish readiness
-    // only after the real offline backend has initialized it.
-    let device = unsafe { OfflineDevice::open(crate::compiler_ffi::startup::state().device) }
-        .expect("offline device");
-    // SAFETY: The adapter returns the process's live stderr.
-    let log = unsafe { pectin_depth_ready() };
+    let state = crate::compiler_ffi::startup::state();
+    // SAFETY: This process owns the unused global device.
+    let device = unsafe { OfflineDevice::open(state.device) }.expect("offline device");
+    // SAFETY: The sole fixture thread publishes readiness only after the
+    // offline backend has initialized the shared compiler device.
+    unsafe { *state.ready = true };
     let bo = device
         .buffer(4 * 1024 * 1024, c"depth/stencil")
         .expect("depth/stencil allocation");
     let mut fixture = Fixture {
         device: &device,
-        log,
         error: [0; 256],
     };
     depth_stencil::passes(&mut fixture, bo.binding());

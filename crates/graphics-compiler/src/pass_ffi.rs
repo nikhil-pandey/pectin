@@ -70,29 +70,33 @@ unsafe fn report_diagnostic(error: *mut u8, size: usize, diagnostic: &Diagnostic
     }
 }
 
-#[repr(C)]
-struct StencilLayout {
-    stride: u32,
-    padded: u32,
-    xor: bool,
-}
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<StencilLayout>() == 12 && align_of::<StencilLayout>() == 4);
-    assert!(offset_of!(StencilLayout, stride) == 0 && offset_of!(StencilLayout, padded) == 4);
-    assert!(offset_of!(StencilLayout, xor) == 8);
-};
-
-// SAFETY: Unique value-only implementation of the Mesa layout query in mfcs_pass.h.
+/// # Safety
+/// Lend the padded S8 image and separate raster rows through the transfer.
+/// Initialize the source and reserve the selected destination exclusively.
+// SAFETY: The Metal plug-in calls this region transfer through mfcs.h.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_stencil_layout(width: u32, height: u32) -> StencilLayout {
-    use pectin_graphics_layout::image::{UIF_XOR, format::S8, uif_level};
-    let level = uif_level(width, height, S8);
-    StencilLayout {
-        stride: level.stride,
-        padded: level.padded_height,
-        xor: level.tiling == UIF_XOR,
+unsafe extern "C" fn mfrp_s8_move(
+    image: *mut c_void,
+    width: u32,
+    height: u32,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    rows: *mut c_void,
+    pitch: u32,
+    load: c_int,
+) {
+    // SAFETY: The caller supplies idle mappings covering this rectangle.
+    unsafe {
+        pectin_graphics_v3d::compiler::stencil_transfer(
+            image,
+            [width, height],
+            [x, y, w, h],
+            rows,
+            pitch,
+            load != 0,
+        );
     }
 }
 

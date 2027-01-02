@@ -6,8 +6,6 @@
 #include "broadcom/clif/clif_dump.h"
 #include "broadcom/qpu/qpu_instr.h"
 #include "drm-uapi/v3d_drm.h"
-#include "broadcom/common/v3d_tiling.h"
-#include "util/box.h"
 #include <stddef.h>
 
 #define __gen_user_data void
@@ -18,14 +16,6 @@
 #define V3D_VERSION 71
 #include "broadcom/common/v3d_macros.h"
 #include "broadcom/cle/v3dx_pack.h"
-
-/* The diagnostic and command-list workload share the same image transfers. */
-_Static_assert(sizeof(enum v3d_tiling_mode) == 4 && V3D_TILING_UIF_NO_XOR == 4 &&
-               V3D_TILING_UIF_XOR == 5, "Mesa tiling modes");
-_Static_assert(sizeof(struct pipe_box) == 20 && _Alignof(struct pipe_box) == 4 &&
-               offsetof(struct pipe_box, x) == 0 && offsetof(struct pipe_box, width) == 4 &&
-               offsetof(struct pipe_box, y) == 8 && offsetof(struct pipe_box, height) == 12 &&
-               offsetof(struct pipe_box, z) == 16 && offsetof(struct pipe_box, depth) == 18, "Mesa region");
 
 _Static_assert(sizeof(struct clif_output) == 40 && _Alignof(struct clif_output) == 8 &&
                offsetof(struct clif_output, log) == 0 && offsetof(struct clif_output, file) == 32, "CLIF stream");
@@ -83,6 +73,18 @@ _Static_assert(V3D_QPU_WADDR_TMUA == 12 && V3D_QPU_WADDR_TMUAU == 13 && V3D_QPU_
                V3D_QPU_WADDR_TMUSCM == 40 && V3D_QPU_WADDR_TMUSF == 41 && V3D_QPU_WADDR_TMUSLOD == 42,
                "TMU writes");
 
+_Static_assert(V3D71_TILE_COORDINATES_IMPLICIT_opcode == 125 && V3D71_TILE_COORDINATES_IMPLICIT_length == 1 &&
+               V3D71_END_OF_LOADS_opcode == 26 && V3D71_END_OF_LOADS_length == 1 &&
+               V3D71_END_OF_TILE_MARKER_opcode == 27 && V3D71_CLEAR_RENDER_TARGETS_opcode == 25 &&
+               V3D71_LOAD_TILE_BUFFER_GENERAL_opcode == 30 && V3D71_LOAD_TILE_BUFFER_GENERAL_length == 13 &&
+               V3D71_STORE_TILE_BUFFER_GENERAL_opcode == 29 && V3D71_STORE_TILE_BUFFER_GENERAL_length == 13,
+               "V3D 7.1 tile list opcodes and sizes");
+_Static_assert(Z == 9 && STENCIL == 10 && V3D_OUTPUT_IMAGE_FORMAT_D32F == 40 &&
+               V3D_OUTPUT_IMAGE_FORMAT_D16 == 42 && V3D_OUTPUT_IMAGE_FORMAT_S8 == 44 &&
+               V3D_MEMORY_FORMAT_RASTER == 0 && V3D_MEMORY_FORMAT_UIF_NO_XOR == 4 &&
+               V3D_MEMORY_FORMAT_UIF_XOR == 5 && V3D_DECIMATE_MODE_SAMPLE_0 == 0 &&
+               V3D_DECIMATE_MODE_ALL_SAMPLES == 3, "V3D 7.1 depth and stencil fields");
+
 /* The decoder calls the generated unpackers directly. Check each
  * selected field in their native output, including the two byte flags. */
 #define UNPACK(alias, packet) \
@@ -125,8 +127,17 @@ FIELD(MULTICORE_RENDERING_SUPERTILE_CFG, total_frame_height_in_supertiles, 20, 4
 FIELD(MULTICORE_RENDERING_SUPERTILE_CFG, total_frame_width_in_supertiles, 24, 4);
 UNPACK(load, LOAD_TILE_BUFFER_GENERAL);
 FIELD(LOAD_TILE_BUFFER_GENERAL, address, 4, 4);
+FIELD(LOAD_TILE_BUFFER_GENERAL, height_in_ub_or_stride, 12, 4);
+FIELD(LOAD_TILE_BUFFER_GENERAL, input_image_format, 20, 4);
+FIELD(LOAD_TILE_BUFFER_GENERAL, decimate_mode, 24, 4);
+FIELD(LOAD_TILE_BUFFER_GENERAL, memory_format, 32, 4);
+FIELD(LOAD_TILE_BUFFER_GENERAL, buffer_to_load, 36, 4);
 UNPACK(store, STORE_TILE_BUFFER_GENERAL);
 FIELD(STORE_TILE_BUFFER_GENERAL, address, 4, 4);
+FIELD(STORE_TILE_BUFFER_GENERAL, height_in_ub_or_stride, 12, 4);
+FIELD(STORE_TILE_BUFFER_GENERAL, output_image_format, 20, 4);
+FIELD(STORE_TILE_BUFFER_GENERAL, decimate_mode, 24, 4);
+FIELD(STORE_TILE_BUFFER_GENERAL, memory_format, 36, 4);
 FIELD(STORE_TILE_BUFFER_GENERAL, buffer_to_store, 40, 4);
 UNPACK(stages, GL_SHADER_STATE_RECORD);
 FIELD(GL_SHADER_STATE_RECORD, fragment_shader_code_address, 56, 4);

@@ -99,6 +99,32 @@ pub(super) unsafe fn packet(data: *const u8, opcode: u8) -> [u32; 4] {
     }
 }
 
+/// Select the buffer, format, address, memory layout, stride and decimation
+/// from Mesa's unpacked depth or stencil transfer.
+///
+/// # Safety
+/// Supply one complete 13-byte store or load packet of the requested kind.
+#[cfg(all(feature = "compiler-test", feature = "hosted"))]
+pub unsafe fn depth_transfer(data: *const u8, store: bool) -> [u32; 6] {
+    // SAFETY: The fixture checked the opcode and length. The two records
+    // share the format, address, stride and decimation field offsets.
+    unsafe {
+        if store {
+            decode(
+                data,
+                pectin_unpack_store,
+                [Word(40), Word(20), Word(4), Word(36), Word(12), Word(24)],
+            )
+        } else {
+            decode(
+                data,
+                pectin_unpack_load,
+                [Word(36), Word(20), Word(4), Word(32), Word(12), Word(24)],
+            )
+        }
+    }
+}
+
 /// # Safety
 /// Supply a complete 32-byte shader state record.
 pub(super) unsafe fn shaders(data: *const u8) -> [u32; 6] {

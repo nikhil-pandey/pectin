@@ -122,6 +122,15 @@ pub unsafe fn draw_packets(job: *const c_void) -> Vec<u8> {
     bytes[job.draws_at as usize..].to_vec()
 }
 
+/// # Safety
+/// Lend a stationary initialized job. Retain the command pool until the last
+/// read from the mapping, and read only bytes initialized by the encoder.
+pub unsafe fn indirect_mapping(job: *const c_void) -> (*const u8, u32) {
+    let job = job.cast::<Job>();
+    // SAFETY: The mapping and capacity remain fixed across job completion.
+    unsafe { ((*job).indirect.base, (*job).indirect.size) }
+}
+
 /// Finish the command lists without submitting them, then copy the indirect
 /// list containing the tile sublists.
 ///
@@ -258,8 +267,8 @@ impl OfflineDevice {
 
     /// # Safety
     /// Finish the render pass first and retain all referenced mappings.
-    /// Serialize access to the device and lend a writable FILE or null.
-    pub unsafe fn validate_last(&self, log: *mut c_void) -> u32 {
+    /// Serialize access to the device and retain the process stderr stream.
+    pub unsafe fn validate_last(&self) -> u32 {
         // SAFETY: Initialization zeroed all log slots. The last published
         // submission and all resident BOs stay idle through validation.
         unsafe {
@@ -268,7 +277,7 @@ impl OfflineDevice {
             let bos = &state.buffers.bos[..count];
             let last = state.cl_count.checked_sub(1).expect("render submission");
             let submit = state.cl[last as usize].as_ptr();
-            crate::decoder::validate(self.device.as_ptr(), submit, bos, log).0
+            crate::decoder::validate(self.device.as_ptr(), submit, bos, device_ffi::STDERR).0
         }
     }
 }

@@ -36,6 +36,8 @@ pub mod compiler {
         initialize_iokit, set_cache_directory, use_user_cache,
     };
     pub use crate::compute_ffi::{Dispatch as ComputeDispatch, run_slice};
+    #[cfg(all(feature = "compiler-test", feature = "hosted"))]
+    pub use crate::decoder::depth_transfer;
     #[cfg(native_mfcs_test)]
     pub use crate::device_ffi::monotonic;
     pub use crate::device_ffi::record_compute;
@@ -62,7 +64,7 @@ pub mod compiler {
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::offline_ffi::compiler::{
         FragmentProgram, OfflineDevice, clear_compute_submissions, draw_packets, finish_tile_lists,
-        offline_backend, set_offline_target, submitted_buffers,
+        indirect_mapping, offline_backend, set_offline_target, submitted_buffers,
     };
     #[cfg(native_mfcs_test)]
     pub use crate::offline_ffi::mfcs;
@@ -80,6 +82,7 @@ pub mod compiler {
         half_to_float, make_temporary, set_variable_location, shader_outputs, traversal,
         variable_location, variable_mode, variable_type,
     };
+    pub use crate::tiling::stencil_transfer;
 }
 #[cfg(not(test))]
 pub mod compositor;
@@ -120,7 +123,7 @@ mod qpu;
 #[cfg(native_device_test)]
 #[path = "device_test/commands.rs"]
 mod reference_commands;
-#[cfg(any(native_command_list, all(feature = "diagnostic", not(test))))]
+#[cfg(not(test))]
 mod tiling;
 #[cfg(native_failure_test)]
 pub use offline_ffi::failures;

@@ -104,6 +104,7 @@ V3D_SRCS = BACKEND_SRCS + JOB_SRCS + COMPUTE_SRCS + IOKIT_SRCS + [
     "src/shader/nir/variables.rs",
     "src/shader/serialization.rs",
     "src/shader/sys.rs",
+    "src/tiling.rs",
 ]
 
 V3D_FLAGS = select({
@@ -222,7 +223,6 @@ rust_library(
         "src/diagnostic/pipeline.rs",
         "src/diagnostic/render.rs",
         "src/nir_builder.rs",
-        "src/tiling.rs",
     ],
     crate_features = ["diagnostic", "hosted"],
     crate_name = "pectin_graphics_v3d",
@@ -243,7 +243,6 @@ rust_static_library(
         "src/command_list/quad.rs",
         "src/command_list/targets.rs",
         "src/nir_builder.rs",
-        "src/tiling.rs",
     ],
     crate_features = ["hosted"],
     crate_name = "pectin_graphics_command_list",

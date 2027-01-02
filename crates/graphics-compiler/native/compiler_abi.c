@@ -30,7 +30,6 @@
 #include "mfv3d.h"
 #include "mfv3d_iokit.h"
 
-#include "broadcom/common/v3d_tiling.h"
 #if defined(PECTIN_PIPELINE_TEST) && defined(PECTIN_COMPILER_COMPARISON)
 #include "broadcom/compiler/v3d_compiler.h"
 #endif
@@ -41,7 +40,6 @@
 #include "compiler/nir/nir_control_flow.h"
 #include "compiler/nir/nir_format_convert.h"
 #include "util/blend.h"
-#include "util/box.h"
 
 #define MFCS_PARAM_UBO 31          /* NIR UBO index of mfcs' parameter block */
 #define MFCS_TEX_SSBO_BASE 32      /* NIR SSBO index of texture slot 0's memory */
@@ -1292,41 +1290,9 @@ static const struct pectin_pending_ops rp_pending_ops = {
 _Static_assert(PECTIN_FAULT_TIMEOUT == 1 && PECTIN_FAULT_PAGE == 2 && PECTIN_FAULT_MEMORY == 3,
                "Rust mfrp_metal_error fault values");
 
-void
-mfrp_s8_move(void *image, uint32_t width, uint32_t height, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-             void *rows, uint32_t pitch, int load)
-{
-   const struct pectin_stencil_layout s = pectin_stencil_layout(width, height);
-   const enum v3d_tiling_mode tiling = s.use_xor ? V3D_TILING_UIF_XOR : V3D_TILING_UIF_NO_XOR;
-   const uint32_t padded = s.padded;
-   const struct pipe_box box = { .x = x, .y = y, .width = w, .height = h, .depth = 1 };
-   if (load)
-      v3d_load_tiled_image(rows, pitch, image, s.stride, tiling, 1, padded, &box);
-   else
-      v3d_store_tiled_image(image, s.stride, rows, pitch, tiling, 1, padded, &box);
-}
-
 #ifdef PECTIN_DEPTH_STENCIL_TEST
 _Static_assert(MF_FORMAT_D16 == 7 && MF_TILING_UIF_NO_XOR == 1 && MFCS_TEX_2D_ARRAY == 3,
                "depth and stencil formats");
-
-FILE *
-pectin_depth_ready(void)
-{
-   g_ok = true;
-   return stderr;
-}
-
-const struct mf_zs_target *
-pectin_depth_state(const struct mfrp_pass *ps, struct mf_bo **scratch, const uint8_t **list,
-                   uint32_t *capacity, uint32_t *format)
-{
-   *scratch = ps->zs_scratch[1];
-   *list = ps->job.indirect.base;
-   *capacity = ps->job.indirect.size;
-   *format = ps->zs_fmt;
-   return ps->job.zs;
-}
 #endif
 
 static uint32_t g_last_vb_stride;
@@ -1711,47 +1677,3 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
    };
    return pectin_render_encode(recording, &ctx, &ops);
 }
-
-#ifdef PECTIN_DEPTH_STENCIL_TEST
-/* Decode the independent Mesa 7.1 specification after the encoder finishes.
- * Keep generated packet names out of the rest of this translation unit. */
-#define __gen_user_data void
-#define __gen_address_type uint32_t
-#define __gen_address_offset(reloc) (*(reloc))
-#define __gen_emit_reloc(cl, reloc)
-#define __gen_unpack_address(cl, s, e) (__gen_unpack_uint(cl, s, e) << (31 - (e - s)))
-#include "broadcom/common/v3d_macros.h"
-#include "broadcom/cle/v3dx_pack.h"
-
-_Static_assert(V3D71_TILE_COORDINATES_IMPLICIT_opcode == 125 && V3D71_TILE_COORDINATES_IMPLICIT_length == 1 &&
-               V3D71_END_OF_LOADS_opcode == 26 && V3D71_END_OF_LOADS_length == 1 &&
-               V3D71_END_OF_TILE_MARKER_opcode == 27 && V3D71_CLEAR_RENDER_TARGETS_opcode == 25 &&
-               V3D71_LOAD_TILE_BUFFER_GENERAL_opcode == 30 && V3D71_LOAD_TILE_BUFFER_GENERAL_length == 13 &&
-               V3D71_STORE_TILE_BUFFER_GENERAL_opcode == 29 && V3D71_STORE_TILE_BUFFER_GENERAL_length == 13,
-               "V3D 7.1 tile list opcodes and sizes");
-_Static_assert(Z == 9 && STENCIL == 10 && V3D_OUTPUT_IMAGE_FORMAT_D32F == 40 &&
-               V3D_OUTPUT_IMAGE_FORMAT_D16 == 42 && V3D_OUTPUT_IMAGE_FORMAT_S8 == 44 &&
-               V3D_MEMORY_FORMAT_RASTER == 0 && V3D_MEMORY_FORMAT_UIF_NO_XOR == 4 &&
-               V3D_MEMORY_FORMAT_UIF_XOR == 5 && V3D_DECIMATE_MODE_SAMPLE_0 == 0 &&
-               V3D_DECIMATE_MODE_ALL_SAMPLES == 3, "V3D 7.1 depth and stencil fields");
-
-struct pectin_depth_transfer {
-   uint32_t buffer, format, address, memory, stride, decimate;
-};
-_Static_assert(sizeof(struct pectin_depth_transfer) == 24, "unpacked depth transfer");
-
-struct pectin_depth_transfer
-pectin_depth_unpack(const uint8_t *bytes, bool store)
-{
-   if (store) {
-      struct V3D71_STORE_TILE_BUFFER_GENERAL op;
-      V3D71_STORE_TILE_BUFFER_GENERAL_unpack(bytes, &op);
-      return (struct pectin_depth_transfer){op.buffer_to_store, op.output_image_format, op.address,
-                                            op.memory_format, op.height_in_ub_or_stride, op.decimate_mode};
-   }
-   struct V3D71_LOAD_TILE_BUFFER_GENERAL op;
-   V3D71_LOAD_TILE_BUFFER_GENERAL_unpack(bytes, &op);
-   return (struct pectin_depth_transfer){op.buffer_to_load, op.input_image_format, op.address,
-                                         op.memory_format, op.height_in_ub_or_stride, op.decimate_mode};
-}
-#endif

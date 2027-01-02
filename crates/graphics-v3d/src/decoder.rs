@@ -19,6 +19,8 @@ mod lists;
 mod mesa;
 mod shader;
 mod unpack;
+#[cfg(all(feature = "compiler-test", feature = "hosted"))]
+pub use unpack::depth_transfer;
 
 #[cfg(native_capture)]
 pub(crate) use mesa::dump_record;

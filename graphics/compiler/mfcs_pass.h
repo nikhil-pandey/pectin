@@ -74,15 +74,6 @@ _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Ali
                offsetof(struct mfrp_pass_desc, height) == 964 && offsetof(struct mfrp_pass_desc, samples) == 968 &&
                offsetof(struct mfrp_pass_desc, layers) == 972, "mfrp_pass_desc");
 
-struct pectin_stencil_layout {
-   uint32_t stride, padded;
-   bool use_xor;
-};
-_Static_assert(sizeof(struct pectin_stencil_layout) == 12 && _Alignof(struct pectin_stencil_layout) == 4 &&
-               offsetof(struct pectin_stencil_layout, stride) == 0 && offsetof(struct pectin_stencil_layout, padded) == 4 &&
-               offsetof(struct pectin_stencil_layout, use_xor) == 8, "pectin_stencil_layout");
-struct pectin_stencil_layout pectin_stencil_layout(uint32_t width, uint32_t height);
-
 _Static_assert(sizeof(struct mf_submit_cl) == 568 && _Alignof(struct mf_submit_cl) == 8, "render submission");
 _Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
                offsetof(struct mf_bo, handle) == 0 && offsetof(struct mf_bo, surface_id) == 68,
