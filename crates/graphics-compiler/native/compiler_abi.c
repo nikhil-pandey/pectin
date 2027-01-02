@@ -1148,6 +1148,14 @@ pectin_fixture_memory_barrier(nir_builder *b)
 #endif
 
 #ifdef PECTIN_COARSEN_TEST
+bool
+pectin_fixture_arm_jumps(nir_cf_node *node, bool alternate)
+{
+   nir_if *branch = nir_cf_node_as_if(node);
+   nir_block *last = alternate ? nir_if_last_else_block(branch) : nir_if_last_then_block(branch);
+   return nir_block_ends_in_jump(last);
+}
+
 /* Lend the actual scan cursors and usage field. Divergence owns a private
  * clone, released by the Rust driver before this creation job is freed. */
 const struct pectin_cs_analysis *

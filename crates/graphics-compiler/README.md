@@ -86,6 +86,9 @@ The [workgroup inputs](src/sampling_nir/fixture/workgroup.rs) supply the same 16
 usage field, loop divergence, success or failure and the serialized graph across ten workgroup sizes.
 It also retains the [eight nested-control cases](https://github.com/nikhil-pandey/pectin/blob/0a16c0d1/tests/graphics/test_coarsen_nir.c)
 with explicit expectations for barriers, jumps and divergent loop exits.
+The [reference scan](src/coarsen_ffi/analysis/reference.rs) reads raw bindings and repeats the original cleanup
+on a separate clone. Its [control-flow walk](src/coarsen_ffi/reference/flow.rs) checks both arms of each
+conditional and inspects the final Mesa block directly for jumps.
 
 The [workgroup classifier](src/coarsen.rs) uses Mesa instruction kinds, intrinsic names and the
 execution scope of each barrier. The [hoist planner](src/coarsen/hoist.rs) distinguishes deferred

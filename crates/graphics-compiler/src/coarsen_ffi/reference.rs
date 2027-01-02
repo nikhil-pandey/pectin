@@ -1,5 +1,8 @@
 //! Workgroup reference traversal from tests/graphics/coarsen_reference.inc
 //! at 7f3d61e7. Classify the original Mesa tags and sources directly.
+#[cfg(native_coarsen_test)]
+pub(super) mod flow;
+
 use super::{Def, Read, Site};
 use core::ffi::CStr;
 

@@ -499,16 +499,16 @@ const _: () = {
 #[cfg_attr(native_coarsen_test, derive(Debug, PartialEq))]
 #[repr(C)]
 pub(crate) struct Usage {
-    buf_used_mask: u32,
-    buf_write_mask: u32,
+    pub(crate) buf_used_mask: u32,
+    pub(crate) buf_write_mask: u32,
     pub(crate) tex_read_mask: u32,
     pub(crate) tex_write_mask: u32,
     pub(crate) tex_query_mask: u32,
     pub(crate) smp_mask: u32,
     pub(crate) retile_ok: bool,
-    coarsen_ok: bool,
-    has_subgroup: bool,
-    has_barrier: bool,
+    pub(crate) coarsen_ok: bool,
+    pub(crate) has_subgroup: bool,
+    pub(crate) has_barrier: bool,
     pub(crate) bar_in_loop: bool,
     pub(crate) bar_if_phi: bool,
 }

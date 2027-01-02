@@ -171,7 +171,9 @@ COMPARISON_BACKENDS = {
             "src/render_ffi/variants/instructions/reference.rs",
         ], ["--cfg=native_attribute_test"]),
         ("coarsen_nir", [
+            "src/coarsen_ffi/analysis/reference.rs",
             "src/coarsen_ffi/reference.rs",
+            "src/coarsen_ffi/reference/flow.rs",
             "src/coarsen_ffi/workload.rs",
             "src/sampling_nir/fixture.rs",
             "src/sampling_nir/fixture/workgroup.rs",

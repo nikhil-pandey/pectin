@@ -1,6 +1,9 @@
 //! The immutable template supplies resource operands. Divergence analysis
 //! instead owns a temporary copy, leaving the template intact for reuse.
 
+#[cfg(native_coarsen_test)]
+pub(super) mod reference;
+
 use super::{Ctx, Graph, Read};
 use crate::coarsen::{self, Control};
 use crate::compiler::variant::{Cleanup, CleanupPass};
@@ -160,32 +163,5 @@ impl Ops {
         // only owner of the clone, including when the scan stopped early.
         unsafe { (self.release)(source.shader) };
         uneven
-    }
-}
-
-#[cfg(native_coarsen_test)]
-/// # Safety
-/// Keep a complete private template live for both scans.
-pub(super) unsafe fn observe(shader: Context) -> (Usage, bool) {
-    // SAFETY: compiler_abi.c allocates one job with inline pipeline and scan
-    // storage. The second scan transfers ownership of a fresh shader clone.
-    unsafe extern "C" {
-        fn pectin_fixture_analysis() -> &'static Ops;
-        fn pectin_fixture_scan(shader: Context, usage: &mut *mut Usage) -> Context;
-        fn pectin_fixture_divergence(job: Context) -> Source;
-        fn pectin_fixture_cleanup(shader: Context, pass: CleanupPass) -> bool;
-    }
-    let mut usage = core::ptr::null_mut();
-    // SAFETY: Only this synchronous job uses the template and its field.
-    // The divergence pass releases its separate clone before we free the
-    // short-lived scan storage. Usage has no references into that storage.
-    unsafe {
-        let ops = pectin_fixture_analysis();
-        let job = pectin_fixture_scan(shader, &mut usage);
-        ops.scan(job);
-        let result = usage.read();
-        let uneven = ops.divergence(pectin_fixture_divergence(job), pectin_fixture_cleanup);
-        crate::compiler_ffi::free(job);
-        (result, uneven)
     }
 }

@@ -1,7 +1,6 @@
 //! Compare resource use, nested control flow and complete workgroup graphs
 //! before V3D optimization. Based on test_coarsen_nir.c at 0a16c0d1.
-use super::{analysis, passes::Ops};
-use crate::compiler::Usage;
+use super::{analysis::reference::Scan, passes::Ops};
 use crate::sampling_nir::fixture::{
     pectin_fixture_clone, pectin_fixture_device,
     workgroup::{Scenario, control},
@@ -14,8 +13,6 @@ type Ptr = *mut c_void;
 // SAFETY: Each original reference routine takes an idle private Mesa
 // shader. The native pass storage borrows the clone only until job_free.
 unsafe extern "C" {
-    fn pectin_reference_scan(shader: Ptr) -> Usage;
-    fn pectin_reference_uneven(shader: Ptr) -> bool;
     fn pectin_reference_coarsen(shader: Ptr, size: &[u32; 3]) -> bool;
     fn pectin_fixture_job(shader: Ptr) -> Ptr;
     fn pectin_fixture_job_free(job: Ptr);
@@ -27,22 +24,21 @@ fn compare(scenario: Scenario, variant: u32, size: [u32; 3]) -> usize {
     let port = unsafe { pectin_fixture_clone(original.nir) };
     let a = original.shader(None);
     let b = port.shader(None);
-    // SAFETY: Both roots are live. Scanning reads the original inputs,
-    // and each divergence analysis owns a separate disposable clone.
-    let (expected, before, usage, after) = unsafe {
-        let expected = pectin_reference_scan(a);
-        let (usage, after) = analysis::observe(b);
-        (expected, pectin_reference_uneven(a), usage, after)
-    };
-    // Derived equality compares every declared field, excluding tail padding.
-    assert_eq!(
-        expected, usage,
-        "resource scan {scenario:?} variant={variant}"
-    );
-    assert_eq!(
-        before, after,
-        "loop divergence {scenario:?} variant={variant}"
-    );
+    {
+        let mut expected = Scan::new(&original);
+        let mut actual = Scan::new(&port);
+        // Derived equality checks every declared field, excluding tail padding.
+        assert_eq!(
+            expected.reference_scan(),
+            actual.scan(),
+            "resource scan {scenario:?} variant={variant}"
+        );
+        assert_eq!(
+            expected.reference_uneven(),
+            actual.uneven(),
+            "loop divergence {scenario:?} variant={variant}"
+        );
+    }
 
     // SAFETY: No inspection handles remain. The two transformations edit
     // disjoint shaders, even on rejection. Drop the cursor before copying
@@ -67,14 +63,12 @@ fn compare(scenario: Scenario, variant: u32, size: [u32; 3]) -> usize {
 
 fn check_control(flags: u32) {
     let fixture = control(flags);
-    let shader = fixture.shader(None);
-    // SAFETY: Both resource scans borrow this template read-only. Only
-    // private clones are changed by the independent divergence analyses.
-    let (expected, usage, uneven, reference) = unsafe {
-        let expected = pectin_reference_scan(shader);
-        let (usage, uneven) = analysis::observe(shader);
-        (expected, usage, uneven, pectin_reference_uneven(shader))
-    };
+    let mut original = Scan::new(&fixture);
+    let mut port = Scan::new(&fixture);
+    let expected = original.reference_scan();
+    let usage = port.scan();
+    let uneven = port.uneven();
+    let reference = original.reference_uneven();
     assert!(
         expected.bar_in_loop == usage.bar_in_loop
             && expected.bar_if_phi == usage.bar_if_phi
