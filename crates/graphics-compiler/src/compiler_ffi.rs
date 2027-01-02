@@ -17,6 +17,25 @@ mod creation;
 pub(crate) use creation::{Options as KernelOptions, create_pipeline};
 mod metadata;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]
+pub(crate) use metadata::versions;
+
+/// # Safety
+/// Retain the published compute pipeline during every use of its template.
+#[cfg(native_pipeline_test)]
+pub(crate) unsafe fn template(pipeline: core::ptr::NonNull<c_void>) -> *mut c_void {
+    // SAFETY: A published pipeline begins with its complete metadata.
+    unsafe { (*pipeline.cast::<metadata::Pipeline>().as_ptr()).template }
+}
+
+/// # Safety
+/// Retain exclusive access to the scratch mapping from the current dispatch.
+#[cfg(native_pipeline_test)]
+pub(crate) unsafe fn mapped_grid() -> *const [u32; 3] {
+    // SAFETY: PARAM_GRID starts at byte zero of the mapped parameter block.
+    unsafe { (**startup::state().scratch).map.cast() }
+}
+
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
 pub(crate) use metadata::Argument;
 #[cfg(native_mfcs_test)]
 pub(crate) use metadata::{Pipeline, set_exact_sampling};

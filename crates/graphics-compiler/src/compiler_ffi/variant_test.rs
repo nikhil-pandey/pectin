@@ -4,7 +4,7 @@ use super::{VariantKey, cache, free};
 use crate::compiler::variant;
 use crate::sampling_nir::fixture::{pectin_fixture_device, serialize};
 use crate::texture::format;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_void};
 use core::mem::offset_of;
 use core::ptr;
 use pectin_graphics_v3d::compiler::OfflineDevice;
@@ -35,7 +35,6 @@ unsafe extern "C" {
     fn pectin_variant_new(shader: Ptr, buffers: u32, base: u32, bytes: u32, exact: u32) -> Ptr;
     fn pectin_variant_state(entry: Ptr) -> State;
     fn pectin_variant_head(pipeline: Ptr, count: &mut u32) -> Ptr;
-    fn pectin_fixture_validate(shader: Ptr, label: *const c_char);
 }
 
 #[derive(Default, PartialEq)]
@@ -52,7 +51,7 @@ impl Capture {
         // SAFETY: This offline compiler takes ownership of the clone. The
         // serializer copies its output before we release the root.
         unsafe {
-            pectin_fixture_validate(shader, c"capture".as_ptr());
+            crate::nir_ffi::validate(shader, c"capture");
             self.bytes = serialize(shader);
             self.mask = mask;
             crate::nir_ffi::ralloc_free(shader);

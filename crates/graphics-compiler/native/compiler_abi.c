@@ -447,7 +447,6 @@ SAMPLE_INLINE(start_block);
 SAMPLE_INLINE(block_first_instr);
 SAMPLE_INLINE(instr_next);
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-SAMPLE_INLINE(validate_shader);
 SAMPLE_INLINE(load_local_invocation_id);
 SAMPLE_INLINE(load_workgroup_id);
 SAMPLE_INLINE(ine_imm);
@@ -470,6 +469,20 @@ SAMPLE_INLINE(load_num_subgroups);
 SAMPLE_INLINE(load_array_var);
 SAMPLE_INLINE(store_array_var);
 SAMPLE_INLINE(uge_imm);
+#endif
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST) || defined(PECTIN_CONFIG_TEST)
+SAMPLE_INLINE(validate_shader);
+#endif
+#ifdef PECTIN_PIPELINE_TEST
+SAMPLE_INLINE(scalar_resolved);
+SAMPLE_INLINE(scalar_is_alu);
+SAMPLE_INLINE(scalar_alu_op);
+SAMPLE_INLINE(scalar_chase_alu_src);
+SAMPLE_INLINE(scalar_is_intrinsic);
+SAMPLE_INLINE(scalar_as_intrinsic);
+SAMPLE_INLINE(scalar_is_const);
+SAMPLE_INLINE(scalar_as_float);
+SAMPLE_INLINE(intrinsic_get_var);
 #endif
 #undef SAMPLE_INLINE
 
@@ -2435,14 +2448,6 @@ pectin_fixture_device(void)
 }
 #endif
 
-#if defined(PECTIN_PIPELINE_TEST) || defined(PECTIN_VARIANT_TEST)
-void
-pectin_fixture_validate(nir_shader *shader, const char *label)
-{
-   nir_validate_shader(shader, label);
-}
-#endif
-
 #ifdef PECTIN_ATTRIBUTE_TEST
 /* Mesa owns these two graphs. Both compile jobs use the real render cursor
  * and attribute operations, with the same source stage and color mask. */
@@ -2548,112 +2553,17 @@ pectin_attribute_fetch(nir_builder *b, nir_def *target, unsigned component)
  * Keep the same production shader compilation and queue hooks. */
 _Static_assert(MFCS_PARAM_UBO == 31 && PARAM_GRID == 0, "grid parameter layout");
 _Static_assert(MF_FORMAT_RG11B10F == 22 && MF_FORMAT_RGBA16F == 3, "blend formats");
-_Static_assert(sizeof(struct shader_scan) == 32 && offsetof(struct shader_scan, shader) == 0 &&
-               offsetof(struct shader_scan, function) == 8 && offsetof(struct shader_scan, block) == 16 &&
-               offsetof(struct shader_scan, instruction) == 24, "read-only NIR cursor");
+_Static_assert(sizeof(nir_variable) == 176 && _Alignof(nir_variable) == 8 &&
+               offsetof(nir_variable, data.location) == 68 && sizeof(((nir_variable *)0)->data.location) == 4 &&
+               VARYING_SLOT_POS == 0, "vertex position");
+const uint32_t pectin_fixture_narrow = nir_op_u2u16;
 _Static_assert(sizeof(nir_scalar) == 16 && offsetof(nir_scalar, def) == 0 &&
                offsetof(nir_scalar, comp) == 8 && sizeof(((nir_scalar *)0)->comp) == 4, "NIR scalar");
-
-nir_shader *
-pectin_fixture_compute_template(const struct mfcs_pipeline *pipeline)
-{
-   return pipeline->tmpl;
-}
 
 nir_shader *
 pectin_fixture_clone_vertex(const struct mfrp_pipeline *pipeline)
 {
    return rp_clone_template(&pipeline->vs);
-}
-
-const uint32_t *
-pectin_fixture_grid(void)
-{
-   return (const uint32_t *)((const uint8_t *)g_scratch->map + PARAM_GRID);
-}
-
-/* Return the tags of pipeline_test::nir::Kind in shader order. */
-uint8_t
-pectin_fixture_next(struct shader_scan *scan, const nir_intrinsic_instr **out)
-{
-   do {
-      nir_instr *instr;
-      while ((instr = scan_next_instruction(scan))) {
-         if (instr->type != nir_instr_type_intrinsic)
-            continue;
-         *out = nir_instr_as_intrinsic(instr);
-         switch ((*out)->intrinsic) {
-         case nir_intrinsic_load_ubo: return 1;
-         case nir_intrinsic_store_ssbo: return 2;
-         case nir_intrinsic_store_shared: return 3;
-         case nir_intrinsic_store_deref: return 4;
-         case nir_intrinsic_store_global_2x32: return 5;
-         case nir_intrinsic_global_atomic_2x32: return 6;
-         case nir_intrinsic_store_output: return 7;
-         default: break;
-         }
-      }
-   } while (scan_next_function(scan));
-   return 0;
-}
-
-bool
-pectin_fixture_ubo_index(const nir_intrinsic_instr *in, uint64_t *index)
-{
-   if (!nir_src_is_const(in->src[0]))
-      return false;
-   *index = nir_src_as_uint(in->src[0]);
-   return true;
-}
-
-unsigned
-pectin_fixture_components(const nir_intrinsic_instr *in)
-{
-   return in->src[0].ssa->num_components;
-}
-
-nir_scalar
-pectin_fixture_resolve(const nir_intrinsic_instr *in, unsigned src, unsigned channel)
-{
-   return nir_scalar_resolved(in->src[src].ssa, channel);
-}
-
-bool
-pectin_fixture_u2u16(nir_scalar scalar)
-{
-   return nir_scalar_is_alu(scalar) && nir_scalar_alu_op(scalar) == nir_op_u2u16;
-}
-
-nir_scalar
-pectin_fixture_alu_input(nir_scalar scalar)
-{
-   return nir_scalar_chase_alu_src(scalar, 0);
-}
-
-bool
-pectin_fixture_load(nir_scalar scalar, uint64_t *index, uint64_t *offset)
-{
-   if (!nir_scalar_is_intrinsic(scalar) || nir_scalar_intrinsic_op(scalar) != nir_intrinsic_load_ubo)
-      return false;
-   const nir_intrinsic_instr *load = nir_def_as_intrinsic(scalar.def);
-   *index = nir_src_as_uint(load->src[0]);
-   *offset = nir_src_as_uint(load->src[1]);
-   return true;
-}
-
-bool
-pectin_fixture_position(const nir_intrinsic_instr *in)
-{
-   return nir_intrinsic_get_var(in, 0)->data.location == VARYING_SLOT_POS;
-}
-
-bool
-pectin_fixture_constant(nir_scalar scalar, double *value)
-{
-   if (!nir_scalar_is_const(scalar))
-      return false;
-   *value = nir_scalar_as_float(scalar);
-   return true;
 }
 
 #ifdef PECTIN_COMPILER_COMPARISON
@@ -2710,12 +2620,6 @@ pectin_fixture_restore(struct mfrp_pipeline *p, const struct blob *saved)
 {
    p->fs.packed = *saved;
 }
-
-uint64_t
-pectin_fixture_buffer_index(const nir_intrinsic_instr *in)
-{
-   return nir_src_as_uint(in->src[0]);
-}
 #endif
 
 /* The partial-group interpreter owns its shader clones. These views use
@@ -2725,14 +2629,6 @@ _Static_assert(sizeof(nir_const_value) == 8 && _Alignof(nir_const_value) == 8 &&
                NIR_ALU_MAX_INPUTS == 16 && NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_op) == 4,
                "partial-group NIR values");
 
-uint32_t
-pectin_fixture_versions(const struct mfcs_pipeline *p, uint8_t *bounded)
-{
-   if (p->variants)
-      *bounded = p->variants->key.bounded;
-   return p->nvariants;
-}
-
 nir_shader *
 pectin_group_clone(const nir_shader *s)
 {
@@ -2741,15 +2637,6 @@ pectin_group_clone(const nir_shader *s)
    NIR_PASS(_, k, nir_opt_constant_folding);
    nir_index_ssa_defs(nir_shader_get_entrypoint(k));
    return k;
-}
-
-bool
-pectin_group_offset(const nir_intrinsic_instr *in, uint64_t *offset)
-{
-   if (!nir_src_is_const(in->src[1]))
-      return false;
-   *offset = nir_src_as_uint(in->src[1]);
-   return true;
 }
 
 nir_cf_node *

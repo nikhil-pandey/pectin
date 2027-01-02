@@ -23,6 +23,20 @@ pub(super) struct Storage {
 }
 
 /// # Safety
+/// Hold the completed compute pipeline and its variants unchanged.
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
+pub(crate) unsafe fn versions(pipeline: *mut c_void, bounded: &mut u8) -> u32 {
+    // SAFETY: The head, when present, has an initialized variant key.
+    unsafe {
+        let storage = &*pipeline.cast::<Storage>();
+        if !storage.variants.is_null() {
+            *bounded = (*storage.variants.cast::<super::cache::Node>()).key.bounded;
+        }
+        storage.count
+    }
+}
+
+/// # Safety
 /// Pass null or retain the pipeline and exclusive access to its sampling
 /// override before dispatch selects any variants.
 pub(crate) unsafe fn set_exact_sampling(pipeline: *mut c_void, mask: u32) {

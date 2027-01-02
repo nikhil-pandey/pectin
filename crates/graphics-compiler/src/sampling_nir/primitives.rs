@@ -20,7 +20,7 @@ const _: () = {
 };
 
 impl Def<'_> {
-    pub(super) fn shape(self) -> (u8, u8) {
+    pub(crate) fn shape(self) -> (u8, u8) {
         let def = self.0.cast::<Definition>().as_ptr();
         // SAFETY: The shader keeps both fields initialized through emission.
         unsafe { ((*def).components, (*def).bits) }

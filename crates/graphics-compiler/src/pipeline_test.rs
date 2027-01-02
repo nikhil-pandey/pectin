@@ -38,8 +38,6 @@ use pectin_graphics_v3d::compiler::{create_buffer, offline_backend};
 use std::fs::File;
 use std::io::Read;
 
-type Dimensions = [u32; 3];
-
 // SAFETY: Mutex references come from live native pass and pipeline storage.
 #[cfg(feature = "comparison")]
 unsafe extern "C" {
@@ -57,12 +55,9 @@ unsafe extern "C" {
 
 // SAFETY: mfcs.h borrows the supplied descriptors and arrays through each
 // synchronous call. Every successful create or begin returns one handle.
-// compiler_abi.c lends the mapped grid following a dispatch.
 unsafe extern "C" {
-    fn pectin_fixture_grid() -> *const Dimensions;
     fn mfrp_pipeline_create(desc: &Descriptor, error: *mut u8, capacity: usize) -> *mut c_void;
     fn mfrp_pipeline_destroy(pipeline: *mut c_void);
-
 }
 
 fn diagnostic(error: &[u8]) -> std::borrow::Cow<'_, str> {

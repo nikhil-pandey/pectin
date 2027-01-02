@@ -3,7 +3,6 @@
 
 use super::{
     Fixture, KernelOptions, create_pipeline, destroy_pipeline, diagnostic, dispatch_compute, nir,
-    pectin_fixture_grid,
 };
 use crate::compiler_ffi::Bindings;
 use core::ptr::{self, NonNull};
@@ -59,7 +58,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
             };
             // SAFETY: The initialized compiler keeps its scratch BO mapped.
             // No other dispatch can replace the words during this copy.
-            let got = unsafe { *pectin_fixture_grid() };
+            let got = unsafe { *crate::compiler_ffi::mapped_grid() };
             if ok == 0 || got != *want {
                 println!(
                     "FAIL {name}, case {i}: {} {} {} {}",

@@ -6,8 +6,8 @@ mod execute;
 mod mesa;
 
 use super::{
-    Buffer, Dimensions, File, Fixture, KernelOptions, Read, create_buffer, create_pipeline,
-    destroy_pipeline, diagnostic, dispatch_compute, pectin_fixture_grid,
+    Buffer, File, Fixture, KernelOptions, Read, create_buffer, create_pipeline, destroy_pipeline,
+    diagnostic, dispatch_compute,
 };
 use crate::compiler_ffi::Bindings;
 use core::cell::RefCell;
@@ -16,18 +16,13 @@ use core::ptr;
 use mesa::{Number, Shader};
 use pectin_graphics_v3d::compiler::{ComputeDispatch, ComputeStage, clear_compute_submissions};
 
+type Ptr = *mut c_void;
+type Dimensions = [u32; 3];
 const BOUNDS: Dimensions = [128, 64, 8];
 const WORDS: usize = 16;
 const ROUNDS: u32 = 3;
 const V3D_MAX_WG: usize = 256;
 const UNWRITTEN: u32 = 0xeeeeeeee;
-type Ptr = *mut c_void;
-
-// SAFETY: The native compiler lends these two fields from the retained
-// pipeline after synchronous compilation and submission.
-unsafe extern "C" {
-    fn pectin_fixture_versions(pipeline: Ptr, bounded: &mut u8) -> u32;
-}
 
 struct Output {
     out: &'static Buffer,
@@ -51,7 +46,7 @@ impl Output {
         unsafe {
             let source = if params {
                 assert!(offset + 4 <= 4512);
-                pectin_fixture_grid().cast::<u8>()
+                crate::compiler_ffi::mapped_grid().cast::<u8>()
             } else {
                 assert!(offset + 4 <= self.rounds.size as usize);
                 self.rounds.map.cast::<u8>().cast_const()
@@ -287,7 +282,7 @@ impl Run {
         }
         let mut bounded = 0;
         // SAFETY: No dispatch can mutate the list between this read and destruction.
-        let versions = unsafe { pectin_fixture_versions(pipeline, &mut bounded) };
+        let versions = unsafe { crate::compiler_ffi::versions(pipeline, &mut bounded) };
         if versions != boxes.max(1)
             || (boxes != 0 && run.limits != 0)
             || (boxes == 0 && bounded != u8::from(threads))

@@ -9,7 +9,7 @@ pub(crate) mod workgroup;
 use super::{Alu, Def, Ptr};
 use crate::nir_ffi::ShaderPrefix;
 use core::cell::UnsafeCell;
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use core::mem::offset_of;
 #[cfg(any(native_texture_test, native_variant_test))]
 use pectin_graphics_air::compiler::TextureInstruction;
@@ -25,7 +25,6 @@ pub(crate) struct Fixture {
 // operations. V3D verifies the builder returned by value from Mesa.
 unsafe extern "C" {
     pub(crate) fn pectin_fixture_device() -> Ptr;
-    safe static pectin_sample_inline_validate_shader: unsafe extern "C" fn(Ptr, *const c_char);
     #[cfg(any(native_coarsen_test, native_texture_test))]
     safe static pectin_sample_inline_shader_get_entrypoint: unsafe extern "C" fn(Ptr) -> Ptr;
     #[cfg(any(native_coarsen_test, native_texture_test))]
@@ -211,7 +210,7 @@ impl Fixture {
         if let Some(label) = label {
             // SAFETY: The label and the complete shader remain live for
             // Mesa's synchronous validation in the selected build mode.
-            unsafe { pectin_sample_inline_validate_shader(shader, label.as_ptr()) };
+            unsafe { crate::nir_ffi::validate(shader, label) };
         }
         shader
     }

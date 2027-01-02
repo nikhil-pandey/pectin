@@ -45,6 +45,24 @@ unsafe extern "C" {
     pub(crate) fn ralloc_free(shader: Ptr);
 }
 
+/// # Safety
+/// Supply a live shader at a validation boundary, with no active cursor.
+#[cfg(any(
+    native_texture_test,
+    native_coarsen_test,
+    native_variant_test,
+    native_config_test
+))]
+pub(crate) unsafe fn validate(shader: Ptr, label: &core::ffi::CStr) {
+    // SAFETY: Mesa selects its debug validator or inline no-op in nir.h.
+    unsafe extern "C" {
+        safe static pectin_sample_inline_validate_shader:
+            unsafe extern "C" fn(Ptr, *const core::ffi::c_char);
+    }
+    // SAFETY: The shader and label remain live for this synchronous call.
+    unsafe { pectin_sample_inline_validate_shader(shader, label.as_ptr()) }
+}
+
 #[repr(C)]
 struct Function {
     _header: [MaybeUninit<u64>; 6],

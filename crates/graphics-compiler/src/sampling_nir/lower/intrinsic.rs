@@ -62,11 +62,11 @@ unsafe extern "C" {
 // classifier selects its index. The original scan truncates constants to u32.
 pub(crate) struct Inputs<'a> {
     info: &'static Info,
-    sources: *const Source,
+    instruction: Ptr,
     owner: PhantomData<&'a Source>,
 }
 
-impl Inputs<'_> {
+impl<'a> Inputs<'a> {
     /// # Safety
     /// Supply an initialized, linked intrinsic. Keep every source unchanged
     /// until the last use of the returned handle.
@@ -77,7 +77,7 @@ impl Inputs<'_> {
             let operation = (*instr.cast::<Header>()).operation;
             Self {
                 info: &nir_intrinsic_infos[operation as usize],
-                sources: instr.byte_add(size_of::<Header>()).cast(),
+                instruction: instr,
                 owner: PhantomData,
             }
         }
@@ -91,15 +91,44 @@ impl Inputs<'_> {
         unsafe { CStr::from_ptr(self.info.name) }.to_bytes()
     }
 
+    #[cfg(native_pipeline_test)]
+    pub(crate) fn raw(&self) -> Ptr {
+        self.instruction
+    }
+
+    fn source(&self, source: u32) -> Source {
+        assert!(source < u32::from(self.info.count));
+        // SAFETY: Mesa stores the initialized sources after this header.
+        unsafe {
+            *self
+                .instruction
+                .byte_add(size_of::<Header>())
+                .cast::<Source>()
+                .add(source as usize)
+        }
+    }
+
+    #[cfg(native_pipeline_test)]
+    pub(crate) fn value(&self, source: u32) -> Def<'a> {
+        Def(
+            NonNull::new(self.source(source).value).expect("linked intrinsic operand"),
+            PhantomData,
+        )
+    }
+
     pub(crate) fn constant(&self, source: u32) -> Option<u32> {
+        self.unsigned(source).map(|value| value as u32)
+    }
+
+    pub(crate) fn unsigned(&self, source: u32) -> Option<u64> {
         if source >= u32::from(self.info.count) {
             return None;
         }
         // SAFETY: Only a present constant source is projected as an integer.
         unsafe {
-            let value = *self.sources.add(source as usize);
+            let value = self.source(source);
             pectin_sample_inline_src_is_const(value)
-                .then(|| pectin_sample_inline_src_as_uint(value) as u32)
+                .then(|| pectin_sample_inline_src_as_uint(value))
         }
     }
 }
