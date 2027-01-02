@@ -38,7 +38,6 @@ pub(crate) type Open = for<'a> unsafe extern "C" fn(Ptr, Kind, &mut MaybeUninit<
 struct Ops {
     next: unsafe extern "C" fn(Ptr, bool) -> Option<NonNull<c_void>>,
     finish: unsafe extern "C" fn(Ptr) -> bool,
-    textures: *const c_void,
 }
 
 #[repr(C)]
@@ -50,9 +49,8 @@ pub(crate) struct Pass<'a> {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 16 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, finish) == 8);
-    assert!(offset_of!(Ops, textures) == 16);
     assert!(size_of::<Pass>() == 32 && align_of::<Pass>() == 8);
     assert!(offset_of!(Pass, cursor) == 0 && offset_of!(Pass, ops) == 8);
     assert!(offset_of!(Pass, alu) == 16 && offset_of!(Pass, context) == 24);
@@ -96,10 +94,10 @@ pub(crate) unsafe fn begin<'a>(open: Open, job: Ptr, kind: Kind) -> Pass<'a> {
 /// The requested texture stage must own a private clone and an initialized
 /// lowering context, retained exclusively through the entire traversal.
 pub(crate) unsafe fn textures(open: Open, job: Ptr, kind: Kind) -> bool {
-    // SAFETY: Texture stages supply the lowering context and texture table
+    // SAFETY: Texture stages supply the matching lowering context and builder
     // for the same acquisition, consumed by this single traversal.
     unsafe {
         let pass = begin(open, job, kind);
-        lower::run(pass.context, pass.ops.textures, pass)
+        lower::run(pass.context, pass)
     }
 }

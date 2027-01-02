@@ -7,7 +7,7 @@
 #[cfg(any(native_coarsen_test, native_texture_test, native_variant_test))]
 pub(crate) mod fixture;
 pub(crate) mod imageblock;
-mod instruction;
+pub(crate) mod instruction;
 pub(crate) mod lower;
 mod primitives;
 

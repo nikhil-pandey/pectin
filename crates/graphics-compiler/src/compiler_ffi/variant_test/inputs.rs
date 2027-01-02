@@ -146,7 +146,7 @@ impl Counts {
                 component: 0,
             }
             .create(b, 2);
-            tex.source(0, b.ivec2(0, 0));
+            tex.source(0, b.imm_ivec2(0, 0));
             tex.source(5, b.imm_int(0));
             let value = tex.insert(4);
             // SAFETY: Write all four components of this 2D float32 texel.

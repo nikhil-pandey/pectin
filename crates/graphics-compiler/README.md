@@ -329,7 +329,7 @@ The [Mesa accessors](native/compute_pass.h) copy the original base, address and 
 [Texture lowering](src/sampling_nir/lower.rs) shares the same instruction visitor across compute, vertex
 and fragment programs. Rust selects formats and inline samplers, assigns each combined unit and records
 whether a compute fetch uses the base level alone. Adding an explicit LOD can relocate Mesa's sources.
-The [Mesa adapter](../../graphics/compiler/mfcs_tmu.h) looks them up again for each rewrite. A size query
+The [texture builder](src/sampling_nir/instruction.rs) looks them up again for each rewrite. A size query
 sees the combined unit and final sampler dimension. Only ordinary bound stores read the texel operands.
 An imageblock store stays in place for the later collective flush.
 

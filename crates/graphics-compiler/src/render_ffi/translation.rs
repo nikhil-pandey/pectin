@@ -9,7 +9,7 @@ use super::{
 };
 use crate::render::{InputError, InputStatus, ShaderInputs, templates::Step};
 use crate::texture::tmu::{DRAW_UNITS, Usage};
-use crate::tmu_ffi::{NextTexture, scan};
+use crate::tmu_ffi::scan;
 use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use core::ptr::{self, NonNull};
@@ -87,7 +87,6 @@ pub(super) struct Ops {
     append: unsafe extern "C" fn(Pipeline, *const Descriptor, u8, u8, u8),
     inspect: unsafe extern "C" fn(Pipeline) -> Inspection,
     hash: unsafe extern "C" fn(*const Descriptor, *mut u8),
-    next_texture: NextTexture,
     publish: unsafe extern "C" fn(&Context, &Usage, &Usage, &Usage),
     stage: unsafe extern "C" fn(&Context, bool) -> Stage,
     unlock: unsafe extern "C" fn(),
@@ -121,18 +120,18 @@ const _: () = {
     assert!(offset_of!(Inspection, fixed) == 16 && offset_of!(Inspection, buffers) == 24);
     assert!(offset_of!(Inspection, first) == 28);
     assert!(offset_of!(Inspection, textures) == 32 && offset_of!(Inspection, samplers) == 40);
-    assert!(size_of::<Ops>() == 168 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 160 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, lock) == 8);
     assert!(offset_of!(Ops, digest) == 16 && offset_of!(Ops, storage) == 24);
     assert!(offset_of!(Ops, position) == 32 && offset_of!(Ops, create_position) == 40);
     assert!(offset_of!(Ops, write_position) == 48 && offset_of!(Ops, inputs) == 56);
     assert!(offset_of!(Ops, float_input) == 64);
     assert!(offset_of!(Ops, append) == 72 && offset_of!(Ops, inspect) == 80);
-    assert!(offset_of!(Ops, hash) == 88 && offset_of!(Ops, next_texture) == 96);
-    assert!(offset_of!(Ops, publish) == 104 && offset_of!(Ops, stage) == 112);
-    assert!(offset_of!(Ops, unlock) == 120 && offset_of!(Ops, empty) == 128);
-    assert!(offset_of!(Ops, read_only) == 136 && offset_of!(Ops, release) == 144);
-    assert!(offset_of!(Ops, now) == 152 && offset_of!(Ops, log) == 160);
+    assert!(offset_of!(Ops, hash) == 88);
+    assert!(offset_of!(Ops, publish) == 96 && offset_of!(Ops, stage) == 104);
+    assert!(offset_of!(Ops, unlock) == 112 && offset_of!(Ops, empty) == 120);
+    assert!(offset_of!(Ops, read_only) == 128 && offset_of!(Ops, release) == 136);
+    assert!(offset_of!(Ops, now) == 144 && offset_of!(Ops, log) == 152);
 };
 
 impl Source {
@@ -334,11 +333,11 @@ impl Context {
                         ops.hash,
                     );
                     (ops.read_only)(self.pipeline);
-                    let vs = scan(stages.vertex, ops.next_texture, None)
-                        .include(stages.textures[0], stages.samplers[0]);
-                    let fs = scan(stages.fragment, ops.next_texture, None)
-                        .include(stages.textures[1], stages.samplers[1]);
-                    let tmu = scan(stages.fragment, ops.next_texture, Some(DRAW_UNITS as u32));
+                    let vs =
+                        scan(stages.vertex, None).include(stages.textures[0], stages.samplers[0]);
+                    let fs =
+                        scan(stages.fragment, None).include(stages.textures[1], stages.samplers[1]);
+                    let tmu = scan(stages.fragment, Some(DRAW_UNITS as u32));
                     (ops.publish)(self, &vs, &fs, &tmu);
                 }
                 true

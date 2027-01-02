@@ -452,6 +452,24 @@ SAMPLE_INLINE(ubitfield_extract_imm);
 SAMPLE_INLINE(ibitfield_extract_imm);
 SAMPLE_INLINE(ishr_imm);
 SAMPLE_INLINE(fsub_imm);
+SAMPLE_INLINE(before_instr);
+SAMPLE_INLINE(src_rewrite);
+SAMPLE_INLINE(imm_zero);
+SAMPLE_INLINE(resize_vector);
+SAMPLE_INLINE(u2uN);
+SAMPLE_INLINE(src_is_const);
+SAMPLE_INLINE(src_as_uint);
+SAMPLE_INLINE(intrinsic_image_dim);
+SAMPLE_INLINE(intrinsic_image_array);
+SAMPLE_INLINE(intrinsic_src_type);
+SAMPLE_INLINE(alu_type_get_base_type);
+SAMPLE_INLINE(imm_ivec2);
+SAMPLE_INLINE(imm_ivec3);
+SAMPLE_INLINE(foreach_function_with_impl_first);
+SAMPLE_INLINE(foreach_function_with_impl_next);
+SAMPLE_INLINE(start_block);
+SAMPLE_INLINE(block_first_instr);
+SAMPLE_INLINE(instr_next);
 #undef SAMPLE_INLINE
 
 typedef struct _nir_load_tlb_color_brcm_indices sample_tile;
@@ -492,7 +510,90 @@ _Static_assert(nir_tex_src_coord == 0 && nir_tex_src_comparator == 2 && nir_tex_
                "memory texture operands");
 _Static_assert(MESA_SHADER_FRAGMENT == 4, "fragment shader stage");
 
-#include "mfcs_tmu.h"
+_Static_assert(MFCS_TEX_SSBO_BASE == 32 && MFCS_MAX_LEVELS == 15 && PARAM_TEX == 16 &&
+               CS_PARAM_TEX_MIP == 288 && CS_PARAM_TEX_LAYERS == 4128, "texture parameter layout");
+
+/* Mirror Mesa's raw tags. Leave unrecognized operations intact for diagnostics. */
+_Static_assert(GLSL_SAMPLER_DIM_1D == 0 && GLSL_SAMPLER_DIM_2D == 1 && GLSL_SAMPLER_DIM_3D == 2 &&
+               GLSL_SAMPLER_DIM_CUBE == 3, "sampler dimensions");
+_Static_assert(nir_texop_tex == 0 && nir_texop_txb == 1 && nir_texop_txl == 2 && nir_texop_txd == 3 &&
+               nir_texop_txf == 4 && nir_texop_txf_ms == 5 && nir_texop_txs == 8 && nir_texop_lod == 9 &&
+               nir_texop_tg4 == 10 && nir_texop_query_levels == 11, "texture operations");
+
+_Static_assert(MFCS_ADDR_CLAMP_EDGE == 0 && MFCS_ADDR_MIRROR_CLAMP_EDGE == 1 && MFCS_ADDR_REPEAT == 2 &&
+               MFCS_ADDR_MIRROR_REPEAT == 3 && MFCS_ADDR_CLAMP_ZERO == 4 && MFCS_ADDR_CLAMP_BORDER == 5,
+               "sampler address modes");
+_Static_assert(MFCS_BORDER_OPAQUE_BLACK == 1 && MFCS_BORDER_OPAQUE_WHITE == 2, "sampler border colours");
+_Static_assert(SMP_LOD_ONE == 256 && SMP_LOD_TOP == 4095, "sampler LOD encoding");
+/* The gather selector is a two-bit field. All operand access stays with
+ * the current texture in src/sampling_nir/instruction.rs. */
+uint8_t
+pectin_sample_component(const nir_tex_instr *tex)
+{
+   return tex->component;
+}
+
+_Static_assert(nir_type_float32 == 160 && nir_type_int32 == 34 && nir_type_uint32 == 36 &&
+               nir_type_int == 2 && nir_type_uint == 4, "texel types");
+
+struct pectin_tmu_binding {
+   struct pectin_sampler_state state;
+   uint32_t levels;
+   uint8_t format, owned_bo;
+   bool sampled, needs_mips;
+};
+_Static_assert(sizeof(struct pectin_tmu_binding) == 24 && _Alignof(struct pectin_tmu_binding) == 4 &&
+               offsetof(struct pectin_tmu_binding, state) == 0 && offsetof(struct pectin_tmu_binding, levels) == 16 &&
+               offsetof(struct pectin_tmu_binding, format) == 20 && offsetof(struct pectin_tmu_binding, owned_bo) == 21 &&
+               offsetof(struct pectin_tmu_binding, sampled) == 22 && offsetof(struct pectin_tmu_binding, needs_mips) == 23,
+               "pectin_tmu_binding");
+
+struct pectin_texture_usage {
+   uint32_t textures, samplers, tmu_textures, tmu_samplers, pairs[MFCS_MAX_TEXTURES];
+};
+
+_Static_assert(MFCS_MAX_TEXTURES == 16 && MFCS_MAX_SAMPLERS == 16 && MF_AIR_INLINE_SAMPLER_BASE == 16 &&
+               MF_AIR_MAX_INLINE_SAMPLERS == 8 && MF_MAX_DRAW_TEXTURES == 24 && MF_CS_MAX_TEXTURES == 16,
+               "texture and sampler slots");
+_Static_assert(sizeof(struct rp_unit) == 2 && _Alignof(struct rp_unit) == 1 &&
+               offsetof(struct rp_unit, tex) == 0 && offsetof(struct rp_unit, smp) == 1, "rp_unit");
+_Static_assert(sizeof(struct pectin_texture_usage) == 80 && _Alignof(struct pectin_texture_usage) == 4 &&
+               offsetof(struct pectin_texture_usage, textures) == 0 && offsetof(struct pectin_texture_usage, samplers) == 4 &&
+               offsetof(struct pectin_texture_usage, tmu_textures) == 8 &&
+               offsetof(struct pectin_texture_usage, tmu_samplers) == 12 &&
+               offsetof(struct pectin_texture_usage, pairs) == 16, "pectin_texture_usage");
+
+_Static_assert(sizeof(struct shader_scan) == 32 && _Alignof(struct shader_scan) == 8 &&
+               offsetof(struct shader_scan, shader) == 0 && offsetof(struct shader_scan, function) == 8 &&
+               offsetof(struct shader_scan, block) == 16 && offsetof(struct shader_scan, instruction) == 24,
+               "texture scan cursor");
+_Static_assert(sizeof(struct lower_ctx) == 144 && _Alignof(struct lower_ctx) == 8 &&
+               offsetof(struct lower_ctx, tex_fmt) == 0 && offsetof(struct lower_ctx, tex_swz) == 8 &&
+               offsetof(struct lower_ctx, smp) == 16 && offsetof(struct lower_ctx, ubo) == 24 &&
+               offsetof(struct lower_ctx, unbound_zero) == 25 && offsetof(struct lower_ctx, units) == 32 &&
+               offsetof(struct lower_ctx, fetches) == 40 && offsetof(struct lower_ctx, nunits) == 48 &&
+               offsetof(struct lower_ctx, tex32) == 56 && offsetof(struct lower_ctx, tmu_forbidden_mask) == 64 &&
+               offsetof(struct lower_ctx, max_units) == 68 && offsetof(struct lower_ctx, tex_mem_base) == 72 &&
+               offsetof(struct lower_ctx, tex_param_base) == 76 && offsetof(struct lower_ctx, mip_used) == 80 &&
+               offsetof(struct lower_ctx, mip_slot_base) == 88 && offsetof(struct lower_ctx, ib_w) == 92 &&
+               offsetof(struct lower_ctx, ib_h) == 96 && offsetof(struct lower_ctx, local) == 100 &&
+               offsetof(struct lower_ctx, has_ib_flush) == 112 && offsetof(struct lower_ctx, err) == 120 &&
+               offsetof(struct lower_ctx, err_size) == 128 && offsetof(struct lower_ctx, failed) == 136,
+               "lower_ctx");
+_Static_assert(MFCS_PARAM_UBO == 31, "texture parameter UBO");
+_Static_assert(GLSL_SAMPLER_DIM_RECT == 4 && GLSL_SAMPLER_DIM_SUBPASS == 9 && MESA_SHADER_COMPUTE == 5 &&
+               nir_instr_type_tex == 3 && nir_instr_type_intrinsic == 4, "texture instruction tags");
+_Static_assert(sizeof(nir_function) == 104 && _Alignof(nir_function) == 8 && offsetof(nir_function, impl) == 48,
+               "shader function implementation");
+_Static_assert(sizeof(nir_src) == 32 && _Alignof(nir_src) == 8 && offsetof(nir_src, ssa) == 24, "intrinsic source");
+_Static_assert(sizeof(nir_intrinsic_instr) == 112 && _Alignof(nir_intrinsic_instr) == 8 &&
+               offsetof(nir_intrinsic_instr, instr) == 0 && offsetof(nir_intrinsic_instr, def) == 32 &&
+               offsetof(nir_intrinsic_instr, intrinsic) == 56 && sizeof(nir_intrinsic_op) == 4 &&
+               offsetof(nir_intrinsic_instr, src) == 112, "texture intrinsic");
+const uint32_t pectin_texture_load_ubo = nir_intrinsic_load_ubo;
+const uint32_t pectin_texture_load_workgroup_size = nir_intrinsic_load_workgroup_size;
+const uint32_t pectin_texture_image_store = nir_intrinsic_image_store;
+
 #include "nir_pass.h"
 
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
@@ -534,17 +635,7 @@ pectin_texture_fixture_destroy(nir_builder *b)
 
 #ifdef PECTIN_TEXTURE_TEST
 __typeof__(&nir_undef) const pectin_fixture_undef = nir_undef;
-__typeof__(&nir_before_instr) const pectin_sample_inline_before_instr = nir_before_instr;
 #endif
-#ifdef PECTIN_VARIANT_TEST
-__typeof__(&nir_imm_ivec2) const pectin_fixture_ivec2 = nir_imm_ivec2;
-#endif
-
-pectin_next_texture
-pectin_texture_fixture_next(void)
-{
-   return next_texture;
-}
 
 /* These probes call nir_shader_instructions_pass directly, outside the
  * NIR_PASS debug envelope. Unsupported inputs are part of TMU dispatch. */
@@ -559,10 +650,10 @@ pectin_texture_fixture_begin(nir_builder *b, struct pectin_nir_pass *pass)
 {
    struct pectin_texture_fixture *fixture = (struct pectin_texture_fixture *)b;
    static const struct pectin_nir_ops ops = {
-      .next = pectin_nir_next, .finish = texture_fixture_finish, .textures = &texture_ops,
+      .next = pectin_nir_next, .finish = texture_fixture_finish,
    };
    fixture->cursor = (struct pectin_nir_cursor){.shader = b->shader, .preserved = nir_metadata_none};
-   *pass = (struct pectin_nir_pass){&fixture->cursor, &ops, &fixture->cursor.builder, &texture_ops};
+   *pass = (struct pectin_nir_pass){&fixture->cursor, &ops, &fixture->cursor.builder, NULL};
 }
 #endif
 
@@ -1322,12 +1413,6 @@ struct mfrp_pipeline {
    struct pectin_pipeline_key share_key;
    struct mfrp_pipeline *share_next;
 };
-
-uint32_t
-mfcs_pipeline_unsampled_textures(const struct mfcs_pipeline *p)
-{
-   return pectin_compute_unsampled(p->tmpl, next_texture, p->usage.tex_read_mask);
-}
 
 /* Applications and WindowServer keep many specialized PSOs. Retain their
  * immutable translation in Mesa's compact form between variant builds.
@@ -2165,7 +2250,7 @@ static const struct pectin_template_ops rp_template_ops = {
    .create_position = rp_create_position, .write_position = rp_write_position, .inputs = rp_shader_inputs,
    .float_input = rp_float_input, .append = rp_append_attribute,
    .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
-   .next_texture = next_texture, .publish = rp_publish_masks, .stage = rp_air_stage,
+   .publish = rp_publish_masks, .stage = rp_air_stage,
    .unlock = rp_unlock_frontend, .empty = rp_empty_fragment, .read_only = rp_publish_read_only,
    .release = rp_release_templates, .now = rp_now_us, .log = logf_,
 };

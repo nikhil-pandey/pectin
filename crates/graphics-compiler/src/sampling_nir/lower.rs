@@ -1,17 +1,21 @@
 //! Lower one linked Mesa instruction. The parent pass keeps the shader,
 //! its builder and all stage tables alive until the traversal finishes.
 
+mod intrinsic;
 #[cfg(native_texture_test)]
 mod workload;
 
-use super::{Alu, Builder, Def, Key, Ptr};
+use super::{
+    Alu, Builder, Def, Key, Ptr,
+    instruction::{self, Texture},
+};
 use crate::compiler::variant;
 use crate::texture::{
     INLINE, SLOTS, THREE_D, format,
     tmu::{self, Action, Fetches, Instruction, Plan, Store, TextureFields, Unit},
 };
 use core::cell::Cell;
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::offset_of;
 
 #[repr(C)]
 pub(crate) struct Lower<'a> {
@@ -38,13 +42,11 @@ pub(crate) struct Lower<'a> {
     failed: Cell<bool>,
 }
 
-#[repr(C)]
 struct Shape {
     components: u8,
     bits: u8,
 }
 
-#[repr(C)]
 struct Load<'a> {
     fields: TextureFields,
     tex: Ptr,
@@ -55,7 +57,6 @@ struct Load<'a> {
     compute: bool,
 }
 
-#[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Ubo,
@@ -64,7 +65,6 @@ enum Kind {
     Subpass,
 }
 
-#[repr(C)]
 struct Intrinsic {
     instr: Ptr,
     slot: u64,
@@ -73,7 +73,6 @@ struct Intrinsic {
     kind: Kind,
 }
 
-#[repr(C)]
 struct Write<'a> {
     coord: Def<'a>,
     lod: Def<'a>,
@@ -82,33 +81,6 @@ struct Write<'a> {
     base: u32,
     bits: u8,
     array: bool,
-}
-
-#[repr(C)]
-struct Ops<'a> {
-    bind: unsafe extern "C" fn(
-        Ptr,
-        Ptr,
-        u8,
-        bool,
-        Option<Def<'a>>,
-        Option<Def<'a>>,
-        bool,
-    ) -> Option<Def<'a>>,
-    rewrite: unsafe extern "C" fn(Ptr, bool, Def<'a>),
-    size: unsafe extern "C" fn(Ptr, Ptr) -> Option<Def<'a>>,
-    replace: unsafe extern "C" fn(Ptr, Ptr, Option<Def<'a>>, bool) -> bool,
-    write: unsafe extern "C" fn(Ptr, Ptr) -> Write<'a>,
-    convert: unsafe extern "C" fn(Ptr, Def<'a>, bool) -> Option<Def<'a>>,
-    dimensions: unsafe extern "C" fn(Ptr, Ptr, *const u32, u8),
-    project: unsafe extern "C" fn(
-        Ptr,
-        Ptr,
-        bool,
-        &mut MaybeUninit<Load<'a>>,
-        &mut MaybeUninit<Intrinsic>,
-    ) -> u8,
-    remove: unsafe extern "C" fn(Ptr),
 }
 
 const _: () = {
@@ -124,34 +96,6 @@ const _: () = {
     assert!(offset_of!(Lower, local) == 100 && offset_of!(Lower, flush) == 112);
     assert!(offset_of!(Lower, error) == 120 && offset_of!(Lower, size) == 128);
     assert!(offset_of!(Lower, failed) == 136);
-    assert!(size_of::<Shape>() == 2 && align_of::<Shape>() == 1);
-    assert!(offset_of!(Shape, components) == 0 && offset_of!(Shape, bits) == 1);
-    assert!(size_of::<Load>() == 72 && align_of::<Load>() == 8);
-    assert!(offset_of!(Load, fields) == 0 && offset_of!(Load, tex) == 32);
-    assert!(offset_of!(Load, coord) == 40 && offset_of!(Load, lod) == 48);
-    assert!(offset_of!(Load, ms_index) == 56);
-    assert!(offset_of!(Load, components) == 64 && offset_of!(Load, compute) == 65);
-    assert!(
-        Kind::Ubo as u8 == 0
-            && Kind::Workgroup as u8 == 1
-            && Kind::Store as u8 == 2
-            && Kind::Subpass as u8 == 3
-    );
-    assert!(size_of::<Intrinsic>() == 32 && align_of::<Intrinsic>() == 8);
-    assert!(offset_of!(Intrinsic, instr) == 0 && offset_of!(Intrinsic, slot) == 8);
-    assert!(offset_of!(Intrinsic, offset) == 16 && offset_of!(Intrinsic, shape) == 24);
-    assert!(offset_of!(Intrinsic, kind) == 26);
-    assert!(size_of::<Write>() == 40 && align_of::<Write>() == 8);
-    assert!(offset_of!(Write, coord) == 0 && offset_of!(Write, lod) == 8);
-    assert!(offset_of!(Write, value) == 16 && offset_of!(Write, dimension) == 24);
-    assert!(offset_of!(Write, base) == 28 && offset_of!(Write, bits) == 32);
-    assert!(offset_of!(Write, array) == 33);
-    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, bind) == 0 && offset_of!(Ops, rewrite) == 8);
-    assert!(offset_of!(Ops, size) == 16 && offset_of!(Ops, replace) == 24);
-    assert!(offset_of!(Ops, write) == 32 && offset_of!(Ops, convert) == 40);
-    assert!(offset_of!(Ops, dimensions) == 48);
-    assert!(offset_of!(Ops, project) == 56 && offset_of!(Ops, remove) == 64);
 };
 
 impl<'a> Lower<'a> {
@@ -231,15 +175,7 @@ impl<'a> Lower<'a> {
 }
 
 impl<'a> Load<'a> {
-    fn apply(
-        &self,
-        ctx: &Lower<'a>,
-        b: Builder<'a>,
-        ops: &Ops<'a>,
-        key: Key,
-        plan: Plan,
-        op: Instruction,
-    ) {
+    fn apply(&self, ctx: &Lower<'a>, b: Builder<'a>, key: Key, plan: Plan, op: Instruction) {
         ctx.bind(&plan, op.texture, || {
             op.fetch()
                 && self
@@ -255,23 +191,14 @@ impl<'a> Load<'a> {
         let zero = plan.zero_lod.then(|| b.imm_float(0.0));
         // SAFETY: The original instruction stays linked. Only SSA definitions,
         // never source addresses, survive the insertion of an explicit LOD.
-        let mut lod = unsafe {
-            (ops.bind)(
-                b.nir,
-                self.tex,
-                plan.unit,
-                plan.rect,
-                xy,
-                zero,
-                plan.quantize,
-            )
-        };
+        let mut lod =
+            unsafe { b.bind_texture(self.tex, plan.unit, plan.rect, xy, zero, plan.quantize) };
         if plan.quantize
             && let Some(level) = lod
         {
             let quantized = b.tmu_lod(key, level);
             // SAFETY: bind returned the current explicit LOD of this instruction.
-            unsafe { (ops.rewrite)(self.tex, true, quantized) };
+            unsafe { Texture::new(self.tex).rewrite(true, quantized) };
             lod = Some(quantized);
         }
         let Some(coord) = xy.or(self.coord).filter(|_| plan.round) else {
@@ -288,15 +215,15 @@ impl<'a> Load<'a> {
         let size = (!plan.rect).then(|| {
             // SAFETY: Mesa must see the combined unit and final dimension
             // before inserting the size query and restoring the cursor.
-            unsafe { (ops.size)(b.nir, self.tex) }.expect("Mesa returned null for texture size")
+            unsafe { b.texture_size(self.tex) }.expect("Mesa returned null for texture size")
         });
         let rounded = b.tmu_coord(key, coord, components, size, lod);
         // SAFETY: The instruction still has the coordinate inspected above.
-        unsafe { (ops.rewrite)(self.tex, false, rounded) };
+        unsafe { Texture::new(self.tex).rewrite(false, rounded) };
     }
 }
 
-fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Ops<'a>) -> bool {
+fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>) -> bool {
     let op = load.fields.decode();
     let slot = op.texture;
     let sampler = op.sampler;
@@ -334,7 +261,7 @@ fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Op
     );
     let resize = match plan.action {
         Action::Tmu => {
-            load.apply(ctx, builder, ops, key, plan, op);
+            load.apply(ctx, builder, key, plan, op);
             // The instruction was rewritten even if rounding failed later.
             return true;
         }
@@ -372,20 +299,15 @@ fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Op
         }
     };
     // SAFETY: None selects Mesa's shape-matched zero. Otherwise the value
-    // belongs to the same shader. The callback consumes the instruction.
-    let changed = unsafe { (ops.replace)(alu.nir, load.tex, value, resize) };
+    // belongs to the same shader. A successful replacement consumes the instruction.
+    let changed = unsafe { alu.replace_texture(load.tex, value, resize) };
     if !changed {
         ctx.failed.set(true);
     }
     changed
 }
 
-fn lower_texture_intrinsic<'a>(
-    ctx: &'a Lower<'a>,
-    alu: Alu<'a>,
-    input: &Intrinsic,
-    ops: &Ops<'a>,
-) -> bool {
+fn lower_texture_intrinsic<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, input: &Intrinsic) -> bool {
     let components = u32::from(input.shape.components);
     let bits = u32::from(input.shape.bits);
     let dimensions: &[u32] = match input.kind {
@@ -401,30 +323,23 @@ fn lower_texture_intrinsic<'a>(
             &ctx.local
         }
         Kind::Ubo | Kind::Workgroup => return false,
-        Kind::Store | Kind::Subpass => return ctx.store(alu, input, ops),
+        Kind::Store | Kind::Subpass => return ctx.store(alu, input),
     };
     // SAFETY: The checked destination shape matches the selected array.
     // Mesa replaces the intrinsic before the caller advances the cursor.
-    unsafe {
-        (ops.dimensions)(
-            alu.nir,
-            input.instr,
-            dimensions.as_ptr(),
-            dimensions.len() as u8,
-        )
-    };
+    unsafe { input.dimensions(alu, dimensions) };
     true
 }
 
 impl<'a> Lower<'a> {
-    fn store(&'a self, alu: Alu<'a>, input: &Intrinsic, ops: &Ops<'a>) -> bool {
+    fn store(&'a self, alu: Alu<'a>, input: &Intrinsic) -> bool {
         let slot = input.slot as u32;
         let subpass = input.kind == Kind::Subpass;
         let builder = (!self.render && !subpass).then(|| self.builder(alu, slot));
         let format = builder.and_then(Builder::bound_format);
         let operands = format.map(|_| {
             // SAFETY: Only an ordinary bound store has SSA data to project.
-            unsafe { (ops.write)(alu.nir, input.instr) }
+            unsafe { input.write(alu) }
         });
         let integer = operands
             .as_ref()
@@ -457,10 +372,7 @@ impl<'a> Lower<'a> {
                 let value = if matches!(action, Store::Direct) {
                     src.value
                 } else {
-                    // SAFETY: Only bound and type-compatible stores reach
-                    // the integer or float conversion in this shader.
-                    unsafe { (ops.convert)(alu.nir, src.value, matches!(action, Store::Integer)) }
-                        .expect("Mesa returned null converting the texel value")
+                    alu.widen(src.value, matches!(action, Store::Float))
                 };
                 builder.write(
                     src.coord,
@@ -475,24 +387,39 @@ impl<'a> Lower<'a> {
     }
 }
 
-fn visit<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, instr: Ptr, ops: &Ops<'a>) -> bool {
-    let mut load = MaybeUninit::uninit();
-    let mut intrinsic = MaybeUninit::uninit();
-    // SAFETY: The cursor supplies the active builder and the still-linked
-    // instruction. Mesa initializes only the selected projection.
+/// # Safety
+/// The pass supplies the linked instruction currently owned by this
+/// builder. A replacement invalidates it before this visit returns.
+unsafe fn visit<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, instr: Ptr) -> bool {
+    // SAFETY: Only the corresponding instruction kind is projected. Do
+    // not keep source addresses across insertions or access removed nodes.
     unsafe {
-        match (ops.project)(alu.nir, instr, ctx.render, &mut load, &mut intrinsic) {
-            0 => false,
-            1 => lower_texture(ctx, alu, load.assume_init_ref(), ops),
-            2 => {
-                let input = intrinsic.assume_init_ref();
-                let changed = lower_texture_intrinsic(ctx, alu, input, ops);
+        match instruction::tag(instr) {
+            instruction::TEXTURE => {
+                alu.before(instr);
+                let tex = Texture::new(instr);
+                let load = Load {
+                    fields: tex.fields(),
+                    tex: instr,
+                    coord: tex.operand(0),
+                    lod: tex.operand(5),
+                    ms_index: tex.operand(9),
+                    components: tex.destination().shape().0,
+                    compute: alu.is_compute(),
+                };
+                lower_texture(ctx, alu, &load)
+            }
+            instruction::INTRINSIC => {
+                let Some(input) = Intrinsic::project(instr, ctx.render) else {
+                    return false;
+                };
+                let changed = lower_texture_intrinsic(ctx, alu, &input);
                 if changed && input.kind == Kind::Store {
-                    (ops.remove)(instr);
+                    instruction::remove(instr, None);
                 }
                 changed
             }
-            _ => unreachable!("invalid Mesa texture projection"),
+            _ => false,
         }
     }
 }
@@ -504,16 +431,14 @@ fn visit<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, instr: Ptr, ops: &Ops<'a>) -> boo
 /// through completion of the pass, including the final Mesa validation.
 pub(crate) unsafe fn run<'a>(
     context: *const core::ffi::c_void,
-    operations: *const core::ffi::c_void,
     pass: crate::nir_ffi::Pass<'a>,
 ) -> bool {
     // SAFETY: The selected pass supplies the matching lowering context,
-    // native operations and stage. No borrowed definitions escape a visit.
+    // builder and stage. No borrowed definitions escape a visit.
     unsafe {
         let ctx = &*context.cast::<Lower<'a>>();
-        let ops = &*operations.cast::<Ops<'a>>();
         let alu = pass.alu;
-        pass.run(|instr| visit(ctx, alu, instr, ops));
+        pass.run(|instr| visit(ctx, alu, instr));
         !ctx.failed.get()
     }
 }

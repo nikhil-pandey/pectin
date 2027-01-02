@@ -161,6 +161,8 @@ inline! {
     imm_float(value: f32) -> Def;
     imm_int(value: i32) -> Def;
     imm_bool(value: bool) -> Pred;
+    imm_ivec2(x: i32, y: i32) -> Def;
+    imm_ivec3(x: i32, y: i32, z: i32) -> Def;
     imm_ivec4(x: i32, y: i32, z: i32, w: i32) -> Def;
     imm_vec4(x: f32, y: f32, z: f32, w: f32) -> Def;
     imm_vec3(x: f32, y: f32, z: f32) -> Def;

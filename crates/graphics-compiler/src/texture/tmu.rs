@@ -16,7 +16,7 @@ pub(crate) const DRAW_UNITS: usize = 24;
 const FETCH_SAMPLER: u8 = 0xff;
 const TWO_D: u8 = 2;
 
-// Mesa tags checked by mfcs_tmu.h. The resource scan,
+// Mesa tags checked by compiler_abi.c. The resource scan,
 // TMU planner and memory sampler consume the same opcode.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Operation {
@@ -73,7 +73,6 @@ enum ReturnType {
     Integer,
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct SampleInfo {
     pub(crate) opcode: u32,
@@ -131,15 +130,14 @@ impl SampleInfo {
     }
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct TextureFields {
-    texture: u32,
-    sampler: u32,
-    result: u32,
+    pub(crate) texture: u32,
+    pub(crate) sampler: u32,
+    pub(crate) result: u32,
     pub(crate) sample: SampleInfo,
-    offset: bool,
-    minimum: bool,
+    pub(crate) offset: bool,
+    pub(crate) minimum: bool,
 }
 
 impl TextureFields {
@@ -631,13 +629,6 @@ impl<'a> Builder<'a> {
 }
 
 const _: () = {
-    assert!(size_of::<SampleInfo>() == 12 && align_of::<SampleInfo>() == 4);
-    assert!(offset_of!(SampleInfo, opcode) == 0 && offset_of!(SampleInfo, dimension) == 4);
-    assert!(offset_of!(SampleInfo, array) == 8 && offset_of!(SampleInfo, shadow) == 9);
-    assert!(size_of::<TextureFields>() == 28 && align_of::<TextureFields>() == 4);
-    assert!(offset_of!(TextureFields, texture) == 0 && offset_of!(TextureFields, sampler) == 4);
-    assert!(offset_of!(TextureFields, result) == 8 && offset_of!(TextureFields, sample) == 12);
-    assert!(offset_of!(TextureFields, offset) == 24 && offset_of!(TextureFields, minimum) == 25);
     assert!(size_of::<Unit>() == 2 && align_of::<Unit>() == 1);
     assert!(offset_of!(Unit, texture) == 0 && offset_of!(Unit, sampler) == 1);
     assert!(size_of::<Usage>() == 80 && align_of::<Usage>() == 4);

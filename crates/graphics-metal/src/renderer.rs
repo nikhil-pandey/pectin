@@ -54,7 +54,6 @@ const COMPILER_HEADERS: &[&str] = &[
     "mfcs_render.h",
     "mfcs_shadow.h",
     "mfcs_texture.h",
-    "mfcs_tmu.h",
 ];
 
 fn modified(path: &Path) -> io::Result<SystemTime> {

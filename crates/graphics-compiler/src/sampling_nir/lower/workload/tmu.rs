@@ -1,9 +1,10 @@
 //! Linked TMU selection, emitted instructions and cache masks on unmodified shaders.
-use super::super::{Lower, Ops, visit};
+use super::super::{Lower, visit};
 use super::{
     Alu, Builder, Def, Fixture, OfflineDevice, Ptr, Texture, pectin_texture_fixture_shader,
     texel::pectin_texture_fixture_begin,
 };
+use crate::sampling_nir::instruction;
 use crate::texture::{
     INLINE, Key, SLOTS, access, format,
     tmu::{
@@ -11,14 +12,8 @@ use crate::texture::{
         workload::{self, Probe, Selection, State},
     },
 };
-use crate::tmu_ffi::{self, NextTexture};
+use crate::tmu_ffi;
 use core::{cell::Cell, ffi::CStr, mem::MaybeUninit, ptr};
-
-// SAFETY: The fixture returns the same immutable scan function that native
-// render and compute stages supply with their live Mesa shader.
-unsafe extern "C" {
-    fn pectin_texture_fixture_next() -> NextTexture;
-}
 
 struct Input<'a> {
     probe: Probe,
@@ -79,15 +74,14 @@ impl<'a> Input<'a> {
         }
     }
 
-    fn bind(&self, b: Alu<'a>, selection: Selection, ops: &Ops<'a>, state: &mut State) {
+    fn bind(&self, b: Alu<'a>, selection: Selection, state: &mut State) {
         let components = self.probe.components;
         let xy = (selection.rect && components > 2).then(|| b.trim(self.coord.unwrap(), 2));
         let zero = selection.zero.then(|| b.imm_float(0.));
         // SAFETY: The selected linked texture belongs to the current
         // shader. Only SSA definitions survive the native source insertion.
         let mut lod = unsafe {
-            (ops.bind)(
-                b.nir,
+            b.bind_texture(
                 self.tex,
                 selection.index,
                 selection.rect,
@@ -99,7 +93,7 @@ impl<'a> Input<'a> {
         if selection.quantize {
             let value = selection.quantized(b, lod.unwrap());
             // SAFETY: The explicit level is present on this linked texture.
-            unsafe { (ops.rewrite)(self.tex, true, value) };
+            unsafe { instruction::Texture::new(self.tex).rewrite(true, value) };
             lod = Some(value);
         }
         if !selection.round || components < 2 {
@@ -112,11 +106,11 @@ impl<'a> Input<'a> {
         }
         let size = (!selection.rect).then(|| {
             // SAFETY: Query the combined unit before rewriting its coordinate.
-            unsafe { (ops.size)(b.nir, self.tex) }.expect("TMU base size")
+            unsafe { b.texture_size(self.tex) }.expect("TMU base size")
         });
         let coord = selection.rounded(b, xy.or(self.coord).unwrap(), components, size, lod);
         // SAFETY: The original linked instruction has a coordinate source.
-        unsafe { (ops.rewrite)(self.tex, false, coord) };
+        unsafe { instruction::Texture::new(self.tex).rewrite(false, coord) };
     }
 
     fn sample(&self, b: Builder<'a>, key: Key) -> Def<'a> {
@@ -125,21 +119,14 @@ impl<'a> Input<'a> {
         unsafe { b.sample(self.tex, key, self.coord.unwrap()) }
     }
 
-    fn reference(
-        &self,
-        b: Builder<'a>,
-        keys: &[Key],
-        capacity: u32,
-        ops: &Ops<'a>,
-        state: &mut State,
-    ) -> bool {
+    fn reference(&self, b: Builder<'a>, keys: &[Key], capacity: u32, state: &mut State) -> bool {
         let p = self.probe;
         let slot = p.slot;
         let format = b.bound_format();
         // SAFETY: This instruction was just returned by the current cursor.
         unsafe { b.before(self.instr) };
         if let Some(selection) = format.and_then(|f| p.select(state, f, keys, capacity)) {
-            self.bind(b.alu, selection, ops, state);
+            self.bind(b.alu, selection, state);
             return true;
         }
         let sampler = p.sampler;
@@ -214,7 +201,7 @@ impl<'a> Input<'a> {
         };
         // SAFETY: All replacement values belong to this shader. None means
         // a matching zero and resize applies only to memory reads.
-        unsafe { (ops.replace)(b.nir, self.tex, result, resize) }
+        unsafe { b.replace_texture(self.tex, result, resize) }
     }
 }
 
@@ -247,9 +234,8 @@ fn build(probes: &[Probe], actual: bool) -> (Vec<u8>, State) {
         // the shader. No cursor outlives its borrowed instruction stream.
         unsafe {
             let shader = pectin_texture_fixture_shader(fixture.nir, ptr::null());
-            let next = pectin_texture_fixture_next();
-            let resources = tmu_ffi::scan(shader, next, None);
-            let units = tmu_ffi::scan(shader, next, Some(p.capacity));
+            let resources = tmu_ffi::scan(shader, None);
+            let units = tmu_ffi::scan(shader, Some(p.capacity));
             workload::combine(resources, units)
         }
     } else {
@@ -291,9 +277,8 @@ fn build(probes: &[Probe], actual: bool) -> (Vec<u8>, State) {
         pectin_texture_fixture_begin(fixture.nir, &mut pass);
         let pass = pass.assume_init();
         let alu = pass.alu;
-        let ops = &*pass.context.cast::<Ops>();
         if actual {
-            pass.run(|instr| visit(&ctx, alu, instr, ops))
+            pass.run(|instr| visit(&ctx, alu, instr))
         } else {
             pass.run(|instr| {
                 let Some(input) = inputs.iter().find(|input| input.instr == instr) else {
@@ -314,7 +299,7 @@ fn build(probes: &[Probe], actual: bool) -> (Vec<u8>, State) {
                     render,
                     mip_used,
                 };
-                input.reference(b, &keys, p.capacity, ops, &mut state)
+                input.reference(b, &keys, p.capacity, &mut state)
             })
         }
     };

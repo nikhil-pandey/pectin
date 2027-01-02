@@ -281,7 +281,6 @@ struct pectin_template_ops {
    void (*append)(struct mfrp_pipeline *, const struct mfrp_pipeline_desc *, uint8_t, uint8_t, uint8_t);
    struct rp_inspection (*inspect)(struct mfrp_pipeline *);
    void (*hash)(const struct mfrp_pipeline_desc *, uint8_t [32]);
-   pectin_next_texture next_texture;
    void (*publish)(const struct rp_translate_context *, const struct pectin_texture_usage *,
                    const struct pectin_texture_usage *, const struct pectin_texture_usage *);
    struct pectin_air_stage (*stage)(const struct rp_translate_context *, bool);
@@ -292,7 +291,7 @@ struct pectin_template_ops {
    uint64_t (*now)(void);
    void (*log)(const char *, ...);
 };
-_Static_assert(sizeof(struct pectin_template_ops) == 168 && _Alignof(struct pectin_template_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_template_ops) == 160 && _Alignof(struct pectin_template_ops) == 8 &&
                offsetof(struct pectin_template_ops, begin) == 0 && offsetof(struct pectin_template_ops, lock) == 8 &&
                offsetof(struct pectin_template_ops, digest) == 16 && offsetof(struct pectin_template_ops, storage) == 24 &&
                offsetof(struct pectin_template_ops, position) == 32 && offsetof(struct pectin_template_ops, create_position) == 40 &&
@@ -300,10 +299,10 @@ _Static_assert(sizeof(struct pectin_template_ops) == 168 && _Alignof(struct pect
                offsetof(struct pectin_template_ops, float_input) == 64 &&
                offsetof(struct pectin_template_ops, append) == 72 &&
                offsetof(struct pectin_template_ops, inspect) == 80 && offsetof(struct pectin_template_ops, hash) == 88 &&
-               offsetof(struct pectin_template_ops, next_texture) == 96 && offsetof(struct pectin_template_ops, publish) == 104 &&
-               offsetof(struct pectin_template_ops, stage) == 112 && offsetof(struct pectin_template_ops, unlock) == 120 &&
-               offsetof(struct pectin_template_ops, empty) == 128 && offsetof(struct pectin_template_ops, read_only) == 136 &&
-               offsetof(struct pectin_template_ops, release) == 144 && offsetof(struct pectin_template_ops, now) == 152 &&
-               offsetof(struct pectin_template_ops, log) == 160, "template operations");
+               offsetof(struct pectin_template_ops, publish) == 96 &&
+               offsetof(struct pectin_template_ops, stage) == 104 && offsetof(struct pectin_template_ops, unlock) == 112 &&
+               offsetof(struct pectin_template_ops, empty) == 120 && offsetof(struct pectin_template_ops, read_only) == 128 &&
+               offsetof(struct pectin_template_ops, release) == 136 && offsetof(struct pectin_template_ops, now) == 144 &&
+               offsetof(struct pectin_template_ops, log) == 152, "template operations");
 
 #endif

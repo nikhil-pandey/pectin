@@ -3,7 +3,7 @@
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 use super::{Alu, Builder, Def, Key, Ptr};
-use crate::texture::tmu::{SampleInfo, SampleSources};
+use crate::texture::tmu::{SampleInfo, SampleSources, TextureFields};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
@@ -32,12 +32,29 @@ const _: () = {
 unsafe extern "C" {
     fn pectin_nir_stage(shader: Ptr) -> i32;
     fn pectin_sample_component(tex: *const TextureInstruction) -> u8;
-    #[cfg(native_texture_test)]
     safe static pectin_sample_inline_before_instr: unsafe extern "C" fn(Ptr) -> Cursor;
-    #[cfg(native_texture_test)]
+    safe static pectin_sample_inline_src_rewrite: unsafe extern "C" fn(*mut TextureSource, Def<'_>);
+    safe static pectin_sample_inline_imm_zero:
+        for<'a> unsafe extern "C" fn(Alu<'a>, u32, u32) -> Option<Def<'a>>;
+    safe static pectin_sample_inline_resize_vector:
+        for<'a> unsafe extern "C" fn(Alu<'a>, Def<'a>, u32) -> Option<Def<'a>>;
+    safe static pectin_sample_inline_u2uN:
+        for<'a> unsafe extern "C" fn(Alu<'a>, Def<'a>, u32) -> Option<Def<'a>>;
+    fn nir_tex_instr_add_src(tex: *mut TextureInstruction, kind: u32, def: Def<'_>);
+    fn nir_get_texture_size<'a>(b: Alu<'a>, tex: Ptr) -> Option<Def<'a>>;
     fn nir_def_rewrite_uses(def: Ptr, value: Def<'_>);
-    #[cfg(native_texture_test)]
     fn nir_instr_remove_v(instr: Ptr);
+}
+
+// compiler_abi.c verifies the field offset and packed tags.
+pub(crate) const TEXTURE: u8 = 3;
+pub(super) const INTRINSIC: u8 = 4;
+
+/// # Safety
+/// Lend any initialized Mesa instruction.
+pub(crate) unsafe fn tag(instr: Ptr) -> u8 {
+    // SAFETY: Every instruction begins with the common header.
+    unsafe { *instr.cast::<u8>().add(24) }
 }
 
 impl Alu<'_> {
@@ -46,12 +63,16 @@ impl Alu<'_> {
         unsafe { (*self.nir.cast::<MesaBuilder>()).shader }
     }
 
+    pub(super) fn is_compute(self) -> bool {
+        // SAFETY: The shader retains the checked Mesa stage field.
+        unsafe { pectin_nir_stage(self.shader_ptr()) == 5 }
+    }
+
     pub(super) fn implementation(self) -> Ptr {
         // SAFETY: The current function owns the stationary builder.
         unsafe { (*self.nir.cast::<MesaBuilder>()).implementation }
     }
 
-    #[cfg(native_texture_test)]
     /// # Safety
     /// The instruction must still be linked in this builder's shader.
     pub(super) unsafe fn before(self, instr: Ptr) {
@@ -62,16 +83,171 @@ impl Alu<'_> {
     }
 }
 
-// Re-read the source array on every lookup. Adding a LOD can relocate it.
-fn source(tex: &TextureInstruction, kind: u32) -> Option<*mut TextureSource> {
-    (0..tex.source_count).find_map(|index| {
-        // SAFETY: Only linked or fully initialized detached instructions
-        // enter this module. Mesa maintains source_count through insertion.
+// The constructor binds these private accesses to one live texture. Avoid
+// borrowing its links while Mesa inserts new instructions into this block.
+#[derive(Clone, Copy)]
+pub(crate) struct Texture<'a>(*mut TextureInstruction, super::Shader<'a>);
+
+impl<'a> Texture<'a> {
+    /// # Safety
+    /// Supply a live linked or detached texture whose initialized source
+    /// records belong to this shader through the last lookup.
+    pub(crate) unsafe fn new(tex: Ptr) -> Self {
+        Self(tex.cast(), PhantomData)
+    }
+
+    // Re-read the source array on every lookup. Adding a LOD can relocate it.
+    fn source(self, kind: u32) -> Option<*mut TextureSource> {
+        // SAFETY: Mesa maintains the count and initialized prefix. No edit
+        // can run during this lookup. The result is consumed immediately.
         unsafe {
-            let entry = tex.sources.add(index as usize);
-            ((*entry).kind == kind).then_some(entry)
+            (0..(*self.0).source_count).find_map(|index| {
+                let entry = (*self.0).sources.add(index as usize);
+                ((*entry).kind == kind).then_some(entry)
+            })
         }
-    })
+    }
+
+    pub(super) fn operand(self, kind: u32) -> Option<Def<'a>> {
+        let entry = self.source(kind)?;
+        // SAFETY: The definition outlives the potentially movable source.
+        let raw = unsafe { (*entry).value };
+        NonNull::new(raw).map(|value| Def(value, PhantomData))
+    }
+
+    fn sample_info(self) -> SampleInfo {
+        // SAFETY: The compiler reads only the initialized texture fields.
+        unsafe {
+            SampleInfo {
+                opcode: (*self.0).opcode,
+                dimension: (*self.0).dimension,
+                array: (*self.0).array,
+                shadow: (*self.0).shadow,
+            }
+        }
+    }
+
+    pub(crate) fn fields(self) -> TextureFields {
+        // SAFETY: The read-only scan or the current visit retains all fields.
+        unsafe {
+            TextureFields {
+                texture: (*self.0).texture,
+                sampler: (*self.0).sampler,
+                result: (*self.0).destination.into(),
+                sample: self.sample_info(),
+                offset: self.source(3).is_some(),
+                minimum: self.source(6).is_some(),
+            }
+        }
+    }
+
+    /// # Safety
+    /// The linked instruction must have an initialized destination.
+    pub(super) unsafe fn destination(self) -> Def<'a> {
+        // SAFETY: The definition occupies the checked embedded field.
+        let def = unsafe { &raw mut (*self.0).definition };
+        Def(NonNull::new(def.cast()).unwrap(), PhantomData)
+    }
+
+    /// # Safety
+    /// The selected operand must be live and linked in the current shader.
+    pub(super) unsafe fn rewrite(self, lod: bool, value: Def<'a>) {
+        let entry = self
+            .source(if lod { 5 } else { 0 })
+            .expect("missing texture source");
+        // SAFETY: The entry begins with its nir_src. Mesa updates all links.
+        unsafe { pectin_sample_inline_src_rewrite(entry, value) }
+    }
+}
+
+impl<'a> Alu<'a> {
+    /// # Safety
+    /// Keep the linked instruction private to this builder until the last
+    /// rewrite. Its coordinate and optional explicit LOD must be initialized.
+    pub(super) unsafe fn bind_texture(
+        self,
+        tex: Ptr,
+        unit: u8,
+        rect: bool,
+        xy: Option<Def<'a>>,
+        zero: Option<Def<'a>>,
+        quantize: bool,
+    ) -> Option<Def<'a>> {
+        // SAFETY: All operands belong to the selected linked texture. Only
+        // the instruction survives add_src. Refresh its LOD after insertion.
+        unsafe {
+            let texture = Texture::new(tex);
+            let t = texture.0;
+            if let Some(xy) = xy {
+                texture.rewrite(false, xy);
+            }
+            if rect {
+                (*t).dimension = 4;
+                (*t).coordinates = 2;
+            }
+            if let Some(zero) = zero {
+                nir_tex_instr_add_src(t, 5, zero);
+                (*t).opcode = 2;
+            }
+            (*t).sampler = unit.into();
+            (*t).texture = unit.into();
+            if (*t).opcode == 4 {
+                (*t).backend_flags = unit.into();
+            }
+            let lod = if (*t).opcode == 2 {
+                texture.operand(5)
+            } else {
+                None
+            };
+            if quantize && lod.is_some() {
+                self.before(tex);
+            }
+            lod
+        }
+    }
+
+    /// # Safety
+    /// Supply the live texture after binding. Restore the same insertion
+    /// point before the caller edits its coordinates.
+    pub(super) unsafe fn texture_size(self, tex: Ptr) -> Option<Def<'a>> {
+        // SAFETY: The query does not unlink the texture.
+        unsafe {
+            let value = nir_get_texture_size(self, tex);
+            self.before(tex);
+            value
+        }
+    }
+
+    /// # Safety
+    /// The active texture must be linked with an initialized destination.
+    /// A successful replacement consumes the instruction.
+    pub(super) unsafe fn replace_texture(
+        self,
+        tex: Ptr,
+        value: Option<Def<'a>>,
+        resize: bool,
+    ) -> bool {
+        // SAFETY: The old definition and all sources remain live until the
+        // single removal. Zero, resize and conversion use its declared shape.
+        unsafe {
+            let (width, bits) = Texture::new(tex).destination().shape();
+            let Some(mut value) =
+                value.or_else(|| pectin_sample_inline_imm_zero(self, width.into(), bits.into()))
+            else {
+                return false;
+            };
+            if resize && value.shape().0 != width {
+                value = pectin_sample_inline_resize_vector(self, value, width.into())
+                    .expect("texture vector resize");
+            }
+            if value.shape().1 != bits {
+                value = pectin_sample_inline_u2uN(self, value, bits.into())
+                    .expect("texture component resize");
+            }
+            remove(tex, Some(value));
+        }
+        true
+    }
 }
 
 impl<'a> Builder<'a> {
@@ -80,19 +256,9 @@ impl<'a> Builder<'a> {
     /// records belonging to this shader, unchanged until sampling completes.
     pub(super) unsafe fn sample(self, instruction: Ptr, key: Key, coord: Def<'a>) -> Def<'a> {
         // SAFETY: The caller retains the texture and all its source records.
-        let tex = unsafe { &*instruction.cast::<TextureInstruction>() };
-        let info = SampleInfo {
-            opcode: tex.opcode,
-            dimension: tex.dimension,
-            array: tex.array,
-            shadow: tex.shadow,
-        };
-        let read = |kind| {
-            let entry = source(tex, kind)?;
-            // SAFETY: Each initialized SSA operand belongs to the same shader.
-            let raw = unsafe { (*entry).value };
-            NonNull::new(raw).map(|value| Def(value, PhantomData))
-        };
+        let tex = unsafe { Texture::new(instruction) };
+        let info = tex.sample_info();
+        let read = |kind| tex.operand(kind);
         info.lower(self, key, coord, |comparison, level, bias| {
             let offset = read(3);
             SampleSources {
@@ -101,9 +267,14 @@ impl<'a> Builder<'a> {
                 lod: level.then(|| read(5)).flatten(),
                 bias: bias.then(|| read(4)).flatten(),
                 minimum: read(6),
-                coord_components: if tex.array { tex.coordinates as u8 } else { 0 },
-                // SAFETY: Mesa owns the packed gather selector.
-                component: unsafe { pectin_sample_component(tex) },
+                coord_components: if info.array {
+                    // SAFETY: Array samples have an initialized coordinate count.
+                    unsafe { (*tex.0).coordinates as u8 }
+                } else {
+                    0
+                },
+                // SAFETY: This texture has not been replaced.
+                component: unsafe { pectin_sample_component(tex.0) },
                 offset_channels: offset.map_or(0, |def| def.shape().0),
                 // SAFETY: The borrowed shader retains the packed stage tag.
                 fragment: unsafe { pectin_nir_stage(self.shader_ptr()) == 4 },
@@ -112,17 +283,15 @@ impl<'a> Builder<'a> {
     }
 }
 
-#[cfg(native_texture_test)]
 /// # Safety
-/// Supply a linked texture and its replacement or an image store with
+/// Supply an instruction and its replacement or an image store with
 /// no result. The caller relinquishes this instruction after removal.
 pub(super) unsafe fn remove(instruction: Ptr, result: Option<Def<'_>>) {
-    // SAFETY: Only texture probes supply a value. Store instructions have
-    // no definition. Mesa owns every link and detaches the consumed node.
+    // SAFETY: Both texture and intrinsic definitions begin at byte 32.
+    // Stores have no definition. Mesa unlinks the instruction once.
     unsafe {
         if let Some(value) = result {
-            let tex = instruction.cast::<TextureInstruction>();
-            nir_def_rewrite_uses((&raw mut (*tex).definition).cast(), value);
+            nir_def_rewrite_uses(instruction.byte_add(32), value);
         }
         nir_instr_remove_v(instruction);
     }

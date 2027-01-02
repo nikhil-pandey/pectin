@@ -101,6 +101,17 @@ unsafe extern "C" fn mfcs_pipeline_tex_write_mask(p: Option<&Pipeline>) -> u32 {
 }
 
 /// # Safety
+/// Retain the published pipeline and its immutable NIR template during the
+/// complete resource scan, as required by the Metal texture query.
+// SAFETY: Sole unsampled texture query declared by mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfcs_pipeline_unsampled_textures(p: &Pipeline) -> u32 {
+    // SAFETY: The caller keeps the template and every instruction unchanged.
+    let usage = unsafe { crate::tmu_ffi::scan(p.template, Some(crate::texture::SLOTS as u32)) };
+    crate::texture::tmu::unsampled(p.usage.tex_read_mask, usage.tmu_textures)
+}
+
+/// # Safety
 /// Supply a live immutable pipeline prefix or null.
 // SAFETY: Sole argument pointer query declared in mfcs.h.
 #[unsafe(no_mangle)]

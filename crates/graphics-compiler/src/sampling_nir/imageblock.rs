@@ -92,6 +92,16 @@ impl<'a> Alu<'a> {
         }
     }
 
+    pub(super) fn widen(self, value: Def<'a>, float: bool) -> Def<'a> {
+        let convert = if float {
+            pectin_ib_f2f32
+        } else {
+            pectin_ib_u2u32
+        };
+        // SAFETY: The narrower definition belongs to this builder's shader.
+        unsafe { convert(self.nir, value) }.expect("Mesa returned null widening a texel")
+    }
+
     pub(crate) fn local_index(self) -> Def<'a> {
         // SAFETY: The imageblock builder or fixture is emitting a compute shader.
         let index = unsafe { pectin_ib_load_local_invocation_index(self.nir) }
@@ -210,12 +220,7 @@ impl<'a> Flush<'a> {
             if bits == 32 {
                 value
             } else {
-                let convert = if float {
-                    pectin_ib_f2f32
-                } else {
-                    pectin_ib_u2u32
-                };
-                convert(b, value).expect("Mesa returned null for the imageblock load")
+                self.builder.widen(value, float)
             }
         };
         if !pad {

@@ -40,7 +40,6 @@ enum {
 struct pectin_nir_ops {
    nir_instr *(*next)(struct pectin_nir_cursor *, bool);
    bool (*finish)(struct pectin_nir_cursor *);
-   const struct pectin_texture_ops *textures;
 };
 
 struct pectin_nir_pass {
@@ -50,9 +49,8 @@ struct pectin_nir_pass {
    const void *context;
 };
 
-_Static_assert(sizeof(struct pectin_nir_ops) == 24 && _Alignof(struct pectin_nir_ops) == 8 &&
-               offsetof(struct pectin_nir_ops, next) == 0 && offsetof(struct pectin_nir_ops, finish) == 8 &&
-               offsetof(struct pectin_nir_ops, textures) == 16, "pectin_nir_ops");
+_Static_assert(sizeof(struct pectin_nir_ops) == 16 && _Alignof(struct pectin_nir_ops) == 8 &&
+               offsetof(struct pectin_nir_ops, next) == 0 && offsetof(struct pectin_nir_ops, finish) == 8, "pectin_nir_ops");
 _Static_assert(sizeof(struct pectin_nir_pass) == 32 && _Alignof(struct pectin_nir_pass) == 8 &&
                offsetof(struct pectin_nir_pass, cursor) == 0 && offsetof(struct pectin_nir_pass, ops) == 8 &&
                offsetof(struct pectin_nir_pass, alu) == 16 && offsetof(struct pectin_nir_pass, context) == 24,
@@ -69,7 +67,7 @@ pectin_nir_begin(struct pectin_nir_pass *out, struct pectin_nir_cursor *pass, ni
                  bool intrinsics, nir_metadata preserved, const void *context, const char *when)
 {
    static const struct pectin_nir_ops ops = {
-      .next = pectin_nir_next, .finish = pectin_nir_finish, .textures = &texture_ops,
+      .next = pectin_nir_next, .finish = pectin_nir_finish,
    };
    pectin_nir_start(pass, s, intrinsics, preserved, when);
    *out = (struct pectin_nir_pass){pass, &ops, &pass->builder, context};

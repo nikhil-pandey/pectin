@@ -28,9 +28,6 @@ unsafe extern "C" {
     #[cfg(native_texture_test)]
     safe static pectin_fixture_undef:
         for<'a> unsafe extern "C" fn(Alu<'a>, u32, u32) -> Option<Def<'a>>;
-    #[cfg(native_variant_test)]
-    safe static pectin_fixture_ivec2:
-        for<'a> unsafe extern "C" fn(Alu<'a>, i32, i32) -> Option<Def<'a>>;
 }
 
 #[cfg(any(native_texture_test, native_variant_test))]
@@ -116,12 +113,6 @@ impl<'a> Alu<'a> {
         assert!((1..=5).contains(&count));
         // SAFETY: Emit a 32-bit scalar or vector into this live shader.
         unsafe { pectin_fixture_undef(self, count, 32) }.expect("texture operand")
-    }
-
-    #[cfg(native_variant_test)]
-    pub(crate) fn ivec2(self, x: i32, y: i32) -> Def<'a> {
-        // SAFETY: The live builder receives two integer constants.
-        unsafe { pectin_fixture_ivec2(self, x, y) }.expect("variant coordinate")
     }
 
     pub(crate) fn imageblock_store(self, sources: [Def<'a>; 5], format: u32, coherent: bool) {
