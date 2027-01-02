@@ -10,6 +10,26 @@ struct StreamMode {
     uint32_t rm, reference, post, vco, horizontal_a, horizontal_b, depth;
 };
 
+struct LinkIo {
+    const void *hdmi, *mai, *phy, *rate;
+    bool (*current)(uint32_t) noexcept;
+    uint32_t (*read)(const void *, uint32_t) noexcept;
+    void (*write)(const void *, uint32_t, uint32_t) noexcept;
+};
+
+struct Probe {
+    uint32_t hotplug, scheduler, config;
+    StreamMode mode;
+};
+
+static_assert(sizeof(LinkIo) == 56 && alignof(LinkIo) == 8);
+static_assert(offsetof(LinkIo, hdmi) == 0 && offsetof(LinkIo, mai) == 8);
+static_assert(offsetof(LinkIo, phy) == 16 && offsetof(LinkIo, rate) == 24);
+static_assert(offsetof(LinkIo, current) == 32 && offsetof(LinkIo, read) == 40 && offsetof(LinkIo, write) == 48);
+static_assert(sizeof(Probe) == 40 && alignof(Probe) == 4);
+static_assert(offsetof(Probe, hotplug) == 0 && offsetof(Probe, scheduler) == 4);
+static_assert(offsetof(Probe, config) == 8 && offsetof(Probe, mode) == 12);
+
 enum class StreamStatus : uint32_t { ready = 0, unavailable = 1, clock = 2 };
 struct StreamPlan {
     StreamWords words;
@@ -54,7 +74,13 @@ static_assert(kBlockFrames == 192 && kRingFrames == 12288);
 extern "C" {
 bool pectin_audio_supported_format(LpcmRates, StreamFormat) noexcept;
 StreamFormat pectin_audio_default_format(LpcmRates) noexcept;
-LpcmRates pectin_audio_offered_rates(LpcmRates, StreamMode) noexcept;
+bool pectin_audio_active(const LinkIo *, uint32_t state) noexcept;
+bool pectin_audio_clock(const LinkIo *, uint32_t state, uint32_t rm, uint32_t vco) noexcept;
+bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates *, LpcmRates *) noexcept;
+bool pectin_audio_probe(const LinkIo *, uint32_t state, Probe *) noexcept;
+bool pectin_audio_fault(const LinkIo *, uint32_t state, uint32_t *words) noexcept;
+bool pectin_audio_program(const LinkIo *, uint32_t state, const StreamPlan *) noexcept;
+bool pectin_audio_quiesce(const LinkIo *, uint32_t state) noexcept;
 StreamStatus pectin_audio_plan(LpcmRates, StreamMode, StreamFormat,
                                uint32_t revision, StreamPlan *) noexcept;
 DmaRoute pectin_audio_dma_route(uint32_t port, uint32_t revision, uint32_t request) noexcept;

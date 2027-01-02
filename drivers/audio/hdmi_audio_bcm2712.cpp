@@ -1,6 +1,5 @@
 #include "hdmi_audio_bcm2712.hpp"
 #include "hdmi_audio_format.hpp"
-#include "generation_sample.hpp"
 #include "stream_transaction.hpp"
 #include "core_positions.hpp"
 #include "../../crates/driver-audio/native/record_loan.hpp"
@@ -33,19 +32,12 @@ constexpr PortRegisters kPorts[] = {
 constexpr uint64_t kHdAudio = banks::hd.base;
 constexpr uint64_t kDvpClock = banks::dvp_controller.base;
 constexpr uint32_t kDvpGateReg = 0x08;
-constexpr uint32_t kMaiCtl = 0x00, kMaiThr = 0x04, kMaiFmt = 0x08, kMaiData = 0x0c, kMaiSmp = 0x10;
-constexpr uint32_t kChannelMap = 0xa4, kMaiConfig = 0xa8, kAudioPacket = 0xc0;
-constexpr uint32_t kPacketConfig = 0xc4, kPacketStatus = 0xcc, kCrp = 0xd0;
-constexpr uint32_t kCts0 = 0xd4, kCts1 = 0xd8, kScheduler = 0xe8;
-constexpr uint32_t kHorizontalA = 0xec, kHorizontalB = 0xf0; // Active width and front porch, sync and back porch.
-constexpr uint32_t kColorDepth = 0x18c;
-constexpr uint32_t kHotplug = 0x1c8;
-constexpr uint32_t kPhyRef = 0x1c, kPhyPost = 0x28, kPhyVco = 0x2c;
-constexpr uint32_t kRmOffset = 0x18;
-// MAI fields from mai_positions.hpp (MIT). Read ENABLE, write RESET, ERRORF, ERRORE, FLUSH and DLATE.
+constexpr uint32_t kMaiCtl = 0x00, kMaiData = 0x0c;
+constexpr uint32_t kPacketConfig = 0xc4, kPacketStatus = 0xcc;
+constexpr uint32_t kPhyVco = 0x2c, kRmOffset = 0x18;
+constexpr uint32_t kMaiBytes = 0x14, kAudioCoreBytes = 0x200;
+static_assert(pectin::scheduler::mode_active == (1u << 1));
 constexpr uint32_t kMaiEnable = 1u << 3;
-constexpr uint32_t kMaiReset = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 9) | (1u << 15);
-constexpr uint32_t kEndRecovery = 0x02000000u;
 
 using AudioLocation = pectin::packet::Slot<4, 4>;
 constexpr uint32_t kPacketEnable = pectin::packet::configuration_only_bit;
@@ -94,20 +86,18 @@ bool same_stream_link() noexcept {
     return current_sink(g_running_sink_state);
 }
 
-// Defer MMIO until the sink generation matches.
-struct Sample {
-    const MmioRegion &region;
-    uint32_t offset;
-    uint32_t operator()() const noexcept { return region.rd32(offset); }
+constexpr LinkIo link_io{
+    &g_hdmi, &g_mai, &g_phy, &g_rm, current_sink,
+    [](const void *region, uint32_t offset) noexcept {
+        return static_cast<const MmioRegion *>(region)->rd32(offset);
+    },
+    [](const void *region, uint32_t offset, uint32_t value) noexcept {
+        static_cast<const MmioRegion *>(region)->wr32(offset, value);
+    },
 };
 
 bool active_link(uint32_t state) noexcept {
-    using generation_sample::observation;
-    return sink_ready(state) && generation_sample::observe(state, current_sink,
-        observation{Sample{g_hdmi, kHotplug}, [](uint32_t word) noexcept { return (word & 1u) != 0; }},
-        observation{Sample{g_hdmi, kScheduler}, [](uint32_t word) noexcept {
-            return (word & pectin::scheduler::mode_active) != 0;
-        }});
+    return sink_ready(state) && pectin_audio_active(&link_io, state);
 }
 
 bool idle_dma(bool report_busy = false) noexcept {
@@ -243,25 +233,14 @@ bool write_packet(const AudioInfoFrame &info) noexcept {
     return expected_packet(observed);
 }
 
-namespace transaction = pectin::audio::stream_transaction;
-constexpr uint32_t kMaiBytes = kMaiSmp + sizeof(uint32_t);
-constexpr uint32_t kAudioCoreBytes = 0x200;
-constexpr transaction::Endpoints stream_registers{
-    .divider = {0, kMaiSmp}, .control = {0, kMaiCtl}, .format = {0, kMaiFmt},
-    .thresholds = {0, kMaiThr}, .config = {1, kMaiConfig}, .mapping = {1, kChannelMap},
-    .packet = {1, kAudioPacket}, .recovery = {1, kCrp}, .cts0 = {1, kCts0}, .cts1 = {1, kCts1},
-};
-
 bool restore_audio_info_frame() noexcept {
     AudioInfoFrame original{}, observed;
     if (!pectin_audio_saved(&g_packet_return, g_running_sink_state, original.words)) return false;
     if (!g_quiesced) {
         // The slot can change owners without a generation change. Never disable a foreign packet.
         if (!g_owned || !expected_packet(observed) || !set_loan_enabled(false)) return false;
-        const auto stopped = transaction::quiesce<kMaiBytes, kAudioCoreBytes, stream_registers>(
-            g_mai, g_hdmi, same_stream_link, kMaiReset, kEndRecovery);
-        // Retirement after the final store must not repeat the shutdown.
-        if (stopped.step != 2) return false;
+        if (!g_mai.valid() || !g_hdmi.valid() ||
+            !pectin_audio_quiesce(&link_io, g_running_sink_state)) return false;
         g_quiesced = true;
     }
     if (!packet_link()) return false;
@@ -385,10 +364,7 @@ bool link_ok() noexcept {
 }
 
 bool link_clock_unchanged() noexcept {
-    using generation_sample::observation;
-    return generation_sample::observe(g_running_sink_state, current_sink,
-        observation{Sample{g_rm, kRmOffset}, [](uint32_t word) noexcept { return word == g_running_rm; }},
-        observation{Sample{g_phy, kPhyVco}, [](uint32_t word) noexcept { return word == g_running_vco; }});
+    return pectin_audio_clock(&link_io, g_running_sink_state, g_running_rm, g_running_vco);
 }
 
 static void (*g_wrap_cb)(void *, uint64_t) noexcept = nullptr;
@@ -509,16 +485,8 @@ struct StreamStart {
         return false;
     }
     bool program() noexcept {
-        const auto &words = plan.words;
-        const transaction::Words settings{
-            .divider = plan.divider, .reset = kMaiReset, .run = words.run,
-            .format = plan.pcm, .thresholds = plan.thresholds,
-            .config = words.config, .mapping = words.mapping,
-            .packet = words.packet, .recovery_n = words.recovery_n, .cts = words.cts,
-        };
-        const auto result = transaction::setup<kMaiBytes, kAudioCoreBytes, stream_registers>(
-            g_mai, g_hdmi, same_stream_link, settings);
-        configured = result.status == operations::Status::complete;
+        configured = g_mai.valid() && g_hdmi.valid() &&
+                     pectin_audio_program(&link_io, g_running_sink_state, &plan);
         return configured;
     }
     bool verify_packet() const noexcept { return enable_audio_info_frame(plan.info); }
@@ -552,14 +520,7 @@ struct StreamStart {
 bool offered_rates(LpcmRates &out) noexcept {
     hdmi_access::Guard lock;
     const uint32_t state = __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
-    uint32_t mode[7];
-    if (!lock || !active_link(state) ||
-        !generation_sample::collect(state, current_sink, mode,
-            Sample{g_rm, kRmOffset}, Sample{g_phy, kPhyRef}, Sample{g_phy, kPhyPost}, Sample{g_phy, kPhyVco},
-            Sample{g_hdmi, kHorizontalA}, Sample{g_hdmi, kHorizontalB}, Sample{g_hdmi, kColorDepth})) return false;
-    const auto &[rm, ref, post, vco, line_a, line_b, depth] = mode;
-    out = pectin_audio_offered_rates(g_sink_rates, {rm, ref, post, vco, line_a, line_b, depth});
-    return true;
+    return lock && active_link(state) && pectin_audio_offered_rates(&link_io, state, &g_sink_rates, &out);
 }
 
 bool start(const StreamFormat &format) noexcept {
@@ -578,30 +539,22 @@ bool start(const StreamFormat &format) noexcept {
         vlog("[pectin:audio] start rejected: HDMI%u sink state=0x%x\n", g_sink_port, sink_state);
         return false;
     }
-    uint32_t link[2];
-    if (!generation_sample::collect(sink_state, current_sink, link,
-            Sample{g_hdmi, kHotplug}, Sample{g_hdmi, kScheduler})) return false;
-    const auto &[hpd, sched] = link;
+    Probe probe;
+    if (!pectin_audio_probe(&link_io, sink_state, &probe)) return false;
+    const auto &[hpd, sched, config, mode] = probe;
     if ((hpd & 1u) == 0 || (sched & pectin::scheduler::mode_active) == 0) {
         vlog("[pectin:audio] start rejected: inactive HDMI%u link, HPD=0x%08x SCHED=0x%08x\n", g_sink_port,
              hpd, sched);
         return false;
     }
 
-    uint32_t transmitter[8];
-    if (!generation_sample::collect(sink_state, current_sink, transmitter,
-            Sample{g_hdmi, kPacketConfig}, Sample{g_rm, kRmOffset},
-            Sample{g_phy, kPhyRef}, Sample{g_phy, kPhyPost}, Sample{g_phy, kPhyVco},
-            Sample{g_hdmi, kHorizontalA}, Sample{g_hdmi, kHorizontalB}, Sample{g_hdmi, kColorDepth})) return false;
-    const auto &[config, rm, ref, post, vco, line_a, line_b, depth] = transmitter;
     if (!idle_dma(/*report_busy=*/true)) return false;
     if ((config & kPacketEnable) == 0) {
         vlog("[pectin:audio] start rejected: HDMI%u packet RAM disabled\n", g_sink_port);
         return false;
     }
     StreamPlan plan;
-    const auto status = pectin_audio_plan(g_sink_rates, {rm, ref, post, vco, line_a, line_b, depth},
-                                          format, g_hvs_version, &plan);
+    const auto status = pectin_audio_plan(g_sink_rates, mode, format, g_hvs_version, &plan);
     if (status == StreamStatus::unavailable) {
         vlog("[pectin:audio] start rejected: PCM %u Hz %u ch %u bit unavailable\n",
              format.hz, format.channels, format.bits);
@@ -612,8 +565,8 @@ bool start(const StreamFormat &format) noexcept {
         return false;
     }
     g_running_sink_state = sink_state;
-    g_running_rm = rm;
-    g_running_vco = vco;
+    g_running_rm = mode.rm;
+    g_running_vco = mode.vco;
     if (!active_link(g_running_sink_state) || !link_clock_unchanged()) {
         vlog("[pectin:audio] start rejected: HDMI%u link or clock changed during probe\n", g_sink_port);
         return false;
@@ -635,7 +588,7 @@ bool start(const StreamFormat &format) noexcept {
         return false;
     }
     StreamStart stream{format, plan};
-    return transaction::start(stream);
+    return audio::stream_transaction::start(stream);
 }
 
 static bool stop_locked() noexcept {
@@ -694,9 +647,7 @@ void log_transport_state(bool hdmi_active) noexcept {
     // DMA belongs to the channel. The MAI snapshot belongs to this stream only.
     uint32_t stream[5];
     const bool read_mai = hdmi_active && active_link(g_running_sink_state) &&
-        generation_sample::collect(g_running_sink_state, current_sink, stream,
-            Sample{g_mai, kMaiCtl}, Sample{g_mai, kMaiThr}, Sample{g_mai, kMaiFmt},
-            Sample{g_mai, kMaiSmp}, Sample{g_hdmi, kPacketStatus});
+        pectin_audio_fault(&link_io, g_running_sink_state, stream);
     vlog("[pectin:audio] DMA10 fault CS=%08x CB=%08x DEBUG=%08x TI=%08x SRC=%08x SRCI=%08x LEN=%08x NEXT=%08x\n",
          cs, cb, debug, ti, src, srci, length, next);
     if (!read_mai || !same_stream_link()) return;

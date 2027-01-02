@@ -26,6 +26,11 @@ template<class... Args> void log(const char *format, Args... args) { capture(1, 
 using namespace pectin;
 using namespace pectin::hdmi_audio;
 namespace {
+// Independent offsets from the original BCM2712 register trace.
+constexpr uint32_t kMaiFmt = 0x08, kChannelMap = 0xa4, kMaiConfig = 0xa8, kAudioPacket = 0xc0;
+constexpr uint32_t kScheduler = 0xe8, kHorizontalA = 0xec, kHorizontalB = 0xf0, kHotplug = 0x1c8;
+constexpr uint32_t kPhyRef = 0x1c, kPhyPost = 0x28;
+
 // Most cases are about the packet and the link, so they play 16-bit stereo.
 bool start(uint32_t hz) { return start(StreamFormat{hz, 2, 16}); }
 constexpr LpcmRates kEverything{{{0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}}};

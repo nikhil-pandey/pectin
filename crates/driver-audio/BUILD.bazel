@@ -11,8 +11,10 @@ exports_files(
 
 SRCS = [
     "src/ffi.rs",
+    "src/ffi/link.rs",
     "src/format.rs",
     "src/lib.rs",
+    "src/link.rs",
     "src/loan.rs",
     "src/sink.rs",
     "src/stream.rs",
@@ -25,6 +27,12 @@ rust_static_library(
     srcs = SRCS,
     crate_name = "pectin_driver_audio",
     edition = "2024",
+    # Splitting the format and link helpers from their callers pulls in a
+    # freestanding memcpy that uses XNU's reserved x18.
+    rustc_flags = select({
+        "@platforms//os:none": ["-Ccodegen-units=1"],
+        "//conditions:default": [],
+    }),
     visibility = ["//tests/drivers:__pkg__"],
 )
 

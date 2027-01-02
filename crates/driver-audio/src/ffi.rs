@@ -6,6 +6,8 @@
     reason = "C linkage, borrowed driver state, DMA stores and the kernel panic trap"
 )]
 
+mod link;
+
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::format::{self, AudioFormat, Available, SampleRate, StreamFormat, StreamWords};
@@ -208,13 +210,6 @@ pub extern "C" fn pectin_audio_supported_format(sink: LpcmRates, stream: StreamF
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_audio_default_format(sink: LpcmRates) -> StreamFormat {
     format::default_format(sink)
-}
-
-// SAFETY: The driver copies the generation-checked mode and current sink.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_offered_rates(mut sink: LpcmRates, mode: Mode) -> LpcmRates {
-    mode.filter_rates(&mut sink);
-    sink
 }
 
 /// # Safety

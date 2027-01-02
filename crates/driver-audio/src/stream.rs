@@ -15,6 +15,7 @@ const PANIC_THRESHOLD: u32 = 16;
 const _: () = assert!(DREQ_THRESHOLD <= 0x3f && PANIC_THRESHOLD <= 0x3f);
 
 /// A single generation-checked snapshot in the hardware read order.
+#[derive(Default)]
 #[repr(C)]
 pub struct Mode {
     pub rm: u32,

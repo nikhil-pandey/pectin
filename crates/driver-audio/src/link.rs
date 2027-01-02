@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: MIT
+//! Guarded HDMI reads and MAI writes from drivers/audio/{generation_sample.hpp,
+//! stream_transaction.hpp,hdmi_audio_bcm2712.cpp} and drivers/display/ordered_ops.hpp at b6ad2590.
+#![forbid(unsafe_code)]
+
+use crate::stream::{Mode, Plan};
+
+#[derive(Clone, Copy)]
+pub enum Bank {
+    Hdmi,
+    Mai,
+    Phy,
+    Rate,
+}
+
+#[derive(Clone, Copy)]
+pub struct Register(Bank, u32);
+
+impl Register {
+    const fn new(bank: Bank, offset: u32) -> Self {
+        let bytes = match bank {
+            Bank::Hdmi => 0x200,
+            Bank::Mai => 0x14,
+            Bank::Phy => 0x30,
+            Bank::Rate => 0x1c,
+        };
+        assert!(offset.is_multiple_of(4) && offset <= bytes - 4);
+        Self(bank, offset)
+    }
+
+    pub fn address(self) -> (Bank, u32) {
+        (self.0, self.1)
+    }
+}
+
+const HOTPLUG: Register = Register::new(Bank::Hdmi, 0x1c8);
+const SCHEDULER: Register = Register::new(Bank::Hdmi, 0xe8);
+const MODE_ACTIVE: u32 = 1 << 1;
+const PACKET_CONFIG: Register = Register::new(Bank::Hdmi, 0xc4);
+const PACKET_STATUS: Register = Register::new(Bank::Hdmi, 0xcc);
+const RATE: Register = Register::new(Bank::Rate, 0x18);
+const REFERENCE: Register = Register::new(Bank::Phy, 0x1c);
+const POST: Register = Register::new(Bank::Phy, 0x28);
+const VCO: Register = Register::new(Bank::Phy, 0x2c);
+const HORIZONTAL_A: Register = Register::new(Bank::Hdmi, 0xec);
+const HORIZONTAL_B: Register = Register::new(Bank::Hdmi, 0xf0);
+const DEPTH: Register = Register::new(Bank::Hdmi, 0x18c);
+
+const CONTROL: Register = Register::new(Bank::Mai, 0);
+const THRESHOLDS: Register = Register::new(Bank::Mai, 0x04);
+const FORMAT: Register = Register::new(Bank::Mai, 0x08);
+const DIVIDER: Register = Register::new(Bank::Mai, 0x10);
+const MAPPING: Register = Register::new(Bank::Hdmi, 0xa4);
+const CONFIG: Register = Register::new(Bank::Hdmi, 0xa8);
+const PACKET: Register = Register::new(Bank::Hdmi, 0xc0);
+const RECOVERY: Register = Register::new(Bank::Hdmi, 0xd0);
+const CTS0: Register = Register::new(Bank::Hdmi, 0xd4);
+const CTS1: Register = Register::new(Bank::Hdmi, 0xd8);
+// MAI fields from mai_positions.hpp (MIT). RESET, ERRORF, ERRORE, FLUSH, DLATE.
+const RESET: u32 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 9) | (1 << 15);
+const END_RECOVERY: u32 = 0x0200_0000;
+
+pub trait Registers {
+    fn current(&self, state: u32) -> bool;
+    fn read(&self, register: Register) -> u32;
+    fn write(&self, register: Register, value: u32);
+}
+
+pub struct Link<'a, R> {
+    pub io: &'a R,
+    pub state: u32,
+}
+
+#[repr(C)]
+pub struct Probe {
+    pub hotplug: u32,
+    pub scheduler: u32,
+    pub config: u32,
+    pub mode: Mode,
+}
+
+impl<R: Registers> Link<'_, R> {
+    fn current(&self) -> bool {
+        self.io.current(self.state)
+    }
+
+    // A failed predicate must suppress all subsequent reads and guards.
+    pub fn active(&self) -> bool {
+        self.current()
+            && self.io.read(HOTPLUG) & 1 != 0
+            && self.current()
+            && self.io.read(SCHEDULER) & MODE_ACTIVE != 0
+            && self.current()
+    }
+
+    pub fn clock_matches(&self, rm: u32, vco: u32) -> bool {
+        self.current()
+            && self.io.read(RATE) == rm
+            && self.current()
+            && self.io.read(VCO) == vco
+            && self.current()
+    }
+
+    fn collect<const N: usize>(&self, registers: [Register; N]) -> Option<[u32; N]> {
+        let mut words = [0; N];
+        for (word, reg) in words.iter_mut().zip(registers) {
+            if !self.current() {
+                return None;
+            }
+            *word = self.io.read(reg);
+        }
+        self.current().then_some(words)
+    }
+
+    pub fn mode(&self) -> Option<Mode> {
+        let [rm, reference, post, vco, horizontal_a, horizontal_b, depth] = self.collect([
+            RATE,
+            REFERENCE,
+            POST,
+            VCO,
+            HORIZONTAL_A,
+            HORIZONTAL_B,
+            DEPTH,
+        ])?;
+        Some(Mode {
+            rm,
+            reference,
+            post,
+            vco,
+            horizontal_a,
+            horizontal_b,
+            depth,
+        })
+    }
+
+    // The start diagnostic needs both presence words even when HPD is low.
+    // Keep a final generation check on each side of the two separate reads.
+    pub fn probe(&self) -> Option<Probe> {
+        let [hotplug, scheduler] = self.collect([HOTPLUG, SCHEDULER])?;
+        if hotplug & 1 == 0 || scheduler & MODE_ACTIVE == 0 {
+            return Some(Probe {
+                hotplug,
+                scheduler,
+                config: 0,
+                mode: Mode::default(),
+            });
+        }
+        let [
+            config,
+            rm,
+            reference,
+            post,
+            vco,
+            horizontal_a,
+            horizontal_b,
+            depth,
+        ] = self.collect([
+            PACKET_CONFIG,
+            RATE,
+            REFERENCE,
+            POST,
+            VCO,
+            HORIZONTAL_A,
+            HORIZONTAL_B,
+            DEPTH,
+        ])?;
+        Some(Probe {
+            hotplug,
+            scheduler,
+            config,
+            mode: Mode {
+                rm,
+                reference,
+                post,
+                vco,
+                horizontal_a,
+                horizontal_b,
+                depth,
+            },
+        })
+    }
+
+    pub fn fault(&self) -> Option<[u32; 5]> {
+        self.collect([CONTROL, THRESHOLDS, FORMAT, DIVIDER, PACKET_STATUS])
+    }
+
+    fn write_plan(&self, steps: &[(Register, u32)]) -> (usize, bool) {
+        for (count, &(register, word)) in steps.iter().enumerate() {
+            if !self.current() {
+                return (count, false);
+            }
+            self.io.write(register, word);
+        }
+        (steps.len(), self.current())
+    }
+
+    pub fn program(&self, plan: &Plan) -> bool {
+        let words = &plan.words;
+        let (_, complete) = self.write_plan(&[
+            (DIVIDER, plan.divider),
+            (CONTROL, RESET),
+            (CONTROL, words.run),
+            (FORMAT, plan.pcm),
+            (THRESHOLDS, plan.thresholds),
+            (CONFIG, words.config),
+            (MAPPING, words.mapping),
+            (PACKET, words.packet),
+            (RECOVERY, words.recovery_n),
+            (CTS0, words.cts),
+            (CTS1, words.cts),
+        ]);
+        complete
+    }
+
+    pub fn quiesce(&self) -> bool {
+        let (written, _) = self.write_plan(&[(CONTROL, RESET), (RECOVERY, END_RECOVERY)]);
+        // Retirement after the final store must not repeat the shutdown.
+        written == 2
+    }
+}

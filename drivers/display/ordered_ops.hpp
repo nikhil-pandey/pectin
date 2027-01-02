@@ -94,25 +94,6 @@ template<class... Steps>
     return {Status::complete, step, runner.last};
 }
 
-// A failed final ownership check still counts all completed stores.
-template<uint64_t First, uint64_t Second, Address... Targets>
-    requires (sizeof...(Targets) > 0)
-[[nodiscard]] constexpr Progress write_plan(const auto& first, const auto& second, auto&& current,
-                                             const uint32_t (&values)[sizeof...(Targets)]) noexcept {
-    static_assert(((Targets.bank < 2 && fits(Targets.bank ? Second : First, Targets.offset)) && ...));
-    if (!first.valid() || !second.valid()) return {};
-    size_t step = 0;
-    constexpr Address targets[] = {Targets...};
-    for (Address at : targets) {
-        if (!current()) return {Status::cancelled, step, {}};
-        const auto offset = static_cast<uint32_t>(at.offset);
-        if (at.bank) second.wr32(offset, values[step]);
-        else first.wr32(offset, values[step]);
-        ++step;
-    }
-    return {current() ? Status::complete : Status::cancelled, step, {}};
-}
-
 struct Strobe { uint32_t retain, idle, active, pairs, gap_us; };
 
 // For an already checked, exclusively owned word, form both levels from

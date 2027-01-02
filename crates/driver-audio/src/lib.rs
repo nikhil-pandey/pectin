@@ -9,6 +9,7 @@ extern crate std;
 
 mod ffi;
 mod format;
+mod link;
 mod loan;
 mod sink;
 mod stream;

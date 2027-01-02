@@ -13,10 +13,16 @@ timer converts nanoseconds to absolute time, publishes progress and samples the 
 again. An interrupt can have published a newer time. A link change stops the stream immediately, and an
 unchanged position times out after 64 ms.
 
-The [HDMI driver](../../drivers/audio/hdmi_audio_bcm2712.cpp) samples the link registers under a generation
-check. The [stream plan](src/stream.rs) decodes the clock, filters rates by packet capacity, and prepares the
+The [link reader](src/link.rs) guards each register read and confirms the sink generation before publishing
+a snapshot. The [stream plan](src/stream.rs) decodes the clock, filters rates by packet capacity, and prepares the
 MAI settings, HDMI InfoFrame and IEC status for a supported stream. Rust also selects the DMA request for
-the chip revision. The native driver keeps ordered register access, packet publication and DMA ownership.
+the chip revision. Startup requires a generation match after all eleven writes. Shutdown counts both stores
+even if a notification arrives immediately after the second one. The [native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp)
+supplies the mapped register accessors and retains packet publication and DMA ownership.
+
+The freestanding build uses one code generation unit to keep record producers with their callers.
+Splitting them pulled in a compiler copy routine using XNU's reserved x18. Keep the ARM64 object check
+when changing the snapshot layouts or compiler.
 
 The twelve compile-time cases from the [slot fixture](../../tests/drivers/hdmi_audio_slot_test.cpp) at
 `1c288223` check the MAI control words and channel maps in [format.rs](src/format.rs) and the C0 and D0 DMA requests
