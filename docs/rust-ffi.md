@@ -5,6 +5,19 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [RTC, NVRAM and HDMI](rust-migration.md#rtc-nvram-hdmi-and-graphics-storage).**
+At `3877f66b` both synthetic builds compiled 36 native sources. The 26 archive pairs share 522 names.
+The kernel adds `pectin_darwin_iolog_tramp`, `pectin_audio_acknowledge` and `pectin_audio_set_wrap_callback`.
+The two audio entries belong to the DMA interrupt path. Both modes selected 480 project functions, no data
+and two registration wrappers, with 1,099 branch sites. Eight of 70 literal callback roots reach the logger
+alone. The Rust RTC and NVRAM registration paths share class construction without calling the C exports.
+The remaining journal calls reach the [native storage owner](../kernel/runtime/nvstore_ean.cpp).
+
+The six scans at `d5565395` found zero direct Rust calls through C exports across 55 packages. Each feature
+configuration covered 177 Linux ARM64, 177 Intel Darwin and 178 ARM64 Darwin units. The indirect candidate
+was the four-byte `mock::YES` flag. Each Darwin configuration linked 74 executables without unresolved
+symbols. Dynamic callback checks are still open.
+
 **January 2, 2027 · [Reporters and USB storage](rust-migration.md#gpu-and-cpu-reporting-storage-and-render-tickets).**
 At `e6bd98c5` the 26 pairs shared 525 names. The kernel adds the log trampoline and HDMI IRQ entry.
 Both synthetic modes built 38 native sources and selected 482 project functions, no data, two registration
@@ -1589,7 +1602,7 @@ decisions that can move together from native side effects the current caller mus
 | Unit | Path at `9c4c52b` | Action and constraint |
 | --- | --- | --- |
 | [Header I²C](rust-retirement.md#drivers-and-platform) | [Rust transfer](../crates/driver-i2c/src/transaction.rs) → [timing callback](../crates/driver-i2c/native/transaction.hpp) → [`compute_dw_i2c_timing`](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/drivers/i2c/designware.hpp) → [`pectin_i2c_timing`](../crates/driver-i2c/src/ffi.rs) | Call `timing::compute` in Rust. Check both callback layouts and header transactions. [Camera initialization](../crates/driver-camera/native/rp1.hpp) independently requests standard and fast timings. Keep that ABI while it does. |
-| [Clock and mailbox](rust-retirement.md#drivers-and-platform) | [Rust clock](../crates/driver-rtc/src/clock.rs) → [register callbacks](../crates/driver-rtc/native/rtc_policy.hpp) → [firmware](../drivers/rtc/rtc_bcm2712.cpp) → [mailbox](../platform/bcm2712/vc_mailbox.cpp) → Rust request, reply and FIFO helpers | Move frame decisions together. Keep the lock, DMA copies, interrupt wait and failure logging in order. Commit clock history only after a successful write. |
+| [Clock and mailbox](rust-retirement.md#drivers-and-platform) | [Rust controller](../crates/driver-rtc/src/controller.rs) → [clock](../crates/driver-rtc/src/clock.rs) → [shared channel](../crates/platform-mailbox-channel/src/channel.rs) | At `2012a447` all six RTC policy exports were removed. Keep the lock, DMA copies, interrupt wait and failure logging in order. Commit clock history only after a successful write. |
 | [GPU submission](rust-retirement.md#drivers-and-platform) | `pectin_gpu_command_spans` → [locked endpoint lookup](../drivers/gpu/v3d71_hw.cpp) → [`pectin_gpu_lookup` and `pectin_gpu_contains`](../crates/driver-gpu/native/memory.hpp) | Keep containment separate from authorization. Compare direct and queued submissions, implicit endpoints, pin counts and rejection paths before combining lookups. |
 | [EL1](rust-retirement.md#cpu-and-rosetta) | [Rust memory access](../crates/kernel-el1/src/memory.rs) → [`el1_scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) → [`scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) → Rust `resolve` | Compare split accesses and faults. Resolve both parts before writing. Keep address translation, interrupt masking and fault recovery inside their hardware boundaries. |
 | [AIR](rust-retirement.md#graphics-and-diagnostics) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs) → [`pectin_air_emit_instruction` and `pointer_query`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) → [`mf_air_query_pointer`](../crates/graphics-air/src/llvm/pointer.rs) | Group pointer-phi decisions and compare serialized NIR before optimization. Preserve Mesa hash lifetimes, LLVM handles and builder position. |

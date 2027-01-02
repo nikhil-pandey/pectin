@@ -13,7 +13,7 @@ microseconds for rounding. Both returned false in that run. Signed overflow make
 
 The [Rust clock](../../../crates/driver-rtc/src/clock.rs) checks both additions. Both calls returned false
 with the Bazel-built Rust library. Conversion leaves the output seconds and nanoseconds untouched and failed
-rounding skips firmware access. The [sysctl handler](../../../drivers/rtc/rtc_bcm2712.cpp) still stores the
+rounding skips firmware access. The [sysctl handler](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc/rtc_bcm2712.cpp) still stores the
 requested offset in memory before conversion, so a read can return an offset that did not update the PMIC.
 The [host suite](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/drivers/rtc_host_test.cpp) covers ordinary offsets and times before 1970.
 No failure in normal operation has been observed.

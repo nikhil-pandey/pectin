@@ -30,6 +30,20 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Mesa fixtures and shadow storage
+
+[Shader fixtures](../crates/graphics-compiler/src/sampling_nir/fixture.rs) now own creation, cloning,
+builtins, shared memory, barriers, arrays and teardown. The [resource scan](../crates/graphics-compiler/src/coarsen_ffi/analysis.rs)
+traverses Mesa directly. The [pipeline probes](../crates/graphics-compiler/src/pipeline_test/nir.rs)
+use the same checked layouts while keeping their independent assertions. Linux ARM64 harnesses linked
+with Mesa and LLVM. The shared-size export still serves Metal.
+
+The [queue](../crates/graphics-compiler/src/pass_ffi/pending.rs) owns the 15 pending slots. Only the
+count has unlocked readers. The compiler mutex protects [shadow storage](../crates/graphics-compiler/src/shadow_ffi/storage.rs),
+the job pools, acquisition, invalidation and release. The scripted mip workload still publishes its own
+slots. Nine configurations linked on both Darwin architectures at the shadow storage milestone. No
+workload executed.
+
 ## Texture instructions and render tickets
 
 [Sampler primitives](../crates/graphics-compiler/src/sampling_nir/primitives.rs) replace the 98-operation
@@ -445,7 +459,7 @@ and Intel Darwin inspection links with both graphics diagnostic settings.
 | Original operation | Rust implementation | Native responsibility |
 | --- | --- | --- |
 | [AIR translation](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | [Typed arena allocations](../crates/graphics-air/src/storage.rs), [phi destinations](../crates/graphics-air/src/air2nir/flow.rs) and [stage bindings](../crates/graphics-air/src/air2nir/interface/bindings.rs) | LLVM and Mesa objects, NIR constructors and arena allocation |
-| [Resource scan](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) | [Intrinsic index source](../crates/graphics-compiler/src/compiler.rs) | [Mesa cursor](../crates/graphics-compiler/native/resource_pass.h) supplies the current instruction and reads the chosen operand before advancing |
+| [Resource scan](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) | [Intrinsic index source](../crates/graphics-compiler/src/compiler.rs) | [Mesa cursor](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/crates/graphics-compiler/native/resource_pass.h) supplies the current instruction and reads the chosen operand before advancing |
 | [Framebuffer](../graphics/metal/renderer/display.h) and [presentation](../graphics/metal/device.m) | [Mode validation, CPU and GPU mapping readiness, change detection and aspect fit](../crates/graphics-metal/src/display.rs) | IOKit calls, map and unmap, retain objects and submit display jobs |
 | [IOSurface textures](../graphics/metal/device.m) | [Padded x420 bounds, crop, alpha, chroma, component order, range and matrix](../crates/graphics-metal/src/texture/iosurface.rs) | Retain and lock surfaces, read plane descriptors and matrix values, publish pointers, rate-limit diagnostics and release objects |
 
@@ -1189,7 +1203,7 @@ the function body. Many wrappers still perform work around that call. Review tho
 
 | Starting points | Remaining decision or constraint |
 | --- | --- |
-| [Camera](../crates/driver-camera/native/rp1.hpp), [audio](https://github.com/nikhil-pandey/pectin/blob/52d928b246d40f49f6d92a7e8b60c626a6ea7a7b/crates/driver-audio/native/record_loan.hpp), [RTC](../crates/driver-rtc/native/rtc_policy.hpp) | At `ccd8cfe`, [direct Rust tests](../crates/driver-camera/src/tests.rs) replaced the migration-only register wrappers. The [original master](../drivers/camera/cam_rp1_regs.hpp) retains both byte orders. `RecordLoan::capture` copies fixed native arrays under the display lock. `MailboxClock` retains write history and passes it to [Rust](../crates/driver-rtc/src/clock.rs) for updates. |
+| [Camera](../crates/driver-camera/native/rp1.hpp), [audio](https://github.com/nikhil-pandey/pectin/blob/52d928b246d40f49f6d92a7e8b60c626a6ea7a7b/crates/driver-audio/native/record_loan.hpp), [RTC](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/crates/driver-rtc/native/rtc_policy.hpp) | At `ccd8cfe`, [direct Rust tests](../crates/driver-camera/src/tests.rs) replaced the migration-only register wrappers. The [original master](../drivers/camera/cam_rp1_regs.hpp) retains both byte orders. `RecordLoan::capture` copies fixed native arrays under the display lock. `MailboxClock` retains write history and passes it to [Rust](../crates/driver-rtc/src/clock.rs) for updates. |
 | [NVMe](../crates/driver-nvme/native/nvme.hpp), [SDHCI](../crates/driver-sdhci/native/card_layout.hpp) | Inspect `run_io` reset and retry order, `Cursor::reap` and `Cursor::execute`. Preserve volatile completion reads before the doorbell. The [SD inspector](../crates/driver-block/src/gpt/card.rs) leaves the 512-byte verified header copy in the native transfer callback while the freestanding helper uses reserved x18. |
 | [GPU](../crates/driver-gpu/native/memory.hpp), [mailbox](../crates/platform-mailbox/native/mailbox.hpp), [USB](../crates/driver-usb/native/usb.hpp) | Check `PageTable::populate` callbacks and `single` against mapping and lock lifetimes. At the baseline, `config_read` and `config_write` still walk shared configuration bytes in C++. Preserve byte order and mask semantics through any port. |
 

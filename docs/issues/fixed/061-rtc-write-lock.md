@@ -6,7 +6,7 @@
 | --- | --- |
 | Confirmed | Pending |
 
-Inspection of [register_rtc](../../../drivers/rtc/rtc_bcm2712.cpp) showed that the driver would attach
+Inspection of [register_rtc](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc/rtc_bcm2712.cpp) showed that the driver would attach
 the service even if `kpi_IOLockAlloc()` returned null. [ScopedIoLock](../../../platform/bcm2712/io_sync.hpp) skips both
 lock operations in that case. Concurrent clock and sysctl writes could then race on the calendar offset and
 write history.

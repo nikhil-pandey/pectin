@@ -6,9 +6,9 @@
 | --- | --- |
 | Confirmed | Pending |
 
-When the store is persistent, [the controller](../../../drivers/nvram/nvram_controller.cpp) snapshots the bank
+When the store is persistent, [the controller](../../../crates/driver-nvram/src/controller.rs) snapshots the bank
 and calls `pectin_nv_ean_write` for `NVRM`. Its `sync` method reports an allocation failure for the snapshot,
-but both branches after the write return success. An [EAN I/O failure](../../../kernel/runtime/nvstore_ean.cpp)
+and preserves the original success return after the write. An [EAN I/O failure](../../../kernel/runtime/nvstore_ean.cpp)
 leaves the previous image in memory and makes the store read-only for that boot.
 
 On December 28, 2026 (UTC), inspection of the translated kernel matching the

@@ -46,6 +46,29 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## XNU controller registration and HDMI callbacks
+
+The [shared service constructor](../crates/kernel-iokit/src/service.rs) preserves XNU module lock order,
+the factory slot, both vtable prefix words and the two 512-byte controller allocations. The startup caller
+checks the selected slot indices before passing them to Rust. The NVRAM and RTC objects retained 24 and
+39 direct XNU imports respectively. Both also use the six registration and logging imports. Keeping the
+registration library separate from DMA avoids pulling these dependencies into hosted audio fixtures.
+
+The [NVRAM controller](../crates/driver-nvram/src/controller.rs) checks both chosen properties and copies
+a snapshot under the bank lock before invoking the journal. [P065](issues/open/065-nvram-sync-status.md)
+remains open. The [RTC controller](../crates/driver-rtc/src/controller.rs) keeps at most eight previous
+services alive and logs at most eight failed GETs and eight failed SETs. All 25 checked strings matched
+the old ARM64 objects. The [calendar](../crates/driver-rtc/src/calendar.rs) preserves the existing offset
+provider check, eight-byte threshold and 80-byte sysctl layouts. Recheck time across boots on the Pi.
+
+The [HDMI driver](../crates/driver-audio/README.md) maps seven windows in order and constructs the
+start request from the live port and pinned region. At `d5565395`, invalidation alone could not exclude
+a reader already past the generation check. The Rust port therefore accesses each of the nine masks
+atomically on both paths. This preserves the wire layout and generation ordering. A coherent snapshot
+during overlap remains unproven. The [shared mutex](../crates/kernel-iokit/src/lifetime_mutex.rs)
+discards a losing allocation. [Callback publication](../crates/driver-audio/src/ffi/callback.rs) stores
+the context before releasing the handler. The remaining IOAudioFamily calls need hardware review.
+
 ## Reporters, block I/O and HDMI DMA
 
 The [GPU reporter](../crates/driver-gpu/src/report.rs) keeps 49 registry strings in order, collects six
@@ -81,8 +104,8 @@ waits up to 1,000 µs and Ethernet TX waits up to 2,000 µs with the same 10 µs
 cases cover 56 configurations in both diagnostic modes, 1,680 interruption points and 112 complete
 snapshots. The 43 log strings and nine native argument signatures were compared at build time.
 Review the nine-byte rate snapshot during hot-plug before hardware sign-off. The primary display serializes
-EDID writers, but an audio reader can check the generation before loading the rates. Reader exclusion
-across that interval remains unverified.
+EDID writers, but an audio reader can check the generation before loading the rates. The [atomic byte accesses](#xnu-controller-registration-and-hdmi-callbacks)
+at `d5565395` address the data race. A mixed snapshot remains possible.
 
 ## ACT, Ethernet and mapped HDMI samples
 
@@ -495,9 +518,9 @@ cover both diagnostic settings. Reference board checks remain open.
 | [GPIO](../drivers/gpio/) | 7 | 44 | 3 | 0 |
 | [GPU](../drivers/gpu/) | 16 | 171 | 23 | 0 |
 | [I²C](https://github.com/nikhil-pandey/pectin/tree/b555f4872326705ee79564a9cc9418d7e51db4bb/drivers/i2c) | 2 | 1 | 3 | 0 |
-| [NVRAM](../drivers/nvram/) | 2 | 8 | 0 | 0 |
+| [NVRAM](https://github.com/nikhil-pandey/pectin/tree/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/nvram) | 2 | 8 | 0 | 0 |
 | [Power](../drivers/power/) | 8 | 28 | 33 | 0 |
-| [RTC](../drivers/rtc/) | 3 | 19 | 31 | 0 |
+| [RTC](https://github.com/nikhil-pandey/pectin/tree/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc) | 3 | 19 | 31 | 0 |
 | [Sensors](../drivers/sensors/) | 6 | 36 | 21 | 0 |
 | [Serial](../drivers/serial/) | 4 | 37 | 6 | 0 |
 | [SPI](https://github.com/nikhil-pandey/pectin/tree/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/spi) | 1 | 0 | 3 | 0 |
@@ -580,7 +603,7 @@ The table already counts these functions.
 - **RTC.** [Rust](../crates/driver-rtc/src/mailbox.rs) builds and validates the eight-word mailbox frame.
   [Clock updates](../crates/driver-rtc/src/clock.rs) record a write only after the firmware acknowledges it,
   allowing an immediate retry on failure. [The transport](../platform/bcm2712/vc_mailbox.cpp) still moves
-  words through the locked DMA buffer and logs failures. [The driver](../drivers/rtc/rtc_bcm2712.cpp) owns
+  words through the locked DMA buffer and logs failures. [The driver](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc/rtc_bcm2712.cpp) owns
   the clock lock, IORTC registration and result translation. The [host fixture](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/drivers/rtc_rust.hpp)
   replays 14 frames and maps two nulls to transport failures. The C++ reference still passes null pointers
   to its parser. [Rust tests](../crates/driver-rtc/src/tests.rs) check absent GET and SET frames directly.
@@ -606,7 +629,7 @@ The table already counts these functions.
 - **Existing Rust callers.** [`heartbeat_timing`](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/drivers/power/act_led.cpp),
   [`acknowledged`](../crates/driver-power/src/cpu_report.rs),
   [`poll_tick`](../drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),
-  and [`read` and `write`](../drivers/nvram/nvram_controller.cpp)
+  and [`read` and `write`](../crates/driver-nvram/src/controller.rs)
   already use Rust policy. Keep timers, HID dispatch, native result translation, sysctl registration,
   locking and bank copies beside the IOKit callers. Review only residual value decisions with their owning port.
 

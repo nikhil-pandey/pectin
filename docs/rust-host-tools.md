@@ -378,6 +378,9 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `99165f7d` the 58 roots, 462 exclusions and 22 fixed inputs resolve. The RTC, NVRAM, HDMI and shared
+IOKit additions are production sources. The changed fixture modules already have test exclusions.
+
 At `3d5dd8f7` the 58 roots, 462 exclusions and 22 fixed inputs resolve. All original C and test paths
 are absent or excluded. The new GPU, CPU, USB, texture and ticket modules belong to production.
 

@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#gpu-and-cpu-reporting-storage-and-render-tickets)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#rtc-nvram-hdmi-and-graphics-storage)
 
 ## Non-negotiable rules
 
@@ -49,7 +49,7 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `3d5dd8f7`](#gpu-and-cpu-reporting-storage-and-render-tickets) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `99165f7d`](#rtc-nvram-hdmi-and-graphics-storage) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -58,10 +58,10 @@ and fresh runtime receipts.
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Six remain. Rust owns the removed EL1, AIR primitive and V3D job adapters. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 1,250 Rust files, including tests |
-| Local builds | At `3d5dd8f7` [Linux ARM64](#gpu-and-cpu-reporting-storage-and-render-tickets) built 359 targets per profile, 325 with nightly Rust ASan and 39 freestanding. Both synthetic drivers linked at `e6bd98c5`. |
+| Rust workspace | 55 packages and 1,257 Rust files, including tests |
+| Local builds | At `85c2e830` [Linux ARM64](#rtc-nvram-hdmi-and-graphics-storage) built 360 targets per profile, 326 with nightly Rust ASan and 39 freestanding. Both synthetic drivers linked at `3877f66b`. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | At `e6bd98c5` both sets shared [525 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 log trampoline and HDMI IRQ acknowledgement. Both synthetic links selected 482 names plus two registration wrappers. Native Wi-Fi still needs the kernelcache. |
+| Driver interfaces | At `3877f66b` both sets shared [522 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 log trampoline, HDMI IRQ acknowledgement and wrap callback setter. Both synthetic links selected 480 names plus two registration wrappers. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -165,6 +165,12 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `3d5dd8f7` · outside `tests/` | 12 | 51 | 315 | 1 | 1,250 |
 | `3d5dd8f7` · under `tests/` | 0 | 13 | 28 | 71 | 0 |
 | `3d5dd8f7` · all paths | 12 | 64 | 343 | 72 | 1,250 |
+| `99165f7d` · outside `tests/` | 12 | 49 | 309 | 1 | 1,257 |
+| `99165f7d` · under `tests/` | 0 | 13 | 28 | 71 | 0 |
+| `99165f7d` · all paths | 12 | 62 | 337 | 72 | 1,257 |
+
+Through `99165f7d` the tree lost 241 C and C++ files and 259 headers and fragments relative to `8b9bac3b`.
+These five extensions fell by 126,016 lines. The 13 C++ fixtures are included in the remaining work.
 
 Through `3d5dd8f7` the tree lost 239 C and C++ files and 253 headers and fragments relative to `8b9bac3b`.
 These five extensions fell by 124,496 lines. The 13 C++ test sources are still in scope.
@@ -315,6 +321,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Move periodic GPU reporting out of the native callback reached from the fan worker.
 - [x] Move the CPU IOReport provider and Apple USB block operations to Rust.
 - [x] Retire the native sampler and TMU helpers and move ticket ownership into Rust.
+- [x] Port the NVRAM and RTC controllers and share the XNU class registration sequence.
+- [x] Port the HDMI lock, reconnect and interrupt callback publication, resource scan and shadow pool.
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
@@ -785,7 +793,8 @@ flowchart TD
     ServiceCases --> ActivityCases["22 · ACT and SD activity, Ethernet and HDMI<br/>HEVC layouts, Mesa packets and compute"]
     ActivityCases --> CoolingCases["22 · RP1 cooling, platform waits and HDMI sessions<br/>AIR arithmetic, compositor and render completion"]
     CoolingCases --> Reports["22 · CPU and GPU reports, USB block I/O and HDMI DMA<br/>Mesa textures and render tickets"]
-    Reports --> Coverage["Remaining workloads and FFI review"]
+    Reports --> ClockService["22 · RTC and NVRAM services, HDMI callbacks<br/>Mesa resource scan and shadow cache"]
+    ClockService --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -1613,6 +1622,7 @@ flowchart TD
     AIR --> PassCases[Block compression, unroll and compiler pool]
     Device --> WindowVectors[Window vectors, layers and video]
     Device --> ReportCases[QPU reports and packet checks]
+    Device --> ClockCases[Startup order, clock and Mesa pipeline fixtures]
     Device --> TicketCases[Render ticket and Mesa texture fixtures]
     Device --> FanCases[Platform polling and audio interruption cases]
     Device --> SDKCases[Darwin interface and HEVC layout checks]
@@ -1738,7 +1748,7 @@ flowchart TD
     class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,EncoderCases,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
-    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases,WindowVectors,ReportCases,QuartzChecks,ServiceFixture,SDKCases,FanCases,TicketCases comparison
+    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases,WindowVectors,ReportCases,QuartzChecks,ServiceFixture,SDKCases,FanCases,TicketCases,ClockCases comparison
     classDef moved fill:#1f6feb,color:#fff
     class El1Native comparison
     class AirNative,CompilerAbi,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
@@ -3045,8 +3055,8 @@ Check manual ownership and return to automatic mode once two stable speeds have 
 ### Phase 11 real-time clock
 
 The baseline at `56574c6` passed the [RTC workload](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/drivers/rtc_host_test.cpp) with ASan and UBSan.
-[IORTC registration](../drivers/rtc/rtc_bcm2712.cpp), locking, sysctls, IORegistry publication and
-[mailbox transport](../platform/bcm2712/vc_mailbox.cpp) remain native. Both original headers are test references.
+At `2012a447` [IORTC registration](../crates/driver-rtc/src/controller.rs), locking, [sysctls](../crates/driver-rtc/src/calendar.rs)
+and IORegistry publication moved to Rust. [The platform](../platform/bcm2712/vc_mailbox.cpp) supplies the channel.
 
 | C++ unit | Rust owner in `crates/driver-rtc/src/` | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -3055,7 +3065,7 @@ The baseline at `56574c6` passed the [RTC workload](https://github.com/nikhil-pa
 | Epoch checks and write limiter | [`clock.rs`](../crates/driver-rtc/src/clock.rs) | ✓ | ✓ | ✓ | — | — |
 | [PMIC clock and calendar offset](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/drivers/rtc/pmic_clock.hpp) | [`clock.rs`](../crates/driver-rtc/src/clock.rs) | ✓ | ✓ | ✓ | — | — |
 
-The [native adapter](../crates/driver-rtc/native/rtc_policy.hpp) supplies synchronous send and failure callbacks.
+The controller exchanges frames directly and records failures after releasing the mailbox lock.
 Rust selects the reads and writes for startup, battery charging and alarm preservation. It validates the time,
 coalesces writes and updates the history only after a successful [mailbox exchange](#storage-networking-and-graphics-after-fb64a6e).
 The driver requires a lock at registration and holds it from sysctl offset conversion through the clock update.
@@ -3243,7 +3253,7 @@ They need no separate `kernel-abi` package.
 
 | C++ unit at `74ba3e3` | Rust owner under `crates/` | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- |
-| [NVRAM bank bounds](../drivers/nvram/nvram_controller.hpp) · `in_bank` | [`driver-nvram/src/bank.rs`](../crates/driver-nvram/src/bank.rs) | ✓ | ✓ | ✓ | — | — |
+| [NVRAM bank bounds](../crates/driver-nvram/src/bank.rs) · `in_bank` | [`driver-nvram/src/bank.rs`](../crates/driver-nvram/src/bank.rs) | ✓ | ✓ | ✓ | — | — |
 | [GPT partition selection](../kernel/runtime/nvstore_ean.cpp) · `find_store_partition` | [`kernel-keystore/src/gpt.rs`](../crates/kernel-keystore/src/gpt.rs) | ✓ | ✓ | ✓ | — | — |
 | [CRC32](../kernel/runtime/nvstore_ean.cpp) · `crc32_update` and `crc32` | [`kernel-keystore/src/crc32.rs`](../crates/kernel-keystore/src/crc32.rs) | ✓ | ✓ | ✓ | — | — |
 | [Journal metadata](../kernel/runtime/nvstore_ean.cpp) · `build_meta` and `meta_valid` | [`kernel-keystore/src/journal.rs`](../crates/kernel-keystore/src/journal.rs) | ✓ | ✓ | ✓ | — | — |
@@ -3259,10 +3269,10 @@ five covered [kernel interfaces](../tests/drivers/run_kpi_tests.sh), [VM identit
 [keystore identity](../tests/drivers/run_keystore_identity_tests.sh), [Bluetooth](../tests/drivers/run_bluetooth_tests.sh)
 and [block storage](../tests/drivers/run_block_tests.sh).
 
-**NVRAM.** The 26B131 device tree's 16 KiB `/chosen/pectin-nvram-bank` matched `nvram-proxy-data`. Both the
-[C++ controller](../drivers/nvram/nvram_controller.cpp) and Rust check five bank ranges at compile time. These
+**NVRAM.** The 26B131 device tree's 16 KiB `/chosen/pectin-nvram-bank` matched `nvram-proxy-data`. The [Rust
+controller](../crates/driver-nvram/src/controller.rs) preserves five compile-time range checks. These
 examples cover a full bank, its final byte, zero length, an offset past the end and an excessive length.
-The [bank interface](../crates/driver-nvram/native/bank.hpp) takes only the offset, length and bank size.
+The controller checks the offset, length and bank size through a direct Rust call.
 Bazel checks formatting, lints and the five compile-time examples for this crate. The existing host suites
 do not exercise controller registration.
 
@@ -4320,7 +4330,7 @@ Neither the 36 hardware-dependent rows nor the two host-only retirements changed
 | --- | --- | --- | --- |
 | 6 · `f9582e1` | [AIR pointer phi stores](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs), [record](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/crates/graphics-air/src/nir/pointer.rs) and [lowering](../crates/graphics-air/src/air2nir/pointer/lower.rs) | Native lookup and NIR builder position. The standalone [pointer fixture](../crates/graphics-air/BUILD.bazel) retains the query and store exports. |
 | 7 · `229e0b4` | [Compositor draws and scanout](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) | [Capacity snapshot](../crates/graphics-compositor/src/draw_plan.rs), [shared check](../crates/graphics-compositor/src/draw_plan_ffi.rs), [blur allocation and fill order](../crates/graphics-compositor/src/drawing/render.rs) | Native frame and slot storage, command encoding and backend submission. The original blur implementation remains available. |
-| 11 · `e0cfc4c` | [RTC reads and writes](../drivers/rtc/rtc_bcm2712.cpp) | [Exchange and diagnostics](../crates/driver-rtc/src/mailbox.rs), [write decisions and history](../crates/driver-rtc/src/clock.rs) | IORTC lock, calendar and publication. The [mailbox](../platform/bcm2712/vc_mailbox.cpp) retains transport readiness, locking, DMA, waits and logging. |
+| 11 · `e0cfc4c` | [RTC reads and writes](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc/rtc_bcm2712.cpp) | [Exchange and diagnostics](../crates/driver-rtc/src/mailbox.rs), [write decisions and history](../crates/driver-rtc/src/clock.rs) | IORTC lock, calendar and publication. The [mailbox](../platform/bcm2712/vc_mailbox.cpp) retains transport readiness, locking, DMA, waits and logging. |
 | 15 · `0e15e3b` | [Ethernet PHY polling](../drivers/ethernet/eth_rp1_macb.cpp) | [MDIO validity, sample interpretation and link changes](../crates/driver-ethernet/src/gem.rs) | Both status reads, conditional register reads, per-access locks, MAC and baud changes, TimeSync and XNU notifications |
 | 15 · `13f9c66` | [Bluetooth firmware startup](../drivers/bluetooth/bluetooth_cyw43455.cpp) | [HCD opcode, length and truncation](../crates/driver-bluetooth/src/hcd.rs), [command replies and baud payloads](../crates/driver-bluetooth/src/h4.rs) | Short-header guard, aligned reads, UART polling, response copy and length, retries, delays and baud changes |
 | 17 · `5450b71` | [NVMe revision and deallocation](../drivers/storage/nvme/nvme_bcm2712.cpp) | [Revision string](../crates/driver-nvme/src/identify.rs) and [discard and unmap batches](../crates/driver-nvme/src/trim.rs) | Per-chunk readiness and bounds, locks, DMA copies, barriers, submission and completion |
@@ -5569,7 +5579,7 @@ from [457 shared driver exports](rust-ffi.md#current-interfaces). Hardware check
 | Phase and change | Native source | Rust owner and handoff |
 | --- | --- | --- |
 | 6 · `d6875c2` | [Mesa options](../crates/graphics-air/native/air_math_abi.c) | [AIR](../crates/graphics-air/src/air2nir/unroll.rs) runs the loop directly. The adapter scopes the 64-iteration option to each borrowed Mesa call. |
-| 11 · `98c9293` | [RTC](../drivers/rtc/rtc_bcm2712.cpp) | [Calendar](../crates/driver-rtc/src/clock.rs) manages conversion, history, reporting and start retries under the native lock. |
+| 11 · `98c9293` | [RTC](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc/rtc_bcm2712.cpp) | [Calendar](../crates/driver-rtc/src/clock.rs) manages conversion, history, reporting and start retries under the native lock. |
 | 5–6 · `53b9fb2` | [Compiler submission](../graphics/compiler/mfcs_pass.h) | [V3D queue](../crates/graphics-v3d/src/iokit/compiler.rs) handles transfer, submission, writers and retirement. Six hooks remain for the [mip fixture](https://github.com/nikhil-pandey/pectin/blob/4f584496719239d68bc6c4fa3ec7067112b216d2/tests/graphics/test_mip_cache.c). |
 | 11 · `0d3b850` | [Power key](../drivers/power/pwrbtn_bcm2712.cpp) | [Button](../crates/driver-power/src/button.rs) combines sampling, counters and the event decision. The adapter publishes the atomic button state and dispatches the event. |
 
@@ -6800,6 +6810,27 @@ plus 40 dispatch bytes, 388 spare), EL2 (8,721 resident), TF-A and three synthet
 19,492 and 19,700 bytes). Five ARM64 Darwin boot-device, startup and storage fixture links resolved all
 symbols. See the [six LLVM scans and callback review](rust-ffi.md#current-interfaces). No tests or hardware
 ran. The private 26B131 kernelcache, full macOS integration and signature checks remain open.
+
+### RTC, NVRAM, HDMI and graphics storage
+
+The [NVRAM](../crates/driver-nvram/README.md) and [RTC](../crates/driver-rtc/README.md) controllers at
+`72cc51c0` and `2012a447` replace `drivers/nvram/nvram_controller.{cpp,hpp}` and `drivers/rtc/rtc_bcm2712.cpp`.
+The two private bank and clock adapter headers also left the tree. The [driver record](rust-driver-audit.md#xnu-controller-registration-and-hdmi-callbacks)
+covers generated method slots, field layouts and the retained sync behavior. HDMI changes through `99165f7d`
+replace `platform/bcm2712/lifetime_mutex.hpp`, move the start request and register windows into Rust and
+preserve the activation and reconnect checks. A nine-byte rate copy can still span a generation change.
+
+At `9184d3b7`, `477a7761` and `3877f66b`, queue storage, release and shadow ownership moved under the
+compiler lock. At `68d0c0e2`, `2c1b2a02`, `e2c69311` and `85c2e830`, [graphics fixtures and resource scans](rust-native-audit.md#mesa-fixtures-and-shadow-storage)
+moved to Rust. This removes `crates/graphics-compiler/native/resource_pass.h` and `graphics/compiler/mfcs_shadow.h`.
+The last shared published baseline before these removals is `d222ae28`.
+
+At `85c2e830` all 360 targets built in each host profile, 326 under nightly Rust ASan and 39 freestanding.
+The optimized build still emitted GCC warnings in legacy Wi-Fi sources. Both synthetic driver modes and
+all five Darwin startup and storage fixture links passed at `3877f66b`. EL1 retained 388 bytes, EL2 used
+8,721 bytes, TF-A built and the synthetic Stage 1 sizes were 18,476, 19,492 and 19,700 bytes. The
+[LLVM and driver audits](rust-ffi.md#current-interfaces) are static evidence. No tests ran. The private
+kernelcache, macOS checks, signature verification and reference Pi remain outstanding.
 
 ### Remaining native work and hardware gates
 
