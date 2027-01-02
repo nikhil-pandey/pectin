@@ -163,26 +163,6 @@ rect_clip(const struct mf_job *job, const struct mf_rect *r, struct mf_rect *o)
    return o->x0 < o->x1 && o->y0 < o->y1;
 }
 
-bool
-reference_job_touches(const struct mf_job *job, const struct mf_rect *rect)
-{
-   struct mf_rect r;
-   if (!cover_usable(job))
-      return true;
-   if (!rect_clip(job, rect, &r))
-      return false;
-   uint32_t st_w, st_h, fw, fh;
-   supertile_grid(job, &st_w, &st_h, &fw, &fh);
-   const int sw = (int)(st_w * job->tile_w), sh = (int)(st_h * job->tile_h);
-   for (int y = r.y0 / sh; y <= (r.y1 - 1) / sh; y++)
-      for (int x = r.x0 / sw; x <= (r.x1 - 1) / sw; x++) {
-         const uint32_t b = (uint32_t)y * fw + (uint32_t)x;
-         if (job->cover_touch[b / 32] & (1u << (b % 32)))
-            return true;
-      }
-   return false;
-}
-
 static void
 touch_supertiles(struct mf_job *job, const struct mf_rect *touch, uint32_t ntouch)
 {
@@ -283,27 +263,6 @@ reference_job_cover(struct mf_job *job, const struct mf_rect *touch, uint32_t nt
                job->cover_full[b / 32] |= 1u << (b % 32);
          }
    }
-}
-
-uint64_t
-reference_job_render_px(const struct mf_job *job)
-{
-   if (!job->render_bbox_only || job->load != MF_LOAD_LOAD)
-      return (uint64_t)job->width * job->height;
-   if (job->bb_x1 <= job->bb_x0 || job->bb_y1 <= job->bb_y0)
-      return 0;
-   if (!cover_usable(job))
-      return (uint64_t)(job->bb_x1 - job->bb_x0) * (job->bb_y1 - job->bb_y0);
-   uint32_t st_w, st_h, fw, fh;
-   supertile_grid(job, &st_w, &st_h, &fw, &fh);
-   const uint32_t sw = st_w * job->tile_w, sh = st_h * job->tile_h;
-   uint64_t px = 0;
-   for (uint32_t b = 0; b < fw * fh; b++)
-      if (job->cover_touch[b / 32] & (1u << (b % 32))) {
-         const uint32_t x = b % fw * sw, y = b / fw * sh;
-         px += (uint64_t)(x + sw < job->width ? sw : job->width - x) * (y + sh < job->height ? sh : job->height - y);
-      }
-   return px;
 }
 
 void

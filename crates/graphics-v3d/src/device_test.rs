@@ -263,5 +263,6 @@ fn probes_buffers_counters_and_trace() {
     // Run dispatches and transfers in sequence with the frame workload.
     // They drain the same process-wide counters after each measurement.
     crate::compute_ffi::tests::run(&mut self::gpu());
+    crate::job_ffi::render::tests::run(&gpu);
     layout::run(&gpu);
 }

@@ -1,6 +1,7 @@
 /* Mesa inline helpers, generated packers and compile-time ABI checks.
  * Rust supplies resolved addresses and checks submission handles independently. */
 #include "mfv3d.h"
+#include "grid.h"
 #include "broadcom/compiler/v3d_compiler.h"
 #include "job_packets.h"
 #include <stddef.h>
@@ -20,6 +21,42 @@
    _Static_assert(sizeof(struct type) == bytes && _Alignof(struct type) == alignment, #type)
 #define FIELD(type, field, offset) \
    _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
+
+_Static_assert(sizeof(PectinGrid) == 16 && _Alignof(PectinGrid) == 4, "supertile grid");
+_Static_assert(offsetof(PectinGrid, width) == 0 && offsetof(PectinGrid, height) == 4 &&
+               offsetof(PectinGrid, columns) == 8 && offsetof(PectinGrid, rows) == 12, "grid fields");
+
+LAYOUT(mf_rect, 16, 4);
+LAYOUT(mf_cl, 40, 8);
+FIELD(mf_cl, size, 32);
+LAYOUT(mf_job_pool, 56, 8);
+FIELD(mf_job_pool, tiles, 40);
+LAYOUT(mf_zs_target, 48, 8);
+FIELD(mf_zs_target, load, 44);
+LAYOUT(mf_rt_target, 128, 8);
+FIELD(mf_rt_target, clear, 48);
+FIELD(mf_rt_target, resolve, 80);
+FIELD(mf_rt_target, layer_stride, 120);
+LAYOUT(mf_job, 2160, 8);
+FIELD(mf_job, bcl, 24);
+FIELD(mf_job, indirect, 104);
+FIELD(mf_job, bcl_bo, 144);
+FIELD(mf_job, bos, 184);
+FIELD(mf_job, bo_count, 696);
+FIELD(mf_job, color, 704);
+FIELD(mf_job, copy, 792);
+FIELD(mf_job, zs, 840);
+FIELD(mf_job, has_zs, 936);
+FIELD(mf_job, load, 952);
+FIELD(mf_job, width, 972);
+FIELD(mf_job, failed, 1000);
+FIELD(mf_job, perf_sync_bytes, 1008);
+FIELD(mf_job, bb_x0, 1032);
+FIELD(mf_job, cover_touch, 1056);
+FIELD(mf_job, general, 1120);
+FIELD(mf_job, rt, 1128);
+FIELD(mf_job, counting, 2152);
+FIELD(mf_job, layers, 2156);
 
 LAYOUT(mf_block, 2, 1);
 LAYOUT(mf_surface, 40, 8);

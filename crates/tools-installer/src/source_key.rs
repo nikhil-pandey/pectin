@@ -198,6 +198,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/graphics-v3d/src/device_test/compute.rs",
     "crates/graphics-v3d/src/device_test/compute_packets.rs",
     "crates/graphics-v3d/src/device_test/counters.rs",
+    "crates/graphics-v3d/src/device_test/coverage.rs",
     "crates/graphics-v3d/src/device_test/draw.rs",
     "crates/graphics-v3d/src/device_test/draw_binning.rs",
     "crates/graphics-v3d/src/device_test/draw_inputs.rs",

@@ -90,6 +90,16 @@ every mip and submission word, including untouched words on refusal. Each transf
 to check both synchronized and skipped bytes. The workload shares the same Rust operations as the compiler's
 native mip-cache check and the standalone TFU fixture.
 
+## Supertile coverage and submissions
+
+The [coverage workload](src/device_test/coverage.rs) compares the original [grid](https://github.com/nikhil-pandey/pectin/blob/83634774/graphics/v3d/grid.h)
+and [job cases](https://github.com/nikhil-pandey/pectin/blob/83634774/tests/graphics/job_parity.c).
+It checks all 256 × 256 input pairs with both budgets and computes pixel intersections for 20 combinations of
+frame size and tile width. It verifies copy bounds, both coverage masks, part merges, the two command-space
+limits, depth attachment, buffer aliases and pool cleanup. Two 64-buffer submissions check the complete
+568-byte record and combined synchronization totals. The native fixed-function workload still uses
+the prepared archive's grid entry.
+
 ## Queue ordering
 
 The [queue workload](src/iokit/sys/tests.rs) in `//crates/graphics-v3d:iokit_test` ports the

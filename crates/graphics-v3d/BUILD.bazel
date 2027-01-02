@@ -262,6 +262,7 @@ rust_test(
         "src/device_test/compute.rs",
         "src/device_test/compute_packets.rs",
         "src/device_test/counters.rs",
+        "src/device_test/coverage.rs",
         "src/device_test/draw.rs",
         "src/device_test/draw_binning.rs",
         "src/device_test/draw_inputs.rs",

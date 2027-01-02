@@ -72,6 +72,7 @@ pub(crate) struct Pool {
 }
 
 #[repr(C)]
+#[cfg_attr(native_device_test, derive(Clone))]
 pub(crate) struct Job {
     pub store_bounds: Rect,
     pub dev: *mut Device,
@@ -156,6 +157,20 @@ const _: () = {
     assert!(offset_of!(Job, counting) == 2152 && offset_of!(Job, layers) == 2156);
 };
 
+#[cfg(native_device_test)]
+impl From<[i32; 4]> for Rect {
+    fn from([x0, y0, x1, y1]: [i32; 4]) -> Self {
+        Self { x0, y0, x1, y1 }
+    }
+}
+
+#[cfg(native_device_test)]
+impl From<Rect> for [i32; 4] {
+    fn from(r: Rect) -> Self {
+        [r.x0, r.y0, r.x1, r.y1]
+    }
+}
+
 impl Rect {
     fn intersects(self, other: Self) -> bool {
         self.x0 < other.x1 && other.x0 < self.x1 && self.y0 < other.y1 && other.y0 < self.y1
@@ -193,6 +208,7 @@ struct Supertiles {
     width: i32,
     height: i32,
     columns: u32,
+    #[cfg(any(native_device_test, not(test)))]
     rows: u32,
 }
 
@@ -209,6 +225,7 @@ impl Supertiles {
             width: (grid.width * job.tile_w) as i32,
             height: (grid.height * job.tile_h) as i32,
             columns: grid.columns,
+            #[cfg(any(native_device_test, not(test)))]
             rows: grid.rows,
         }
     }
@@ -269,6 +286,7 @@ impl Job {
         self.cover_touch[index as usize / 32] & (1 << (index % 32)) != 0
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     pub(crate) fn touches(&self, rect: Rect) -> bool {
         let tiles = Supertiles::new(self);
         tiles.intersecting(rect).any(|index| self.touched(index))
@@ -310,6 +328,7 @@ impl Job {
         }
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     pub(crate) fn render_pixels(&self) -> u64 {
         if !self.render_bbox_only || self.load != LOAD {
             return u64::from(self.width) * u64::from(self.height);

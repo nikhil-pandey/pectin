@@ -69,7 +69,6 @@ cc_test(
     name = "job_parity",
     size = "small",
     srcs = [
-        "grid_cases.h",
         "job_packets.h",
         "job_parity.c",
         "job_reference.inc",

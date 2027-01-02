@@ -602,12 +602,8 @@ bool mf_job_call(struct mf_job *job, struct mf_job *part);
 #define MF_PART_FAILED UINT64_MAX
 /* pixel rectangles (x1, y1 exclusive) of the draw just encoded. 'touch' holds every pixel the draw can
  * write; each 'full' rectangle is written completely, with every channel, whatever was there before. */
-/* Whether the draws so far can have changed a pixel of 'r' (a supertile around it, or true when unknown) */
-bool mf_job_touches(const struct mf_job *job, const struct mf_rect *r);
 void mf_job_cover(struct mf_job *job, const struct mf_rect *touch, uint32_t ntouch,
                   const struct mf_rect *full, uint32_t nfull);
-/* pixels of the target the job will load or store, as encoded so far */
-uint64_t mf_job_render_px(const struct mf_job *job);
 /* Attach depth and stencil after mf_job_begin* and before mf_job_end.
  * Targets are depth (or packed depth/stencil), then separate stencil.
  * Transient aspects have no backing, load or store. */
@@ -637,8 +633,6 @@ bool mf_job_begin_depth_only(struct mf_device *dev, struct mf_job *job, struct m
                              const struct mf_surface *zs, enum mf_load_action zs_load,
                              bool zs_store, float clear_depth, uint8_t clear_stencil);
 void mf_job_pool_finish(struct mf_device *dev, struct mf_job_pool *pool);
-/* Room left in the job's control lists, to decide when to split a batch. */
-bool mf_job_has_room(const struct mf_job *job, uint32_t bcl_bytes, uint32_t indirect_bytes);
 
 struct mf_vertex_buffer {
    struct mf_bo *bo;

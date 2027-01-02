@@ -6,9 +6,13 @@ use crate::job::Surface;
 use crate::job::render::{DepthTarget, Job, Pool, Rect, Sync};
 use core::ptr::null_mut;
 
-// SAFETY: Only the job and fixed draw comparisons call graphics/v3d/grid.h.
+#[cfg(native_device_test)]
+#[path = "../device_test/coverage.rs"]
+pub(crate) mod tests;
+
+// SAFETY: The fixed draw workload calls graphics/v3d/grid.h.
 // Both production encoders use the layout crate directly.
-#[cfg(any(test, feature = "prepared-test"))]
+#[cfg(feature = "prepared-test")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_grid(x: u32, y: u32, budget: u32) -> pectin_graphics_layout::Grid {
     pectin_graphics_layout::Grid::new(x, y, budget)
@@ -59,27 +63,6 @@ pub(super) unsafe fn add_buffer(job: &mut Job, bo: *mut Buffer) {
     } else {
         job.failed = true;
     }
-}
-
-/// # Safety
-/// Supply an exclusive initialized job and a retained BO. The caller keeps
-/// referenced buffers live through submission and GPU completion.
-// SAFETY: mfv3d_cl.h's generated relocation callback targets this symbol.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_add_bo(job: *mut Job, bo: *mut Buffer) {
-    // SAFETY: Packet emission serializes job changes and retains all BOs.
-    unsafe { add_buffer(&mut *job, bo) }
-}
-
-/// # Safety
-/// Lend an initialized job and its two control lists for the call.
-// SAFETY: Unique mfv3d.h entry point, reading only control-list metadata.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_has_room(job: *const Job, bcl: u32, indirect: u32) -> bool {
-    // SAFETY: The job is shared and stable for this query.
-    unsafe { &*job }.has_room(bcl, indirect)
 }
 
 /// # Safety
@@ -303,17 +286,8 @@ unsafe fn release_pool(dev: *mut Device, pool: *mut Pool) {
 }
 
 /// # Safety
-/// Lend the initialized job and one readable rectangle for the call.
-// SAFETY: Unique mfv3d.h query for standalone callers and job_parity.c.
-#[cfg(any(test, not(feature = "hosted")))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_touches(job: *const Job, rect: *const Rect) -> bool {
-    // SAFETY: Both inputs stay live and immutable for this query.
-    unsafe { touches(&*job, rect) }
-}
-
-/// # Safety
 /// Supply a readable rectangle if this job has usable tile coverage.
+#[cfg(any(native_device_test, not(test)))]
 pub(crate) unsafe fn touches(job: &Job, rect: *const Rect) -> bool {
     // SAFETY: Only read the caller's rectangle when coverage is available.
     !job.cover_usable() || job.touches(unsafe { rect.read() })
@@ -352,17 +326,6 @@ pub(crate) unsafe fn cover(
         let (touch, full) = unsafe { (rectangles(touch, ntouch), rectangles(full, nfull)) };
         job.cover(touch, full);
     }
-}
-
-/// # Safety
-/// Lend a stable initialized job for this query.
-// SAFETY: Unique mfv3d.h coverage query.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_render_px(job: *const Job) -> u64 {
-    // SAFETY: The immutable job borrow ends before return.
-    let job = unsafe { &*job };
-    job.render_pixels()
 }
 
 /// # Safety
@@ -424,36 +387,6 @@ unsafe extern "C" fn mf_job_copy_only(
 ) -> bool {
     // SAFETY: Forward the caller's borrows unchanged.
     unsafe { copy_target(job, copy, rects, count, true) }
-}
-
-/// # Safety
-/// Lend two distinct, exclusive initialized jobs after mf_job_call has
-/// checked compatible grids, attachments and a nonempty part bounding box.
-// SAFETY: Only exposed for comparison against the original coverage logic.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_v3d_merge_coverage(job: *mut Job, part: *mut Job) {
-    // SAFETY: The parent encoder owns both the caller and called list.
-    let (job, part) = unsafe { (&mut *job, &mut *part) };
-    job.merge_coverage(part);
-}
-
-/// # Safety
-/// Supply an exclusively owned, successfully encoded job and the separate
-/// zeroed submit record from mf_job_end. Its control-list BOs are exclusively
-/// writable until submission. Every referenced BO must have live metadata
-/// through GPU completion. No mapping is accessed here.
-// SAFETY: Only test builds expose this private entry point for comparison.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_v3d_finish_submission(
-    job: *mut Job,
-    submit: *mut SubmitCl,
-    bcl_start: u32,
-    bcl_end: u32,
-) -> bool {
-    // SAFETY: Both descriptors are initialized and exclusively lent.
-    unsafe { finish_submission(&mut *job, &mut *submit, bcl_start, bcl_end) }
 }
 
 /// # Safety
