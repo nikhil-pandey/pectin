@@ -9,7 +9,7 @@ use crate::shadow::{self, BufferPool, CAPACITY, Key, MipStore, POOL_CAPACITY, Re
 use core::ffi::{CStr, c_void};
 use core::mem::offset_of;
 use core::ptr::{self, NonNull};
-use pectin_graphics_layout::transfer::Buffer as Bo;
+use pectin_graphics_layout::transfer::{Buffer as Bo, Surface};
 use pectin_graphics_v3d::compiler as v3d;
 
 type Buffer = *mut c_void;
@@ -26,14 +26,6 @@ pub(crate) struct Ops {
     free: unsafe extern "C" fn(*mut c_void),
 }
 
-#[repr(C)]
-pub(crate) struct Mip {
-    store: MipStore,
-    root: *const Texture,
-    format: u32,
-    handle: u32,
-}
-
 pub(crate) struct Hold {
     pub(super) entry: *mut *mut Entry,
     pub(super) buffer: *mut Buffer,
@@ -45,9 +37,6 @@ const _: () = {
     assert!(offset_of!(Ops, bytes) == 16 && offset_of!(Ops, pool) == 24);
     assert!(offset_of!(Ops, pooled) == 32 && offset_of!(Ops, ready) == 40);
     assert!(offset_of!(Ops, device) == 48 && offset_of!(Ops, free) == 56);
-    assert!(size_of::<Mip>() == 176 && align_of::<Mip>() == 8);
-    assert!(offset_of!(Mip, store) == 0 && offset_of!(Mip, root) == 160);
-    assert!(offset_of!(Mip, format) == 168 && offset_of!(Mip, handle) == 172);
 };
 
 #[derive(Clone, Copy)]
@@ -253,13 +242,13 @@ impl<'a> Cache<'a> {
     }
 
     /// # Safety
-    /// A non-null root describes a live, initialized, immutable texture
-    /// disjoint from the cache for this call.
-    pub(crate) unsafe fn store_mip(self, mut mip: Mip) {
-        // SAFETY: Read only the retained root, if present.
-        let key = unsafe { mip.root.as_ref() }
-            .map(|root| Key::new(root, mip.format))
-            .unwrap_or_default();
+    /// Retain the stored buffer and a disjoint immutable root through
+    /// cache invalidation. The caller has selected a stored mip level.
+    pub(crate) unsafe fn store_mip(self, surface: &Surface, root: &Texture, generation: u64) {
+        // SAFETY: This stored mip owns a live destination buffer.
+        let handle = unsafe { (*surface.bo).handle };
+        let key = Key::new(root, surface.format);
+        let mut store = MipStore::new(surface, root, generation);
         // SAFETY: Each active pointer identifies distinct, aligned metadata.
         // Pinned readers cannot access it under the lock. The iterator and
         // its borrows expire before removal can compact or free entries.
@@ -269,7 +258,7 @@ impl<'a> Cache<'a> {
                 // SAFETY: The live prefix is exclusive for this iteration.
                 unsafe { entry.as_mut() }
             });
-        let plan = cache::store_mip(entries, mip.handle, &key, &mut mip.store);
+        let plan = cache::store_mip(entries, handle, &key, &mut store);
         self.remove(plan);
     }
 

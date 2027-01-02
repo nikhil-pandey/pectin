@@ -1,15 +1,9 @@
 //! Render and compute views of the same raster allocation. Check every TFU
 //! source address, including copies deferred by a pinned or aborted reader.
-use super::{Cache, Fixture, Pass, RGBA8_UNORM, Surface, Texture, acquisition};
-use crate::shadow_ffi::{Compute, Output, storage::Mip};
+use super::{Cache, Fixture, Pass, RGBA8_UNORM, Texture, acquisition};
+use crate::shadow_ffi::{Compute, Output};
 use core::ptr;
 use pectin_graphics_layout::transfer::{Buffer, raster_surface};
-
-// SAFETY: compiler_abi.c uses the same native store projection as render
-// completion. The returned root pointer is borrowed only during store_mip.
-unsafe extern "C" {
-    fn pectin_mip_store(surface: &Surface, texture: &Texture, generation: u64) -> Mip;
-}
 
 struct View<'a> {
     slot: Compute,
@@ -52,7 +46,7 @@ impl Chain {
         );
         // SAFETY: The source allocation and root descriptor stay live and
         // immutable through this locked store. Publish the generation last.
-        unsafe { cache.store_mip(pectin_mip_store(&surface, texture, texture.generation + 1)) };
+        unsafe { cache.store_mip(&surface, texture, texture.generation + 1) };
         texture.generation += 1;
     }
 

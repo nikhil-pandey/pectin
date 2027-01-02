@@ -34,6 +34,16 @@ const _: () = {
 
 impl RenderQueue {
     /// # Safety
+    /// Hold the compiler lock so the active client cannot be replaced.
+    pub unsafe fn queued_compute(&self) -> bool {
+        // SAFETY: A non-null slot retains the client's queue capability.
+        unsafe {
+            let client = *self.client;
+            !client.is_null() && (*client).queued_compute
+        }
+    }
+
+    /// # Safety
     /// Hold the compiler lock and retain the active client, if any. The
     /// render count can change independently of the compiler lock.
     pub unsafe fn compute_overlap(&self) -> (bool, bool) {

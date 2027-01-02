@@ -46,7 +46,7 @@ type DamageSink = [usize; 4];
 
 #[repr(C)]
 pub(super) struct Output {
-    sid: u32,
+    pub(super) sid: u32,
     handle: u32,
     width: u32,
     height: u32,

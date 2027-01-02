@@ -64,7 +64,6 @@ pub enum Status {
     DepthStencilMemory,
 }
 
-#[repr(C)]
 pub struct Pass {
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -74,7 +73,7 @@ pub struct Pass {
     pub(crate) has_depth: bool,
     pub(crate) has_stencil: bool,
     pub(crate) zs_on: bool,
-    status: Status,
+    pub(crate) status: Status,
 }
 
 impl Pass {
@@ -432,8 +431,7 @@ pub(crate) trait Formats {
     }
 }
 
-#[cfg(not(feature = "comparison"))]
-const TEX_2D: u8 = 0;
+pub(crate) const TEX_2D: u8 = 0;
 
 impl Texture {
     // Key prediction supplies a zeroed 2D binding. A single row also
@@ -481,16 +479,6 @@ impl Texture {
 const _: () = {
     assert!(size_of::<Diagnostic>() == 192 && align_of::<Diagnostic>() == 1);
     assert!(offset_of!(Diagnostic, text) == 0);
-    assert!(size_of::<Pass>() == 24 && align_of::<Pass>() == 4);
-    assert!(offset_of!(Pass, width) == 0);
-    assert!(offset_of!(Pass, height) == 4);
-    assert!(offset_of!(Pass, samples) == 8);
-    assert!(offset_of!(Pass, layers) == 12);
-    assert!(offset_of!(Pass, zs_format) == 16);
-    assert!(offset_of!(Pass, has_depth) == 17);
-    assert!(offset_of!(Pass, has_stencil) == 18);
-    assert!(offset_of!(Pass, zs_on) == 19);
-    assert!(offset_of!(Pass, status) == 20);
     assert!(size_of::<Attachment>() == 96 && align_of::<Attachment>() == 8);
     assert!(offset_of!(Attachment, pixel_format) == 0);
     assert!(offset_of!(Attachment, handle) == 4);

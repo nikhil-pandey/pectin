@@ -134,7 +134,6 @@ pub struct Key {
     pub(crate) level_pitch: [u32; LEVELS],
 }
 
-#[repr(C)]
 pub struct MipStore {
     next_generation: u64,
     offset: u32,
@@ -146,6 +145,27 @@ pub struct MipStore {
     raster: u32,
     level_width: [u32; LEVELS],
     level_height: [u32; LEVELS],
+}
+
+impl MipStore {
+    pub(crate) fn new(
+        surface: &pectin_graphics_layout::transfer::Surface,
+        root: &Texture,
+        next_generation: u64,
+    ) -> Self {
+        Self {
+            next_generation,
+            offset: surface.offset,
+            stride: surface.stride,
+            width: surface.width,
+            height: surface.height,
+            layers: root.layers,
+            is_2d: u32::from(root.kind == crate::pass::TEX_2D),
+            raster: u32::from(surface.tiling == image::RASTER),
+            level_width: [0; LEVELS],
+            level_height: [0; LEVELS],
+        }
+    }
 }
 
 pub fn dirty_for_view(dirty: u32, levels: u32) -> u32 {
@@ -485,12 +505,6 @@ const _: () = {
     assert!(offset_of!(Key, width) == 12 && offset_of!(Key, height) == 16);
     assert!(offset_of!(Key, format) == 20 && offset_of!(Key, levels) == 24);
     assert!(offset_of!(Key, level_offset) == 28 && offset_of!(Key, level_pitch) == 88);
-    assert!(size_of::<MipStore>() == 160 && align_of::<MipStore>() == 8);
-    assert!(offset_of!(MipStore, next_generation) == 0 && offset_of!(MipStore, offset) == 8);
-    assert!(offset_of!(MipStore, stride) == 12 && offset_of!(MipStore, width) == 16);
-    assert!(offset_of!(MipStore, height) == 20 && offset_of!(MipStore, layers) == 24);
-    assert!(offset_of!(MipStore, is_2d) == 28 && offset_of!(MipStore, raster) == 32);
-    assert!(offset_of!(MipStore, level_width) == 36 && offset_of!(MipStore, level_height) == 96);
     assert!(size_of::<Slot>() == 32 && align_of::<Slot>() == 8);
     assert!(offset_of!(Slot, lru_tick) == 0 && offset_of!(Slot, handle) == 8);
     assert!(offset_of!(Slot, offset) == 12 && offset_of!(Slot, surface_id) == 16);

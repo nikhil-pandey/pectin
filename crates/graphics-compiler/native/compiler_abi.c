@@ -3142,19 +3142,6 @@ shadow_cache_invalidate_locked(uint32_t handle, uint32_t sid)
    pectin_cache_invalidate(&rp_cache_ops, handle, sid);
 }
 
-static struct pectin_cache_mip
-shadow_cache_mip(const struct mf_surface *rt, const struct mfcs_texture *root, uint64_t next_gen)
-{
-   return (struct pectin_cache_mip){
-      .store = {
-         .next_gen = next_gen, .offset = rt->offset, .stride = rt->stride,
-         .width = rt->width, .height = rt->height, .layers = root ? root->layers : 0,
-         .is_2d = root && root->kind == MFCS_TEX_2D, .raster = rt->tiling == MF_TILING_RASTER,
-      },
-      .root = root, .format = rt->format, .handle = rt->bo->handle,
-   };
-}
-
 void
 mfcs_invalidate_bo(uint32_t handle)
 {
@@ -3533,37 +3520,6 @@ mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
    pectin_track_output(&ps->output, output, ps->nrt, &ps->rts[0].surf.bo);
 }
 
-static struct pectin_share
-rp_share_state(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   return (struct pectin_share){
-      .surface = ps->share, .writes_memory = ps->writes_memory, .failed = ps->failed,
-   };
-}
-
-static struct pectin_queue
-rp_queue_state(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   return (struct pectin_queue){
-      .job = rp_job_shape(ps), .ticket = ps->ticket != NULL, .queued_compute = g_kio_used && g_kio_used->queued_compute,
-      .output = &ps->output, .target = ps->job.rt[0].surf.bo,
-   };
-}
-
-static struct pectin_recording
-rp_recording(void *data)
-{
-   struct mfrp_pass *ps = data;
-   return (struct pectin_recording){
-      .job = &ps->job, .gpu_us = &ps->gpu_us, .draws_done = &ps->draws_done,
-      .receipt = &ps->receipt, .shared = &ps->shared, .post = &ps->post_sync,
-      .job_buffers = &ps->job.bo_count, .jobs = &ps->njobs,
-      .width = ps->width, .height = ps->height, .target = &ps->rts[0].surf.bo,
-   };
-}
-
 static void
 rp_in_flight(struct mfrp_pass *ps)
 {
@@ -3592,22 +3548,6 @@ rp_publish_submission(void *data, const struct mf_submit_cl *commands)
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    if (g_log) logf_("mfrp: submitted with %u pending renders", (unsigned)in_flight_count);
 #endif
-}
-
-static struct pectin_preserve
-rp_preserve(void *data)
-{
-   struct mfrp_pass *ps = data;
-   struct pectin_preserve state = {.colors = ps->job.rt, .count = ps->job.nrt};
-   if (ps->zs_on) {
-      state.next = ps->zs;
-      state.scratch = &ps->zs_scratch;
-      state.plan = (struct pectin_pass){
-         .width = ps->width, .height = ps->height, .samples = ps->samples, .layers = ps->layers,
-         .zs_format = ps->zs_fmt, .has_depth = ps->has_depth, .has_stencil = ps->has_stencil, .zs_on = true,
-      };
-   }
-   return state;
 }
 
 #ifdef PECTIN_DEPTH_STENCIL_TEST
@@ -3724,14 +3664,8 @@ mfrp_pass_count_at(struct mfrp_pass *ps, uint32_t offset, int boolean, char *err
    return ok;
 }
 
-static struct pectin_visibility
-rp_visibility(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   _Static_assert(RP_MAX_COUNTERS == 32768 && RP_BO_COUNTERS == 1024 && RP_COUNTER_BYTES == 65536,
-                  "Rust visibility block layout");
-   return (struct pectin_visibility){ps->vis_mode, ps->vis_bo, ps->vis_results, ps->vis_add};
-}
+_Static_assert(RP_MAX_COUNTERS == 32768 && RP_BO_COUNTERS == 1024 && RP_COUNTER_BYTES == 65536,
+               "Rust visibility block layout");
 
 /* One invocation of mfrp_draw. Each stencil subdraw gets a fresh key,
  * upload table and V3D record. No native pointer escapes through Rust. */
@@ -4114,36 +4048,10 @@ mfrp_ws_bound_draws(struct mfrp_pass *ps, mfrp_ws_lookup lookup, void *ctx)
    (void)pectin_bound_draws(&bounds);
 }
 
-static struct pectin_colors
-rp_color_state(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   return (struct pectin_colors){rp_job_shape(ps), ps->failed, ps->rts, ps->output.sid};
-}
-
-static struct pectin_cache_mip
-rp_cache_mip(void *data, uint32_t index, const struct mfcs_texture *root, uint64_t next_gen)
-{
-   const struct mfrp_pass *ps = data;
-   return shadow_cache_mip(&ps->rts[index].surf, root, next_gen);
-}
-
-static struct pectin_depth
-rp_depth_state(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   return (struct pectin_depth){ps->job.zs, ps->zs_scratch};
-}
-
 const struct pectin_completion_ops pectin_completion_ops = {
-   .log = logf_,
    .copies = { .status = rp_copy_status, .reader = rp_copy_reader },
    .submit = rp_in_flight,
-   .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,
-   .preserve = rp_preserve,
-   .colors = rp_color_state, .mip = rp_cache_mip,
-   .depth = rp_depth_state, .visibility = rp_visibility,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    .fail_ticket = rp_fail_ticket,
 #endif
@@ -4256,12 +4164,6 @@ pectin_mip_target(struct mfrp_pass *ps, struct mf_surface surface, struct mf_rec
    ps->rts[0] = (struct mf_rt_target){.surf = surface, .load = MF_LOAD_LOAD, .store = true};
    ps->job.rt[0] = ps->rts[0];
    ps->job.store_bounds = bounds;
-}
-
-struct pectin_cache_mip
-pectin_mip_store(const struct mf_surface *surface, const struct mfcs_texture *texture, uint64_t generation)
-{
-   return shadow_cache_mip(surface, texture, generation);
 }
 
 struct pectin_mip_pipeline

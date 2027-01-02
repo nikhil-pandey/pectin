@@ -450,6 +450,34 @@ pub unsafe fn job_draw_count(job: *const c_void) -> u32 {
 }
 
 /// # Safety
+/// Keep the locked recording alive through the diagnostic snapshot.
+#[cfg(not(test))]
+pub unsafe fn job_buffer_count(job: *const c_void) -> u32 {
+    // SAFETY: Encoding failures retain the count of registered buffers.
+    unsafe { (*job.cast::<Job>()).bo_count }
+}
+
+/// # Safety
+/// Supply a live job under the compiler lock. Retain its optional buffer
+/// through the output tracking check.
+#[cfg(not(test))]
+pub unsafe fn job_first_buffer(job: *const c_void) -> *const Buffer {
+    // SAFETY: Empty attachments also have an initialized first slot.
+    unsafe { (*job.cast::<Job>()).rt[0].surf.bo }
+}
+
+/// # Safety
+/// Keep the submitted job and its depth and stencil attachments live.
+#[cfg(not(test))]
+pub unsafe fn job_aspects(
+    job: *const c_void,
+) -> [pectin_graphics_layout::transfer::DepthTarget; 2] {
+    // SAFETY: The submitted pair remains stable through publication, even
+    // if the compositor is updating the pass receipt on a different thread.
+    unsafe { (*job.cast::<Job>()).zs }
+}
+
+/// # Safety
 /// Supply a live locked job after all coverage updates have completed.
 #[cfg(not(test))]
 pub unsafe fn job_bounds(job: *const c_void) -> [u32; 4] {

@@ -8,7 +8,7 @@ pub(crate) use pectin_graphics_layout::transfer::{
 
 pub(crate) fn invalidations(
     pair: &[Aspect; 2],
-    scratch: &[*mut core::ffi::c_void; 2],
+    scratch: &[*mut pectin_graphics_layout::transfer::Buffer; 2],
 ) -> [Option<*mut pectin_graphics_layout::transfer::Buffer>; 2] {
     let mask = |[depth, stencil]: [bool; 2]| u8::from(depth) | (u8::from(stencil) << 1);
     let stores = mask(pair.map(|target| target.store));
@@ -31,8 +31,8 @@ pub(crate) fn load_colors(colors: &mut [Color; 8], count: u32, jobs: u32) {
 }
 
 // Intermediate jobs store the samples. Only the last job resolves them.
-pub(crate) fn preserve_colors(colors: &mut [Color; 8], count: u32) {
-    for color in colors.iter_mut().take(count as usize) {
+pub(crate) fn preserve_colors(colors: &mut [Color]) {
+    for color in colors {
         if !color.surf.bo.is_null() {
             color.store = true;
         }

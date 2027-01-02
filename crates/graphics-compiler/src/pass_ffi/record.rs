@@ -116,6 +116,22 @@ const _: () = {
 };
 
 impl Record {
+    /// # Safety
+    /// The compiler lock must retain this recording and its current job.
+    pub(super) unsafe fn shape(pass: *const Self) -> crate::resources::Job {
+        // SAFETY: Read only the immutable attachment counts and the current
+        // job number. A compositor receipt may be published concurrently.
+        unsafe {
+            crate::resources::Job {
+                targets: (*pass).nrt,
+                samples: (*pass).samples,
+                layers: (*pass).layers,
+                jobs: (*pass).njobs,
+                depth_stencil: (*pass).zs_on,
+            }
+        }
+    }
+
     pub(super) fn allocate() -> Option<NonNull<Self>> {
         // SAFETY: All fields admit zero bits, including the optional
         // callback and initially empty job. The final owner uses free.
