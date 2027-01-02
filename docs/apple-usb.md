@@ -42,8 +42,12 @@ and mask from `d70ea55f`. The [pre-MMU helper](../crates/platform-rp1/src/stage1
 `kernel/shim/usb_bridge.cpp` at `1d1bf1e6`, including the two adjacent BARs and the four-byte alignment
 of the parent cells. The driver retains the corresponding [window constants](../drivers/usb/apple_usb_bridge.hpp).
 The [DMA planner](../crates/driver-usb/src/dma.rs) translates the segment, page and capacity decisions from
-[the C++ adapter](../drivers/usb/apple_usb_dma.cpp) at `0fdb947d`. The adapter retains descriptor calls,
-address translation, cache maintenance and barriers.
+[the C++ adapter](../drivers/usb/apple_usb_dma.cpp) at `0fdb947d`. The Rust segment traversal and
+[cache maintenance](../crates/driver-usb/src/cache.rs) translate the
+[adapter at `96b915a6`](https://github.com/nikhil-pandey/pectin/blob/96b915a67d8af403fa5d9c61bbafd399ac787e1e/drivers/usb/apple_usb_dma.cpp)
+under the same Cam396 Project Malum MIT license. They preserve the device aperture, page splits, cache line
+size, barrier order and cache-mode callback between invalidations. The native adapter retains the Apple
+descriptor interface, mapping callbacks and logging.
 
 | Project Malum | Pectin |
 | --- | --- |

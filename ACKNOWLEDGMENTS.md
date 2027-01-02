@@ -51,7 +51,10 @@ from [Pectin’s Python builder](platform/device-tree/usb_bridge.py) at `78de17a
 translates `kernel/shim/usb_bridge.cpp` at `1d1bf1e6` and retains the USB window layout and Cam396’s
 [Project Malum attribution](docs/apple-usb.md#source-and-credit). The [Rust DMA range planner](crates/driver-usb/src/dma.rs)
 translates segment clipping, page splitting and allocation rounding from [the USB adapter](drivers/usb/apple_usb_dma.cpp)
-at `0fdb947d` under the same credit and license.
+at `0fdb947d` under the same credit and license. The Rust DMA traversal and
+[cache operations](crates/driver-usb/src/cache.rs) continue that adaptation from
+[`96b915a6`](https://github.com/nikhil-pandey/pectin/blob/96b915a67d8af403fa5d9c61bbafd399ac787e1e/drivers/usb/apple_usb_dma.cpp)
+with Cam396’s Project Malum credit and [MIT license](third_party/licenses/cam396.txt).
 
 The [fixed Metal shaders](crates/graphics-metal/src/recipes.rs) and [NIR adapter](crates/graphics-metal/native/nir.c)
 translate the [C++ recipes](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/recipes.hpp) at `fa7c578`. The pipeline layouts and shading

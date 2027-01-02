@@ -8,6 +8,9 @@
 extern crate std;
 
 mod bridge;
+#[cfg(target_arch = "aarch64")]
+mod cache;
+#[cfg(target_arch = "aarch64")]
 mod dma;
 mod ffi;
 mod handoff;

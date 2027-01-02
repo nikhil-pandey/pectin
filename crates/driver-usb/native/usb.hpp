@@ -12,20 +12,19 @@ extern "C" void pectin_usb_config_write(uint32_t space, uint32_t offset, uint32_
 extern "C" int32_t pectin_usb_controller(uint32_t device) noexcept;
 extern "C" int32_t pectin_usb_controller_for_space(uint32_t space) noexcept;
 
-// DMA arithmetic from apple_usb_dma.cpp, copyright (c) 2026 cam396 (MIT).
+// DMA maintenance from apple_usb_dma.cpp, copyright (c) 2026 cam396 (MIT).
 // See docs/apple-usb.md and third_party/licenses/cam396.txt.
-struct DmaTransfer { uint64_t offset, remaining; };
-struct DmaPages { uint32_t first_bytes, full_pages, last_bytes; };
-static_assert(sizeof(DmaTransfer) == 16 && alignof(DmaTransfer) == 8);
-static_assert(offsetof(DmaTransfer, offset) == 0 && offsetof(DmaTransfer, remaining) == 8);
-static_assert(sizeof(DmaPages) == 12 && alignof(DmaPages) == 4);
-static_assert(offsetof(DmaPages, first_bytes) == 0 && offsetof(DmaPages, full_pages) == 4);
-static_assert(offsetof(DmaPages, last_bytes) == 8 && sizeof(size_t) == 8 && sizeof(uintptr_t) == 8);
+using Translate = uintptr_t (*)(uint64_t);
+using GetSegment = uint64_t (*)(void *, uint64_t, uint64_t *, uint32_t);
+using SetCacheMode = bool (*)(uintptr_t, uint64_t, uint32_t);
+static_assert(sizeof(size_t) == 8 && sizeof(uintptr_t) == 8);
 
-extern "C" DmaTransfer pectin_usb_dma_transfer(uint64_t total, uint64_t offset, uint64_t length) noexcept;
-// A descriptor lends its cursor exclusively until return. Standalone ranges pass null.
-extern "C" DmaPages pectin_usb_dma_pages(uint64_t physical, uint64_t length, DmaTransfer *) noexcept;
-extern "C" size_t pectin_usb_dma_capacity(uintptr_t address, size_t bytes) noexcept;
+// All callbacks are synchronous. The driver retains the descriptor and
+// mappings until return, before the caller transfers ownership back to RP1.
+extern "C" void pectin_usb_dma_output(uint64_t physical, uint64_t length, Translate) noexcept;
+extern "C" bool pectin_usb_dma_sync(void *md, uint32_t op, uint64_t total, uint64_t offset,
+                                   uint64_t length, GetSegment, Translate) noexcept;
+extern "C" bool pectin_usb_dma_ring(uintptr_t address, size_t capacity, SetCacheMode) noexcept;
 
 } // namespace pectin::apple_usb
 

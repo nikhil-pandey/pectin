@@ -6,50 +6,14 @@
 namespace pectin::apple_usb {
 namespace {
 
-constexpr uint32_t kIOWriteCombineCache = 4u;
 static_assert(kHostPageSize == 16384);
-constexpr uint32_t kIOMemoryIncoherentIOFlush = 1u;
-constexpr uint32_t kIOMemoryMapperNone = 0x800u;
 
-void dcache_maintain(uintptr_t va, uint64_t len, bool invalidate) {
-    uint64_t ctr;
-    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
-    const uint64_t line = 4ULL << ((ctr >> 16) & 0xFu);
-    platform::dsb_sy();
-    for (uintptr_t p = va & ~(line - 1u); p < va + len; p += line) {
-        if (invalidate)
-            __asm__ volatile("dc civac, %0" ::"r"(p) : "memory");
-        else
-            __asm__ volatile("dc cvac, %0" ::"r"(p) : "memory");
-    }
-    platform::dsb_sy();
-}
-
-// The physical aperture is contiguous only within each kernel page.
-void dcache_maintain_phys(uint64_t pa, uint64_t len, bool invalidate, DmaTransfer *transfer = nullptr) {
-    const auto pages = pectin_usb_dma_pages(pa, len, transfer);
-    const auto maintain = [&](uint64_t bytes) {
-        dcache_maintain(kpi_ml_static_ptovirt(pa), bytes, invalidate);
-        pa += bytes;
-    };
-    if (pages.first_bytes) maintain(pages.first_bytes);
-    for (uint32_t i = 0; i < pages.full_pages; ++i) maintain(kHostPageSize);
-    if (pages.last_bytes) maintain(pages.last_bytes);
-}
-
-// RP1 and the CPU share the xHCI rings without explicit synchronization.
-// Map their dedicated kernel pages as write-combining memory.
 bool make_uncached(void *md, size_t capacity) {
     void *va = kpi_IOBufferMemoryDescriptor_getBytesNoCopy(static_cast<IOBufferMemoryDescriptor *>(md));
-    const uintptr_t addr = reinterpret_cast<uintptr_t>(va);
-    const size_t len = pectin_usb_dma_capacity(addr, capacity);
-    if (!len) return false;
-    // Flush the allocator's dirty zero-fill before remapping, then invalidate
-    // any lines fetched while the cache attributes were changing.
-    dcache_maintain(addr, len, true);
-    const IOReturn ret = kpi_IOSetProcessorCacheMode(kpi_kernel_task, addr, len, kIOWriteCombineCache);
-    dcache_maintain(addr, len, true);
-    return ret == kIOReturnSuccess;
+    return pectin_usb_dma_ring(reinterpret_cast<uintptr_t>(va), capacity,
+                               [](uintptr_t address, uint64_t length, uint32_t mode) {
+        return kpi_IOSetProcessorCacheMode(kpi_kernel_task, address, length, mode) == kIOReturnSuccess;
+    });
 }
 
 } // namespace
@@ -57,7 +21,7 @@ bool make_uncached(void *md, size_t capacity) {
 // Synchronize the physical segment before exposing its RP1 bus address.
 extern "C" bool pectin_apple_usb_output_host64(void *target, uint64_t address, uint64_t length,
                                                void *segments, uint32_t index) {
-    dcache_maintain_phys(address & ~platform::pcie::dma_base, length, true);
+    pectin_usb_dma_output(address & ~platform::pcie::dma_base, length, kpi_ml_static_ptovirt);
     return kpi_IODMACommand_OutputHost64(target, platform::phys_to_rp1_dma(address), length, segments, index);
 }
 
@@ -65,19 +29,11 @@ extern "C" bool pectin_apple_usb_output_host64(void *target, uint64_t address, u
 // Clean each CPU-physical segment on store and invalidate it on flush.
 extern "C" IOReturn pectin_apple_usb_incoherent_io(void *md, uint32_t op, uint64_t offset, uint64_t length) {
     using GetLength = uint64_t (*)(void *);
-    using GetSegment = uint64_t (*)(void *, uint64_t, uint64_t *, uint32_t);
     void *const *vt = *static_cast<void *const *const *>(md);
     const uint64_t total = reinterpret_cast<GetLength>(vt[kpi::kSlotMdGetLength])(md);
     const auto get_segment = reinterpret_cast<GetSegment>(vt[kpi::kSlotMdGetPhysicalSegment]);
-    auto transfer = pectin_usb_dma_transfer(total, offset, length);
-    const bool invalidate = op == kIOMemoryIncoherentIOFlush;
-    while (transfer.remaining) {
-        uint64_t seg = 0u;
-        const uint64_t pa = get_segment(md, transfer.offset, &seg, kIOMemoryMapperNone);
-        if (pa == 0u || seg == 0u) return kIOReturnIOError;
-        dcache_maintain_phys(pa, seg, invalidate, &transfer);
-    }
-    return kIOReturnSuccess;
+    const bool ok = pectin_usb_dma_sync(md, op, total, offset, length, get_segment, kpi_ml_static_ptovirt);
+    return ok ? kIOReturnSuccess : kIOReturnIOError;
 }
 
 extern "C" uint64_t pectin_apple_usb_get_physical_address(void *md) {

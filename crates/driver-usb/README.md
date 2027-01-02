@@ -17,18 +17,22 @@ are read for both firmware nodes during interrupt discovery and passed to the co
 See `drivers/usb/apple_usb_bridge.hpp` at `d70ea55f` for the previous configuration and mask initializers,
 adapted from Cam396's Project Malum under the [MIT license](../../third_party/licenses/cam396.txt).
 
-## DMA ranges
+## DMA and cache maintenance
 
-The [range calculations](src/dma.rs) translate the page splitting, descriptor limits and dedicated ring capacity
-checks in [apple_usb_dma.cpp](../../drivers/usb/apple_usb_dma.cpp) at `0fdb947d`. They retain
+The [descriptor and range logic](src/dma.rs) and [ARM64 cache operations](src/cache.rs) translate
+[apple_usb_dma.cpp](../../drivers/usb/apple_usb_dma.cpp) at `0fdb947d` and `96b915a6`. They retain
 [Cam396’s Project Malum credit](../../docs/apple-usb.md#source-and-credit), copyright (c) 2026 cam396,
 under the [MIT license](../../third_party/licenses/cam396.txt).
 
-Rust clips each transfer to its descriptor and returns a page plan in one call per physical segment. A standalone
-output segment has no descriptor cursor. A range outside the 16 GiB physical aperture still advances the descriptor
-cursor and skips cache maintenance. Native code queries the descriptor, translates each 16 KiB page separately and
-performs the cache operations and barriers in order. The ring mapping keeps both invalidations around the cache
-attribute change.
+The native hooks retain the descriptor, read its length and supply the physical segment method. Rust clips the
+transfer to that length, requests CPU-physical segments and advances past ranges outside the 16 GiB aperture.
+The descriptor path treats a zero physical address or segment length as an I/O error. A standalone output segment
+can start at physical address zero.
+
+Rust calls `ml_static_ptovirt` for each fragment within a 16 KiB page. It reads the cache line size from `CTR_EL0`
+and brackets each clean or clean-and-invalidate pass with `DSB SY`. For dedicated rings, Rust checks the page
+alignment and rounded capacity and issues both passes around the native write-combining callback. The second
+pass also runs if the cache-mode change fails. The adapter retains buffer allocation, logging and release.
 
 ## Verification
 
