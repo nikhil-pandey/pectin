@@ -33,6 +33,16 @@ and [device implementation](https://github.com/nikhil-pandey/pectin/blob/8d8e538
 Explicit padding in the Rust counters keeps the full record initialized. The native adapter still formats
 variadic events, including oversized fields and embedded NUL bytes.
 
+## Fragment keys
+
+The [shader workload](src/shader/tests.rs) in `//crates/graphics-v3d:device_test` checks all 97,020 cases
+from the [original comparison](https://github.com/nikhil-pandey/pectin/blob/8d8e538c/tests/graphics/shader_parity.c).
+It builds the expected bytes directly from the
+[original format and blend mappings](https://github.com/nikhil-pandey/pectin/blob/8d8e538c/graphics/v3d/mfv3d_shader.c)
+and checks the RGB10A2 clamp mask separately. The disk cache hashes all 296 bytes, including padding.
+The [native checks](../../tests/graphics/device_mesa.c) verify the field offsets against Mesa 26.3.2
+and the [shader adapter](native/mfv3d_shader_abi.c) checks the format IDs against Mesa's generated enums.
+
 ## Queue ordering
 
 The [queue workload](src/iokit/sys/tests.rs) in `//crates/graphics-v3d:iokit_test` ports the

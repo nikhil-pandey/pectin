@@ -597,39 +597,6 @@ unsafe extern "C" fn mf_pipeline_compile_fs_targets_cb(
 }
 
 /// # Safety
-/// Transfer a private fragment root and lend the target arrays and output.
-// SAFETY: Unique simple fragment compiler declared by mfv3d.h.
-#[cfg(feature = "prepared-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_pipeline_compile_fs_targets(
-    dev: *mut Device,
-    fs: Ptr,
-    count: u32,
-    attrs: *const u8,
-    formats: *const u32,
-    n: u32,
-    mask: u32,
-    out: *mut RenderPipeline,
-    log: Ptr,
-) -> bool {
-    // SAFETY: The default single-sample form supplies no callback.
-    unsafe {
-        compile(
-            dev,
-            null_mut(),
-            fs,
-            count,
-            attrs,
-            targets(formats, n, mask),
-            null_mut(),
-            NO_PREDICTION,
-            out,
-            log,
-        )
-    }
-}
-
-/// # Safety
 /// Lend the exclusive FS-only pipeline, its device and an optional FILE.
 /// Transfer the prepared VS root including its layer varying.
 // SAFETY: Unique layered compiler declared by mfv3d.h.
@@ -1137,13 +1104,6 @@ pub(crate) unsafe fn use_user_cache(dev: *mut Device) -> bool {
     unsafe { Compiler::new(dev, null_mut()) }
         .cache()
         .is_some_and(|cache| cache.set_directory(dir))
-}
-
-// SAFETY: Unique process-wide switch declared in mfv3d.h.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-extern "C" fn mf_shader_cache_write_behind() {
-    write_cache_behind();
 }
 
 /// Enable deferred cache writes for all devices in the current process.

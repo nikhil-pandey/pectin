@@ -148,12 +148,8 @@ void mf_device_finish(struct mf_device *dev);
 /* Keep compiled QPU programs in a private directory (created if needed) and in
  * memory, so the same shader is compiled once rather than in every process.
  * Programs are only reused for the same input, compiler build and GPU. */
-bool mf_device_use_user_cache(struct mf_device *dev);
 bool mf_device_set_shader_cache_dir(struct mf_device *dev, const char *dir);
 /* Compiler comparison entry points. Production uses the Rust cache API. */
-/* From now on this process writes cache entries on a background queue, so that no caller waits for the disk. Entries
- * still queued when the process ends are lost. */
-void mf_shader_cache_write_behind(void);
 void *mf_air_cache_read(struct mf_device *dev, const uint8_t digest[32], size_t *n);
 void mf_air_cache_write(struct mf_device *dev, const uint8_t digest[32], const void *data, size_t n);
 
@@ -182,7 +178,7 @@ struct mf_render_pipeline {
    uint8_t vattr_components[16];  /* component count of each attribute in memory */
    bool blend_enable;             /* premultiplied src-over when true */
    bool rt_uint;                  /* FS writes a uint to an R32_UINT target */
-   bool vs_borrowed;              /* cs/vs belong to another pipeline (mf_pipeline_borrow_vs) */
+   bool vs_borrowed;              /* cs/vs belong to another pipeline */
    /* register spilling: per-thread scratch the shaders address through
     * QUNIFORM_SPILL_* (v3dv_pipeline.c pipeline_check_spill_size) */
    struct mf_bo *spill_bo;
@@ -759,41 +755,14 @@ struct mf_draw {
    uint32_t counter_offset;
 };
 
-/* General pipeline for mf_job_begin_targets passes: 'nrt' colour targets of
- * the given formats (FS output n -> target n; framebuffer fetch reads them).
- * Blending and write masks are per-draw state (struct mf_draw_rt). */
 /* The command-list comparison archive retains the separate stage calls.
- * The same in steps, for variants that differ only in their fragment stage:
- * compile the FS (consumes fs), then either compile the vertex stage against
- * it (consumes vs) or borrow the coordinate/vertex shaders of an earlier
- * variant whose FS reads the same varyings. The lender must outlive the
- * borrower. On failure the pipeline is destroyed. */
-bool mf_pipeline_compile_fs_targets(struct mf_device *dev, struct nir_shader *fs,
-                                    uint32_t num_vattrs, const uint8_t *vattr_components,
-                                    const enum mf_format *rt_formats, uint32_t nrt, uint32_t tex_32bit_mask,
-                                    struct mf_render_pipeline *out, FILE *log);
+ * Compile the FS (consumes fs), then compile the vertex stage against it
+ * (consumes vs). On failure the pipeline is destroyed. */
 bool mf_pipeline_compile_vs_stage(struct mf_device *dev, struct nir_shader *vs, struct mf_render_pipeline *out,
                                   FILE *log);
-/* The vertex stage in two parts, so the coordinate shader (which does not
- * depend on the FS) can be compiled on another thread while the FS compiles:
- * mf_vs_prepare() a VS, compile a clone of it with mf_pipeline_compile_cs()
- * (consumed; any time), and once the FS is compiled into 'out' compile the
- * render VS with mf_pipeline_compile_vs_with_cs() (consumes vs, takes over
- * cs, finishes the pipeline; on failure the pipeline is destroyed). The
- * result is the same as mf_pipeline_compile_vs_stage(). */
 void mf_vs_prepare(struct mf_device *dev, struct nir_shader *vs);
-bool mf_pipeline_compile_cs(struct mf_device *dev, struct nir_shader *vs_bin, struct mf_shader *cs, FILE *log);
-bool mf_pipeline_compile_vs_with_cs(struct mf_device *dev, struct nir_shader *vs, struct mf_shader *cs,
-                                    struct mf_render_pipeline *out, FILE *log);
-void mf_shader_destroy(struct mf_device *dev, struct mf_shader *sh);
-/* The render VS can also be compiled alongside the FS: the FS input slots
- * (what the VS key needs) are worked out from the prepared FS before its
- * compile starts and handed to inputs_cb on the compiling thread. Compile a
- * prepared VS against them with mf_vs_compile_for_inputs() (consumes vs),
- * and once the FS is compiled, if mf_pipeline_fs_inputs_equal(), install it
- * with the coordinate shader by mf_pipeline_finish_vertex() (takes over cs
- * and vs, finishes the pipeline; on failure the pipeline is destroyed);
- * otherwise compile the VS with mf_pipeline_compile_vs_with_cs(). */
+/* The compiling thread hands the predicted input slots from the prepared
+ * fragment shader to inputs_cb before compilation starts. */
 struct mf_fs_inputs {
    bool valid;
    uint32_t n;
@@ -818,19 +787,14 @@ struct mf_fs_ms {
       uint8_t src_rgb, dst_rgb, op_rgb, src_a, dst_a, op_a;
    } blend[8];
 };
+/* For mf_job_begin_targets passes, FS output n maps to colour target n.
+ * Blending and write masks are per-draw state (struct mf_draw_rt). */
 bool mf_pipeline_compile_fs_targets_cb(struct mf_device *dev, struct nir_shader *fs,
                                        uint32_t num_vattrs, const uint8_t *vattr_components,
                                        const enum mf_format *rt_formats, uint32_t nrt, uint32_t tex_32bit_mask,
                                        const struct mf_fs_ms *ms, mf_fs_inputs_cb inputs_cb, void *cb_ctx,
                                        struct mf_render_pipeline *out, FILE *log);
-bool mf_vs_compile_for_inputs(struct mf_device *dev, struct nir_shader *vs, const struct mf_fs_inputs *in,
-                              struct mf_shader *vs_out, FILE *log);
 bool mf_pipeline_fs_inputs_equal(const struct mf_render_pipeline *fs_only, const struct mf_fs_inputs *in);
-bool mf_pipeline_finish_vertex(struct mf_device *dev, struct mf_shader *cs, struct mf_shader *vs,
-                               struct mf_render_pipeline *out, FILE *log);
-bool mf_pipeline_vs_compatible(const struct mf_render_pipeline *lender, const struct mf_render_pipeline *fs_only);
-bool mf_pipeline_borrow_vs(struct mf_device *dev, struct mf_render_pipeline *out,
-                           const struct mf_render_pipeline *lender, FILE *log);
 
 /* Per render target state of a draw in a general pass. */
 struct mf_draw_rt {
