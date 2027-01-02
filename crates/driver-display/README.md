@@ -35,6 +35,12 @@ and `drivers/display/sampling_grid.hpp` at that revision.
 The [native fixture](../../tests/drivers/scanout_host_test.cpp) checks wire offsets, input lengths, null buffers,
 unchanged outputs on rejection, volatile cursor uploads, framebuffer writes, atomic counters and wait callbacks.
 
+[Storage](src/storage.rs) allocates the contiguous, write-combining framebuffer and checks its segment and CPU
+mapping. The [native interface](native/storage.hpp) supplies the IOKit calls and store completion barrier.
+The [storage cases](src/storage/tests.rs) preserve the six failure traces, page rounding, release order and
+four in-place mode changes from `tests/drivers/scanout_storage_test.cpp` at `e5c011b2`. The driver checks the
+record's layout and triviality against the actual kernel declarations.
+
 ## HDMI transmitter
 
 [Link synthesis](src/link.rs) chooses the divider, rate-manager count, word mode and drive profile.

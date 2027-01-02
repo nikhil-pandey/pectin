@@ -35,6 +35,8 @@ DISPLAY_SRCS = [
     "src/scanout.rs",
     "src/scanout/direct.rs",
     "src/scanout_ffi.rs",
+    "src/storage.rs",
+    "src/storage_ffi.rs",
 ]
 
 rust_static_library(
@@ -52,6 +54,7 @@ rust_test(
         "src/scanout/tests.rs",
         "src/scanout/tests/hdr.rs",
         "src/scanout/tests/planes.rs",
+        "src/storage/tests.rs",
         "src/tests.rs",
         "src/tests/ddc.rs",
         "src/tests/edid.rs",

@@ -15,7 +15,7 @@
 #include "hvs_plane.hpp"
 #include "board_planes.hpp"
 #include "../../crates/driver-display/native/edid.hpp"
-#include "scanout_storage.hpp"
+#include "../../crates/driver-display/native/storage.hpp"
 #include "text_console.hpp"
 #include "display_firmware_scanout.hpp"
 #include "hdmi_kms_bcm2712.hpp"
