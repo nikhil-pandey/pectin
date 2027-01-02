@@ -18,6 +18,11 @@ after restoring 3.3 V. CMD11 switches the I/O rail only after SDCLK stops and al
 The native controller checks signaling and restores the clock. Eject, removal and failed initialization
 gate the clock and clear the host controls before powering down.
 
+The [speed cases](src/bus/tests.rs) enter both the bus switch and the full Rust initializer. They preserve
+the 256 capability masks, control register writes, failed tuning and read checks, expired time budget and
+speed limits from `tests/drivers/sdhci_host_test.cpp`. The [native startup fixture](../../tests/drivers/sdhci_fixture.hpp)
+still supplies the controller tables for the [34-sector disk probe](../../tests/drivers/bootdev_host_test.cpp).
+
 See [startup media inspection](../driver-storage/README.md#inspecting-sd-startup-media) for GPT handling.
 The [host workloads](BUILD.bazel) cover SD commands and transfers. Check insertion, failed initialization,
 removal and reinsertion with a non-root card in the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

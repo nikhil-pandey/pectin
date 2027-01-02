@@ -1,32 +1,19 @@
 #pragma once
 
-// Shared SD card and synchronous callbacks for the speed and startup disk workloads.
+// Synchronous PIO for the native startup disk probe. Its card never needs
+// identification, tuning or a speed switch, but the live ABI requires
+// complete command, tuning and initialization callback tables.
 #include "../../crates/driver-sdhci/native/retry.hpp"
 #include "../../crates/driver-sdhci/native/start.hpp"
 #include <cstring>
-#include <cassert>
 
 namespace pectin::sdhci::fixture {
 
 struct Card {
-    bus::Capabilities caps{31, 15};
-    unsigned switched = 0, clocks = 0, tuning = 0, checks = 0;
-    bool time = true, tuned = true, readable = true, selectable = true;
-    bool time_left(const char *stage) {
-        return !strcmp(stage, "CMD2") || !strcmp(stage, "bus speed switch") || time;
-    }
-    bool select(bus::Mode m, unsigned limit) {
-        // Check the callback independently of the Rust calculation that supplied it.
-        const unsigned current = caps.current;
-        const unsigned expected = current & 8 ? 3 : current & 4 ? 2 : current & 2 ? 1 : 0;
-        assert(limit == (m == bus::high_speed ? 0 : expected));
-        switched = switched * 10 + m;
-        return selectable;
-    }
-    void control(bus::Mode m) { assert(switched % 10 == m); }
-    bool clock(unsigned mhz) { ++clocks; return mhz > 0 && mhz <= 200; }
-    // Both prefix reads complete via PIO. The SD startup fixture overrides
-    // the block callback to supply the GPT image and track each transfer.
+    uint8_t *buffer;
+    bool time_left(const char *) const { return true; }
+
+    // The disk probe supplies the GPT image and tracks each transferred block.
     const RetryOps &retry_ops() const {
         static constexpr EngineOps engine{
             [](uint32_t, uint32_t) noexcept { return true; },
@@ -63,59 +50,28 @@ struct Card {
         };
         return ops;
     }
-    uint64_t blocks() const { return 4; }
-    alignas(4) uint8_t scratch[4096 + 2048]{};
-    uint8_t *bounce() { return scratch; }
-    const uint8_t *snapshot(uint32_t) { return scratch + 4096; }
-    bool matches(const uint8_t *, uint32_t) { ++checks; return readable; }
-    uint16_t hc2 = 0xffff, mode_control = 0;
-    uint32_t hc1 = 0, argument = 0, index = 0;
-    void wr32(unsigned offset, uint32_t value) {
-        if (offset == command::argument) argument = value;
-        if (offset == command::issue) index = value >> 24;
-    }
-    uint32_t rd32(unsigned) const { return index == 41 ? 0xc0000000u : 0u; }
+    uint64_t blocks() const { return 128; }
+    uint8_t *bounce() { return buffer; }
+    const uint8_t *snapshot(uint32_t) { return buffer + 4096; }
+    bool matches(const uint8_t *, uint32_t) { return true; }
+    void wr32(unsigned, uint32_t) {}
+    uint32_t rd32(unsigned) const { return 0; }
     bool available(unsigned) const { return true; }
     void recover() {}
     void inhibited(unsigned) {}
     void busy_expired(unsigned) {}
-    void receive(uint8_t *data, unsigned bytes) {
-        memset(data, 0, bytes);
-        if (index == 51 || index == 13) return;
-        assert(index == 6 && bytes == 64);
-        if (argument == 0x00ffffff) {
-            data[13] = caps.access;
-            data[7] = caps.current;
-        } else {
-            const auto mode = bus::Mode(argument & 15);
-            data[16] = select(mode, (argument >> 12) & 15) ? uint8_t(mode) : 15;
-        }
-    }
-    uint32_t poll(command::Event event, uint64_t, unsigned) {
-        if (index == 19) {
-            ++tuning;
-            hc2 = (hc2 & ~0xc0) | (tuned ? 0x80 : 0);
-        }
-        return event;
-    }
+    void receive(uint8_t *data, unsigned bytes) { memset(data, 0, bytes); }
+    uint32_t poll(command::Event event, uint64_t, unsigned) { return event; }
     uint64_t deadline(uint64_t us) const { return us; }
     bool expired(uint64_t) const { return false; }
     void log_capabilities(bus::Capabilities) {}
     void log_tuning(bus::Mode, unsigned, bus::Tuning, bool) {}
-    uint16_t read_control2() const { return hc2; }
-    void write_control2(uint16_t value) {
-        control(bus::Mode(value & 7));
-        hc2 = value;
-    }
-    uint32_t read_control1() const { return hc1; }
-    void write_control1(uint32_t value) { hc1 = value; }
-    uint32_t prepare_clock() {
-        mode_control = hc2;
-        return 200000000;
-    }
-    bool start_clock(uint32_t hz, uint32_t) { return hz == 400000 || clock(hz / 1000000); }
-    ModeRequest request{};
-    bus::Selection selected{};
+    uint16_t read_control2() const { return 0xffff; }
+    void write_control2(uint16_t) {}
+    uint32_t read_control1() const { return 0; }
+    void write_control1(uint32_t) {}
+    uint32_t prepare_clock() { return 200000000; }
+    bool start_clock(uint32_t, uint32_t) { return true; }
 };
 
 inline constexpr StartOps start{
@@ -134,8 +90,8 @@ inline constexpr StartOps start{
     [](uint8_t) noexcept {},
     []() noexcept { return true; },
     [](bool) noexcept {},
-    [](void *p) noexcept { return static_cast<Card *>(p)->request; },
-    [](void *p, Identification, bus::Selection selected) noexcept { static_cast<Card *>(p)->selected = selected; },
+    [](void *) noexcept { return ModeRequest{}; },
+    [](void *, Identification, bus::Selection) noexcept {},
     [](bool) noexcept {},
     []() noexcept { return true; },
     [](bool, uint64_t) noexcept {},

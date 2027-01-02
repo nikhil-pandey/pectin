@@ -282,26 +282,6 @@ cc_test(
     visibility = ["//crates/driver-gpu:__pkg__"],
 )
 
-_SDHCI_FIXTURE = [
-    "sdhci_fixture.hpp",
-    "//crates/driver-sdhci:native/bus.hpp",
-    "//crates/driver-sdhci:native/card.hpp",
-    "//crates/driver-sdhci:native/command.hpp",
-    "//crates/driver-sdhci:native/engine.hpp",
-    "//crates/driver-sdhci:native/retry.hpp",
-    "//crates/driver-sdhci:native/start.hpp",
-    "//crates/driver-sdhci:native/transfer.hpp",
-]
-
-cc_test(
-    name = "sdhci_native",
-    size = "small",
-    srcs = ["sdhci_host_test.cpp"] + _SDHCI_FIXTURE,
-    copts = ["-std=c++20", "-UNDEBUG"],
-    visibility = ["//crates/driver-sdhci:__pkg__"],
-    deps = ["//crates/driver-sdhci"],
-)
-
 cc_test(
     name = "nvme_native",
     size = "small",
@@ -421,6 +401,7 @@ cc_binary(
     testonly = True,
     srcs = [
         "bootdev_host_test.cpp",
+        "sdhci_fixture.hpp",
         "//:drivers/audio/dma_window.hpp",
         "//:drivers/audio/hdmi_dma_route.hpp",
         "//:drivers/storage/boot_device.cpp",
@@ -431,7 +412,14 @@ cc_binary(
         "//:platform/bcm2712/rp1_targets.hpp",
         "//crates/driver-hevc:native/identity.hpp",
         "//crates/driver-power:native/led_policy.hpp",
+        "//crates/driver-sdhci:native/bus.hpp",
+        "//crates/driver-sdhci:native/card.hpp",
         "//crates/driver-sdhci:native/card_layout.hpp",
+        "//crates/driver-sdhci:native/command.hpp",
+        "//crates/driver-sdhci:native/engine.hpp",
+        "//crates/driver-sdhci:native/retry.hpp",
+        "//crates/driver-sdhci:native/start.hpp",
+        "//crates/driver-sdhci:native/transfer.hpp",
         "//crates/driver-sensors:native/cooling_policy.hpp",
         "//crates/driver-storage:native/boot.hpp",
         "//crates/driver-storage:native/storage.hpp",
@@ -439,7 +427,7 @@ cc_binary(
         "//crates/platform-firmware:native/tree.hpp",
         "//crates/platform-rp1:native/firmware.hpp",
         "//crates/platform-rp1:native/registers.hpp",
-    ] + _KPI_HEADERS + _SDHCI_FIXTURE,
+    ] + _KPI_HEADERS,
     copts = _KPI_COPTS + [
         "-Idrivers/audio",
         "-Idrivers/storage",

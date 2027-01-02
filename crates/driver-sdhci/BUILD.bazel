@@ -82,6 +82,5 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/driver-block:tests",
-        "//tests/drivers:sdhci_native",
     ],
 )

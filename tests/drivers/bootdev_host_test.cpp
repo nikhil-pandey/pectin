@@ -37,7 +37,7 @@ static storage::gpt::Partitions inspect_disk(const uint8_t (&entry)[128]) {
     put(partition + 32, uint64_t{40});
     put(partition + 40, uint64_t{54});
 
-    fixture::Card slot;
+    fixture::Card slot{work};
     const auto commands = command::callbacks(slot);
     const auto tuner = bus::make_tuner(slot, commands);
     auto retry = slot.retry_ops();
@@ -52,9 +52,7 @@ static storage::gpt::Partitions inspect_disk(const uint8_t (&entry)[128]) {
         if (request->lba || request->count != prefixBlocks || !request->read || request->buffer != work) abort();
         return EngineRequest{0, 0, prefixBlocks, prefixBlocks, true, true, false, false};
     };
-    auto port = bus::make_card(slot, tuner, retry, fixture::start);
-    port.bounce = [](void *) noexcept { return work; };
-    port.blocks = [](void *) noexcept { return uint64_t{128}; };
+    const auto port = bus::make_card(slot, tuner, retry, fixture::start);
     Repair outcome;
     const auto disk = pectin_sdhci_inspect(&port, prefixBlocks, 128, false, &outcome,
                                            bootdev::recorded_gpt_uuid(), [](uint8_t *) noexcept { abort(); });

@@ -1,5 +1,5 @@
 //! Portable selection cases from tests/drivers/sdhci_host_test.cpp at 8668c06e.
-//! The native probe separately enters through card identification and the callback table.
+//! Run the same register checks after card identification and directly at the bus switch.
 #![forbid(unsafe_code)]
 
 use core::cell::Cell;
@@ -8,14 +8,18 @@ use core::ffi::CStr;
 use super::{Capabilities, Port, Tuner, Tuning, negotiate, slower};
 use crate::card::CardKey;
 use crate::command::{Host, Register};
-use crate::{engine, retry};
+use crate::{engine, retry, start};
 
 const _: () = {
     assert!(super::host_control(0xffff, super::SDR104) == 0xfffb);
     assert!(super::host_control(0xffff, super::SDR50) == 0xff7a);
 };
 
+type Selection = (Option<&'static CStr>, u32);
+
 struct Card {
+    request: Cell<(bool, i32, u32)>,
+    selected: Cell<Selection>,
     caps: Capabilities,
     time_left: bool,
     tuned: bool,
@@ -35,6 +39,8 @@ struct Card {
 impl Default for Card {
     fn default() -> Self {
         Self {
+            request: Cell::default(),
+            selected: Cell::default(),
             caps: Capabilities {
                 access: 31,
                 current: 15,
@@ -79,8 +85,11 @@ impl Host for Card {
     }
 
     fn receive(&self, bytes: &mut [u8]) {
-        assert_eq!((self.index.get(), bytes.len()), (6, 64));
         bytes.fill(0);
+        if matches!(self.index.get(), 51 | 13) {
+            return; // Optional SCR and SD Status reads during identification.
+        }
+        assert_eq!((self.index.get(), bytes.len()), (6, 64));
         let argument = self.argument.get();
         if argument == 0x00ff_ffff {
             bytes[13] = self.caps.access;
@@ -99,7 +108,11 @@ impl Host for Card {
     }
 
     fn read(&self, _: Register) -> u32 {
-        0
+        if self.index.get() == 41 {
+            0xc000_0000
+        } else {
+            0
+        }
     }
     fn recover(&self) {}
     fn inhibited(&self, _: u32) {}
@@ -131,8 +144,8 @@ impl Port for Card {
     fn tuner(&self) -> &impl Tuner {
         self
     }
-    fn time_left(&self, _: &'static CStr) -> bool {
-        self.time_left
+    fn time_left(&self, stage: &'static CStr) -> bool {
+        stage == c"CMD2" || stage == c"bus speed switch" || self.time_left
     }
     fn read_control1(&self) -> u32 {
         self.control1.get()
@@ -146,6 +159,9 @@ impl Port for Card {
         200_000_000
     }
     fn start_clock(&self, hz: u32, _: u32) -> bool {
+        if hz == 400_000 {
+            return true; // The identification clock is outside the switch count.
+        }
         self.clocks.set(self.clocks.get() + 1);
         (1..=200).contains(&(hz / 1_000_000))
     }
@@ -164,7 +180,59 @@ impl Port for Card {
     fn log_tuning(&self, _: u8, _: u32, _: Tuning, _: bool) {}
 }
 
-// As in the native fixture, both prefix reads complete via PIO. The card's
+// The original controller fixture supplies its requested voltage and speed
+// after identification. Keep one pass so a failed switch stays visible.
+impl start::Port for Card {
+    fn now(&self) -> u64 {
+        0
+    }
+    fn delay(&self, _: u32) {}
+    fn failed(&self, _: u32) {}
+    fn report(&self, _: start::PowerReport) {}
+    fn high_capacity(&self, _: bool) {}
+    fn switch_voltage(&self) -> bool {
+        true
+    }
+    fn voltage_ready(&self, _: u32) {}
+    fn cid(&self, _: &[u32; 4]) {}
+    fn rca(&self, _: u32) {}
+    fn capacity(&self, _: u64, _: u64) {}
+    fn wide(&self) {}
+    fn scr(&self, _: &[u8; 8], _: bool) {}
+    fn speed(&self, _: u8) {}
+    fn disable_uhs(&self) -> bool {
+        true
+    }
+    fn begin_pass(&self, _: bool) -> bool {
+        true
+    }
+    fn mode_request(&self) -> start::ModeRequest {
+        let (low_voltage, requested, speed_limit) = self.request.get();
+        start::ModeRequest {
+            low_voltage,
+            requested,
+            speed_limit,
+        }
+    }
+    fn publish(&self, _: start::Identification, name: Option<&'static CStr>, mhz: u32) {
+        self.selected.set((name, mhz));
+    }
+    fn report_retry(&self, _: bool) {}
+    fn power_off(&self) {}
+    fn finish(&self, _: bool, _: u64) {}
+}
+
+fn initialize(card: &Card, low_voltage: bool, requested: i32, speed_limit: u32) -> Selection {
+    card.request.set((low_voltage, requested, speed_limit));
+    card.selected.set((None, 0));
+    if start::initialize(card) {
+        card.selected.get()
+    } else {
+        (None, 0)
+    }
+}
+
+// Both prefix reads complete via PIO. The card's
 // snapshot comparison above supplies the verification result once per mode.
 struct Reader<'a> {
     card: &'a Card,
@@ -265,6 +333,11 @@ impl engine::Port for Pio {
 
 #[test]
 fn speeds() {
+    check_speeds(negotiate);
+    check_speeds(initialize);
+}
+
+fn check_speeds(select: impl Fn(&Card, bool, i32, u32) -> Selection) {
     for bits in 0..=u8::MAX {
         let card = Card {
             caps: Capabilities {
@@ -282,7 +355,7 @@ fn speeds() {
         } else {
             (50, 1)
         };
-        assert_eq!(negotiate(&card, true, 200, 0).1, mhz);
+        assert_eq!(select(&card, true, 200, 0).1, mhz);
         assert_eq!(card.switched.get(), mode);
         assert_eq!(card.control1.get(), 4);
         match mode {
@@ -296,7 +369,7 @@ fn speeds() {
         tuned: false,
         ..Card::default()
     };
-    assert_eq!(negotiate(&card, true, 200, 0).0, Some(c"UHS-DDR50"));
+    assert_eq!(select(&card, true, 200, 0).0, Some(c"UHS-DDR50"));
     assert_eq!(card.switched.get(), 324);
     assert_eq!(card.tuning.get(), 2);
     assert_eq!(card.checks.get(), 1);
@@ -306,7 +379,7 @@ fn speeds() {
         readable: false,
         ..Card::default()
     };
-    assert_eq!(negotiate(&card, true, 200, 0).0, Some(c"UHS-SDR25"));
+    assert_eq!(select(&card, true, 200, 0).0, Some(c"UHS-SDR25"));
     assert_eq!(card.switched.get(), 3241);
     assert_eq!(card.tuning.get(), 2);
     assert_eq!(card.checks.get(), 3);
@@ -316,16 +389,16 @@ fn speeds() {
         time_left: false,
         ..Card::default()
     };
-    assert_eq!(negotiate(&card, true, 100, 0).1, 0);
+    assert_eq!(select(&card, true, 100, 0).1, 0);
     assert_eq!(card.switched.get(), 0);
     card.selectable = false;
-    assert_eq!(negotiate(&card, false, 200, 0).1, 25);
+    assert_eq!(select(&card, false, 200, 0).1, 25);
     assert_eq!(card.switched.get(), 1);
 
     let card = Card::default();
-    assert_eq!(negotiate(&card, true, 24, 0).1, 24);
+    assert_eq!(select(&card, true, 24, 0).1, 24);
     assert_eq!(card.switched.get(), 0);
-    assert_eq!(negotiate(&card, false, 42, 0).1, 42);
+    assert_eq!(select(&card, false, 42, 0).1, 42);
     assert_eq!(card.switched.get(), 1);
 }
 
@@ -337,4 +410,17 @@ fn step_down_modes() {
     let card = Card::default();
     assert_eq!(negotiate(&card, true, slower(50) as i32, 0).1, 25);
     assert_eq!(card.switched.get(), 0);
+
+    // These caps go through the production initializer's ModeRequest.
+    assert_eq!(
+        initialize(&Card::default(), true, 200, 100).0,
+        Some(c"UHS-SDR50")
+    );
+    assert_eq!(
+        initialize(&Card::default(), true, 100, 50).0,
+        Some(c"UHS-DDR50")
+    );
+    let slowest = Card::default();
+    assert_eq!(initialize(&slowest, true, 50, 25).1, 25);
+    assert_eq!(slowest.switched.get(), 0);
 }
