@@ -14,7 +14,7 @@ use core::ptr::{null, null_mut};
 
 // SAFETY: Mesa 26.3.2 v3d_util.h. The checked device info is live until device teardown.
 unsafe extern "C" {
-    fn v3d_choose_tile_size(
+    pub(crate) fn v3d_choose_tile_size(
         info: *const crate::abi::DeviceInfo,
         count: u32,
         bpp: u32,
@@ -180,43 +180,6 @@ unsafe extern "C" fn mf_job_begin(
 }
 
 /// # Safety
-/// Same inputs as mf_job_begin and a nullable pool owned exclusively after
-/// all previous GPU uses have retired.
-// SAFETY: Unique mfv3d.h pooled single-target entry point.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_begin_pooled(
-    dev: *mut Device,
-    job: *mut Job,
-    pool: *mut Pool,
-    color: *const Surface,
-    load: u32,
-    clear: *const [f32; 4],
-) -> bool {
-    // SAFETY: Forward the caller's borrows with no second target.
-    unsafe { begin_color(dev, job, pool, color, null(), load, clear) }
-}
-
-/// # Safety
-/// Supply the inputs of mf_job_begin_pooled and optionally a second retained
-/// target. Descriptors and clear values are disjoint from the writable job.
-// SAFETY: The job comparison runs separately from the compositor comparison.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_begin_pooled_mrt(
-    dev: *mut Device,
-    raw: *mut Job,
-    pool: *mut Pool,
-    color: *const Surface,
-    second: *const Surface,
-    load: u32,
-    clear: *const [f32; 4],
-) -> bool {
-    // SAFETY: The caller supplies the same exclusive job and idle pool.
-    unsafe { begin_color(dev, raw, pool, color, second, load, clear) }
-}
-
-/// # Safety
 /// Supply a live device, stationary job output, optional idle pool, and
 /// readable surface and clear records with BOs retained through completion.
 pub(crate) unsafe fn begin_color(
@@ -255,34 +218,9 @@ pub(crate) unsafe fn begin_color(
 }
 
 /// # Safety
-/// Supply a live device, exclusive job output and nullable idle pool. Keep
-/// the supplied depth/stencil BO alive until the job retires.
-// SAFETY: Unique mfv3d.h depth-only entry point.
-#[cfg(any(test, not(feature = "hosted"), feature = "compiler-test"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_begin_depth_only(
-    dev: *mut Device,
-    raw: *mut Job,
-    pool: *mut Pool,
-    zs: *const Surface,
-    load: u32,
-    store: bool,
-    depth: f32,
-    stencil: u8,
-) -> bool {
-    // SAFETY: Forward the same device and retained depth/stencil BO.
-    unsafe { begin_depth(dev, raw, pool, zs, load, store, (depth, stencil)) }
-}
-
-/// # Safety
 /// Lend a live device, exclusive stationary job, optional idle pool and
 /// retained depth/stencil surface through completion.
-#[cfg(any(
-    test,
-    not(feature = "hosted"),
-    feature = "compiler-test",
-    feature = "diagnostic"
-))]
+#[cfg(any(native_device_test, all(feature = "diagnostic", not(test))))]
 pub(crate) unsafe fn begin_depth(
     dev: *mut Device,
     raw: *mut Job,
@@ -347,7 +285,7 @@ unsafe extern "C" fn mf_job_begin_targets(
 /// accepted dimensions provide count initialized, immutable render targets
 /// outside the output, with all non-null BOs retained through completion.
 // SAFETY: Unique mfv3d.h layered-pass entry point.
-#[cfg(any(test, feature = "prepared-test"))]
+#[cfg(feature = "prepared-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_begin_targets_layers(
     dev: *mut Device,
@@ -421,7 +359,7 @@ pub unsafe fn begin_compiler_job(
 /// # Safety
 /// Lend the same job and pool as begin_color and retain the validated
 /// target prefix with all attachments through completion.
-unsafe fn begin_targets(
+pub(crate) unsafe fn begin_targets(
     dev: *mut Device,
     raw: *mut Job,
     pool: *mut Pool,
@@ -477,21 +415,12 @@ unsafe fn begin_targets(
     !job.failed
 }
 
-#[cfg(test)]
-/// # Safety
-/// Supply the two jobs and retained storage required by call.
-// SAFETY: Unique mfv3d.h entry point in the V3D job comparison archive.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_call(raw: *mut Job, called: *mut Job) -> bool {
-    // SAFETY: Native clients retain all referenced BOs through completion.
-    unsafe { call(raw, called) }
-}
-
 /// # Safety
 /// Supply two distinct, exclusive initialized jobs. The parent takes over
 /// the part's binning work. Retain the part's CL storage and all referenced
 /// BOs through parent completion. Keep BO metadata stable and grant write
 /// access to the parent wrappers' synchronization flags and both jobs' CLs.
+#[cfg(any(native_device_test, not(test)))]
 pub(crate) unsafe fn call(raw: *mut Job, called: *mut Job) -> bool {
     if raw == called {
         return false;

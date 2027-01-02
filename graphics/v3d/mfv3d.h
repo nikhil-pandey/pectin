@@ -49,13 +49,6 @@ struct mf_bo {
    uint32_t surface_id; /* IOSurface aliases can have distinct GPU handles. */
 };
 
-static inline void
-mf_bo_wrote(struct mf_bo *bo, uint32_t bytes)
-{
-   if (bo)
-      bo->upload_bytes = bytes ? bytes : 1;
-}
-
 /* Mirrors struct drm_v3d_submit_cl (Linux include/uapi/drm/v3d_drm.h) so the
  * kernel interface can follow the Linux uAPI one-to-one. */
 #define MF_MAX_JOB_BOS 64
@@ -154,7 +147,6 @@ void *mf_air_cache_read(struct mf_device *dev, const uint8_t digest[32], size_t 
 void mf_air_cache_write(struct mf_device *dev, const uint8_t digest[32], const void *data, size_t n);
 
 struct mf_bo *mf_bo_create(struct mf_device *dev, uint32_t size, const char *name);
-struct mf_bo *mf_bo_create_ex(struct mf_device *dev, uint32_t size, const char *name, bool need_map);
 void mf_bo_destroy(struct mf_device *dev, struct mf_bo *bo);
 
 /* ------------------------------------------------------------------------ */
@@ -523,7 +515,7 @@ struct mf_job {
    /* onepass: RT1 is written by the job's last draw only. It is never loaded, and stored only with
     * color1_store - then every tile the job renders must get that draw. */
    bool color1_out, color1_store;
-   /* mf_job_copy: a surface of RT0's format that receives every tile RT0 stores */
+   /* A surface of RT0's format that receives every tile RT0 stores */
    struct mf_surface copy;
    bool has_copy, copy_only;   /* copy_only: RT0 itself is only read */
    uint32_t draws_at;             /* where the draws begin in the binning list */
@@ -549,7 +541,7 @@ struct mf_job {
    /* SUPERTILE_COORDINATES packets emitted vs the complete grid, all layers. */
    uint32_t perf_st_emit, perf_st_grid;
    uint32_t bb_x0, bb_y0, bb_x1, bb_y1;
-   /* tilecover: with 'tile_cover', mf_job_cover reports each draw's rectangles, and mf_job_end
+   /* tilecover: with 'tile_cover', the encoder records each draw's rectangles, and mf_job_end
     * leaves out the supertiles no draw touches and does not load the ones a draw overwrites entirely.
     * One bit per supertile, row by row. Used only when every draw was reported. */
    bool tile_cover;
@@ -588,52 +580,19 @@ bool mf_job_begin_targets_layers(struct mf_device *dev, struct mf_job *job, stru
 
 bool mf_job_begin(struct mf_device *dev, struct mf_job *job, const struct mf_surface *color,
                   enum mf_load_action load, const float clear_color[4]);
-/* After the last draw: store RT0 to 'copy' too, which has the same format and size. 'copy' receives the
- * tiles the draws touch and those in 'rects'. False: not possible for this job, nothing has changed. */
-bool mf_job_copy(struct mf_job *job, const struct mf_surface *copy, const struct mf_rect *rects, uint32_t n);
-/* The same for a job without draws that loads RT0. It leaves RT0 as it is and writes only the copy. */
-bool mf_job_copy_only(struct mf_job *job, const struct mf_surface *copy, const struct mf_rect *rects, uint32_t n);
-/* Runs the draws of 'part' after those of 'job', which renders to the same surface. 'part' is a general job that
- * loads and stores its only target. It must not be ended or submitted itself, and its memory must stay until 'job'
- * is done. Its store_bounds receive what its draws can change. False: not possible, nothing has changed. */
-bool mf_job_call(struct mf_job *job, struct mf_job *part);
 /* What a job's submission tells the owner of a part: 0 not submitted yet, a queue number, or one of these. */
 #define MF_PART_DONE 1ull
 #define MF_PART_FAILED UINT64_MAX
-/* pixel rectangles (x1, y1 exclusive) of the draw just encoded. 'touch' holds every pixel the draw can
- * write; each 'full' rectangle is written completely, with every channel, whatever was there before. */
-void mf_job_cover(struct mf_job *job, const struct mf_rect *touch, uint32_t ntouch,
-                  const struct mf_rect *full, uint32_t nfull);
-/* Attach depth and stencil after mf_job_begin* and before mf_job_end.
- * Targets are depth (or packed depth/stencil), then separate stencil.
- * Transient aspects have no backing, load or store. */
-void mf_job_set_zs_targets(struct mf_job *job, const struct mf_zs_target targets[2],
-                           enum mf_format depth_format, float clear_depth, uint8_t clear_stencil);
 void mf_job_set_zs(struct mf_job *job, const struct mf_surface *zs, enum mf_format zs_format,
                    enum mf_load_action zs_load, bool zs_store,
                    float clear_depth, uint8_t clear_stencil);
 
-/* Reusable per-job BOs (CLs, tile alloc/state), for clients that submit many
- * jobs: allocated on first use, grown when a larger target needs it, and freed
- * by mf_job_pool_finish. A pooled job must be finished (submitted and waited
- * for) before the pool is used for the next one. */
+/* A pool owns the command and tile BOs through completion of every job that uses it. */
 struct mf_job_pool {
    struct mf_bo *bcl, *rcl, *indirect, *tile_alloc, *tile_state;
    uint32_t tiles;                /* tile count the tile BOs are sized for */
    uint32_t bcl_size, indirect_size;   /* control-list sizes (0 = 64 KiB / 256 KiB) */
 };
-bool mf_job_begin_pooled(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
-                         const struct mf_surface *color, enum mf_load_action load,
-                         const float clear_color[4]);
-bool mf_job_begin_pooled_mrt(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
-                             const struct mf_surface *color0, const struct mf_surface *color1,
-                             enum mf_load_action load, const float clear_color[4]);
-/* Depth-only pass (no color target; e.g. shadow map). */
-bool mf_job_begin_depth_only(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
-                             const struct mf_surface *zs, enum mf_load_action zs_load,
-                             bool zs_store, float clear_depth, uint8_t clear_stencil);
-void mf_job_pool_finish(struct mf_device *dev, struct mf_job_pool *pool);
-
 struct mf_vertex_buffer {
    struct mf_bo *bo;
    uint32_t offset;
@@ -935,8 +894,6 @@ enum mf_perf_kcall { MF_PERF_K_CL_SUBMIT, MF_PERF_K_WAIT, MF_PERF_K_CL_SYNC, MF_
 uint64_t mf_perf_now_ns(void);
 void mf_perf_record_setup(uint64_t air_ns, uint64_t variant_ns);
 enum mf_rp_end { MF_RP_FINAL, MF_RP_LIST, MF_RP_RESOURCE, MF_RP_BARRIER };
-void mf_perf_record_sync(uint64_t ns, uint64_t synced_bytes, uint64_t skipped_bytes,
-                         uint32_t calls, uint32_t skipped);
 void mf_perf_take_reset(struct mf_perf_counters *out);
 
 #ifdef __cplusplus

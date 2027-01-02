@@ -808,9 +808,9 @@ and [V3D jobs](../graphics-v3d/src/job/render.rs) call the shared [grid](../grap
 directly with respective limits of 256 and 255 supertiles. A 16×16 frame of tiles therefore uses 16 rows
 in the fixed-function pass and eight in a V3D job.
 
-The [draw workload](../../tests/graphics/test_draw.c) checks both the original C grid and the Rust V3D grid,
-with the same fixed renderer in both builds. [Job parity](../../tests/graphics/job_parity.c) checks all four grid
-fields. Only comparison builds
+The [draw workload](../../tests/graphics/test_draw.c) checks the fixed renderer against the V3D grid
+from the prepared Rust archive. [Job coverage](../graphics-v3d/src/device_test/coverage.rs) checks all four
+grid fields against independent expectations. Only comparison builds
 provide individual vertex reservations, uniform writes, storage equality and projection to native fixtures.
 The [fixed scene probe](../../tests/pi/build-fixed.sh) fills its own six mesh vertices. Build it locally
 and defer execution until the final hardware pass.

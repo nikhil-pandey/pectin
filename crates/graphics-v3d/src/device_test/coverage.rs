@@ -14,7 +14,7 @@ use std::vec::Vec;
 
 // In increasing area order the candidate shapes are 1x1, 1x2, 2x2,
 // 2x3, ... . Compare all four fields as well as the original invariants.
-fn expected_grid(x: u32, y: u32, budget: u32) -> [u32; 4] {
+pub(crate) fn expected_grid(x: u32, y: u32, budget: u32) -> [u32; 4] {
     for index in 0u32.. {
         let width = 1 + index / 2;
         let height = 1 + index.div_ceil(2);

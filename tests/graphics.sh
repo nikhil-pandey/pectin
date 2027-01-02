@@ -45,11 +45,10 @@ v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a
 # parameter writes, geometry, display pairing, draw plans, submission order, pooled jobs,
 # recording ownership, queue completion, scanout and recovery.
 bazel-bin/crates/graphics-compositor/unit
-# The fixed renderer and its native workload use the same Metal archive
-# for both grid variants. The prepared V3D archive supplies the Rust grid.
+# The fixed draw workload gets the Rust grid from the prepared V3D archive.
 metal_comparison=(-DPECTIN_METAL_PASS_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-    -DPECTIN_RUST_V3D_GRID "${metal_headers[@]}" "$root/tests/graphics/test_draw.c" \
+    "${metal_headers[@]}" "$root/tests/graphics/test_draw.c" \
     "${metal_comparison[@]}" bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a \
     -o draw_grid_rust
 ./draw_grid_rust
@@ -80,9 +79,9 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 # Exercise the portable heap, layer, fragment, pixel, raster and transfer workloads.
 # The native cases also check IOKit calls, shader bytes and generated packets.
 bazel-bin/crates/graphics-metal/device_unit
-for name in display draw resources; do
+for name in display resources; do
     encoder=("$out/lib/libpectin_graphics_metal_device.a")
-    if [[ $name == draw || $name == resources ]]; then
+    if [[ $name == resources ]]; then
         encoder=("${metal_comparison[@]}")
     fi
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \

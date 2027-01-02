@@ -19,18 +19,6 @@ cc_library(
 )
 
 cc_library(
-    name = "job_packets",
-    testonly = True,
-    hdrs = ["mfv3d_cl.h"],
-    strip_include_prefix = ".",
-    visibility = ["//tests/graphics:__pkg__"],
-    deps = [
-        ":offline_headers",
-        "@mesa//:job_headers",
-    ],
-)
-
-cc_library(
     name = "iokit_headers",
     hdrs = ["mfv3d_iokit.h"],
     visibility = ["//crates/graphics-v3d:__pkg__"],

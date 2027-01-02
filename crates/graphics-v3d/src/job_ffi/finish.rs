@@ -29,7 +29,7 @@ fn xr_scale(value: f64) -> f64 {
 
 // SAFETY: mfv3d_job_abi.c passes three scalar floats to Mesa's inline packer.
 unsafe extern "C" {
-    safe fn pectin_v3d_rgb9e5(red: f32, green: f32, blue: f32) -> u32;
+    pub(crate) safe fn pectin_v3d_rgb9e5(red: f32, green: f32, blue: f32) -> u32;
 }
 
 const CLEAR_MATH: ClearMath = ClearMath {

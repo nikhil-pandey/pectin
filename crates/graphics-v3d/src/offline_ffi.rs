@@ -68,9 +68,9 @@ fn mapping(size: u32, need_map: bool) -> Option<*mut c_void> {
 }
 
 /// # Safety
-/// Supply an initialized backend and serialize access to its buffer table as
-/// mf_bo_create_ex does. Lend a separate writable mf_bo slot, kept at a stable
-/// address until bo_free on success. The name is never dereferenced.
+/// Supply an initialized backend and serialize access to its buffer table.
+/// Lend a separate writable mf_bo slot, kept at a stable address
+/// until bo_free on success. The name is never dereferenced.
 #[cfg(not(native_device_test))]
 unsafe extern "C" fn bo_alloc_ex(
     ctx: *mut c_void,

@@ -7,7 +7,6 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 cc_library(
     name = "device_abi",
     srcs = ["native/mfv3d_device_abi.c"],
-    visibility = ["//tests/graphics:__pkg__"],
     deps = [
         "//graphics/v3d:offline_headers",
         "@mesa//:device_info",
@@ -220,18 +219,6 @@ rust_test(
     deps = ["//crates/graphics-layout"],
 )
 
-# The host fixtures supply compiler and shader cache lifetimes for the C job comparisons.
-rust_static_library(
-    name = "backend_test",
-    testonly = True,
-    srcs = BACKEND_SRCS + TEST_COMPILER,
-    crate_name = "pectin_graphics_backend_test",
-    edition = "2024",
-    deps = ["//crates/graphics-layout"],
-    rustc_flags = ["--cfg=test"],
-    visibility = ["//tests/graphics:__pkg__"],
-)
-
 rust_binary(
     name = "packet_bindings",
     testonly = True,
@@ -270,6 +257,9 @@ rust_test(
         "src/device_test/layout.rs",
         "src/device_test/mesa_packets.rs",
         "src/device_test/packets.rs",
+        "src/device_test/render.rs",
+        "src/device_test/render_clear.rs",
+        "src/device_test/render_packets.rs",
         "src/device_test/texture.rs",
         "src/shader/tests.rs",
     ],
@@ -311,7 +301,7 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":backend_test", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":pipeline_target", ":prepared_test", ":renderer", ":renderer_comparison"],
+    targets = [":backend", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":pipeline_target", ":prepared_test", ":renderer", ":renderer_comparison"],
 )
 
 rustfmt_test(
@@ -327,6 +317,5 @@ test_suite(
         ":iokit_test",
         ":offline_unit",
         ":rustfmt",
-        "//tests/graphics:job_parity",
     ],
 )

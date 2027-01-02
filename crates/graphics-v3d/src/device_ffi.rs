@@ -306,21 +306,6 @@ pub(crate) unsafe fn allocate_buffer(
 
 /// # Safety
 /// Same lifetime and callback contract as allocate_buffer.
-// SAFETY: mfv3d.h hands the result to the caller until mf_bo_destroy.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_bo_create_ex(
-    dev: *mut Device,
-    size: u32,
-    name: *const c_char,
-    need_map: bool,
-) -> *mut Buffer {
-    // SAFETY: Forward the caller's device, name and mapping request unchanged.
-    unsafe { allocate_buffer(dev, size, name, need_map) }
-}
-
-/// # Safety
-/// Same lifetime and callback contract as allocate_buffer.
 // SAFETY: mfv3d.h's original allocator always requests a CPU mapping.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_bo_create(dev: *mut Device, size: u32, name: *const c_char) -> *mut Buffer {
@@ -443,13 +428,6 @@ recorder!(record_scanout(ns: u64, slot: c_int, flags: [c_int; 7]) => scanout);
 #[unsafe(no_mangle)]
 extern "C" fn mf_perf_record_setup(air: u64, variant: u64) {
     record_setup(air, variant);
-}
-
-// SAFETY: The native job and compute comparisons supply value-only counts.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-extern "C" fn mf_perf_record_sync(ns: u64, bytes: u64, skipped: u64, calls: u32, skips: u32) {
-    record_sync(ns, bytes, skipped, calls, skips);
 }
 
 // SAFETY: mfcs.h exposes the same counters to Metal.

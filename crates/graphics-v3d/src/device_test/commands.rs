@@ -6,7 +6,7 @@ pub(crate) struct List {
     pub bytes: Vec<u8>,
     pub offset: usize,
     pub failed: bool,
-    limit: usize,
+    pub limit: usize,
 }
 
 impl List {

@@ -1,9 +1,13 @@
 //! Native render-job storage, buffer ownership and borrowed rectangle lists.
 
-use crate::abi::{Buffer, Device, SubmitCl};
+#[cfg(any(native_device_test, not(test)))]
+use crate::abi::Device;
+use crate::abi::{Buffer, SubmitCl};
 use crate::device_ffi::{record_sync, release_buffer};
 use crate::job::Surface;
-use crate::job::render::{DepthTarget, Job, Pool, Rect, Sync};
+use crate::job::render::{DepthTarget, Job, Sync};
+#[cfg(any(native_device_test, not(test)))]
+use crate::job::render::{Pool, Rect};
 use core::ptr::null_mut;
 
 #[cfg(native_device_test)]
@@ -21,6 +25,7 @@ extern "C" fn pectin_grid(x: u32, y: u32, budget: u32) -> pectin_graphics_layout
 /// # Safety
 /// The caller lends an initialized array valid and immutable for 'a. A zero
 /// count accepts a null pointer. The 32-bit count fits an LP64 slice.
+#[cfg(any(native_device_test, not(test)))]
 unsafe fn rectangles<'a>(rects: *const Rect, count: u32) -> &'a [Rect] {
     if count == 0 {
         return &[];
@@ -66,25 +71,6 @@ pub(super) unsafe fn add_buffer(job: &mut Job, bo: *mut Buffer) {
 }
 
 /// # Safety
-/// Lend an exclusive initialized job and two readable targets. All non-null
-/// BOs must remain live until the job and its GPU work are finished.
-// SAFETY: The fixed-size array decays to a pointer in mfv3d.h.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_set_zs_targets(
-    job: *mut Job,
-    targets: *const [DepthTarget; 2],
-    format: u32,
-    clear_depth: f32,
-    clear_stencil: u8,
-) {
-    // SAFETY: Copy both targets before taking the exclusive job borrow.
-    let targets = unsafe { targets.read() };
-    // SAFETY: Only the caller can mutate this job before submission.
-    unsafe { set_zs_targets(&mut *job, targets, format, clear_depth, clear_stencil) }
-}
-
-/// # Safety
 /// Lend an exclusive, initialized mf_job and two initialized mf_zs_target
 /// records. Keep any non-null BOs alive through the last GPU use.
 #[cfg(not(test))]
@@ -106,7 +92,7 @@ pub unsafe fn attach_compiler_aspects(
 
 /// # Safety
 /// Retain all attached BOs through completion of this exclusive job.
-unsafe fn set_zs_targets(
+pub(crate) unsafe fn set_zs_targets(
     job: &mut Job,
     targets: [DepthTarget; 2],
     format: u32,
@@ -222,17 +208,6 @@ pub(crate) unsafe fn destroy(job: &mut Job) {
 }
 
 /// # Safety
-/// Return an exclusive pool to its allocating device after every job using
-/// it has retired. Each non-null BO is a distinct pool-owned allocation.
-// SAFETY: Unique mfv3d.h pool cleanup entry point.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_pool_finish(dev: *mut Device, pool: *mut Pool) {
-    // SAFETY: The fixture transfers all buffers back to the original device.
-    unsafe { release_pool(dev, pool) }
-}
-
-/// # Safety
 /// Lend an initialized, idle mf_job_pool under the compiler lock.
 #[cfg(not(test))]
 pub unsafe fn compact_pool(pool: *const core::ffi::c_void) -> bool {
@@ -273,7 +248,8 @@ pub unsafe fn prepare_pool(
 
 /// # Safety
 /// Return the idle pool's live, distinct BOs to their allocating device.
-unsafe fn release_pool(dev: *mut Device, pool: *mut Pool) {
+#[cfg(any(native_device_test, not(test)))]
+pub(crate) unsafe fn release_pool(dev: *mut Device, pool: *mut Pool) {
     // SAFETY: The caller initialized the pool and holds it exclusively.
     let p = unsafe { &*pool };
     for bo in [p.bcl, p.rcl, p.indirect, p.tile_alloc, p.tile_state] {
@@ -296,22 +272,7 @@ pub(crate) unsafe fn touches(job: &Job, rect: *const Rect) -> bool {
 /// # Safety
 /// Lend an initialized, exclusive job and two disjoint-from-job rectangle
 /// arrays of the requested lengths. Empty arrays may be null.
-// SAFETY: Unique mfv3d.h update for standalone callers and job_parity.c.
-#[cfg(any(test, not(feature = "hosted")))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_cover(
-    job: *mut Job,
-    touch: *const Rect,
-    ntouch: u32,
-    full: *const Rect,
-    nfull: u32,
-) {
-    // SAFETY: The native caller retains the initialized rectangle lists.
-    unsafe { cover(job, touch, ntouch, full, nfull) }
-}
-
-/// # Safety
-/// Lend an exclusive job and separate rectangle lists as for mf_job_cover.
+#[cfg(any(native_device_test, not(test)))]
 pub(crate) unsafe fn cover(
     job: *mut Job,
     touch: *const Rect,
@@ -331,6 +292,7 @@ pub(crate) unsafe fn cover(
 /// # Safety
 /// Supply an exclusive, initialized job and a readable copy surface. Retain
 /// all BOs through completion and lend n rectangles outside the job.
+#[cfg(any(native_device_test, not(test)))]
 pub(crate) unsafe fn copy_target(
     job: *mut Job,
     copy: *const Surface,
@@ -357,36 +319,6 @@ pub(crate) unsafe fn copy_target(
     let rects = unsafe { rectangles(rects, count) };
     job.attach_copy(copy, rects, only);
     true
-}
-
-/// # Safety
-/// See copy_target for the required job, surface and rectangle lifetimes.
-// SAFETY: The job comparison runs separately from the compositor comparison.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_copy(
-    job: *mut Job,
-    copy: *const Surface,
-    rects: *const Rect,
-    count: u32,
-) -> bool {
-    // SAFETY: Forward the caller's borrows unchanged.
-    unsafe { copy_target(job, copy, rects, count, false) }
-}
-
-/// # Safety
-/// See copy_target for the required job, surface and rectangle lifetimes.
-// SAFETY: The job comparison runs separately from the compositor comparison.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_copy_only(
-    job: *mut Job,
-    copy: *const Surface,
-    rects: *const Rect,
-    count: u32,
-) -> bool {
-    // SAFETY: Forward the caller's borrows unchanged.
-    unsafe { copy_target(job, copy, rects, count, true) }
 }
 
 /// # Safety

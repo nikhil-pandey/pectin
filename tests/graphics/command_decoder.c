@@ -3,8 +3,7 @@
  * Uses Mesa's packet spec (v3d_packet.xml, embedded at build time) to walk
  * every control list the way the CLE would, and Mesa's CLIF dumper for a
  * human-readable dump. Packet structs are unpacked with plain uint32_t
- * addresses here (like src/broadcom/clif/v3dx_dump.c), so this file does not
- * include mfv3d_cl.h. */
+ * addresses here (like src/broadcom/clif/v3dx_dump.c). */
 #include "mfv3d.h"
 
 #include <stdlib.h>

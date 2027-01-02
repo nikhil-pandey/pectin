@@ -100,6 +100,18 @@ limits, depth attachment, buffer aliases and pool cleanup. Two 64-buffer submiss
 568-byte record and combined synchronization totals. The native fixed-function workload still uses
 the prepared archive's grid entry.
 
+## Render lists
+
+The [render workload](src/device_test/render.rs) follows the
+[job inputs](https://github.com/nikhil-pandey/pectin/blob/da5541d7/tests/graphics/job_parity.c) and
+[reference encoder](https://github.com/nikhil-pandey/pectin/blob/da5541d7/tests/graphics/job_reference.inc).
+It checks 416 completions and five rejected setups, including a called sublist, pooled storage reuse,
+multisample resolves, layered depth and stencil, sparse tiles, copies and three list overflows.
+Independent [clear conversions](src/device_test/render_clear.rs) and
+[packet sequences](src/device_test/render_packets.rs) use Mesa's tile sizing and V3D 7.1 packers.
+The workload checks the three command lists, buffer order, upload lengths, synchronization totals and
+all 568 submission bytes, including the zeroed output on failure.
+
 ## Queue ordering
 
 The [queue workload](src/iokit/sys/tests.rs) in `//crates/graphics-v3d:iokit_test` ports the

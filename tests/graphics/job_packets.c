@@ -87,6 +87,21 @@ _Static_assert(V3D71_TFU_ICFG_FORMAT_RASTER == 0 && V3D71_TFU_ICFG_OTYPE_SHIFT =
 uint32_t pectin_mesa_utile_width(int cpp) { return v3d_utile_width(cpp); }
 uint32_t pectin_mesa_utile_height(int cpp) { return v3d_utile_height(cpp); }
 
+uint32_t pectin_mesa_log2_tile_size(uint32_t pixels) { return log2_tile_size(pixels); }
+uint32_t pectin_mesa_rt_stride(uint32_t width, uint32_t bpp)
+{
+   return v3d_compute_rt_row_row_stride_128_bits(width, v3d_internal_bpp_words(bpp));
+}
+
+_Static_assert(MF_MAX_LAYERS == 256 && MF_MAX_RTS == 8 && MF_LOAD_LOAD == 1 && MF_LOAD_CLEAR == 2,
+               "render limits and load actions");
+_Static_assert(NONE == 8 && Z == 9 && STENCIL == 10 && ZSTENCIL == 11 && LIST_TRIANGLES == 2 &&
+               TILE_ALLOCATION_BLOCK_SIZE_64B == 0, "tile lists");
+_Static_assert(V3D_DECIMATE_MODE_SAMPLE_0 == 0 && V3D_DECIMATE_MODE_4X == 1 &&
+               V3D_DECIMATE_MODE_ALL_SAMPLES == 3 && V3D_MEMORY_FORMAT_RASTER == 0 &&
+               V3D_MEMORY_FORMAT_UIF_NO_XOR == 4 && V3D_MEMORY_FORMAT_UIF_XOR == 5,
+               "tile transfers");
+
 LAYOUT(mf_compute_dispatch, 2128, 8);
 FIELD(mf_compute_dispatch, wg_x, 8);
 FIELD(mf_compute_dispatch, base_x, 20);

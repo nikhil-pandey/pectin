@@ -14,7 +14,7 @@ use crate::job::{self, Surface};
 #[cfg(any(native_device_test, feature = "compiler-test"))]
 use pectin_graphics_layout::image::Miptree;
 
-// The standalone archive exposes individual format and coverage queries.
+// The standalone archive exposes individual format queries.
 // The hosted compiler fixtures also inspect selected mip layouts directly.
 // SAFETY: Each symbol below uniquely implements the same-named mfv3d.h
 // function. Format and tiling enums use the native 32-bit integer ABI.

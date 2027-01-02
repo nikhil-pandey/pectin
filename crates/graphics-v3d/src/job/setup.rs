@@ -109,6 +109,7 @@ impl Job {
 }
 
 impl Job {
+    #[cfg(any(native_device_test, not(test)))]
     pub(crate) fn can_call(&self, part: &Job) -> bool {
         let target = &part.rt[0];
         let a = &self.color;

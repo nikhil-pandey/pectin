@@ -5,7 +5,7 @@
 #![allow(unsafe_code, reason = "Mesa's generated inline packet packers")]
 #![allow(
     dead_code,
-    reason = "the filtered header also contains tile-list and draw records"
+    reason = "Mesa also emits the unused no-guardband clipper variant"
 )]
 
 macro_rules! packet {

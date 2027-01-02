@@ -60,6 +60,7 @@ impl<'a> Commands<'a> {
         self.emit(&[18]);
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     pub(crate) fn branch_to_sub_list(&mut self, address: u32) {
         let [a, b, c, d] = address.to_le_bytes();
         self.emit(&[17, a, b, c, d]);

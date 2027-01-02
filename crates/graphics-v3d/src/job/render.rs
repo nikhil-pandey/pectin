@@ -33,6 +33,7 @@ impl ControlList {
         self.next.addr().wrapping_sub(self.base.addr()) as u32
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     fn fits(&self, bytes: u32) -> bool {
         self.offset().wrapping_add(bytes) < self.size
     }
@@ -172,10 +173,12 @@ impl From<Rect> for [i32; 4] {
 }
 
 impl Rect {
+    #[cfg(any(native_device_test, not(test)))]
     fn intersects(self, other: Self) -> bool {
         self.x0 < other.x1 && other.x0 < self.x1 && self.y0 < other.y1 && other.y0 < self.y1
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     fn clip(self, bounds: Self) -> Option<Self> {
         let r = Self {
             x0: self.x0.max(bounds.x0),
@@ -198,20 +201,22 @@ impl Rect {
         }
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     fn area(self) -> u64 {
         u64::from(self.x1.abs_diff(self.x0)) * u64::from(self.y1.abs_diff(self.y0))
     }
 }
 
+#[cfg(any(native_device_test, not(test)))]
 struct Supertiles {
     bounds: Rect,
     width: i32,
     height: i32,
     columns: u32,
-    #[cfg(any(native_device_test, not(test)))]
     rows: u32,
 }
 
+#[cfg(any(native_device_test, not(test)))]
 impl Supertiles {
     fn new(job: &Job) -> Self {
         let grid = job.grid();
@@ -225,7 +230,6 @@ impl Supertiles {
             width: (grid.width * job.tile_w) as i32,
             height: (grid.height * job.tile_h) as i32,
             columns: grid.columns,
-            #[cfg(any(native_device_test, not(test)))]
             rows: grid.rows,
         }
     }
@@ -267,6 +271,7 @@ impl Job {
         Grid::new(self.draw_tiles_x, self.draw_tiles_y, 255)
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     pub(crate) fn has_room(&self, bcl: u32, indirect: u32) -> bool {
         !self.failed && self.bcl.fits(bcl) && self.indirect.fits(indirect)
     }
@@ -292,6 +297,7 @@ impl Job {
         tiles.intersecting(rect).any(|index| self.touched(index))
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     pub(crate) fn cover(&mut self, touch: &[Rect], full: &[Rect]) {
         self.cover_draws = self.cover_draws.wrapping_add(1);
         let tiles = Supertiles::new(self);
@@ -346,6 +352,7 @@ impl Job {
             .sum()
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     pub(crate) fn can_copy(&self, copy: &Surface, only: bool) -> bool {
         let draws_ok = if only {
             self.draw_count == 0 && self.load == LOAD
@@ -382,6 +389,7 @@ impl Job {
         self.bb_y1 = bounds.y1 as u32;
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     pub(crate) fn merge_coverage(&mut self, part: &mut Job) {
         let tiles = Supertiles::new(self);
         let bounds = part.bounding_box();
@@ -412,6 +420,7 @@ impl Job {
         self.draw_count = self.draw_count.wrapping_add(part.draw_count);
     }
 
+    #[cfg(any(native_device_test, not(test)))]
     pub(crate) fn attach_copy(&mut self, copy: Surface, rects: &[Rect], only: bool) {
         self.copy = copy;
         self.has_copy = true;

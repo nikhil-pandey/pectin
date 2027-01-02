@@ -9,18 +9,4 @@ typedef struct {
     uint32_t columns, rows;   // supertiles in the frame
 } PectinGrid;
 
-#ifdef PECTIN_RUST_V3D_GRID
 PectinGrid pectin_grid(uint32_t x, uint32_t y, uint32_t budget);
-#else
-static inline PectinGrid pectin_grid(uint32_t x, uint32_t y, uint32_t budget) {
-    for (uint32_t side = 1; ; ++side) {
-        const uint32_t columns = (x + side - 1) / side;
-        if (columns > 255) continue;
-        for (uint32_t height = side; height <= side + 1; height++) {
-            const uint32_t rows = (y + height - 1) / height;
-            if (rows <= 255 && columns * rows <= budget)
-                return (PectinGrid){ side, height, columns, rows };
-        }
-    }
-}
-#endif
