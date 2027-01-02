@@ -29,7 +29,7 @@ use crate::pass::creation::Descriptor as Pass;
 use crate::render_ffi::Descriptor;
 #[cfg(feature = "comparison")]
 use crate::render_ffi::variants::fixture::variant;
-use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ffi::{CStr, c_int, c_void};
 use core::ptr::NonNull;
 use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler::{create_buffer, offline_backend};
@@ -46,7 +46,7 @@ unsafe extern "C" {
         lock: &mut *mut c_void,
         cond: &mut *mut c_void,
         state: &mut *const c_int,
-        error: &mut *const c_char,
+        error: &mut *const core::ffi::c_char,
     );
     fn pthread_cond_wait(cond: *mut c_void, lock: *mut c_void) -> c_int;
     fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
