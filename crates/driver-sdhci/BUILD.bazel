@@ -1,20 +1,6 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    [
-        "native/bus.hpp",
-        "native/card.hpp",
-        "native/card_layout.hpp",
-        "native/command.hpp",
-        "native/engine.hpp",
-        "native/retry.hpp",
-        "native/start.hpp",
-        "native/transfer.hpp",
-    ],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 SDHCI_SRCS = [
     "src/bus.rs",
     "src/card.rs",
@@ -37,17 +23,37 @@ SDHCI_SRCS = [
     "src/transfer.rs",
 ]
 
+SDHCI_DEPS = [
+    "//crates/driver-block",
+    "//crates/kernel-iokit:dma",
+    "//crates/platform-bcm2712:aon",
+]
+
 rust_static_library(
     name = "driver-sdhci",
     srcs = SDHCI_SRCS,
     crate_name = "pectin_driver_sdhci",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
-    deps = [
-        "//crates/driver-block",
-        "//crates/kernel-iokit:dma",
-        "//crates/platform-bcm2712:aon",
+    deps = SDHCI_DEPS,
+)
+
+# Only this archive exports the host main and synthetic Darwin KPIs.
+rust_static_library(
+    name = "bootdev_host",
+    testonly = True,
+    srcs = SDHCI_SRCS + [
+        "src/bootdev_host.rs",
+        "src/bootdev_host/disk.rs",
+        "src/bootdev_host/driver.rs",
+        "src/bootdev_host/kpi.rs",
+        "src/pio_fixture.rs",
     ],
+    crate_name = "pectin_bootdev_host",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    rustc_flags = ["--cfg=native_bootdev_host"],
+    visibility = ["//tests/drivers:__pkg__"],
+    deps = SDHCI_DEPS,
 )
 
 rust_test(
@@ -56,26 +62,23 @@ rust_test(
     srcs = SDHCI_SRCS + [
         "src/bus/tests.rs",
         "src/command/tests.rs",
+        "src/pio_fixture.rs",
         "src/tests.rs",
         "src/transfer/tests.rs",
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = [
-        "//crates/driver-block",
-        "//crates/kernel-iokit:dma",
-        "//crates/platform-bcm2712:aon",
-    ],
+    deps = SDHCI_DEPS,
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-sdhci", ":unit"],
+    targets = [":bootdev_host", ":driver-sdhci", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-sdhci", ":unit"],
+    targets = [":bootdev_host", ":driver-sdhci", ":unit"],
 )
 
 test_suite(

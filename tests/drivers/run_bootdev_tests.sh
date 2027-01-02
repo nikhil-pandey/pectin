@@ -17,19 +17,19 @@ if test "${1:-}" != --binary; then
         cd "$root"
         bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
             --symlink_prefix="$W/bazel-" -c opt //crates/driver-storage //crates/driver-hevc \
-            //crates/driver-power //crates/driver-sdhci //crates/driver-sensors //crates/platform-rp1
+            //crates/driver-power //crates/driver-sdhci:bootdev_host //crates/driver-sensors //crates/platform-rp1
     )
     run_bootdev() {
         /usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w -Wl,-dead_strip \
             -I "$root/kernel/runtime" -I "$root/platform/bcm2712" -I "$root/drivers/storage" \
             -I "$root/drivers/usb" \
-            -I "$OBJ" "$H/bootdev_host_test.cpp" "$root/drivers/storage/boot_device.cpp" "$@" -o "$W/bdtest"
+            -I "$OBJ" "$root/drivers/storage/boot_device.cpp" "$@" -o "$W/bdtest"
         sh "$H/run_bootdev_tests.sh" --binary "$W/bdtest" "$DTB"
     }
     crates="$W/bazel-bin/crates"
     run_bootdev \
         "$crates/driver-storage/libpectin_driver_storage.a" "$crates/driver-hevc/libpectin_driver_hevc.a" \
-        "$crates/driver-power/libpectin_driver_power.a" "$crates/driver-sdhci/libpectin_driver_sdhci.a" \
+        "$crates/driver-power/libpectin_driver_power.a" "$crates/driver-sdhci/libpectin_bootdev_host.a" \
         "$crates/driver-sensors/libpectin_driver_sensors.a" "$crates/platform-rp1/libpectin_platform_rp1.a"
     exit 0
 fi

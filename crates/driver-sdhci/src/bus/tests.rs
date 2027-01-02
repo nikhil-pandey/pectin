@@ -6,9 +6,9 @@ use core::cell::Cell;
 use core::ffi::CStr;
 
 use super::{Capabilities, Port, Tuner, Tuning, negotiate, slower};
-use crate::card::CardKey;
 use crate::command::{Host, Register};
-use crate::{engine, retry, start};
+use crate::pio_fixture::Reader;
+use crate::{retry, start};
 
 const _: () = {
     assert!(super::host_control(0xffff, super::SDR104) == 0xfffb);
@@ -169,7 +169,14 @@ impl Port for Card {
         4
     }
     fn reader(&self, blocks: u32) -> impl retry::Port + '_ {
-        Reader { card: self, blocks }
+        // Both prefix reads complete via PIO. The snapshot comparison
+        // supplies the verification result once per mode.
+        Reader {
+            card: self,
+            blocks,
+            capacity: 4,
+            block: |_| {},
+        }
     }
     fn snapshot(&self, _: u32) {}
     fn matches(&self, (): (), _: u32) -> bool {
@@ -230,105 +237,6 @@ fn initialize(card: &Card, low_voltage: bool, requested: i32, speed_limit: u32) 
     } else {
         (None, 0)
     }
-}
-
-// Both prefix reads complete via PIO. The card's
-// snapshot comparison above supplies the verification result once per mode.
-struct Reader<'a> {
-    card: &'a Card,
-    blocks: u32,
-}
-
-impl retry::Port for Reader<'_> {
-    fn tuner(&self) -> &impl Tuner {
-        self.card
-    }
-    fn admit(&self, _: u32) -> bool {
-        true
-    }
-    fn settings(&self) -> retry::Settings {
-        retry::Settings {
-            mhz: 0,
-            adma: false,
-            low_voltage: false,
-            recovering: true,
-        }
-    }
-    fn request(&self) -> engine::Request {
-        engine::Request {
-            lba: 0,
-            descriptor_address: 0,
-            blocks: self.blocks,
-            capacity: 4,
-            read: true,
-            high_capacity: true,
-            auto_count: false,
-            dma: false,
-        }
-    }
-    fn engine(&self) -> impl engine::Port + '_ {
-        Pio
-    }
-    fn absent(&self) -> bool {
-        false
-    }
-    fn health(&self) -> super::Health {
-        super::Health::default()
-    }
-    fn identity(&self) -> CardKey {
-        CardKey {
-            cid: [0; 4],
-            blocks: 0,
-        }
-    }
-    fn begin(&self, _: u32) -> bool {
-        false
-    }
-    fn initialize(&self) -> bool {
-        false
-    }
-    fn removed(&self) {}
-    fn retune_failed(&self, _: u32) {}
-    fn delay_us(&self, _: u32) {}
-    fn failed(&self, _: bool) {}
-    fn activity(&self, _: bool) {}
-    fn publish(&self, _: super::Health) {}
-    fn finish(&self, _: bool) {}
-    fn offline(&self, _: u32) {}
-}
-
-struct Pio;
-
-impl engine::Port for Pio {
-    fn wait(&self, _: u32, _: u32) -> bool {
-        true
-    }
-    fn read(&self, register: Register) -> u32 {
-        if matches!(register, Register::Interrupt) {
-            0x23
-        } else {
-            0
-        }
-    }
-    fn poll(&self, event: u32, _: u64, _: u32) -> u32 {
-        event
-    }
-    fn deadline(&self, us: u64) -> u64 {
-        us
-    }
-    fn expired(&self, _: u64) -> bool {
-        true
-    }
-    fn describe(&self, _: u32) -> u32 {
-        0
-    }
-    fn write(&self, _: Register, _: u32) {}
-    fn pause(&self, _: bool) {}
-    fn block(&self, _: u32) {}
-    fn clean_table(&self, _: u32) {}
-    fn clean_data(&self, _: u32) {}
-    fn error(&self, _: u32, _: u32, _: u32) {}
-    fn timeout(&self, _: u32) {}
 }
 
 #[test]

@@ -26,7 +26,8 @@ range and checks each HDMI DMA request against the live DMA channel mask. The
 issues the load barrier and releases the temporary mapping. It retains the IOKit objects while
 [Rust](src/boot.rs) checks both existing root selectors and builds the NUL-terminated dictionary.
 The [local startup suite](../../tests/drivers/run_bootdev_tests.sh) supplies real firmware and invokes the
-[SDHCI inspector](../driver-sdhci/src/ffi/inspect.rs) through the native disk probe. The original C++ startup
+[SDHCI inspector](../driver-sdhci/src/ffi/inspect.rs) through the [Rust disk probe](../driver-sdhci/src/bootdev_host/disk.rs).
+The original C++ startup
 parser and partition comparison are available at `1d1bf1e6`.
 
 ## Inspecting SD startup media

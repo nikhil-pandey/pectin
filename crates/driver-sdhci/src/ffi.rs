@@ -9,6 +9,8 @@ mod card;
 mod command;
 mod engine;
 mod inspect;
+#[cfg(native_bootdev_host)]
+pub(crate) use inspect::inspect_prefix;
 mod io;
 mod media;
 mod retry;

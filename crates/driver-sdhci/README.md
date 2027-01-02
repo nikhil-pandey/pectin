@@ -30,8 +30,12 @@ gate the clock and clear the host controls before powering down.
 
 The [speed cases](src/bus/tests.rs) enter both the bus switch and the full Rust initializer. They preserve
 the 256 capability masks, control register writes, failed tuning and read checks, expired time budget and
-speed limits from `tests/drivers/sdhci_host_test.cpp`. The [native startup fixture](../../tests/drivers/sdhci_fixture.hpp)
-still supplies the controller tables for the [34-sector disk probe](../../tests/drivers/bootdev_host_test.cpp).
+speed limits from `tests/drivers/sdhci_host_test.cpp`. The [startup workload](src/bootdev_host.rs) links the production
+[boot-device driver](../../drivers/storage/boot_device.cpp) on Apple Silicon. Its [registry fixture](src/bootdev_host/kpi.rs)
+lends a page-aligned firmware tree for the driver's temporary mapping. The [SD probe](src/bootdev_host/disk.rs)
+uses the same [inspector](src/ffi/inspect.rs), retry and PIO code as the driver. The [host reader](src/pio_fixture.rs)
+checks each requested sector through the probe's block callback. The workload rejects any repair or write.
+Run [the existing suite](../../tests/drivers/run_bootdev_tests.sh) with a local Raspberry Pi firmware tree.
 
 See [startup media inspection](../driver-storage/README.md#inspecting-sd-startup-media) for GPT handling.
 The [host workloads](BUILD.bazel) cover SD commands and transfers. Check insertion, failed initialization,
