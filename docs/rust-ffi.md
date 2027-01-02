@@ -5,6 +5,19 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [SDIO2, DAT1 and monitor access](rust-migration.md#sdio2-display-and-shader-operations).**
+At `db5d1616` both driver modes built 32 native sources and selected 449 functions at 1,026 branch sites.
+At `23577acf` both built 31 native sources. The 26 archive pairs share 465 names out of 494 in the kernel.
+The extra entries are the Darwin logger, two audio operations, process identity and 25 Wi-Fi operations.
+Both links select 452 functions, no data and two registration wrappers at 1,017 branch sites. Seven
+of 67 literal callback roots can reach the logger. The separate full Wi-Fi object has 92 exports
+and 42 imports. These cover ten boot imports, three time and sleep operations, twelve interrupt and
+lock operations, fifteen Skywalk imports and two WCL imports.
+
+At `3d660477` neither LLVM configuration found direct Rust calls through C exports in 55 packages.
+The fourteen Mesa operand candidates were gone on all three targets. The remaining indirect match
+was `mock::YES` data. Live callback registration and invocation remain unverified.
+
 **January 2, 2027 · [WCL and HDMI admission](rust-migration.md#wcl-modeset-admission-and-mesa-source-order).**
 At `84cc68d8` both synthetic configurations compiled 34 native sources. Across 26 archive pairs the
 477 hosted entries are a subset of the 490 kernel entries. The three new kernel-only names deliver Wi-Fi

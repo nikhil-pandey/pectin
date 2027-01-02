@@ -103,6 +103,8 @@ Thank you to the ravynOS community and the developers of the open-source project
   [shared V3D cursor](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/crates/graphics-v3d/native/nir_cursor.h) and
   [Rust traversal](crates/graphics-v3d/src/shader/nir/traversal.rs) adapt the pass wrappers in Mesa 26.3.2
   `src/compiler/nir/nir.h` and the instruction and intrinsic walks in `src/compiler/nir/nir_builder.h`.
+  The [shader variables](crates/graphics-v3d/src/shader/nir/variables.rs) use the same Mesa revision's
+  `src/compiler/nir/{nir.h,nir_defines.h}`, `src/compiler/list.h` and `src/compiler/glsl_types.h`.
   The [operand walk](crates/graphics-compiler/src/coarsen_ffi/edges.rs) follows the source order in
   `src/compiler/nir/nir_inline_helpers.h` (Copyright © 2014 Connor Abbott).
   See the [archive pin](third_party/mesa/build.sh) and [Mesa MIT notices](third_party/licenses/mesa.txt).

@@ -46,6 +46,29 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## SDIO2, DAT1 and monitor access
+
+At `db5d1616` [Rust](../crates/driver-wifi/src/sdio_host.rs) replaced the controller and
+[register workload](../crates/driver-wifi/src/tests/controller.rs) from `6a2d43a1`. The six startup
+and restart scenarios retain both failed voltage switches, high-speed and DDR50 negotiation,
+clock ordering and power-cycle counts. The [bus workload](../crates/driver-wifi/src/tests/sdio.rs)
+still checks that truncated MANFID publishes the pointer alone and a failed EROM leaves the prior
+record intact. The first ARM64 link used a compiler copy helper that touches x18. Separate 12-byte
+records and explicit PIO byte extraction eliminated both calls. The final object passed the register,
+runtime and import checks. Hosted Clippy and freestanding Clippy against registration-only IOKit passed.
+
+At `23577acf` the [interrupt filter](../crates/driver-wifi/src/dat1_ffi.rs) shares only its own lock,
+latch, count and the initialized mapping. The worker retains command ownership, the interrupt-enable
+snapshot, the busy-rearm count and cleanup state. The native link fixture still supplies its own clock
+and interrupt source. Verify the actual DAT1 latch, unregister, ADMA2 and firmware restart on hardware last.
+
+At `0186cf06` the [DDC controller](../crates/driver-display/src/ddc.rs) replaced native register callbacks.
+One EDID entry handles partial records and preference selection. At `c3478aad` shared
+[HDMI constants](../crates/driver-audio/src/hdmi.rs) replaced three headers without changing the
+four affected ARM64 instruction streams. At `58257865` the [HVS snapshot](../crates/driver-display/src/monitor_ffi/hvs.rs)
+uses shared mailbox operations for display IDs and settings, checks linear planes and rejects overlap.
+Both diagnostic links and the two Darwin display and audio architectures built.
+
 ## HDMI registers
 
 At `89c628d3` the [register adapter](../crates/driver-display/src/link_ffi/mmio.rs) uses IOKit mappings
@@ -443,7 +466,7 @@ runners matched the preceding builds. Live exceptions and instruction results re
 
 NVMe, SDIO and GPU production assembly matched the preceding builds. [NVMe](../crates/driver-nvme/src/tests/controller.rs)
 covers the controller lifecycle. [SDIO](../crates/driver-wifi/src/tests/sdio.rs) takes command encoding, clock
-selection, card tuples, DDR50 and backplane addresses. The [link fixture](../tests/wifi/test_wifi_sdio_link.cpp)
+selection, card tuples, DDR50 and backplane addresses. The [link fixture](https://github.com/nikhil-pandey/pectin/blob/6a2d43a1a26dba5c63c581599440b931d5d2cbc5/tests/wifi/test_wifi_sdio_link.cpp)
 retains the six simulated register sequences. [GPU allocation](../crates/driver-gpu/src/tests/allocation.rs)
 and [diagnostics](../crates/driver-gpu/src/tests/diagnostics.rs) cover the portable decisions. The native
 GPU probes keep pointer reuse, service publication and IOKit construction. They require Clang's KPI builtins.
@@ -984,7 +1007,7 @@ The table already counts these functions.
   and pairing with Wi-Fi active.
 - **SDIO discovery.** At `93af4d5`, [Rust](../crates/driver-wifi/src/sdio.rs) began reading the CIS
   pointer, selecting backplane windows and planning aligned word reads. A failed window write invalidates
-  the cached window. A failed data read retains it. [Native code](../drivers/wifi/sdio_bcm2712.cpp) owns
+  the cached window. A failed data read retains it. [Native code](https://github.com/nikhil-pandey/pectin/blob/6a2d43a1a26dba5c63c581599440b931d5d2cbc5/drivers/wifi/sdio_bcm2712.cpp) owns
   command execution and logging. It publishes cores only after successful enumeration. Returning the
   52-byte structure by value triggered a copy using the reserved x18 register. Keeping the original
   scratch record in the caller passed the freestanding checks.

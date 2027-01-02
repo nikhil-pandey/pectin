@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `6e7a21cc` the source key resolves all 58 roots, 472 exclusions and 22 fixed inputs. The SDIO2
+register model moved to the excluded [Rust unit workload](../crates/driver-wifi/src/tests/controller.rs).
+The attribute and render pass headers no longer participate in the native source glob.
+
 At `84cc68d8` all 58 source roots, 471 exclusions and 22 fixed inputs resolve. The WCL and HDMI
 admission workloads are excluded from runtime freshness. Both obsolete NIR cursor headers left the key.
 

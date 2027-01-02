@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `84cc68d8`](rust-migration.md#wcl-modeset-admission-and-mesa-source-order).**
+**January 2, 2027 · [through `6e7a21cc`](rust-migration.md#sdio2-display-and-shader-operations).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,12 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+The [SDIO2 and graphics group](rust-migration.md#sdio2-display-and-shader-operations) removed the
+BCM2712 host, DAT1 handler, native link model and platform mock. The former discovery table and
+nine SDIO planning and discovery exports have no callers. Firmware and station owners still need
+the host lifetime and transfer interfaces. The native display bus, EDID, clock, core and receiver
+headers and both compiler pass headers left the build. Retain the [DDC ownership check](issues/open/133-hdmi-ddc-ownership.md).
 
 At `89c628d3` the separate BCM2712 KMS implementation, header, register callbacks and source list entry
 left the tree. At `3d660477` the shared shader walks removed `pectin_shader_instructions` and

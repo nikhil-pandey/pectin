@@ -30,6 +30,21 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## NIR operations and variables
+
+At `fb62514e` the [shared optimization dispatch](../crates/graphics-v3d/src/shader/nir/optimization.rs)
+replaced the native compute and fragment switches. At `59a2309a` the
+[variable walks](../crates/graphics-v3d/src/shader/nir/variables.rs) replaced the native cursor and
+four exports. Template operations call Rust directly. At `a0a00731` the
+[attribute builder](../crates/graphics-compiler/src/render_ffi/variants/attributes.rs) removed twelve
+callbacks and the per-job builder. At `6e7a21cc` [render instructions](../crates/graphics-compiler/src/render_ffi/variants/instructions.rs)
+replaced the second pass header. Independent reference arithmetic remains in the comparison target.
+The production and attribute programs linked on both Darwin architectures. The Linux ARM64 links
+included the compiler harness and the pinned Mesa attribute, pipeline and coarsening workloads.
+At `b4e4770e` the [attribute comparison](../crates/graphics-compiler/src/render_ffi/variants/attribute_test.rs)
+kept all 808 scheduled cases while replacing thirteen native graph helpers. Both Darwin architectures
+and the Linux ARM64 comparison linked.
+
 ## NIR operands and render workers
 
 At `3d660477` [Rust](../crates/graphics-v3d/src/shader/nir/traversal.rs) saves instruction successors
