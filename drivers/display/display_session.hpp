@@ -110,7 +110,7 @@ void retain_firmware_clocks() noexcept {
 
 void receiver_detached(uint32_t port) noexcept {
     hdmi_access::Guard lock;
-    if (lock && port < 2) native::state.sinks[port].detach();
+    if (lock && port < 2) native::state.sinks[port] = {};
 }
 
 bool set_boot_pair(uint32_t primary, const BootTarget (&targets)[2],

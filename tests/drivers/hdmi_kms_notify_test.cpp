@@ -49,6 +49,7 @@ using HdrPacket = hdmi_kms::calc::HdrLocation;
 // The native fixture observes the outputs of the Rust builders. Keep the
 // register addresses and expected images independent of those calls.
 constexpr uint32_t heads[2][2] = {{0x3c, 0x5c}, {0x110, 0x150}};
+constexpr uint64_t controllers[] = {0x107d508200, 0x107d508280};
 
 // Each check can remain unmatched or match on its first or final sample.
 // FIFO bit zero represents the initial read, followed by up to eleven polls.
@@ -172,6 +173,10 @@ bool MmioRegion::map(uint64_t address, size_t length) noexcept {
 }
 uint32_t MmioRegion::rd32(uint32_t off) const noexcept {
     assert(valid() && off % 4 == 0 && off + 4ull <= bytes);
+    if (base == controllers[port]) {
+        assert(off == 0x28 || off == 0x2c);
+        return off == 0x2c ? 2u : 0u; // Every SCDC write is acknowledged.
+    }
     if (base == banks::hvs.base && off == 0) {
         assert(engine.held && !trace.callbacks);
         return chip;
@@ -181,6 +186,15 @@ uint32_t MmioRegion::rd32(uint32_t off) const noexcept {
 }
 void MmioRegion::wr32(uint32_t off, uint32_t value) const noexcept {
     assert(valid() && off % 4 == 0 && off + 4ull <= bytes);
+    if (base == controllers[port]) {
+        if (off == 0) assert(value == 0xa8);
+        if (off == 4) {
+            assert((value & 0xff) == 0x20);
+            trace.sink_config = static_cast<uint8_t>(value >> 8);
+            ++trace.scdc;
+        }
+        return;
+    }
     programming();
     ++trace.writes;
     trace.waits.write(base, off, value);
@@ -193,6 +207,7 @@ void MmioRegion::wr32(uint32_t off, uint32_t value) const noexcept {
 
 void kpi_IOSleep(unsigned) { programming(); }
 void pectin::udelay(uint32_t) noexcept { programming(); }
+uint64_t pectin::now_usec() noexcept { return 0; }
 static unsigned clock_index(uint32_t id) {
     assert(id == mbox::kClkM2mc || id == mbox::kClkPixelBvb || id == mbox::kClkDisp);
     return id == mbox::kClkM2mc ? 0u : id == mbox::kClkPixelBvb ? 1u : 2u;
@@ -250,12 +265,11 @@ const mbox::property::Channel *mbox::board_channel() noexcept {
     };
     return &channel;
 }
-bool mbox::scdc_write(uint32_t output, uint8_t offset, uint8_t value) noexcept {
+bool mbox::scdc_region(uint32_t output, const IoPages *pages, void *region) noexcept {
     programming();
     assert(output == port);
-    assert(offset == 0x20);
-    trace.sink_config = value;
-    ++trace.scdc;
+    assert(pages->start + pages->displacement == controllers[output] && pages->length == 16384);
+    *static_cast<MmioRegion *>(region) = {controllers[output], 0x58};
     return true;
 }
 

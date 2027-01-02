@@ -9,7 +9,6 @@ exports_files(
         "native/link_policy.hpp",
         "native/monitor.hpp",
         "native/scanout_policy.hpp",
-        "native/sink.hpp",
     ],
     visibility = ["//tests/drivers:__pkg__"],
 )
@@ -64,7 +63,10 @@ rust_static_library(
     crate_name = "pectin_driver_display",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/platform-mailbox-channel"],
+    deps = [
+        "//crates/kernel-io-pages",
+        "//crates/platform-mailbox-channel",
+    ],
 )
 
 rust_test(
@@ -85,7 +87,10 @@ rust_test(
     crate_features = ["native"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/platform-mailbox-channel"],
+    deps = [
+        "//crates/kernel-io-pages",
+        "//crates/platform-mailbox-channel",
+    ],
 )
 
 rust_clippy_test(

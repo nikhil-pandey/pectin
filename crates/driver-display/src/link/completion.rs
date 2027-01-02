@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 use super::pipeline::Region;
+use super::sink::{Phase, State};
 use super::{AviImage, Plan, Raster, channel, phy, pipeline, startup};
 use crate::hdr;
 
@@ -25,6 +26,7 @@ pub trait Bus: phy::Bus {
     fn packet(&self) -> impl Region;
     fn separate_packet_bank(&self) -> bool;
     fn unconfirmed_hdr(&self, port: u32);
+    fn scdc_write(&self, port: u32, offset: u8, value: u8) -> bool;
 }
 
 #[repr(C)]
@@ -38,6 +40,8 @@ pub struct Start<'a> {
     pub vpositive: bool,
     pub hdr_peak: u8,
     pub high: bool,
+    pub acknowledged: bool,
+    pub link_hz: u32,
 }
 
 #[repr(C)]
@@ -221,13 +225,22 @@ fn stop(io: &impl Bus, port: u32, later: bool) -> bool {
     stopped
 }
 
-pub fn program(io: &impl Bus, port: u32, later: bool, start: Option<&mut Start<'_>>) -> bool {
+pub fn program(
+    io: &impl Bus,
+    port: u32,
+    later: bool,
+    sink: &mut State,
+    start: Option<&mut Start<'_>>,
+) -> bool {
     if port >= 2 {
         return false;
     }
     let Some(start) = start else {
-        return stop(io, port, later);
+        let stopped = stop(io, port, later);
+        sink.run(io, port, Phase::Retire, 0);
+        return stopped;
     };
+    let before = start.high && sink.run(io, port, Phase::Prepare, start.link_hz);
     let core = io.hdmi();
     let valve = io.valve();
     if start.high && !core.replace::<0x1e4, 1>(1) {
@@ -274,5 +287,11 @@ pub fn program(io: &impl Bus, port: u32, later: bool, start: Option<&mut Start<'
     if start.hdmi && !publish::<{ 2 * 36 }, { 1 << 2 }>(io, &core, start.frame, Some(waits)) {
         return false;
     }
-    align_fifo(io, &core, waits) && waits.confirmed(start.hdmi)
+    if !align_fifo(io, &core, waits) || !waits.confirmed(start.hdmi) {
+        return false;
+    }
+    // A live retry is required even when the receiver answered before startup.
+    let after = sink.run(io, port, Phase::Live, 0);
+    start.acknowledged = before || after;
+    true
 }

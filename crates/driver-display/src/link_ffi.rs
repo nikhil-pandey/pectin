@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: MIT
-//! Synchronous link synthesis ABI declared by native/link_policy.hpp and native/sink.hpp.
+//! Synchronous link synthesis ABI declared by native/link_policy.hpp.
 #![allow(unsafe_code, reason = "C linkage and borrowed native images")]
 
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
+use crate::ddc;
 use crate::link::clocks::{self, Peer};
 use crate::link::completion::{self, ModeSetResult, Start, Waits};
 use crate::link::selection::{self, Setup};
-use crate::link::sink::{Phase, State, Step};
+use crate::link::sink::State;
 use crate::link::{
     self, AviImage, Axis, Channel, Plan, Plane, PlaneRequest, Raster, Rates, Request, Storage,
 };
 use crate::link::{phy, pipeline};
+use pectin_kernel_io_pages::IoPages;
 use pectin_platform_mailbox_channel::Channel as Mailbox;
 
 #[repr(C)]
@@ -34,12 +36,16 @@ pub struct Phy {
     sleep_ms: extern "C" fn(u32),
     unconfirmed_hdr: extern "C" fn(u32),
     dsb_sy: extern "C" fn(),
+    ddc_base: u64,
+    ddc: *mut c_void,
+    map_ddc: unsafe extern "C" fn(u32, &IoPages, *mut c_void) -> bool,
+    now_usec: extern "C" fn() -> u64,
 }
 
 const _: () = {
     assert!(link::Rate::Invalid as u32 == 0 && link::Rate::Ordinary as u32 == 1);
     assert!(link::Rate::High as u32 == 2);
-    assert!(size_of::<Phy>() == 136 && align_of::<Phy>() == 8);
+    assert!(size_of::<Phy>() == 168 && align_of::<Phy>() == 8);
     assert!(offset_of!(Phy, phy) == 0 && offset_of!(Phy, rate) == 8);
     assert!(offset_of!(Phy, hdmi) == 16 && offset_of!(Phy, dvp) == 24);
     assert!(offset_of!(Phy, valve) == 32 && offset_of!(Phy, csc) == 40);
@@ -49,6 +55,8 @@ const _: () = {
     assert!(offset_of!(Phy, write) == 88 && offset_of!(Phy, read) == 96);
     assert!(offset_of!(Phy, delay_us) == 104 && offset_of!(Phy, sleep_ms) == 112);
     assert!(offset_of!(Phy, unconfirmed_hdr) == 120 && offset_of!(Phy, dsb_sy) == 128);
+    assert!(offset_of!(Phy, ddc_base) == 136 && offset_of!(Phy, ddc) == 144);
+    assert!(offset_of!(Phy, map_ddc) == 152 && offset_of!(Phy, now_usec) == 160);
     assert!(size_of::<Setup>() == 1 && align_of::<Setup>() == 1);
     assert!(size_of::<ModeSetResult>() == 52 && align_of::<ModeSetResult>() == 4);
     assert!(offset_of!(ModeSetResult, ok) == 0 && offset_of!(ModeSetResult, hvs_d0) == 1);
@@ -59,23 +67,15 @@ const _: () = {
     );
     assert!(size_of::<Waits>() == 2 && align_of::<Waits>() == 1);
     assert!(offset_of!(Waits, checked) == 0 && offset_of!(Waits, expired) == 1);
-    assert!(size_of::<Start>() == 40 && align_of::<Start>() == 8);
+    assert!(size_of::<Start>() == 48 && align_of::<Start>() == 8);
     assert!(offset_of!(Start, plan) == 0 && offset_of!(Start, image) == 8);
     assert!(offset_of!(Start, frame) == 16 && offset_of!(Start, output) == 24);
     assert!(offset_of!(Start, hdmi) == 32 && offset_of!(Start, hpositive) == 33);
     assert!(offset_of!(Start, vpositive) == 34 && offset_of!(Start, hdr_peak) == 35);
-    assert!(offset_of!(Start, high) == 36);
-    assert!(Phase::Done as u8 == 0 && Phase::Prepare as u8 == 1);
-    assert!(Phase::Live as u8 == 2 && Phase::Retire as u8 == 3 && Phase::Detach as u8 == 4);
+    assert!(offset_of!(Start, high) == 36 && offset_of!(Start, acknowledged) == 37);
+    assert!(offset_of!(Start, link_hz) == 40);
     assert!(size_of::<State>() == 3 && align_of::<State>() == 1);
     assert!(offset_of!(State, clear) == 1 && offset_of!(State, completed) == 2);
-    assert!(size_of::<Step>() == 6 && align_of::<Step>() == 1);
-    assert!(offset_of!(Step, writes) == 1 && offset_of!(Step, delay_ms) == 2);
-    assert!(
-        offset_of!(Step, offset) == 3
-            && offset_of!(Step, value) == 4
-            && offset_of!(Step, success) == 5
-    );
     assert!(size_of::<Axis>() == 8 && align_of::<Axis>() == 2);
     assert!(
         offset_of!(Axis, blanking) == 2
@@ -182,7 +182,45 @@ impl<const BYTES: u32> pipeline::Region for Region<'_, BYTES> {
     }
 }
 
+// The native adapter copies the controller into private scratch on each
+// successful map. No Rust reference ever borrows the shared EDID cache.
+struct Ddc<'a>(&'a Phy);
+
+impl ddc::Bus for Ddc<'_> {
+    fn read(&self, offset: u32) -> u32 {
+        let mut word = 0;
+        // SAFETY: Only DDC control and status are read here. Both are aligned
+        // words inside the current, live 0x58-byte window.
+        unsafe { (self.0.read)(self.0.ddc, offset, &mut word) };
+        word
+    }
+
+    fn write(&self, offset: u32, value: u32) {
+        // SAFETY: The SCDC write program uses only aligned register offsets
+        // from 0 through 0x50, within the same controller snapshot.
+        unsafe { (self.0.write)(self.0.ddc, offset, value) }
+    }
+
+    fn now(&self) -> u64 {
+        (self.0.now_usec)()
+    }
+
+    fn delay(&self, us: u32) {
+        (self.0.delay_us)(us)
+    }
+}
+
 impl completion::Bus for Phy {
+    fn scdc_write(&self, port: u32, offset: u8, value: u8) -> bool {
+        let pages = IoPages::covering(self.ddc_base, 0x58, 16383);
+        // SAFETY: port_io lends disjoint scratch and the base for this port.
+        // Each attempt copies the mapping before the first controller access.
+        if !unsafe { (self.map_ddc)(port, &pages, self.ddc) } {
+            return false;
+        }
+        ddc::write(&Ddc(self), offset, value, None)
+    }
+
     fn hdmi(&self) -> impl pipeline::Region {
         Region::<0x300> {
             io: self,
@@ -276,7 +314,8 @@ pub unsafe extern "C" fn pectin_display_select_plane(
 /// Hold the HDMI lock across this call. Supply all mapped regions for the
 /// selected port with the lengths checked in the mode setter.
 /// Lend the plan, raster and packet immutably and the initialized result
-/// exclusively. Keep all those objects disjoint from mapped regions.
+/// exclusively. Provide the exclusive sink state and private DDC mapping
+/// scratch for this port. Keep all storage disjoint from mapped regions.
 /// All callbacks must be synchronous, non-reentrant and non-unwinding.
 // SAFETY: hdmi_kms_bcm2712.cpp owns the regions and lends the stack images
 // until return. The native callbacks never retain Rust storage.
@@ -285,26 +324,10 @@ pub unsafe extern "C" fn pectin_display_phy(
     io: &Phy,
     port: u32,
     later: bool,
+    sink: &mut State,
     start: Option<&mut Start<'_>>,
 ) -> bool {
-    completion::program(io, port, later, start)
-}
-
-/// # Safety
-/// Supply the initialized, exclusively held port state for this call. Resume
-/// only the returned phase and write count with the result of its SCDC write.
-// SAFETY: native/sink.hpp serializes both ports under hdmi_access::Guard. Each
-// borrow ends before the native caller maps the controller, writes or sleeps.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_sink(
-    state: &mut State,
-    phase: Phase,
-    hz: u64,
-    high_supported: bool,
-    writes: u8,
-    acknowledged: bool,
-) -> Step {
-    state.step(phase, hz, high_supported, writes, acknowledged)
+    completion::program(io, port, later, sink, start)
 }
 
 // SAFETY: output_signal.hpp supplies the frequency by value and compares the high-rate code.

@@ -41,9 +41,8 @@ static_assert(static_cast<uint8_t>(Reply::not_edid) == 2 && static_cast<uint8_t>
 // supply a preselected word and handle its own recovery.
 extern "C" Reply pectin_display_read_ddc(const Callbacks *, uint32_t, const uint32_t *clock,
                                           uint8_t *, uint32_t *) noexcept;
-extern "C" bool pectin_display_write_scdc(const Callbacks *, uint8_t, uint8_t, const uint32_t *clock) noexcept;
 
-// Both DDC calls finish while the native mapping and clock objects are live.
+// DDC reads finish while the native mapping and clock objects are live.
 template <typename Region, typename Now, typename Delay>
 struct Controller {
     const Region &region;

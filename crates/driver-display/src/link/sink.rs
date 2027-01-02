@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! Per-port SCDC handshake from drivers/display/sink_handshake.hpp at 5466c56a.
+//! Retry and delay order follow native/sink.hpp at 6799de16.
 #![forbid(unsafe_code)]
 
+use super::completion::Bus;
 use super::{Rate, classify};
 
 #[repr(C)]
@@ -12,18 +14,15 @@ pub struct State {
     pub completed: bool,
 }
 
-#[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
-    Done = 0,
-    Prepare = 1,
-    Live = 2,
-    Retire = 3,
-    Detach = 4,
+    Done,
+    Prepare,
+    Live,
+    Retire,
 }
 
 /// A write number starts at one. A finished phase reports the number attempted.
-#[repr(C)]
 pub struct Step {
     pub phase: Phase,
     pub writes: u8,
@@ -47,6 +46,21 @@ impl Step {
 }
 
 impl State {
+    /// The HDMI lock stays held through every sleep and DDC transfer.
+    /// Each attempt obtains a fresh snapshot of the port's cached mapping.
+    pub fn run(&mut self, io: &impl Bus, port: u32, phase: Phase, hz: u32) -> bool {
+        let high = phase == Phase::Prepare;
+        let mut step = self.step(phase, hz.into(), high, 0, false);
+        while step.phase != Phase::Done {
+            if step.delay_ms != 0 {
+                io.sleep_ms(step.delay_ms.into());
+            }
+            let acknowledged = io.scdc_write(port, step.offset, step.value);
+            step = self.step(step.phase, hz.into(), high, step.writes, acknowledged);
+        }
+        step.success
+    }
+
     /// Start a phase with zero writes, then resume it with each transport ACK.
     /// High-rate preparation leaves a live attempt pending even after an ACK.
     pub fn step(
@@ -79,10 +93,6 @@ impl State {
                         return Step::done(0, true);
                     }
                 }
-                Phase::Detach => {
-                    *self = Self::default();
-                    return Step::done(0, true);
-                }
                 _ => {}
             }
         }
@@ -92,7 +102,7 @@ impl State {
             Phase::Prepare => (3, 3, 6),
             Phase::Live => (3, 6, 12),
             Phase::Retire => (0, 3, 6),
-            Phase::Done | Phase::Detach => return Step::done(writes, false),
+            Phase::Done => return Step::done(writes, false),
         };
         if writes < limit && (writes == 0 || !acknowledged) {
             return Step {

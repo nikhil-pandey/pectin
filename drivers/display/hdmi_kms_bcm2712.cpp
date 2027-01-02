@@ -6,20 +6,20 @@
 #include "io_sync.hpp"
 #include "display_apertures.hpp"
 #include "board_mode.hpp"
+#include "bus_contract.hpp"
 #include "hvs_plane.hpp"
 #include "hdmi_clock_bcm2712.hpp"
 #include "output_signal.hpp"
 #include "paired_start.hpp"
 #include "receiver_gate.hpp"
 #include "../../crates/driver-display/native/link_policy.hpp"
-#include "../../crates/driver-display/native/sink.hpp"
 
 namespace pectin::hdmi_kms::native {
 
 // Both ports share a lock. A missing firmware rate does not mean the port is idle.
 struct State {
     DisplayApertures<MmioRegion> regions;
-    SinkHandshake sinks[2]{SinkHandshake{0}, SinkHandshake{1}};
+    display_link::SinkState sinks[2]{};
     uint8_t setup{};
     uint32_t rate[2]{};
     bool firmware[2]{};
@@ -61,9 +61,11 @@ static_assert(offsetof(ModeSetResult, waits) == 2 && offsetof(ModeSetResult, vco
 static_assert(offsetof(ModeSetResult, rm_offset) == 8 && offsetof(ModeSetResult, pclk_hz) == 12);
 static_assert(offsetof(ModeSetResult, hvs_ctrl0) == 16 && offsetof(ModeSetResult, hvs_primary) == 20);
 
-static display_link::Phy port_io(uint32_t port) noexcept {
+static display_link::Phy port_io(uint32_t port, MmioRegion& ddc) noexcept {
     const auto& local = state.regions.local(port);
     const auto& shared = state.regions.shared();
+    bus_contract::Resource bus{};
+    (void)bus_contract::lookup(port, bus);
     return {
         &local.phy, &local.rm, &local.hdmi, &local.dvp, &local.pixelvalve, &local.csc,
         &shared.hd, &local.packet, &shared.hvs, &shared.dvp_controller,
@@ -85,6 +87,7 @@ static display_link::Phy port_io(uint32_t port) noexcept {
             klog("[pectin:kms] port %u: no confirmation for the HDR metadata\n", port);
         },
         platform::dsb_sy,
+        bus.base, &ddc, mbox::scdc_region, now_usec,
     };
 }
 

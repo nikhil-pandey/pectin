@@ -7,6 +7,7 @@
 
 namespace pectin {
 struct IOLock { bool held{}; };
+struct IoPages { uint64_t start, length, displacement; };
 
 struct MmioRegion {
     uint64_t base{};
@@ -20,6 +21,7 @@ struct MmioRegion {
 inline void mem_zero(void *p, size_t n) noexcept { std::memset(p, 0, n); }
 template<class... Args> void klog(const char *, Args...) noexcept {}
 void udelay(uint32_t) noexcept;
+uint64_t now_usec() noexcept;
 }
 
 extern "C" {

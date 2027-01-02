@@ -64,20 +64,6 @@ pub unsafe extern "C" fn pectin_display_read_ddc(
     ddc::probe(bus, offset, clock.copied(), Some(out), last)
 }
 
-/// # Safety
-/// All callbacks must be live, non-throwing and paired with the device and timer
-/// until the transaction completes. Lend a preselected clock or pass null.
-// SAFETY: The native adapter keeps the callback context on its stack.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_write_scdc(
-    bus: &Callbacks,
-    reg: u8,
-    value: u8,
-    clock: Option<&u32>,
-) -> bool {
-    ddc::write(bus, reg, value, clock.copied())
-}
-
 // SAFETY: The caller supplies the extension count and either null or an extension header.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_block_count(count: u8, extension: Option<&[u8; 7]>) -> u32 {

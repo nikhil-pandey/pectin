@@ -119,6 +119,14 @@ descriptor words, calls the native `dsb sy` barrier, selects the list and saves 
 for the cursor before restarting the channel. The native mode setter keeps the HDMI lock across the
 receiver handshake between plane selection and PHY startup.
 
+The [SCDC handshake](src/link/sink.rs) and [DDC writer](src/ddc.rs) follow `native/sink.hpp`,
+`drivers/display/output_engine.hpp` and `platform/bcm2712/vc_mailbox.cpp` at `6799de16`.
+Each attempt takes a private snapshot of the cached controller mapping. Preparation and retirement allow
+three writes each, with 6 and 12 ms between attempts. A high-rate link gets up to six live attempts even
+after an initial acknowledgement. Either phase can confirm the configuration. The HDMI lock covers these
+attempts. As at `6799de16`, a monitor probe may precede display change admission. Whether the probe can
+overlap a live transaction on the same DDC controller remains unverified.
+
 The [Rust KMS cases](src/tests/kms.rs) cover timing and storage limits, the three drive profiles, the
 60 → 120 → 60 Hz transition, SCDC writes, HDR10 and SDR packets and both revisions' primary HVS words.
 The [ARM64 fixture](../../tests/drivers/hdmi_kms_notify_test.cpp) checks the actual register writes, callback

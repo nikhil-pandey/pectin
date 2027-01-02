@@ -6,7 +6,7 @@
 #include "hdr.hpp"
 #include "overscan.hpp"
 
-namespace pectin { struct IoMapping; }
+namespace pectin { struct IoMapping; struct IoPages; }
 
 namespace pectin::mbox {
 
@@ -133,8 +133,8 @@ bool read_ddc_edid(uint8_t out_edid[256], uint32_t *out_len, uint32_t *out_port 
                    uint32_t *out_attempts = nullptr) noexcept;
 bool read_ddc_edid_on_port(uint32_t port, uint8_t out_edid[256], uint32_t *out_len,
                            uint32_t *out_attempts = nullptr) noexcept;
-/* Write one HDMI 2.0 SCDC register (7-bit I2C slave 0x54) on HDMI port 0/1 DDC bus. */
-bool scdc_write(uint32_t port, uint8_t reg, uint8_t val) noexcept;
+// Copy the cached DDC window to the locked transmitter's local MmioRegion.
+bool scdc_region(uint32_t port, const IoPages *pages, void *region) noexcept;
 
 /* One 32-byte DDC read of EDID offset 0 on HDMI port 0/1 (monitor presence probe, no retries).
  * kEdid: the EDID block-0 header answered; kNoAnswer: NAK/timeout (out_st = BSC IIC_EN status). */

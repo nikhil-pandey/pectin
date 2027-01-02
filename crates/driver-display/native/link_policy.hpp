@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 namespace pectin {
+struct IoPages;
 namespace hdmi_kms { struct ModeSetResult; }
 namespace mbox::property { struct Channel; }
 
@@ -78,6 +79,11 @@ enum class ClockPeer : uint8_t { untracked = 0, native = 1, firmware = 2, paired
 struct Rates {
     uint32_t first, second, third;
 };
+struct SinkState {
+    bool pending, clear, completed;
+};
+static_assert(sizeof(SinkState) == 3 && alignof(SinkState) == 1);
+static_assert(offsetof(SinkState, clear) == 1 && offsetof(SinkState, completed) == 2);
 struct Phy {
     const void *phy, *rate, *hdmi, *dvp, *valve, *csc, *video, *packet, *hvs, *controller;
     bool (*valid)(const void *) noexcept;
@@ -87,6 +93,10 @@ struct Phy {
     void (*sleep_ms)(uint32_t) noexcept;
     void (*unconfirmed_hdr)(uint32_t port) noexcept;
     void (*dsb_sy)() noexcept;
+    uint64_t ddc_base;
+    void *ddc;
+    bool (*map_ddc)(uint32_t port, const IoPages *, void *) noexcept;
+    uint64_t (*now_usec)() noexcept;
 };
 struct Start {
     const link_synthesis::Plan *plan;
@@ -95,10 +105,11 @@ struct Start {
     hdmi_kms::ModeSetResult *output;
     bool hdmi, hpositive, vpositive;
     uint8_t hdr_peak;
-    bool high;
+    bool high, acknowledged;
+    uint32_t link_hz;
 };
 
-static_assert(sizeof(Phy) == 136 && alignof(Phy) == 8);
+static_assert(sizeof(Phy) == 168 && alignof(Phy) == 8);
 static_assert(offsetof(Phy, phy) == 0 && offsetof(Phy, rate) == 8);
 static_assert(offsetof(Phy, hdmi) == 16 && offsetof(Phy, dvp) == 24);
 static_assert(offsetof(Phy, valve) == 32 && offsetof(Phy, csc) == 40);
@@ -108,12 +119,15 @@ static_assert(offsetof(Phy, valid) == 80);
 static_assert(offsetof(Phy, write) == 88 && offsetof(Phy, read) == 96);
 static_assert(offsetof(Phy, delay_us) == 104 && offsetof(Phy, sleep_ms) == 112);
 static_assert(offsetof(Phy, unconfirmed_hdr) == 120 && offsetof(Phy, dsb_sy) == 128);
-static_assert(sizeof(Start) == 40 && alignof(Start) == 8);
+static_assert(offsetof(Phy, ddc_base) == 136 && offsetof(Phy, ddc) == 144);
+static_assert(offsetof(Phy, map_ddc) == 152 && offsetof(Phy, now_usec) == 160);
+static_assert(sizeof(Start) == 48 && alignof(Start) == 8);
 static_assert(offsetof(Start, plan) == 0 && offsetof(Start, image) == 8);
 static_assert(offsetof(Start, frame) == 16 && offsetof(Start, output) == 24);
 static_assert(offsetof(Start, hdmi) == 32 && offsetof(Start, hpositive) == 33);
 static_assert(offsetof(Start, vpositive) == 34 && offsetof(Start, hdr_peak) == 35);
-static_assert(offsetof(Start, high) == 36);
+static_assert(offsetof(Start, high) == 36 && offsetof(Start, acknowledged) == 37);
+static_assert(offsetof(Start, link_hz) == 40);
 static_assert(sizeof(PlaneRequest) == 32 && alignof(PlaneRequest) == 8);
 static_assert(offsetof(PlaneRequest, width) == 8 && offsetof(PlaneRequest, height) == 12);
 static_assert(offsetof(PlaneRequest, stride) == 16 && offsetof(PlaneRequest, context) == 20);
@@ -132,12 +146,13 @@ uint32_t pectin_display_classify(uint64_t hz) noexcept;
 bool pectin_display_permits(uint32_t hz, uint32_t limit_millions, bool scdc) noexcept;
 void pectin_display_make_plan(uint32_t hz, link_synthesis::Plan*) noexcept;
 // The inactive HVS list and shared setup byte remain under the HDMI lock
-// across the native receiver handshake between selection and startup.
+// across the receiver handshake between selection and startup.
 bool pectin_display_select_plane(const display_link::Phy*, uint32_t port, bool later, uint8_t *setup,
                            uint32_t slot, const plane_program::Image*, uint32_t (*)[8]) noexcept;
 // Lend all three images and the exclusive result for startup. Pass a null
 // Start for shutdown.
-bool pectin_display_phy(const display_link::Phy*, uint32_t port, bool later, display_link::Start*) noexcept;
+bool pectin_display_phy(const display_link::Phy*, uint32_t port, bool later, display_link::SinkState*,
+                        display_link::Start*) noexcept;
 bool pectin_display_raster(const timing_program::Request*, uint64_t address, uint32_t stride,
                            timing_program::Image*) noexcept;
 bool pectin_display_avi(uint16_t width, uint16_t height, uint8_t vic, bool hdr, avi_image::Image*) noexcept;

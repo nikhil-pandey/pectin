@@ -440,7 +440,7 @@ static_assert(MonitorBus::complete(0x43) && MonitorBus::complete(0x03) &&
 static_assert([] {
     for (unsigned port = 0; port < 2; ++port) {
         bus_contract::Resource r{};
-        if (!bus_contract::lookup(port, r) || r.size < kBscRegCtlHi + sizeof(uint32_t))
+        if (!bus_contract::lookup(port, r) || r.size != 0x58 || r.size < kBscRegCtlHi + sizeof(uint32_t))
             return false;
     }
     return true;
@@ -452,14 +452,19 @@ static_assert([] {
  * touches these controllers: register_display() at boot, then its monitor thread. */
 MmioRegion g_ddc[2]{};
 
-bool ddc_region(uint32_t port, MmioRegion &out) noexcept {
+bool ddc_region(uint32_t port, MmioRegion &out, auto map) noexcept {
     bus_contract::Resource range{};
     if (!bus_contract::lookup(port, range)) return false;
-    if (!g_ddc[port].valid() && !g_ddc[port].map(range.base, range.size)) return false;
+    if (!g_ddc[port].valid() && !map(g_ddc[port], range)) return false;
     out = g_ddc[port];
     return true;
 }
 
+bool ddc_region(uint32_t port, MmioRegion &out) noexcept {
+    return ddc_region(port, out, [](MmioRegion &region, bus_contract::Resource range) noexcept {
+        return region.map(range.base, range.size);
+    });
+}
 
 uint8_t *g_full_edid[2];
 
@@ -533,12 +538,12 @@ bool read_ddc_edid_on_port(uint32_t port, uint8_t out_edid[256], uint32_t *out_l
     return read_ddc_edid_mask(1u << port, out_edid, out_len, nullptr, out_attempts);
 }
 
-bool scdc_write(uint32_t port, uint8_t reg, uint8_t val) noexcept {
-    MmioRegion bsc{};
-    if (!ddc_region(port, bsc)) return false;
-    monitor_controller::Controller controller{bsc, now_usec, udelay};
-    const auto bus = controller.callbacks();
-    return monitor_controller::pectin_display_write_scdc(&bus, reg, val, nullptr);
+bool scdc_region(uint32_t port, const IoPages *pages, void *region) noexcept {
+    // Rust already checked the page range. Keep this callback entirely native.
+    return ddc_region(port, *static_cast<MmioRegion *>(region),
+        [pages](MmioRegion &cached, bus_contract::Resource range) noexcept {
+            return cached.map_pages(*pages, range.size);
+        });
 }
 
 
