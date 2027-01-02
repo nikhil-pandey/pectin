@@ -32,6 +32,7 @@ pub struct Request {
     pub fifo: u64,
     pub dreq: u32,
     pub interrupt: bool,
+    pub ring_valid: bool,
 }
 
 impl Request {
@@ -55,8 +56,15 @@ pub struct Report {
     pub fault: Fault,
 }
 
+pub enum Action {
+    Stop,
+    Transport,
+    Confirm,
+    Rollback,
+}
+
 #[repr(u32)]
-pub enum Stop {
+pub enum Finish {
     Complete = 0,
     Failed = 1,
     Pinned = 2,
@@ -134,9 +142,8 @@ impl<R: Registers> Playback<'_, R> {
         Ok(())
     }
 
-    /// From hdmi_audio_bcm2712.cpp at 10f145cd. The owner holds the display
-    /// lock and checks stream ownership and DMA buffer validity before entry.
-    /// It logs the outcome before the final generation check or rollback.
+    /// From hdmi_audio_bcm2712.cpp at 10f145cd and 929b1267. The owner holds
+    /// the display lock through launch, logging and the final decision.
     pub fn launch(
         &self,
         session: &mut Session,
@@ -146,6 +153,9 @@ impl<R: Registers> Playback<'_, R> {
         prime: impl FnOnce(&Plan) -> bool,
         report: &mut Report,
     ) -> Start {
+        if session.owned || session.dma_stuck || !request.ring_valid {
+            return Start::Blocked;
+        }
         if !self.begin(session) {
             return Start::Cancelled;
         }
@@ -202,7 +212,17 @@ impl<R: Registers> Playback<'_, R> {
         )
     }
 
-    pub fn stop(&self, session: &mut Session, config: u32, transport: bool) -> Stop {
+    /// A success message precedes the last generation check. If that check
+    /// fails, roll back the newly acquired stream just like a failed launch.
+    /// Blocked attempts never reach this point or disturb an existing owner.
+    pub fn finish(&self, session: &mut Session, config: u32, action: Action) -> Finish {
+        if matches!(action, Action::Confirm) && self.link.current() {
+            return Finish::Complete;
+        }
+        let rollback = matches!(action, Action::Confirm | Action::Rollback);
+        if rollback && !session.owned {
+            return Finish::Failed;
+        }
         if session.owned {
             dma::stop(self.link.io, config, &mut session.dma_stuck);
         }
@@ -210,23 +230,23 @@ impl<R: Registers> Playback<'_, R> {
         if session.owned {
             session.owned = false;
             if session.dma_stuck {
-                return Stop::Pinned;
+                return Finish::Pinned;
             }
         }
-        if session.dma_stuck {
-            return Stop::Failed;
+        if session.dma_stuck || rollback {
+            return Finish::Failed;
         }
         if returned {
-            return Stop::Complete;
+            return Finish::Complete;
         }
         // The timer is already cancelled for a transport-only stop. An
         // inactive packet may be returned on a later start or stop.
-        if transport
+        if matches!(action, Action::Transport)
             && session.slot.loan.pending()
             && (session.slot.enable_only || session.slot.quiesced)
         {
-            return Stop::Pending;
+            return Finish::Pending;
         }
-        Stop::Failed
+        Finish::Failed
     }
 }

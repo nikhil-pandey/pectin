@@ -266,11 +266,11 @@ bool prepare() noexcept {
     return true;
 }
 
-static bool stop_locked(bool transport = false) noexcept {
-    const auto result = pectin_audio_stop(&link_io, g_running, &g_session, g_dma_config, transport);
-    if (result == Stop::pinned) vlog("[pectin:audio] DMA stop failed, keeping ring pinned\n");
-    if (result == Stop::pending) vlog("[pectin:audio] transport stopped, packet return pending\n");
-    return result == Stop::complete || result == Stop::pending;
+static bool finish_locked(Action action) noexcept {
+    const auto result = pectin_audio_finish(&link_io, g_running, &g_session, g_dma_config, action);
+    if (result == Finish::pinned) vlog("[pectin:audio] DMA stop failed, keeping ring pinned\n");
+    if (result == Finish::pending) vlog("[pectin:audio] transport stopped, packet return pending\n");
+    return result == Finish::complete || result == Finish::pending;
 }
 
 bool offered_rates(LpcmRates &out) noexcept {
@@ -283,18 +283,17 @@ bool start(const StreamFormat &format) noexcept {
     hdmi_access::Guard lock;
     if (!lock) return false;
     const uint32_t sink_state = __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
-    if (g_session.owned || g_session.dma_stuck || !g_buffer.valid()) {
-        vlog("[pectin:audio] start rejected: owned=%u dma_stuck=%u ring=%u\n",
-             g_session.owned ? 1u : 0u, g_session.dma_stuck ? 1u : 0u, g_buffer.valid() ? 1u : 0u);
-        return false;
-    }
     const StartRequest request{sink_state, g_hvs_version, kPorts[g_sink_port].clock_gate, g_dma_config,
-                               format, g_buffer.phys, ring_fifo(), g_dma_request, g_dma_irq_enabled};
+                               format, g_buffer.phys, ring_fifo(), g_dma_request, g_dma_irq_enabled, g_buffer.valid()};
     auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
     StartReport report{};
     const auto started = pectin_audio_start(&link_io, &g_running, &g_session, &request, &g_sink_rates, ring, &report);
     const auto &fault = report.fault;
     switch (started) {
+    case Start::blocked:
+        vlog("[pectin:audio] start rejected: owned=%u dma_stuck=%u ring=%u\n",
+             g_session.owned ? 1u : 0u, g_session.dma_stuck ? 1u : 0u, request.ring_valid ? 1u : 0u);
+        return false;
     case Start::sink:
         vlog("[pectin:audio] start rejected: HDMI%u sink state=0x%x\n", g_sink_port, sink_state);
         break;
@@ -322,7 +321,6 @@ bool start(const StreamFormat &format) noexcept {
     case Start::active:
         vlog("[pectin:audio] HDMI%u DMA channel 10 started, PCM=%u Hz %u ch %u bit TMDS=%u Hz\n",
              g_sink_port, format.hz, format.channels, format.bits, report.tmds);
-        if (same_stream_link()) return true;
         break;
     case Start::before_mai:
     case Start::before_dma:
@@ -336,18 +334,17 @@ bool start(const StreamFormat &format) noexcept {
     case Start::cancelled:
         break;
     }
-    if (g_session.owned) (void)stop_locked();
-    return false;
+    return finish_locked(started == Start::active ? Action::confirm : Action::rollback);
 }
 
 bool stop() noexcept {
     hdmi_access::Guard lock;
-    return lock && stop_locked();
+    return lock && finish_locked(Action::stop);
 }
 
 bool stop_transport() noexcept {
     hdmi_access::Guard lock;
-    return lock && stop_locked(/*transport=*/true);
+    return lock && finish_locked(Action::transport);
 }
 
 bool dma_frame(uint32_t &frame) noexcept {

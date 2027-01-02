@@ -9,7 +9,7 @@ mod ring;
 
 use super::dma::Start;
 use super::packet::Slot;
-use super::session::{Report, Request, Session, Stop};
+use super::session::{Action, Finish, Report, Request, Session};
 use super::{Bank, Link, Playback, Register, Registers, Running};
 use crate::format::StreamFormat;
 use crate::loan::Loan;
@@ -444,6 +444,7 @@ impl Case {
             fifo: 0x0010_7c72_001c + u64::from(self.port) * 0x20,
             dreq: self.route.dreq,
             interrupt: false,
+            ring_valid: !self.buffer.is_empty(),
         }
     }
 
@@ -457,9 +458,6 @@ impl Case {
 
     fn start_locked(&mut self) -> bool {
         let request = self.request();
-        if self.session.owned || self.session.dma_stuck {
-            return false;
-        }
         let result = Playback::new(&self.io, self.running).launch(
             &mut self.session,
             &request,
@@ -474,33 +472,37 @@ impl Case {
             },
             &mut Report::default(),
         );
-        if matches!(result, Start::Active) && self.io.generation() == self.running.state {
-            return true;
-        }
-        if self.session.owned {
-            Playback::new(&self.io, self.running).stop(&mut self.session, self.route.config, false);
-        }
-        false
+        let action = match result {
+            Start::Blocked => return false,
+            Start::Active => Action::Confirm,
+            _ => Action::Rollback,
+        };
+        self.finish_locked(action)
+    }
+
+    fn finish_locked(&mut self, action: Action) -> bool {
+        let result = Playback::new(&self.io, self.running).finish(
+            &mut self.session,
+            self.route.config,
+            action,
+        );
+        matches!(result, Finish::Complete | Finish::Pending)
     }
 
     fn stop(&mut self) -> bool {
-        self.shutdown(false)
+        self.shutdown(Action::Stop)
     }
 
     fn stop_transport(&mut self) -> bool {
-        self.shutdown(true)
+        self.shutdown(Action::Transport)
     }
 
-    fn shutdown(&mut self, transport: bool) -> bool {
+    fn shutdown(&mut self, action: Action) -> bool {
         assert!(!self.io.get_mut().locked);
         self.io.get_mut().locked = true;
-        let result = Playback::new(&self.io, self.running).stop(
-            &mut self.session,
-            self.route.config,
-            transport,
-        );
+        let result = self.finish_locked(action);
         self.io.get_mut().locked = false;
-        matches!(result, Stop::Complete | Stop::Pending)
+        result
     }
 }
 

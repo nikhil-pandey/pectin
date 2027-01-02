@@ -45,6 +45,7 @@ pub enum Start {
     Unavailable = 9,
     Clock = 10,
     LinkChanged = 11,
+    Blocked = 12,
 }
 
 pub fn idle(io: &impl Registers, report: Option<&mut Fault>) -> bool {

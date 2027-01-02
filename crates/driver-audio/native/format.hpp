@@ -40,7 +40,7 @@ struct StartRequest {
     StreamFormat format;
     uint64_t physical, fifo;
     uint32_t dreq;
-    bool interrupt;
+    bool interrupt, ring_valid;
 };
 
 struct DmaFault {
@@ -55,6 +55,7 @@ struct StartReport {
 enum class Start : uint32_t {
     active = 0, cancelled = 1, before_mai = 2, before_dma = 3, timeout = 4,
     sink = 5, inactive = 6, busy = 7, packets_disabled = 8, unavailable = 9, clock = 10, link_changed = 11,
+    blocked = 12,
 };
 static_assert(sizeof(Start) == 4);
 static_assert(sizeof(StartRequest) == 48 && alignof(StartRequest) == 8);
@@ -62,7 +63,7 @@ static_assert(offsetof(StartRequest, state) == 0 && offsetof(StartRequest, revis
 static_assert(offsetof(StartRequest, gate_mask) == 8 && offsetof(StartRequest, config) == 12);
 static_assert(offsetof(StartRequest, format) == 16 && offsetof(StartRequest, physical) == 24);
 static_assert(offsetof(StartRequest, fifo) == 32 && offsetof(StartRequest, dreq) == 40);
-static_assert(offsetof(StartRequest, interrupt) == 44);
+static_assert(offsetof(StartRequest, interrupt) == 44 && offsetof(StartRequest, ring_valid) == 45);
 static_assert(sizeof(StartReport) == 24 && alignof(StartReport) == 4);
 static_assert(offsetof(StartReport, hotplug) == 0 && offsetof(StartReport, scheduler) == 4);
 static_assert(offsetof(StartReport, tmds) == 8 && offsetof(StartReport, fault) == 12);

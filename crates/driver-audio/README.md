@@ -32,7 +32,7 @@ channel operations at `948ecf00`. Startup checks the generation between publishi
 enabling the channel. A link change cancels the activation poll. Shutdown waits for outstanding writes,
 then resets the channel and checks the descriptor again, even when the sink has disconnected. Both polls
 allow 100 reads and pause ten microseconds after every mismatch. The native driver reports the captured
-status and rechecks the sink after logging a successful start.
+status before Rust rechecks the sink after a successful start.
 
 The preflight check, interrupt acknowledgement and fault snapshot follow
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `946fdc6f`. After confirming the active link, preflight checks
@@ -54,6 +54,9 @@ The driver and [scripted registers](src/link/tests.rs) share the startup sequenc
 the new sink, captures the new clock before opening the gate, and publishes the silent ring before
 enabling DMA. The native driver supplies the system barrier and reports the result before the final
 generation check or rollback. Rust borrows the plan in place to avoid a copy routine that uses x18.
+The ownership checks and rollback from `929b1267` bracket that diagnostic. A blocked start returns
+without touching the existing stream. A failed acquisition rolls back only a stream it acquired.
+Normal and transport-only stops use the same shutdown sequence under the display lock.
 
 The freestanding build uses one code generation unit to keep record producers with their callers.
 Splitting them pulled in a compiler copy routine using XNU's reserved x18. Keep the ARM64 object check

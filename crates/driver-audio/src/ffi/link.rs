@@ -3,7 +3,7 @@
 
 use crate::link::dma::{self, Fault, Start};
 use crate::link::packet::Slot;
-use crate::link::session::{Report, Request, Session, Stop};
+use crate::link::session::{Action, Finish, Report, Request, Session};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::sink::LpcmRates;
 use core::mem::{MaybeUninit, offset_of};
@@ -45,13 +45,13 @@ const _: () = {
     assert!(size_of::<Running>() == 16 && align_of::<Running>() == 4);
     assert!(offset_of!(Running, state) == 0 && offset_of!(Running, rm) == 4);
     assert!(offset_of!(Running, vco) == 8 && offset_of!(Running, gate_mask) == 12);
-    assert!(size_of::<Stop>() == 4);
+    assert!(size_of::<Finish>() == 4);
     assert!(size_of::<Request>() == 48 && align_of::<Request>() == 8);
     assert!(offset_of!(Request, state) == 0 && offset_of!(Request, revision) == 4);
     assert!(offset_of!(Request, gate_mask) == 8 && offset_of!(Request, config) == 12);
     assert!(offset_of!(Request, format) == 16 && offset_of!(Request, physical) == 24);
     assert!(offset_of!(Request, fifo) == 32 && offset_of!(Request, dreq) == 40);
-    assert!(offset_of!(Request, interrupt) == 44);
+    assert!(offset_of!(Request, interrupt) == 44 && offset_of!(Request, ring_valid) == 45);
     assert!(size_of::<Report>() == 24 && align_of::<Report>() == 4);
     assert!(offset_of!(Report, hotplug) == 0 && offset_of!(Report, scheduler) == 4);
     assert!(offset_of!(Report, tmds) == 8 && offset_of!(Report, fault) == 12);
@@ -232,11 +232,12 @@ unsafe extern "C" fn pectin_audio_dma_frame(io: &LinkIo, base: u64) -> u32 {
 /// Hold the display lock and exclusively lend initialized session and report
 /// records. Keep the request, sink rates and previous running snapshot
 /// readable, and lend storage to replace that snapshot before acquisition.
-/// Keep all mappings live and disjoint. The ring must provide
-/// MAX_BYTES plus 32 aligned descriptor bytes, with no competing writers.
+/// For a valid ring, keep all mappings live and disjoint. The ring must
+/// provide MAX_BYTES plus 32 aligned descriptor bytes with no competing
+/// writers on acquisition. An invalid ring pointer is never accessed.
 /// The caller serializes stream changes. Callbacks can observe the running
 /// generation but must not touch the session, report or ring.
-// SAFETY: The owner has checked buffer validity and excluded another stream.
+// SAFETY: The owner supplies the pinned buffer's validity under the lock.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_audio_start(
     io: &LinkIo,
@@ -279,14 +280,23 @@ unsafe extern "C" fn pectin_audio_start(
 /// mappings live and exclude callback access to the borrowed session.
 // SAFETY: The owner retains the pinned buffer even after a failed reset.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_stop(
+unsafe extern "C" fn pectin_audio_finish(
     io: &LinkIo,
     running: Running,
     session: &mut Session,
     config: u32,
-    transport: bool,
-) -> Stop {
-    Playback::new(io, running).stop(session, config, transport)
+    action: u32,
+) -> Finish {
+    // Decode the fixed-width Action from native/record_loan.hpp before
+    // granting access to the stream or its channel.
+    let action = match action {
+        0 => Action::Stop,
+        1 => Action::Transport,
+        2 => Action::Confirm,
+        3 => Action::Rollback,
+        _ => return Finish::Failed,
+    };
+    Playback::new(io, running).finish(session, config, action)
 }
 
 // Hosted audio links use the native register script in
