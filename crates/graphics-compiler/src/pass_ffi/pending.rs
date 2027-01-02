@@ -309,9 +309,13 @@ impl<'a> Pending<'a> {
         while self.retire_if_pending() {}
     }
 
-    pub(super) fn make_room(self) {
+    pub(super) fn window_server(self) -> bool {
         // SAFETY: The native query reads the current process name.
-        let limit = resources::in_flight_limit(unsafe { (self.0.server)() });
+        unsafe { (self.0.server)() }
+    }
+
+    pub(super) fn make_room(self) {
+        let limit = resources::in_flight_limit(self.window_server());
         if self.count() == limit {
             self.retire();
         }

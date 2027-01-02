@@ -17,7 +17,7 @@ type Rect = [i32; 4];
 
 #[repr(C)]
 #[cfg_attr(native_mip_cache, derive(Clone, Copy, Default))]
-struct Draw {
+pub(super) struct Draw {
     vertex: *const Buffer,
     matrix: *const Buffer,
     index: *const Buffer,

@@ -2,13 +2,12 @@
 //! at b86840be. Stages compiled separately would miss generated clip inputs.
 
 use super::{
-    Buffer, Descriptor, Fixture, Pass, diagnostic, end_pass, mfrp_pass_begin, mfrp_pipeline_create,
-    mfrp_pipeline_destroy, pthread_mutex_lock, pthread_mutex_unlock, variant,
+    Buffer, Descriptor, Fixture, Pass, begin_pass, diagnostic, end_pass, mfrp_pipeline_create,
+    mfrp_pipeline_destroy, variant,
 };
 use crate::pass_ffi::{FixtureInput, fixture_draw};
 use crate::render::stage::VariantKey;
 use crate::render_ffi::variants::fixture::program;
-use crate::shadow_ffi::storage::PassOps;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::offset_of;
 use core::ptr::{self, NonNull};
@@ -43,7 +42,6 @@ unsafe extern "C" {
     fn pectin_fixture_vertex(pipeline: Ptr) -> Vertex;
     fn pectin_fixture_clip_slot(distance: u32, component: u32) -> u8;
     fn pectin_fixture_job(pass: Ptr, counter: &mut *mut Buffer) -> Ptr;
-    fn pectin_fixture_storage(lock: &mut Ptr) -> *const PassOps;
     fn mfrp_pass_set_visibility(pass: Ptr, results: *mut u64, size: usize, add: c_int);
     fn mfrp_pass_count_at(
         pass: Ptr,
@@ -109,7 +107,7 @@ impl CountingPass {
         // SAFETY: The target is initialized, and each result registration
         // borrows four disjoint words until the pass finishes.
         unsafe {
-            let pass = NonNull::new(mfrp_pass_begin(desc, error.as_mut_ptr(), error.len()))?;
+            let pass = NonNull::new(begin_pass(desc, error.as_mut_ptr(), error.len()))?;
             mfrp_pass_set_visibility(
                 pass.as_ptr(),
                 results.as_mut_ptr(),
@@ -210,15 +208,9 @@ impl CountingPass {
         if list.windows(off.len()).filter(|p| *p == off).count() != usize::from(counted) {
             return false;
         }
-        let mut lock = ptr::null_mut();
-        // SAFETY: Release the unsubmitted pass under the native compiler
-        // lock. No queued work retains it and the storage table is static.
-        unsafe {
-            let storage = pectin_fixture_storage(&mut lock);
-            pthread_mutex_lock(lock);
-            (*storage).release(self.0.as_ptr());
-            pthread_mutex_unlock(lock);
-        }
+        // SAFETY: The unsubmitted pass is private to this fixture.
+        // Aborting takes the compiler lock and releases its storage.
+        unsafe { crate::pass_ffi::abort_pass(self.0.as_ptr()) };
         true
     }
 }

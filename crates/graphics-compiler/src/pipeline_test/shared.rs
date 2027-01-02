@@ -4,8 +4,8 @@
 mod cases;
 
 use super::{
-    Buffer, Descriptor, File, Fixture, Pass, Read, create_buffer, diagnostic, end_pass,
-    mfrp_pass_begin, mfrp_pipeline_create,
+    Buffer, Descriptor, File, Fixture, Pass, Read, begin_pass, create_buffer, diagnostic, end_pass,
+    mfrp_pipeline_create,
 };
 use crate::pass_ffi::{FixtureInput, fixture_complete, fixture_draw};
 use crate::shadow_ffi::Shadows;
@@ -161,7 +161,7 @@ impl Work<'_> {
         let desc = Pass::shared_fixture(target.handle(), target.va(), width, height);
         let mut error = [0; 256];
         // SAFETY: The device is initialized and all attachment fields are live.
-        let pass = unsafe { mfrp_pass_begin(&desc, error.as_mut_ptr(), error.len()) };
+        let pass = unsafe { begin_pass(&desc, error.as_mut_ptr(), error.len()) };
         let raw = NonNull::new(pass).unwrap_or_else(|| panic!("{}", diagnostic(&error)));
         let viewport = [0., 0., width.into(), height.into(), 0., 1.];
         let scissor = if width > 600 {

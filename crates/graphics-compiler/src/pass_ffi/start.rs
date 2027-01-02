@@ -1,26 +1,23 @@
-//! Bind a pass under the compiler lock. Commit or release the partial pass
-//! before returning the native caller’s temporary color array.
+//! Validate before allocating. Keep the recording stationary from its
+//! first attachment through release, including pool exhaustion and retry.
 
-use super::{pending, wrappers::Wrappers};
+use super::{pending, record::Record, wrappers::Wrappers};
+use crate::compiler_ffi::{calloc, snprintf, startup};
 use crate::pass::creation::{Descriptor, Surface};
-use crate::pass::targets::{Aspect, Color, Surface as Image};
+use crate::pass::targets::{Aspect, Color};
 use crate::pass::{Attachment, Pass, Target, V3d};
 use crate::resources::Pools;
 use core::ffi::{CStr, c_char, c_void};
-use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
 use pectin_graphics_v3d::compiler as v3d;
 
-#[repr(C)]
 struct View {
-    wrappers: Wrappers,
-    colors: *mut [Color; 8],
-    resolves: *mut Image,
-    aspects: *mut Aspect,
-    pass: *mut c_void,
+    pass: *mut Record,
+    colors: [Color; 8],
+    width: u32,
+    height: u32,
 }
 
-#[repr(C)]
 pub(super) struct Targets {
     device: *mut c_void,
     job: *mut c_void,
@@ -39,19 +36,33 @@ pub(super) struct Targets {
     zs: bool,
 }
 
-const _: () = {
-    assert!(size_of::<Targets>() == 96 && align_of::<Targets>() == 8);
-    assert!(offset_of!(Targets, device) == 0 && offset_of!(Targets, job) == 8);
-    assert!(offset_of!(Targets, pool) == 16 && offset_of!(Targets, colors) == 24);
-    assert!(offset_of!(Targets, aspects) == 32 && offset_of!(Targets, count) == 40);
-    assert!(offset_of!(Targets, jobs) == 48 && offset_of!(Targets, depth) == 56);
-    assert!(offset_of!(Targets, stencil) == 64 && offset_of!(Targets, width) == 72);
-    assert!(offset_of!(Targets, height) == 76 && offset_of!(Targets, samples) == 80);
-    assert!(offset_of!(Targets, layers) == 84 && offset_of!(Targets, format) == 88);
-    assert!(offset_of!(Targets, zs) == 92);
-};
-
 impl Targets {
+    /// # Safety
+    /// Borrow fields of a locked recording. Refresh after a restart.
+    pub(super) unsafe fn new(pass: *mut c_void) -> Self {
+        let pass = pass.cast::<Record>();
+        // SAFETY: The caller retains these disjoint fields through setup.
+        unsafe {
+            Self {
+                device: startup::state().device,
+                job: (&raw mut (*pass).job).cast(),
+                pool: &raw mut (*pass).pool,
+                colors: &raw mut (*pass).rts,
+                aspects: &raw const (*pass).zs,
+                count: &raw mut (*pass).nrt,
+                jobs: &raw mut (*pass).njobs,
+                depth: &raw mut (*pass).zs_clear_depth,
+                stencil: &raw mut (*pass).zs_clear_stencil,
+                width: (*pass).width,
+                height: (*pass).height,
+                samples: (*pass).samples,
+                layers: (*pass).layers,
+                format: (*pass).zs_fmt,
+                zs: (*pass).zs_on,
+            }
+        }
+    }
+
     /// # Safety
     /// Supply the locked, initialized recording and retain all referenced
     /// BOs until completion. The job copies the pair before returning.
@@ -105,12 +116,10 @@ impl Targets {
     }
 }
 
-#[repr(C)]
 struct Snapshot {
     pools: *mut [*mut c_void; 16],
     busy: *mut [bool; 16],
     device: *mut c_void,
-    calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
     window_server: bool,
 }
 
@@ -132,31 +141,6 @@ impl Snapshot {
         }
     }
 }
-
-#[repr(C)]
-struct Ops {
-    allocate: unsafe extern "C" fn(*mut c_void, &Pass, *mut View) -> bool,
-    pending: &'static pending::Ops,
-    snapshot: unsafe extern "C" fn(*mut c_void) -> Snapshot,
-    targets: unsafe extern "C" fn(*mut c_void) -> Targets,
-    unlock: unsafe extern "C" fn(),
-    log: unsafe extern "C" fn(*const c_char, ...),
-}
-
-const _: () = {
-    assert!(size_of::<View>() == 48 && align_of::<View>() == 8);
-    assert!(offset_of!(View, pass) == 40);
-    assert!(offset_of!(View, wrappers) == 0 && offset_of!(View, colors) == 16);
-    assert!(offset_of!(View, resolves) == 24 && offset_of!(View, aspects) == 32);
-    assert!(size_of::<Snapshot>() == 40 && align_of::<Snapshot>() == 8);
-    assert!(offset_of!(Snapshot, pools) == 0 && offset_of!(Snapshot, busy) == 8);
-    assert!(offset_of!(Snapshot, device) == 16 && offset_of!(Snapshot, calloc) == 24);
-    assert!(offset_of!(Snapshot, window_server) == 32);
-    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, allocate) == 0 && offset_of!(Ops, pending) == 8);
-    assert!(offset_of!(Ops, snapshot) == 16 && offset_of!(Ops, targets) == 24);
-    assert!(offset_of!(Ops, unlock) == 32 && offset_of!(Ops, log) == 40);
-};
 
 impl Snapshot {
     /// # Safety
@@ -187,8 +171,7 @@ impl Snapshot {
         unsafe {
             let mut pool = (*self.pools)[plan.index];
             if plan.initialize {
-                pool =
-                    v3d::prepare_pool(self.device, pool, self.calloc, plan.binning, plan.indirect);
+                pool = v3d::prepare_pool(self.device, pool, calloc, plan.binning, plan.indirect);
                 (*self.pools)[plan.index] = pool;
             }
             let pool = NonNull::new(pool)?;
@@ -199,6 +182,27 @@ impl Snapshot {
 }
 
 impl View {
+    fn allocate(plan: &Pass) -> Option<Self> {
+        let pass = Record::allocate()?.as_ptr();
+        // SAFETY: This fresh allocation remains private until binding.
+        unsafe {
+            (*pass).samples = plan.samples;
+            (*pass).layers = plan.layers;
+            (*pass).has_depth = plan.has_depth;
+            (*pass).has_stencil = plan.has_stencil;
+            (*pass).zs_on = plan.zs_on;
+            if plan.zs_on {
+                (*pass).zs_fmt = plan.zs_format.into();
+            }
+        }
+        Some(Self {
+            pass,
+            colors: [Color::default(); 8],
+            width: plan.width,
+            height: plan.height,
+        })
+    }
+
     /// # Safety
     /// The compiler lock is held. All destinations are live and disjoint
     /// from the descriptor, wrappers and each other. The validated index is
@@ -211,7 +215,12 @@ impl View {
         target: &Target,
     ) -> bool {
         // SAFETY: Each attachment is wrapped before inspecting the next one.
-        let bo = unsafe { self.wrappers.wrap(kind.client(attachment, target.bytes)) };
+        let bo = unsafe {
+            Wrappers {
+                head: &raw mut (*self.pass).wraps,
+            }
+            .wrap(kind.client(attachment, target.bytes))
+        };
         if bo.is_null() {
             return false;
         }
@@ -221,14 +230,12 @@ impl View {
         // primary target and is retained even for a late store decision.
         unsafe {
             match kind {
-                Surface::Color => (*self.colors)[slot] = target.color_target(surface, attachment),
+                Surface::Color => self.colors[slot] = target.color_target(surface, attachment),
                 Surface::Resolve => {
-                    self.resolves.add(slot).write(surface);
-                    target.resolve_target(&mut (*self.colors)[slot], surface);
+                    (*self.pass).resolve_surf[slot] = surface;
+                    target.resolve_target(&mut self.colors[slot], surface);
                 }
-                Surface::Depth | Surface::Stencil => {
-                    self.aspects.add(slot).write(target.aspect(surface))
-                }
+                Surface::Depth | Surface::Stencil => (*self.pass).zs[slot] = target.aspect(surface),
             }
         }
         true
@@ -236,22 +243,34 @@ impl View {
 }
 
 /// # Safety
-/// A ready backend supplies an initialized descriptor. Lend an exclusive
-/// diagnostic buffer, initially empty, through the last synchronous callback.
-/// Allocation transfers the initialized view and compiler lock together.
-/// The wrapper head, eight colors, eight resolves and two aspects remain
-/// live until release or commit. Only older jobs can retire during setup.
-// SAFETY: Sole implementation of pectin_begin_pass in mfcs_pass.h.
+/// Supply a complete descriptor for a ready backend and a disjoint writable
+/// error span with a first byte even at size zero. Enter without the compiler
+/// lock and retain all resources of a successful pass through completion.
+// SAFETY: Sole implementation of the Metal pass constructor in mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_begin_pass(
-    ready: bool,
+unsafe extern "C" fn mfrp_pass_begin(
     descriptor: *const Descriptor,
-    context: *mut c_void,
-    ops: &Ops,
-    error: *mut c_char,
+    error: *mut u8,
     size: usize,
 ) -> *mut c_void {
-    use crate::compiler_ffi::snprintf;
+    // SAFETY: Forward the descriptor and diagnostic with their original lifetime.
+    unsafe { begin_pass(descriptor, error, size) }
+}
+
+/// # Safety
+/// Meet mfrp_pass_begin's descriptor and diagnostic requirements. Compiler
+/// startup must have finished before this thread begins encoding passes.
+pub(crate) unsafe fn begin_pass(
+    descriptor: *const Descriptor,
+    error: *mut u8,
+    size: usize,
+) -> *mut c_void {
+    // SAFETY: Clear the diagnostic before the readiness check or any lock.
+    unsafe { error.write(0) };
+    let error = error.cast();
+    let state = startup::state();
+    // SAFETY: The renderer publishes readiness before admitting new passes.
+    let ready = unsafe { *state.ready };
     if !ready {
         // SAFETY: The caller lends an error span before descriptor validation.
         unsafe { snprintf(error, size, c"GPU back end not initialised".as_ptr()) };
@@ -259,28 +278,34 @@ unsafe extern "C" fn pectin_begin_pass(
     }
     // SAFETY: A ready device requires a complete, immutable descriptor.
     let descriptor = unsafe { &*descriptor };
-    let mut pass = ptr::null_mut();
+    let mut owner = None;
     let reason = descriptor.begin(
         &V3d,
         |plan| {
-            let mut view = MaybeUninit::uninit();
-            // SAFETY: Only a successful allocation publishes the complete
-            // projection and locks the queue for all remaining operations.
-            unsafe {
-                if !(ops.allocate)(context, plan, view.as_mut_ptr()) {
-                    return None;
-                }
-                pending::Pending::locked(ops.pending).make_room();
-                let view = view.assume_init();
-                pass = view.pass;
-                Some(view)
-            }
+            let view = View::allocate(plan)?;
+            // SAFETY: Only a successful allocation acquires the lock. Keep
+            // it through all callbacks and release of any initialized prefix.
+            let lock = unsafe { startup::acquire() };
+            owner = Some((view.pass, lock));
+            // SAFETY: Earlier queued jobs own distinct, locked recordings.
+            unsafe { pending::Pending::locked(state.pending) }.make_room();
+            Some(view)
         },
         // SAFETY: The planner supplies a validated index and a matching target.
         |view, kind, slot, attachment, target| unsafe { view.bind(kind, slot, attachment, target) },
         |view, count| {
-            // SAFETY: Snapshot the locked pools again after each retirement.
-            let current = unsafe { (ops.snapshot)(context) };
+            // SAFETY: Publish dimensions only after binding. Refresh the
+            // locked pool snapshot after each retirement before retrying.
+            let current = unsafe {
+                (*view.pass).width = view.width;
+                (*view.pass).height = view.height;
+                Snapshot {
+                    pools: state.pending.storage.pools,
+                    busy: state.pending.storage.busy,
+                    device: state.device,
+                    window_server: pending::Pending::locked(state.pending).window_server(),
+                }
+            };
             let compact = descriptor
                 .job(count)
                 .compact(current.window_server, current.compact_disabled());
@@ -290,9 +315,9 @@ unsafe extern "C" fn pectin_begin_pass(
                 let Some(pool) = current.reserve(compact) else {
                     return false;
                 };
-                let targets = (ops.targets)(view.pass);
+                let targets = Targets::new(view.pass.cast());
                 *targets.pool = pool.as_ptr();
-                *targets.colors = *view.colors;
+                *targets.colors = view.colors;
                 *targets.count = count;
                 if targets.zs {
                     (*targets.depth, *targets.stencil) = descriptor.clears();
@@ -301,11 +326,11 @@ unsafe extern "C" fn pectin_begin_pass(
             true
         },
         // SAFETY: Only older pending passes can be retired while allocating.
-        || unsafe { pending::Pending::locked(ops.pending).retire_if_pending() },
+        || unsafe { pending::Pending::locked(state.pending).retire_if_pending() },
         |view, bounds| {
             // SAFETY: The eight temporary slots were zeroed before binding.
             // A new pass has no prior jobs, so its load actions are unchanged.
-            unsafe { (ops.targets)(view.pass).begin(&*view.colors, bounds) }
+            unsafe { Targets::new(view.pass.cast()).begin(&view.colors, bounds) }
         },
     );
     let refused = reason.text[0] != 0;
@@ -320,21 +345,39 @@ unsafe extern "C" fn pectin_begin_pass(
             )
         };
     }
-    if pass.is_null() {
+    let Some((pass, lock)) = owner else {
+        return ptr::null_mut();
+    };
+    if refused {
+        // SAFETY: The locked queue retains no reference to this rejected pass.
+        unsafe { state.pending.storage.release(pass.cast()) };
+    }
+    drop(lock);
+    if refused {
+        // SAFETY: Log only failures after allocation and after releasing the
+        // mutex, using the caller's possibly truncated diagnostic.
+        unsafe { (state.log)(c"mfrp: pass refused: %s".as_ptr(), error) };
         return ptr::null_mut();
     }
-    // SAFETY: Allocation took the lock and returned a unique, unqueued pass.
-    // Release every initialized prefix before unlocking. Log only failures
-    // after allocation, using the caller's possibly truncated message.
-    unsafe {
-        if refused {
-            ops.pending.storage.release(pass);
-        }
-        (ops.unlock)();
-        if refused {
-            (ops.log)(c"mfrp: pass refused: %s".as_ptr(), error);
-            return ptr::null_mut();
-        }
+    pass.cast()
+}
+
+/// # Safety
+/// Enter unlocked with an open unqueued pass or null. Transfer all pass
+/// storage and end every borrow before aborting.
+// SAFETY: Sole implementation of the Metal cancellation entry in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_pass_abort(pass: *mut c_void) {
+    // SAFETY: The caller relinquishes the unsubmitted recording.
+    unsafe { abort_pass(pass) };
+}
+
+/// # Safety
+/// Meet mfrp_pass_abort's ownership and locking requirements.
+pub(crate) unsafe fn abort_pass(pass: *mut c_void) {
+    if !pass.is_null() {
+        // SAFETY: The open pass is private to this caller. Release all
+        // wrappers and BOs under the same mutex as normal completion.
+        unsafe { startup::locked(|state| state.pending.storage.release(pass)) };
     }
-    pass
 }

@@ -90,7 +90,7 @@ struct pectin_pass_storage {
    const struct pectin_cache_ops *cache;
    struct pectin_pass_buffers (*start)(void *);
    struct pectin_pass_shadows (*shadows)(void *);
-   struct mf_job_pool *const *pools;
+   struct mf_job_pool **pools;
    bool *busy;
 };
 _Static_assert(sizeof(struct pectin_pass_buffers) == 72 && _Alignof(struct pectin_pass_buffers) == 8 &&
@@ -103,7 +103,6 @@ _Static_assert(sizeof(struct pectin_pass_storage) == 40 && _Alignof(struct pecti
                offsetof(struct pectin_pass_storage, cache) == 0 && offsetof(struct pectin_pass_storage, start) == 8 &&
                offsetof(struct pectin_pass_storage, shadows) == 16 && offsetof(struct pectin_pass_storage, pools) == 24 &&
                offsetof(struct pectin_pass_storage, busy) == 32, "pectin_pass_storage");
-void pectin_release_pass(const struct pectin_pass_storage *ops, void *pass);
 
 /* Hold g_lock throughout selection, transfer and publication. Compute
  * lends one writable slot per request. Render lends the entire 32-slot

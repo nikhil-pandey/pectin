@@ -6,7 +6,7 @@
 
 pub(crate) mod acquisition;
 mod binding;
-pub(crate) use binding::{Compute, Output, Shadows};
+pub(crate) use binding::{Compute, Output, Render, Shadows};
 pub(crate) mod storage;
 mod transfer;
 

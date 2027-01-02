@@ -66,14 +66,14 @@ pub enum Status {
 
 #[repr(C)]
 pub struct Pass {
-    width: u32,
-    height: u32,
-    samples: u32,
-    layers: u32,
-    zs_format: u8,
-    has_depth: bool,
-    has_stencil: bool,
-    zs_on: bool,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) samples: u32,
+    pub(crate) layers: u32,
+    pub(crate) zs_format: u8,
+    pub(crate) has_depth: bool,
+    pub(crate) has_stencil: bool,
+    pub(crate) zs_on: bool,
     status: Status,
 }
 

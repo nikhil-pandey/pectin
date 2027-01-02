@@ -91,7 +91,6 @@ struct Ops {
     recording: unsafe extern "C" fn(*mut c_void) -> Recording,
     publish: unsafe extern "C" fn(*mut c_void, &v3d::RenderCommands),
     preserve: unsafe extern "C" fn(*mut c_void) -> Preserve,
-    targets: unsafe extern "C" fn(*mut c_void) -> super::start::Targets,
     colors: unsafe extern "C" fn(*mut c_void) -> Colors,
     mip: unsafe extern "C" fn(*mut c_void, u32, *const Texture, u64) -> Mip,
     depth: unsafe extern "C" fn(*mut c_void) -> Depth,
@@ -131,17 +130,15 @@ const _: () = {
     assert!(size_of::<Visibility>() == 32 && align_of::<Visibility>() == 8);
     assert!(offset_of!(Visibility, modes) == 0 && offset_of!(Visibility, buffers) == 8);
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
-    assert!(size_of::<Ops>() == 136 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, prepare) == 0 && offset_of!(Ops, submit) == 8);
     assert!(offset_of!(Ops, copies) == 16);
     assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
     assert!(offset_of!(Ops, pending) == 48 && offset_of!(Ops, recording) == 56);
     assert!(offset_of!(Ops, publish) == 64 && offset_of!(Ops, preserve) == 72);
-    assert!(offset_of!(Ops, targets) == 80);
-    assert!(offset_of!(Ops, colors) == 88 && offset_of!(Ops, mip) == 96);
-    assert!(offset_of!(Ops, depth) == 104);
-    assert!(offset_of!(Ops, visibility) == 112);
-    assert!(offset_of!(Ops, fail_ticket) == 120 && offset_of!(Ops, log) == 128);
+    assert!(offset_of!(Ops, colors) == 80 && offset_of!(Ops, mip) == 88);
+    assert!(offset_of!(Ops, depth) == 96 && offset_of!(Ops, visibility) == 104);
+    assert!(offset_of!(Ops, fail_ticket) == 112 && offset_of!(Ops, log) == 120);
 };
 
 // SAFETY: compiler_abi.c owns this immutable set of projections into a
@@ -384,7 +381,7 @@ impl Completion {
             }
             // SAFETY: The job copies the pair. As before, attachment errors
             // mark the job failed and are reported at submission.
-            unsafe { (self.ops.targets)(self.context).install(&intermediate) };
+            unsafe { super::start::Targets::new(self.context).install(&intermediate) };
         }
         // SAFETY: The job's eight targets remain live through aspect setup.
         targets::preserve_colors(unsafe { &mut *state.colors }, state.count);
@@ -567,7 +564,7 @@ impl Completion {
                 let mut colors = unsafe { *state.targets };
                 targets::load_colors(&mut colors, state.job.targets, state.job.jobs);
                 // SAFETY: The new job copies all selected targets in this call.
-                let ok = unsafe { (self.ops.targets)(self.context).begin(&colors, true) };
+                let ok = unsafe { super::start::Targets::new(self.context).begin(&colors, true) };
                 ok || self.report(Failure::Restart(state.job.targets))
             }
         }

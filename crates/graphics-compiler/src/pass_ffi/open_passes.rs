@@ -11,12 +11,11 @@ type Message = [u8; 256];
 
 struct OpenPass(NonNull<c_void>);
 
-// SAFETY: compiler_abi.c supplies its private globals and the public Metal
-// calls from mfcs.h. Only the main thread of this fixture accesses them.
+// SAFETY: compiler_abi.c supplies its private globals. Only the main
+// thread of this fixture accesses them.
 unsafe extern "C" {
     fn pectin_fixture_device() -> *mut c_void;
     fn pectin_open_pass_pools() -> *const Pools;
-    fn mfrp_pass_begin(desc: &Descriptor, error: &mut Message, capacity: usize) -> *mut c_void;
 
 }
 
@@ -43,7 +42,10 @@ impl Fixture {
     fn begin(&mut self) -> Option<OpenPass> {
         // SAFETY: The descriptor borrows the live color allocation. The
         // disjoint diagnostic storage is exclusive through this call.
-        NonNull::new(unsafe { mfrp_pass_begin(&self.desc, &mut self.error, 256) }).map(OpenPass)
+        NonNull::new(unsafe {
+            super::start::begin_pass(&self.desc, self.error.as_mut_ptr(), self.error.len())
+        })
+        .map(OpenPass)
     }
 
     fn open(&mut self) -> OpenPass {

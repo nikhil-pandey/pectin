@@ -68,17 +68,13 @@ _Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
                offsetof(struct mf_bo, binning) == 28 && offsetof(struct mf_bo, upload_bytes) == 32 &&
                offsetof(struct mf_bo, name) == 36 && offsetof(struct mf_bo, surface_id) == 68,
                "render buffer wrapper");
-/* A pass lends a stationary head slot to Rust. Only the locked pass
- * mutates the linked list. The native allocator returns an empty chunk
- * with storage for cap BOs, or NULL, without touching the list. */
+/* A pass lends a stationary head slot. Rust owns the list of BO chunks. */
 struct rp_chunk;
 struct pectin_wrappers {
    struct rp_chunk **head;
-   struct rp_chunk *(*allocate)(void);
 };
-_Static_assert(sizeof(struct pectin_wrappers) == 16 && _Alignof(struct pectin_wrappers) == 8 &&
-               offsetof(struct pectin_wrappers, head) == 0 && offsetof(struct pectin_wrappers, allocate) == 8,
-               "pectin_wrappers");
+_Static_assert(sizeof(struct pectin_wrappers) == 8 && _Alignof(struct pectin_wrappers) == 8 &&
+               offsetof(struct pectin_wrappers, head) == 0, "pectin_wrappers");
 
 /* Under the compiler lock, retire the oldest pass before freeing it.
  * Reads return the queue receipt or fault. Copy and render completion
@@ -247,76 +243,6 @@ bool pectin_set_color_store(struct mf_rt_target *pass, const struct mf_surface *
                             struct mf_rt_target *(*lock)(void *, uint32_t *), void (*unlock)(void),
                             char *error, size_t size);
 
-/* The immutable descriptor and all callbacks remain live until return.
- * Successful allocation takes the compiler lock and supplies the wrapper
- * list, eight zeroed color slots, eight resolves and two depth/stencil
- * slots. Only the current pass accesses these outputs. Retire older passes
- * before retrying a pool. Copy all borrowed targets during the call and
- * release or commit the partial pass before unlocking. */
-struct pectin_begin_view {
-   struct pectin_wrappers wrappers;
-   struct mf_rt_target *colors;
-   struct mf_surface *resolves;
-   struct mf_zs_target *aspects;
-   struct mfrp_pass *pass;
-};
-/* Borrow disjoint fields of the locked pass. The embedded job stays at
- * its original address across splits. All retained BOs outlive the job. */
-struct pectin_job_targets {
-   struct mf_device *device;
-   struct mf_job *job;
-   struct mf_job_pool **pool;
-   struct mf_rt_target (*colors)[MFRP_MAX_RTS];
-   const struct mf_zs_target (*aspects)[2];
-   uint32_t *count, *jobs;
-   float *depth;
-   uint8_t *stencil;
-   uint32_t width, height, samples, layers, format;
-   bool zs;
-};
-_Static_assert(sizeof(struct pectin_job_targets) == 96 && _Alignof(struct pectin_job_targets) == 8 &&
-               offsetof(struct pectin_job_targets, device) == 0 && offsetof(struct pectin_job_targets, job) == 8 &&
-               offsetof(struct pectin_job_targets, pool) == 16 && offsetof(struct pectin_job_targets, colors) == 24 &&
-               offsetof(struct pectin_job_targets, aspects) == 32 && offsetof(struct pectin_job_targets, count) == 40 &&
-               offsetof(struct pectin_job_targets, jobs) == 48 && offsetof(struct pectin_job_targets, depth) == 56 &&
-               offsetof(struct pectin_job_targets, stencil) == 64 && offsetof(struct pectin_job_targets, width) == 72 &&
-               offsetof(struct pectin_job_targets, height) == 76 && offsetof(struct pectin_job_targets, samples) == 80 &&
-               offsetof(struct pectin_job_targets, layers) == 84 && offsetof(struct pectin_job_targets, format) == 88 &&
-               offsetof(struct pectin_job_targets, zs) == 92, "pectin_job_targets");
-struct pectin_pool_snapshot {
-   struct mf_job_pool *(*pools)[RP_MAX_POOLS];
-   bool (*busy)[RP_MAX_POOLS];
-   struct mf_device *device;
-   void *(*calloc)(size_t, size_t);
-   bool window_server;
-};
-struct pectin_begin_ops {
-   bool (*allocate)(void *, const struct pectin_pass *, struct pectin_begin_view *);
-   const struct pectin_pending_ops *pending;
-   struct pectin_pool_snapshot (*snapshot)(void *);
-   struct pectin_job_targets (*targets)(void *pass);
-   void (*unlock)(void);
-   void (*log)(const char *, ...);
-};
-_Static_assert(sizeof(struct pectin_begin_view) == 48 && _Alignof(struct pectin_begin_view) == 8 &&
-               offsetof(struct pectin_begin_view, pass) == 40 &&
-               offsetof(struct pectin_begin_view, wrappers) == 0 && offsetof(struct pectin_begin_view, colors) == 16 &&
-               offsetof(struct pectin_begin_view, resolves) == 24 && offsetof(struct pectin_begin_view, aspects) == 32,
-               "pectin_begin_view");
-_Static_assert(sizeof(struct pectin_pool_snapshot) == 40 && _Alignof(struct pectin_pool_snapshot) == 8 &&
-               offsetof(struct pectin_pool_snapshot, pools) == 0 && offsetof(struct pectin_pool_snapshot, busy) == 8 &&
-               offsetof(struct pectin_pool_snapshot, device) == 16 && offsetof(struct pectin_pool_snapshot, calloc) == 24 &&
-               offsetof(struct pectin_pool_snapshot, window_server) == 32, "pectin_pool_snapshot");
-_Static_assert(sizeof(struct pectin_begin_ops) == 48 && _Alignof(struct pectin_begin_ops) == 8 &&
-               offsetof(struct pectin_begin_ops, allocate) == 0 && offsetof(struct pectin_begin_ops, pending) == 8 &&
-               offsetof(struct pectin_begin_ops, snapshot) == 16 && offsetof(struct pectin_begin_ops, targets) == 24 &&
-               offsetof(struct pectin_begin_ops, unlock) == 32 && offsetof(struct pectin_begin_ops, log) == 40,
-               "pectin_begin_ops");
-/* A successful allocation takes the lock. Rust commits or releases the
- * pass before unlocking. Only a committed pass is returned. */
-struct mfrp_pass *pectin_begin_pass(bool ready, const struct mfrp_pass_desc *descriptor, void *context,
-                                    const struct pectin_begin_ops *ops, char *error, size_t size);
-
 _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Alignof(struct mfrp_pass_desc) == 8 &&
                offsetof(struct mfrp_pass_desc, color) == 0 && offsetof(struct mfrp_pass_desc, depth) == 768 &&
                offsetof(struct mfrp_pass_desc, stencil) == 864 && offsetof(struct mfrp_pass_desc, width) == 960 &&
@@ -427,7 +353,6 @@ struct pectin_completion_ops {
    struct pectin_recording (*recording)(void *);
    void (*publish)(void *, const struct mf_submit_cl *);
    struct pectin_preserve (*preserve)(void *);
-   struct pectin_job_targets (*targets)(void *pass);
    struct pectin_colors (*colors)(void *);
    struct pectin_cache_mip (*mip)(void *, uint32_t, const struct mfcs_texture *, uint64_t);
    struct pectin_depth (*depth)(void *);
@@ -467,18 +392,16 @@ _Static_assert(sizeof(struct pectin_visibility) == 32 && _Alignof(struct pectin_
                offsetof(struct pectin_visibility, modes) == 0 && offsetof(struct pectin_visibility, buffers) == 8 &&
                offsetof(struct pectin_visibility, results) == 16 && offsetof(struct pectin_visibility, add) == 24,
                "pectin_visibility");
-_Static_assert(sizeof(struct pectin_completion_ops) == 136 && _Alignof(struct pectin_completion_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_completion_ops) == 128 && _Alignof(struct pectin_completion_ops) == 8 &&
                offsetof(struct pectin_completion_ops, prepare) == 0 && offsetof(struct pectin_completion_ops, submit) == 8 &&
                offsetof(struct pectin_completion_ops, copies) == 16 &&
                offsetof(struct pectin_completion_ops, share) == 32 && offsetof(struct pectin_completion_ops, queue) == 40 &&
                offsetof(struct pectin_completion_ops, pending) == 48 && offsetof(struct pectin_completion_ops, recording) == 56 &&
                offsetof(struct pectin_completion_ops, publish) == 64 && offsetof(struct pectin_completion_ops, preserve) == 72 &&
-               offsetof(struct pectin_completion_ops, targets) == 80 &&
-               offsetof(struct pectin_completion_ops, colors) == 88 && offsetof(struct pectin_completion_ops, mip) == 96 &&
-               offsetof(struct pectin_completion_ops, depth) == 104 &&
-               offsetof(struct pectin_completion_ops, visibility) == 112 &&
-               offsetof(struct pectin_completion_ops, fail_ticket) == 120 &&
-               offsetof(struct pectin_completion_ops, log) == 128, "pectin_completion_ops");
+               offsetof(struct pectin_completion_ops, colors) == 80 && offsetof(struct pectin_completion_ops, mip) == 88 &&
+               offsetof(struct pectin_completion_ops, depth) == 96 && offsetof(struct pectin_completion_ops, visibility) == 104 &&
+               offsetof(struct pectin_completion_ops, fail_ticket) == 112 &&
+               offsetof(struct pectin_completion_ops, log) == 120, "pectin_completion_ops");
 extern const struct pectin_completion_ops pectin_completion_ops;
 
 /* Borrow the locked pass flags. Snapshot the job count before splitting,

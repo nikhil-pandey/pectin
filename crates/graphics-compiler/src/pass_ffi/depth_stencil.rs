@@ -44,7 +44,6 @@ unsafe extern "C" {
         format: &mut u32,
     ) -> *const [Aspect; 2];
     fn pectin_depth_unpack(bytes: *const u8, store: bool) -> Transfer;
-    fn mfrp_pass_begin(desc: &Descriptor, error: &mut Error, capacity: usize) -> Ptr;
     fn mfrp_pass_set_zs_store(pass: Ptr, stencil: u8, store: u8) -> c_int;
     fn mfrp_s8_move(
         image: *mut u8,
@@ -125,7 +124,8 @@ impl<'d> Fixture<'d> {
     pub(crate) fn begin(&mut self, desc: &Descriptor) -> Pass<'_, 'd> {
         // SAFETY: The fixture owns the attachment allocation through
         // completion and lends disjoint diagnostic storage.
-        let raw = unsafe { mfrp_pass_begin(desc, &mut self.error, 256) };
+        let raw =
+            unsafe { super::start::begin_pass(desc, self.error.as_mut_ptr(), self.error.len()) };
         let raw = NonNull::new(raw).unwrap_or_else(|| panic!("begin: {:?}", self.diagnostic()));
         Pass { fixture: self, raw }
     }
@@ -133,7 +133,8 @@ impl<'d> Fixture<'d> {
     pub(crate) fn reject(&mut self, desc: &Descriptor) {
         // SAFETY: The same genuine backing allocation is live even for
         // the deliberately invalid pitch, offset and stride descriptors.
-        let raw = unsafe { mfrp_pass_begin(desc, &mut self.error, 256) };
+        let raw =
+            unsafe { super::start::begin_pass(desc, self.error.as_mut_ptr(), self.error.len()) };
         assert!(raw.is_null(), "unexpected pass: {:?}", self.diagnostic());
     }
 }

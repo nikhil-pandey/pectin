@@ -25,8 +25,9 @@ mod targets;
 use crate::compiler_ffi::{
     KernelOptions, create_pipeline, destroy_pipeline, dispatch_compute, startup::initialize_backend,
 };
+#[cfg(feature = "comparison")]
 use crate::pass::creation::Descriptor as Pass;
-use crate::pass_ffi::end_pass;
+use crate::pass_ffi::{begin_pass, end_pass};
 use crate::render_ffi::Descriptor;
 #[cfg(feature = "comparison")]
 use crate::render_ffi::variants::fixture::variant;
@@ -61,7 +62,6 @@ unsafe extern "C" {
     fn pectin_fixture_grid() -> *const Dimensions;
     fn mfrp_pipeline_create(desc: &Descriptor, error: *mut u8, capacity: usize) -> *mut c_void;
     fn mfrp_pipeline_destroy(pipeline: *mut c_void);
-    fn mfrp_pass_begin(desc: &Pass, error: *mut u8, capacity: usize) -> *mut c_void;
 
 }
 

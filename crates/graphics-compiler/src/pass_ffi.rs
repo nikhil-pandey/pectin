@@ -23,7 +23,12 @@ mod open_passes;
 #[cfg(test)]
 pub(crate) mod parity;
 pub(crate) mod pending;
+mod record;
 mod start;
+#[cfg(any(native_mfcs_test, all(native_pipeline_test, feature = "comparison")))]
+pub(crate) use start::abort_pass;
+#[cfg(any(native_pipeline_test, native_mfcs_test))]
+pub(crate) use start::begin_pass;
 #[cfg(not(feature = "comparison"))]
 mod window;
 pub(crate) mod wrappers;

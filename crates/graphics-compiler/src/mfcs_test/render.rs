@@ -1,16 +1,10 @@
 //! Synchronous render pass lifetime and the RG16Uint jump flood workload.
 use super::{Error, Ptr, Run, message, read};
 use crate::pass::{Texture, creation::Descriptor as Pass};
-use crate::pass_ffi::DrawState;
+use crate::pass_ffi::{DrawState, abort_pass, begin_pass};
 use crate::render_ffi::{Descriptor, capture_close, capture_create};
 use core::ffi::c_int;
 use core::ptr::NonNull;
-
-// SAFETY: A successful begin owns one pass until aborted or consumed by end.
-unsafe extern "C" {
-    fn mfrp_pass_begin(desc: &Pass, error: *mut u8, capacity: usize) -> Ptr;
-    fn mfrp_pass_abort(pass: Ptr);
-}
 
 pub(super) struct Pipeline(NonNull<core::ffi::c_void>);
 
@@ -40,12 +34,12 @@ impl Drop for Pipeline {
 /// probe. An unexpectedly successful pass is aborted without drawing.
 pub(super) unsafe fn refused(desc: &Pass, error: &mut Error) -> bool {
     // SAFETY: The caller lends the descriptor and mappings during begin.
-    let pass = unsafe { mfrp_pass_begin(desc, error.as_mut_ptr(), error.len()) };
+    let pass = unsafe { begin_pass(desc, error.as_mut_ptr(), error.len()) };
     if pass.is_null() {
         return true;
     }
     // SAFETY: Successful begin returned a uniquely owned open pass.
-    unsafe { mfrp_pass_abort(pass) };
+    unsafe { abort_pass(pass) };
     false
 }
 
@@ -58,13 +52,13 @@ pub(super) unsafe fn encode(
     draw: impl FnOnce(Ptr, &mut Error) -> bool,
 ) -> Option<u64> {
     // SAFETY: The descriptor and mappings remain live for the whole pass.
-    let pass = unsafe { mfrp_pass_begin(desc, error.as_mut_ptr(), error.len()) };
+    let pass = unsafe { begin_pass(desc, error.as_mut_ptr(), error.len()) };
     if pass.is_null() {
         return None;
     }
     if !draw(pass, error) {
         // SAFETY: Abort consumes this open pass after the first failed draw.
-        unsafe { mfrp_pass_abort(pass) };
+        unsafe { abort_pass(pass) };
         return None;
     }
     let mut us = 0;

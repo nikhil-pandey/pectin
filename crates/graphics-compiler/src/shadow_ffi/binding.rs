@@ -23,7 +23,7 @@ pub(crate) struct Compute {
 }
 
 #[repr(C)]
-pub(super) struct Render {
+pub(crate) struct Render {
     handle: u32,
     offset: u32,
     pitch: u32,

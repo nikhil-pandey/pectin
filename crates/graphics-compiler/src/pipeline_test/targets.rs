@@ -1,8 +1,7 @@
 //! RG11B10Float targets, sampling and the single view available to V3D.
 
 use super::{
-    Fixture, diagnostic, end_pass, mfrp_pass_begin, mfrp_pipeline_create, mfrp_pipeline_destroy,
-    nir,
+    Fixture, begin_pass, diagnostic, end_pass, mfrp_pipeline_create, mfrp_pipeline_destroy, nir,
 };
 use crate::pass::{Texture, creation::Descriptor as Pass};
 use crate::pass_ffi::{FixtureInput, fixture_draw};
@@ -45,7 +44,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         let (handle, va, _) = fixture.buffer(64 * 64 * 4, c"texture");
         let desc = Pass::color_fixture(target, target_va, 92, 64, 256, 0);
         // SAFETY: The device retains the target until all pass work ends.
-        let pass = unsafe { mfrp_pass_begin(&desc, error.as_mut_ptr(), 512) };
+        let pass = unsafe { begin_pass(&desc, error.as_mut_ptr(), 512) };
         check!(!pass.is_null(), "{}", diagnostic(&error));
         let texture = Texture {
             pixel_format: 92,

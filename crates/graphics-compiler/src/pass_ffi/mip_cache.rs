@@ -6,11 +6,10 @@ mod formats;
 mod queue;
 mod transfers;
 
-use super::{bounds, pending, wrappers::Wrappers};
+use super::{bounds, pending, record::Record, wrappers::Wrappers};
 use crate::pass::Texture;
 use crate::shadow_ffi::{acquisition, storage::Cache};
 use core::ffi::{c_int, c_void};
-use core::mem::MaybeUninit;
 use core::sync::atomic::AtomicU32;
 use pectin_graphics_layout::image::format::RGBA8_UNORM;
 use pectin_graphics_layout::transfer::Surface;
@@ -31,7 +30,6 @@ struct Globals {
     shadow: &'static acquisition::Ops,
 }
 
-#[repr(C)]
 pub(super) struct Pass {
     pub(super) raw: Ptr,
     wrappers: Wrappers,
@@ -50,7 +48,6 @@ struct Request {
 
 const _: () = {
     assert!(size_of::<Globals>() == 64);
-    assert!(size_of::<Pass>() == 56);
     assert!(size_of::<Request>() == 24);
 };
 
@@ -59,8 +56,6 @@ const _: () = {
 unsafe extern "C" {
     fn pectin_fixture_device() -> Ptr;
     fn pectin_mip_ready() -> Globals;
-    fn pectin_mip_allocate(out: *mut Pass) -> bool;
-    fn pectin_mip_shape(pass: Ptr, width: u32, height: u32);
 }
 
 struct Fixture<'a> {
@@ -80,7 +75,7 @@ impl Fixture<'_> {
 
     fn release(&self, pass: Pass) {
         // SAFETY: The completed or aborted pass is no longer referenced
-        // by the queue. Native release consumes its allocation and BOs.
+        // by the queue. Release consumes its allocation and BOs.
         unsafe { self.globals.ops.storage.release(pass.raw) }
     }
 
@@ -106,17 +101,34 @@ impl Fixture<'_> {
 
 impl Pass {
     pub(super) fn new() -> Self {
-        let mut pass = MaybeUninit::uninit();
-        // SAFETY: The native allocator fills the complete pass view on success.
+        let pass = Record::allocate().expect("mip pass allocation").as_ptr();
+        // SAFETY: The fixture owns this fresh record through queue retirement.
+        // The job, bounds and queue slots are disjoint from the wrapper list.
         unsafe {
-            assert!(pectin_mip_allocate(pass.as_mut_ptr()));
-            pass.assume_init()
+            Self {
+                raw: pass.cast(),
+                wrappers: Wrappers {
+                    head: &raw mut (*pass).wraps,
+                },
+                job: (&raw mut (*pass).job).cast(),
+                draws: (&raw mut (*pass).qc).cast(),
+                receipt: &raw mut (*pass).receipt,
+                post: &raw mut (*pass).post_sync,
+            }
         }
     }
 
     pub(super) fn shape(&self, width: u32, height: u32) {
+        let pass = self.raw.cast::<Record>();
         // SAFETY: This is a fresh and exclusively owned pass.
-        unsafe { pectin_mip_shape(self.raw, width, height) }
+        unsafe {
+            (*pass).width = width;
+            (*pass).height = height;
+            (*pass).nrt = 1;
+            (*pass).samples = 1;
+            (*pass).layers = 1;
+            (*pass).njobs = 1;
+        }
     }
 
     fn complete(&self, error: Option<&mut [u8]>) -> bool {

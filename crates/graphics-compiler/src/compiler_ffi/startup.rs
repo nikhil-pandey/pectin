@@ -11,15 +11,15 @@ use pectin_graphics_v3d::compiler as v3d;
 #[repr(C)]
 pub(crate) struct State {
     lock: *mut c_void,
-    pub(super) device: *mut c_void,
+    pub(crate) device: *mut c_void,
     pub(super) scratch: *mut *mut Buffer,
     initialized: *mut bool,
-    pub(super) ready: *mut bool,
+    pub(crate) ready: *mut bool,
     pub(super) stream: *mut *mut c_void,
     client: *mut *mut c_void,
     iokit: *mut c_void,
-    pub(super) pending: &'static Ops,
-    pub(super) log: unsafe extern "C" fn(*const c_char, ...),
+    pub(crate) pending: &'static Ops,
+    pub(crate) log: unsafe extern "C" fn(*const c_char, ...),
 }
 
 const _: () = {
@@ -39,22 +39,40 @@ unsafe extern "C" {
     fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
 }
 
-pub(super) fn state() -> &'static State {
+pub(crate) fn state() -> &'static State {
     // SAFETY: The table is immutable and all addresses have static lifetime.
     unsafe { &pectin_cs_state }
+}
+
+/// Pass allocation starts before locking and retains the lock through
+/// several callbacks. The raw mutex pointer keeps its owner on this thread.
+#[must_use]
+pub(crate) struct Lock(*mut c_void);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // SAFETY: Only the thread that acquired this mutex can drop the lock.
+        unsafe { pthread_mutex_unlock(self.0) };
+    }
+}
+
+/// # Safety
+/// Enter without the compiler lock. End all exclusive borrows of compiler
+/// state before dropping the returned lock. Never reenter the mutex.
+pub(crate) unsafe fn acquire() -> Lock {
+    let mutex = state().lock;
+    // SAFETY: The mutex is statically initialized and the caller enters unlocked.
+    unsafe { pthread_mutex_lock(mutex) };
+    Lock(mutex)
 }
 
 /// # Safety
 /// Enter without the compiler lock. Do not unwind, reenter the lock or
 /// retain an exclusive borrow of compiler state beyond the closure.
 pub(crate) unsafe fn locked<T>(work: impl FnOnce(&State) -> T) -> T {
-    let state = state();
-    // SAFETY: The mutex is statically initialized and the caller enters unlocked.
-    unsafe { pthread_mutex_lock(state.lock) };
-    let result = work(state);
-    // SAFETY: This thread retains the lock through the closure.
-    unsafe { pthread_mutex_unlock(state.lock) };
-    result
+    // SAFETY: The caller enters unlocked and releases all borrows on return.
+    let _lock = unsafe { acquire() };
+    work(state())
 }
 
 /// # Safety

@@ -1,4 +1,4 @@
-//! Client buffers for a locked render pass. The native owner keeps each
+//! Client buffers for a locked render pass. The recording keeps each
 //! chunk stationary until the pass and every job referencing it retire.
 //! Ported from graphics/compiler/mfcs.c::rp_wrap_ex at 6396074.
 
@@ -11,7 +11,7 @@ use core::ptr;
 use pectin_graphics_layout::transfer::Buffer as Bo;
 
 #[repr(C)]
-struct Chunk {
+pub(super) struct Chunk {
     next: *mut Chunk,
     used: u32,
     capacity: u32,
@@ -20,16 +20,15 @@ struct Chunk {
 
 #[repr(C)]
 pub(crate) struct Wrappers {
-    head: *mut *mut Chunk,
-    allocate: unsafe extern "C" fn() -> *mut Chunk,
+    pub(super) head: *mut *mut Chunk,
 }
 
 const _: () = {
     assert!(size_of::<Chunk>() == 16 && align_of::<Chunk>() == 8);
     assert!(offset_of!(Chunk, next) == 0 && offset_of!(Chunk, used) == 8);
     assert!(offset_of!(Chunk, capacity) == 12 && offset_of!(Chunk, buffers) == 16);
-    assert!(size_of::<Wrappers>() == 16 && align_of::<Wrappers>() == 8);
-    assert!(offset_of!(Wrappers, head) == 0 && offset_of!(Wrappers, allocate) == 8);
+    assert!(size_of::<Wrappers>() == 8 && align_of::<Wrappers>() == 8);
+    assert!(offset_of!(Wrappers, head) == 0);
 };
 
 impl Wrappers {
@@ -50,20 +49,24 @@ impl Wrappers {
     /// # Safety
     /// Hold the compiler lock and lend exclusive access to the pass's list.
     /// Every chunk contains capacity BO slots with used initialized wrappers.
-    /// The synchronous allocator returns a fresh empty chunk or null.
     pub(super) unsafe fn wrap(&self, client: Client) -> *mut Bo {
         // SAFETY: The owner supplies the live head slot. Allocate before
         // lookup, even if a full chunk already contains the binding.
         let mut head = unsafe { *self.head };
         // SAFETY: Each non-null chunk has an initialized header.
         if head.is_null() || unsafe { (*head).used == (*head).capacity } {
-            // SAFETY: The native allocator leaves the list itself untouched.
-            let fresh = unsafe { (self.allocate)() };
+            // RP_CHUNK_CAPACITY also bounds the queue's binding snapshot.
+            const CAPACITY: usize = 128;
+            let bytes = size_of::<Chunk>() + CAPACITY * size_of::<Bo>();
+            // SAFETY: calloc returns aligned storage for the header and its
+            // flexible array. Zeroed slots have no live bindings yet.
+            let fresh = unsafe { crate::compiler_ffi::calloc(1, bytes).cast::<Chunk>() };
             if fresh.is_null() {
                 return ptr::null_mut();
             }
             // SAFETY: Only the locked pass can publish this fresh chunk.
             unsafe {
+                (*fresh).capacity = CAPACITY as u32;
                 (*fresh).next = head;
                 *self.head = fresh;
             }

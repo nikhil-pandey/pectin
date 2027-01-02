@@ -377,8 +377,8 @@ pub(crate) struct PassOps {
     cache: &'static Ops,
     start: unsafe extern "C" fn(*mut c_void) -> Buffers,
     pub(crate) shadows: unsafe extern "C" fn(*mut c_void) -> super::Shadows,
-    pools: *const [*mut c_void; 16],
-    busy: *mut [bool; 16],
+    pub(crate) pools: *mut [*mut c_void; 16],
+    pub(crate) busy: *mut [bool; 16],
 }
 
 const _: () = {
@@ -455,13 +455,4 @@ impl PassOps {
             (self.cache.free)(pass);
         }
     }
-}
-
-/// # Safety
-/// Transfer one locked, unqueued pass as described by PassOps::release.
-// SAFETY: Sole native cancellation and completion release in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_release_pass(ops: &PassOps, pass: *mut c_void) {
-    // SAFETY: The caller relinquishes ownership under the compiler lock.
-    unsafe { ops.release(pass) };
 }

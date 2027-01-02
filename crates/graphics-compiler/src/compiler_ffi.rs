@@ -38,7 +38,7 @@ use pectin_graphics_v3d::compiler::{ComputeDispatch, now_ns, record_compute};
 unsafe extern "C" {
     fn getenv(name: *const c_char) -> *const c_char;
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-    fn calloc(count: usize, size: usize) -> *mut c_void;
+    pub(crate) fn calloc(count: usize, size: usize) -> *mut c_void;
     pub(crate) fn free(ptr: *mut c_void);
     pub(crate) fn snprintf(out: *mut c_char, capacity: usize, format: *const c_char, ...) -> c_int;
 }

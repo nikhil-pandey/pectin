@@ -2,8 +2,8 @@
 //! at 74b0318d. Observe the actual offline jobs and deferred translation.
 
 use super::{
-    Descriptor, Fixture, KernelOptions, Pass, create_pipeline, destroy_pipeline, diagnostic,
-    dispatch_compute, end_pass, mfrp_pass_begin, mfrp_pipeline_create, mfrp_pipeline_destroy, nir,
+    Descriptor, Fixture, KernelOptions, Pass, begin_pass, create_pipeline, destroy_pipeline,
+    diagnostic, dispatch_compute, end_pass, mfrp_pipeline_create, mfrp_pipeline_destroy, nir,
     pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock,
     variant,
 };
@@ -173,7 +173,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         let (handle, va, _) = fixture.buffer(64 * 64 * 4, c"target");
         let pass_desc = Pass::color_fixture(handle, va, 70, 64, 256, 0);
         // SAFETY: The offline target stays live through this pass.
-        let pass = unsafe { mfrp_pass_begin(&pass_desc, error.as_mut_ptr(), error.len()) };
+        let pass = unsafe { begin_pass(&pass_desc, error.as_mut_ptr(), error.len()) };
         check!(!pass.is_null(), "{}", diagnostic(&error));
         // SAFETY: Only a live pass receives a draw. The used list borrows
         // the same two initialized data buffers as the compute dispatch.

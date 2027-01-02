@@ -1,8 +1,8 @@
 //! Offline split-pass captures from tests/graphics/test_mfrp_split.c at
 //! 0a6d2191. Preserve the command and validation files for each submission.
 use super::{
-    Descriptor, Fixture, Pass, argument_buffer::pectin_fixture_stages, diagnostic, end_pass,
-    mfrp_pass_begin, mfrp_pipeline_create, mfrp_pipeline_destroy, offline_backend,
+    Descriptor, Fixture, Pass, argument_buffer::pectin_fixture_stages, begin_pass, diagnostic,
+    end_pass, mfrp_pipeline_create, mfrp_pipeline_destroy, offline_backend,
 };
 use crate::compiler::BUFFERS;
 use crate::pass::Texture;
@@ -162,7 +162,7 @@ impl Case {
         // the BOs used by the pass. No concurrent submission is possible.
         let pass = unsafe {
             capture::begin(fixture.device.as_ptr(), fixture.backend, out.to_path_buf());
-            mfrp_pass_begin(&desc, error.as_mut_ptr(), error.len())
+            begin_pass(&desc, error.as_mut_ptr(), error.len())
         };
         if pass.is_null() {
             eprintln!("FAIL pass: {}", diagnostic(&error));

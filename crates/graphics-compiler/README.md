@@ -381,7 +381,11 @@ returns depth and stencil scratch first, then releases the shadows, job pool and
 A backend change drains the pending queue and clears the cache and buffer pool while the old device is still
 available. Native code retains the tables, GPU allocations and device operations under the compiler lock.
 
-[Pass creation](src/pass_ffi/start.rs) binds each color and its resolve before reserving a job pool.
+[Pass creation](src/pass_ffi/start.rs) validates the descriptor and allocates the
+[recording](src/pass_ffi/record.rs) before taking the compiler lock. Rust and the
+[native draw adapter](native/compiler_abi.c) check every field offset. The recording stays at its
+allocated address through cancellation, synchronous completion or queue retirement.
+Rust binds each color and its resolve before reserving a job pool.
 When the pool is full, Rust retires one pending pass and takes a fresh snapshot before trying again.
 Depth and stencil follow reservation. Only stencil uses a tiled surface. The first job keeps the requested
 load actions. Later jobs reload stored samples from the [retained targets](src/pass/targets.rs). A rejected

@@ -2438,6 +2438,59 @@ struct mfrp_pass {
    } qc[RP_BOUND_DRAWS];
    uint64_t gpu_us;
 };
+/* Rust allocates the shared recording. Keep every offset in sync with
+ * pass_ffi/record.rs while native draw and queue code borrow its fields. */
+_Static_assert(sizeof(struct mfrp_pass) == 33360 && _Alignof(struct mfrp_pass) == 8, "render pass");
+#define PASS_FIELD(field, bytes) _Static_assert(offsetof(struct mfrp_pass, field) == bytes, "mfrp_pass." #field)
+PASS_FIELD(output, 0);
+PASS_FIELD(writes_memory, 32);
+PASS_FIELD(ticket, 40);
+PASS_FIELD(submitted, 48);
+PASS_FIELD(receipt, 616);
+PASS_FIELD(share, 624);
+PASS_FIELD(shared, 632);
+PASS_FIELD(post_sync, 633);
+PASS_FIELD(job, 640);
+PASS_FIELD(pool, 2800);
+PASS_FIELD(arena, 2808);
+PASS_FIELD(narena, 3320);
+PASS_FIELD(arena_used, 3324);
+PASS_FIELD(wraps, 3328);
+PASS_FIELD(width, 3336);
+PASS_FIELD(height, 3340);
+PASS_FIELD(has_depth, 3344);
+PASS_FIELD(has_stencil, 3345);
+PASS_FIELD(zero_bo, 3352);
+PASS_FIELD(zero_off, 3360);
+PASS_FIELD(shadow, 3368);
+PASS_FIELD(nshadow, 26920);
+PASS_FIELD(nshadow_copied, 26924);
+PASS_FIELD(failed, 26928);
+PASS_FIELD(rts, 26936);
+PASS_FIELD(nrt, 27960);
+PASS_FIELD(samples, 27964);
+PASS_FIELD(layers, 27968);
+PASS_FIELD(resolve_surf, 27976);
+PASS_FIELD(zs_on, 28296);
+PASS_FIELD(zs_fmt, 28300);
+PASS_FIELD(zs_clear_depth, 28304);
+PASS_FIELD(zs_clear_stencil, 28308);
+PASS_FIELD(zs, 28312);
+PASS_FIELD(zs_scratch, 28408);
+PASS_FIELD(vis_results, 28424);
+PASS_FIELD(vis_size, 28432);
+PASS_FIELD(vis_add, 28440);
+PASS_FIELD(vis_mode, 28448);
+PASS_FIELD(vis_bo, 28456);
+PASS_FIELD(njobs, 28712);
+PASS_FIELD(draws_done, 28716);
+PASS_FIELD(barriers, 28720);
+PASS_FIELD(prepare_split, 28728);
+PASS_FIELD(prepare_ctx, 28736);
+PASS_FIELD(qc, 28744);
+PASS_FIELD(gpu_us, 33352);
+#undef PASS_FIELD
+
 _Static_assert(sizeof(struct rp_qc_bounds) == 72 && _Alignof(struct rp_qc_bounds) == 8 &&
                offsetof(struct rp_qc_bounds, vertex) == 0 && offsetof(struct rp_qc_bounds, matrix) == 8 &&
                offsetof(struct rp_qc_bounds, index) == 16 && offsetof(struct rp_qc_bounds, voff) == 24 &&
@@ -3013,13 +3066,6 @@ pectin_fixture_translation(struct mfrp_pipeline *p, pthread_mutex_t **lock, pthr
 #endif
 #endif
 
-static struct pectin_pool_snapshot
-rp_pool_snapshot(void)
-{
-   const bool server = rp_window_server();
-   return (struct pectin_pool_snapshot){&g_rp_pools, &g_rp_pool_busy, &g_dev, calloc, server};
-}
-
 /* Reusable BO pool for mfrp transient buffers (mfrp_tex shadows, mfrp_upload arenas, mfrp_zs)
  * to eliminate per-pass kernel BO alloc / zero-fill / dc civac / V3D MMU map+unmap churn.
  * Always called with g_lock held. */
@@ -3200,21 +3246,6 @@ mfcs_perf_take(struct mfcs_perf_frame *out)
    pectin_perf_take(out, MFCS_FRAME_IO);
 }
 
-static struct rp_chunk *
-rp_alloc_chunk(void)
-{
-   struct rp_chunk *chunk = calloc(1, sizeof(*chunk) + RP_CHUNK_CAPACITY * sizeof(struct mf_bo));
-   if (chunk)
-      chunk->cap = RP_CHUNK_CAPACITY;
-   return chunk;
-}
-
-static struct pectin_wrappers
-rp_wrappers(struct mfrp_pass *ps)
-{
-   return (struct pectin_wrappers){&ps->wraps, rp_alloc_chunk};
-}
-
 static struct pectin_pass_buffers
 rp_release_start(void *data)
 {
@@ -3237,21 +3268,6 @@ static const struct pectin_pass_storage rp_storage_ops = {
    .cache = &rp_cache_ops, .start = rp_release_start, .shadows = rp_pass_shadows,
    .pools = g_rp_pools, .busy = g_rp_pool_busy,
 };
-
-#if defined(PECTIN_PIPELINE_TEST) && defined(PECTIN_COMPILER_COMPARISON)
-const struct pectin_pass_storage *
-pectin_fixture_storage(pthread_mutex_t **lock)
-{
-   *lock = &g_lock;
-   return &rp_storage_ops;
-}
-#endif
-
-static void
-rp_pass_free_locked(struct mfrp_pass *ps)
-{
-   pectin_release_pass(&rp_storage_ops, ps);
-}
 
 static struct pectin_pass_job
 rp_job_shape(const struct mfrp_pass *ps)
@@ -3474,18 +3490,6 @@ mfrp_s8_move(void *image, uint32_t width, uint32_t height, uint32_t x, uint32_t 
       v3d_store_tiled_image(image, s.stride, rows, pitch, tiling, 1, padded, &box);
 }
 
-static struct pectin_job_targets
-rp_job_targets(void *data)
-{
-   struct mfrp_pass *ps = data;
-   return (struct pectin_job_targets){
-      .device = &g_dev, .job = &ps->job, .pool = &ps->pool, .colors = &ps->rts, .aspects = &ps->zs,
-      .count = &ps->nrt, .jobs = &ps->njobs, .depth = &ps->zs_clear_depth, .stencil = &ps->zs_clear_stencil,
-      .width = ps->width, .height = ps->height, .samples = ps->samples, .layers = ps->layers,
-      .format = ps->zs_fmt, .zs = ps->zs_on,
-   };
-}
-
 static struct pectin_copy_status
 rp_copy_status(void *data)
 {
@@ -3617,54 +3621,6 @@ pectin_depth_state(const struct mfrp_pass *ps, struct mf_bo **scratch, const uin
 }
 #endif
 
-struct rp_begin {
-   const struct mfrp_pass_desc *desc;
-   struct mfrp_pass *pass;
-   struct mf_rt_target targets[MFRP_MAX_RTS];
-};
-
-/* A successful allocation transfers the locked pass to the Rust starter. */
-static bool
-rp_begin_allocate(void *data, const struct pectin_pass *plan, struct pectin_begin_view *view)
-{
-   struct rp_begin *begin = data;
-   struct mfrp_pass *ps = calloc(1, sizeof(*ps));
-   if (!ps)
-      return false;
-   begin->pass = ps;
-   ps->samples = plan->samples;
-   ps->layers = plan->layers;
-   ps->has_depth = plan->has_depth;
-   ps->has_stencil = plan->has_stencil;
-   ps->zs_on = plan->zs_on;
-   if (ps->zs_on)
-      ps->zs_fmt = plan->zs_format;
-   pthread_mutex_lock(&g_lock);
-   *view = (struct pectin_begin_view){rp_wrappers(ps), begin->targets, ps->resolve_surf, ps->zs, ps};
-   return true;
-}
-
-static struct pectin_pool_snapshot
-rp_begin_snapshot(void *data)
-{
-   const struct rp_begin *begin = data;
-   begin->pass->width = begin->desc->width;
-   begin->pass->height = begin->desc->height;
-   return rp_pool_snapshot();
-}
-
-struct mfrp_pass *
-mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
-{
-   err[0] = 0;
-   struct rp_begin begin = {.desc = d};
-   static const struct pectin_begin_ops ops = {
-      .allocate = rp_begin_allocate, .pending = &rp_pending_ops, .snapshot = rp_begin_snapshot,
-      .targets = rp_job_targets, .unlock = compiler_unlock, .log = logf_,
-   };
-   return pectin_begin_pass(g_ok, d, &begin, &ops, err, err_size);
-}
-
 int
 mfrp_pipeline_writes_memory(const struct mfrp_pipeline *p)
 {
@@ -3679,21 +3635,11 @@ mfrp_pass_writes_memory(const struct mfrp_pass *ps)
    return ps->writes_memory;
 }
 
-void
-mfrp_pass_abort(struct mfrp_pass *ps)
-{
-   if (!ps)
-      return;
-   pthread_mutex_lock(&g_lock);
-   rp_pass_free_locked(ps);
-   pthread_mutex_unlock(&g_lock);
-}
-
 static struct pectin_wrappers
 shadow_wrappers(void *data)
 {
    const struct shadow_request *job = data;
-   return rp_wrappers(job->pass);
+   return (struct pectin_wrappers){&job->pass->wraps};
 }
 
 static struct pectin_shadow_output
@@ -4227,7 +4173,7 @@ const struct pectin_completion_ops pectin_completion_ops = {
    .submit = rp_in_flight,
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,
-   .preserve = rp_preserve, .targets = rp_job_targets,
+   .preserve = rp_preserve,
    .colors = rp_color_state, .mip = rp_cache_mip,
    .depth = rp_depth_state, .visibility = rp_visibility,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
@@ -4317,21 +4263,13 @@ struct pectin_mip_globals {
    const struct pectin_pending_ops *ops;
    const struct pectin_shadow_ops *shadow;
 };
-struct pectin_mip_pass {
-   struct mfrp_pass *pass;
-   struct pectin_wrappers wrappers;
-   struct mf_job *job;
-   struct rp_qc_bounds *draws;
-   uint64_t *receipt;
-   bool *post;
-};
 struct pectin_mip_pipeline {
    struct mfrp_pipeline *pipeline;
    bool *fixed, *vertex_read, *fragment_read;
    uint32_t *vertex_mask, *fragment_mask;
    int *translation;
 };
-_Static_assert(sizeof(struct pectin_mip_globals) == 64 && sizeof(struct pectin_mip_pass) == 56 &&
+_Static_assert(sizeof(struct pectin_mip_globals) == 64 &&
                sizeof(struct pectin_mip_pipeline) == 56, "mip fixture views");
 _Static_assert(sizeof(struct shadow_request) == 24 && offsetof(struct shadow_request, err) == 8 &&
                offsetof(struct shadow_request, err_size) == 16, "locked mip requests");
@@ -4342,23 +4280,6 @@ pectin_mip_ready(void)
    g_ok = true;
    return (struct pectin_mip_globals){&g_kio, &g_kio_used, &g_kio.queued_compute, &g_kio.render_pending,
                                       in_flight, &in_flight_count, &rp_pending_ops, &pectin_shadow_ops};
-}
-
-bool
-pectin_mip_allocate(struct pectin_mip_pass *out)
-{
-   struct mfrp_pass *ps = calloc(1, sizeof(*ps));
-   if (!ps) return false;
-   *out = (struct pectin_mip_pass){ps, rp_wrappers(ps), &ps->job, ps->qc, &ps->receipt, &ps->post_sync};
-   return true;
-}
-
-void
-pectin_mip_shape(struct mfrp_pass *ps, uint32_t width, uint32_t height)
-{
-   ps->width = width;
-   ps->height = height;
-   ps->nrt = ps->samples = ps->layers = ps->njobs = 1;
 }
 
 void
