@@ -1,4 +1,11 @@
 //! Native device lifetime, callback and instrumentation boundary.
+#![cfg_attr(
+    all(test, not(native_device_test)),
+    allow(
+        dead_code,
+        reason = "only the device workload exercises all frame recorders"
+    )
+)]
 #![allow(
     unsafe_code,
     reason = "mfv3d.h lends caller-owned devices and transfers C allocations through backend callbacks"
@@ -49,7 +56,7 @@ unsafe extern "C" {
     static mut pectin_v3d_bo_lock: c_void;
     static mut pectin_v3d_perf_lock: c_void;
     static mut pectin_v3d_report_lock: c_void;
-    static pectin_v3d_get_param: c_ulong;
+    pub(crate) static pectin_v3d_get_param: c_ulong;
     safe fn pectin_v3d_ioctl_error(unsupported: bool) -> c_int;
     static pectin_v3d_clock: c_int;
     #[cfg(target_os = "macos")]
@@ -62,19 +69,25 @@ unsafe extern "C" {
 // and compiler/glsl_types.h. The native adapter checks the DeviceInfo layout.
 unsafe extern "C" {
     fn v3d_get_device_info(fd: c_int, info: *mut DeviceInfo, ioctl: Ioctl) -> bool;
+}
+
+// SAFETY: The production compiler and type singleton use the Mesa declarations above.
+#[cfg(not(test))]
+unsafe extern "C" {
     fn glsl_type_singleton_init_or_ref();
     fn glsl_type_singleton_decref();
     fn v3d_compiler_init(info: *const DeviceInfo, max_inline_buffers: u32) -> *const c_void;
     fn v3d_compiler_free(compiler: *const c_void);
 }
 
-// SAFETY: The host fixtures omit the Mesa shader module. Their device_mesa.c
-// stub reads the live device and checks teardown order against the C reference.
 #[cfg(test)]
-unsafe extern "C" {
-    #[link_name = "mf_shader_cache_free"]
-    fn free_cache(dev: *mut Device);
-}
+#[path = "device_test/compiler.rs"]
+pub(crate) mod compiler;
+#[cfg(test)]
+use compiler::{
+    free_cache, glsl_type_singleton_decref, glsl_type_singleton_init_or_ref, v3d_compiler_free,
+    v3d_compiler_init,
+};
 
 enum Lock {
     Probe,
@@ -114,7 +127,14 @@ static INITIALIZING: AtomicPtr<Device> = AtomicPtr::new(null_mut());
 /// lend an exclusive drm_v3d_get_param with an initialized param field.
 // SAFETY: Also exported to the drmIoctl shim in compat/include/xf86drm.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_drm_ioctl(_fd: c_int, request: c_ulong, arg: *mut c_void) -> c_int {
+unsafe extern "C" fn pectin_drm_ioctl(fd: c_int, request: c_ulong, arg: *mut c_void) -> c_int {
+    // SAFETY: Forward the borrowed Mesa request through the synchronous callback.
+    unsafe { device_ioctl(fd, request, arg) }
+}
+
+/// # Safety
+/// During a probe, GET_PARAM needs the exclusive, initialized Mesa request.
+pub(crate) unsafe fn device_ioctl(_fd: c_int, request: c_ulong, arg: *mut c_void) -> c_int {
     let dev = INITIALIZING.load(Ordering::Relaxed);
     // SAFETY: This constant is initialized by the platform's DRM_IOWR macro.
     if request != unsafe { pectin_v3d_get_param } || dev.is_null() {
@@ -396,35 +416,41 @@ fn with_frame<R>(f: impl FnOnce(&mut Frame) -> R) -> R {
     })
 }
 
-// Rust renderers and the native entry points share a single set of counters.
-// Only the native comparisons still call the original compiler and queue hooks.
-macro_rules! shared_recorder {
-    ($(#[$attr:meta])* $name:ident($($arg:ident : $ty:ty),*) => $helper:ident, $record:ident) => {
+// The renderer, the native compositor and the scripted workloads update
+// one frame under the performance lock.
+macro_rules! recorder {
+    ($helper:ident($($arg:ident : $ty:ty),*) => $record:ident) => {
         pub fn $helper($($arg: $ty),*) {
             with_frame(|frame| frame.counters.$record($($arg),*));
-        }
-
-        // SAFETY: Forward the value-only mfv3d.h arguments in declaration order.
-        $(#[$attr])*
-        #[unsafe(no_mangle)]
-        extern "C" fn $name($($arg: $ty),*) {
-            $helper($($arg),*);
         }
     };
 }
 
-shared_recorder!(#[cfg(any(test, feature = "compiler-test"))] mf_perf_record_setup(air: u64, variant: u64)
-    => record_setup, setup);
-shared_recorder!(#[cfg(test)] mf_perf_record_shadow_hit() => record_shadow_hit, shadow_hit);
-shared_recorder!(#[cfg(test)] mf_perf_record_shadow_miss() => record_shadow_miss, shadow_miss);
-shared_recorder!(#[cfg(test)] mf_perf_record_compile(compiler: u64, total: u64, cached: bool,
-    disk_hit: bool, disk_attempt: bool, stored: bool) => record_compile, compile);
-shared_recorder!(#[cfg(test)] mf_perf_record_kcall(kind: u32, ns: u64, gpu_us: u64) => record_kcall, kcall);
-shared_recorder!(#[cfg(test)] mf_perf_record_job(target: u64, render: u64, load: c_int) => record_job, job);
-shared_recorder!(#[cfg(test)] mf_perf_record_mfws(ns: u64) => record_mfws, mfws);
-shared_recorder!(#[cfg(test)] mf_perf_record_job_latency(ns: u64) => record_latency, latency);
-shared_recorder!(#[cfg(test)] mf_perf_record_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32)
-    => record_sync, sync);
+recorder!(record_setup(air: u64, variant: u64) => setup);
+recorder!(record_shadow_hit() => shadow_hit);
+recorder!(record_shadow_miss() => shadow_miss);
+recorder!(record_compile(compiler: u64, total: u64, cached: bool,
+    disk_hit: bool, disk_attempt: bool, stored: bool) => compile);
+recorder!(record_kcall(kind: u32, ns: u64, gpu_us: u64) => kcall);
+recorder!(record_job(target: u64, render: u64, load: c_int) => job);
+recorder!(record_mfws(ns: u64) => mfws);
+recorder!(record_latency(ns: u64) => latency);
+recorder!(record_sync(ns: u64, bytes: u64, skipped_bytes: u64, calls: u32, skipped: u32) => sync);
+recorder!(record_scanout(ns: u64, slot: c_int, flags: [c_int; 7]) => scanout);
+
+// SAFETY: The native compiler comparison supplies two value-only durations.
+#[cfg(feature = "compiler-test")]
+#[unsafe(no_mangle)]
+extern "C" fn mf_perf_record_setup(air: u64, variant: u64) {
+    record_setup(air, variant);
+}
+
+// SAFETY: The native job and compute comparisons supply value-only counts.
+#[cfg(test)]
+#[unsafe(no_mangle)]
+extern "C" fn mf_perf_record_sync(ns: u64, bytes: u64, skipped: u64, calls: u32, skips: u32) {
+    record_sync(ns, bytes, skipped, calls, skips);
+}
 
 // SAFETY: mfcs.h exposes the same counters to Metal.
 #[unsafe(no_mangle)]
@@ -451,13 +477,11 @@ extern "C" fn mfcs_perf_scanout(
     lost: c_int,
     remapped: c_int,
 ) {
-    with_frame(|frame| {
-        frame.counters.scanout(
-            ns,
-            slot,
-            [fresh, full, fused, same_source, other_slot, lost, remapped],
-        )
-    });
+    record_scanout(
+        ns,
+        slot,
+        [fresh, full, fused, same_source, other_slot, lost, remapped],
+    );
 }
 
 // Format outside the lock. Each event and each counter update takes its
@@ -470,43 +494,14 @@ fn trace_timing(event: TimedEvent<'_>, ns: u64) {
     }
 }
 
-/// # Safety
-/// Supply null or lend a readable NUL-terminated name until return.
-// SAFETY: Export mfv3d.h's compute timer with its optional name.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_perf_record_csd(ns: u64, name: *const c_char) {
-    // SAFETY: A non-null input is a C string borrowed for this call.
-    let name = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) });
-    record_compute(ns, name);
-}
-
 pub fn record_compute(ns: u64, name: Option<&CStr>) {
     trace_timing(TimedEvent::Compute(name), ns);
     with_frame(|frame| frame.counters.csd(ns, name));
 }
 
-// SAFETY: Export mfv3d.h's shadow conversion timer to the backend fixture.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-extern "C" fn mf_perf_record_shadow_tfu(ns: u64) {
-    record_shadow_tfu(ns);
-}
-
 pub fn record_shadow_tfu(ns: u64) {
     trace_timing(TimedEvent::ShadowTfu, ns);
     with_frame(|frame| frame.counters.shadow_tfu(ns));
-}
-
-/// # Safety
-/// Lend null or a readable job. For pending jobs keep the first render
-/// target alive, and for successful jobs supply initialized command lists.
-// SAFETY: mfv3d.h passes enum mf_rp_end as a 32-bit scalar.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_perf_record_mfrp(ns: u64, job: *const Job, reason: u32, pending: u32) {
-    // SAFETY: Forward the fixture's optional native job unchanged.
-    unsafe { record_render_pass(ns, job.cast(), reason, pending) }
 }
 
 /// # Safety
@@ -569,13 +564,6 @@ pub unsafe fn record_render_pass(ns: u64, job: *const c_void, reason: u32, pendi
     });
 }
 
-#[cfg(test)]
-// SAFETY: The device comparison supplies an opaque uintptr_t key.
-#[unsafe(no_mangle)]
-extern "C" fn mf_perf_record_flush(caller: usize, ns: u64, had_work: bool) {
-    record_flush(caller, ns, had_work);
-}
-
 pub fn record_flush(caller: usize, ns: u64, had_work: bool) {
     with_frame(|frame| frame.counters.flush(ns));
     if had_work {
@@ -594,14 +582,7 @@ pub fn tracing() -> bool {
     TRACING.load(Ordering::Relaxed)
 }
 
-// SAFETY: The argument is a C bool, with no other state published by this call.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-extern "C" fn mf_perf_set_tracing(on: bool) {
-    set_tracing(on);
-}
-
-fn set_tracing(on: bool) {
+pub(crate) fn set_tracing(on: bool) {
     TRACING.store(on, Ordering::Relaxed);
 }
 
@@ -625,10 +606,8 @@ pub fn append_trace(event: &[u8]) {
 
 /// # Safety
 /// Supply exclusive writable storage for cap bytes or null for zero capacity.
-// SAFETY: Native mfv3d.h trace drain returns the copied byte count.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_perf_trace_take(out: *mut u8, cap: usize) -> usize {
+#[cfg(native_device_test)]
+pub(crate) unsafe fn take_trace(out: *mut u8, cap: usize) -> usize {
     with_frame(|frame| {
         let bytes = frame.trace.take(cap);
         if cap != 0 {
@@ -655,8 +634,8 @@ unsafe extern "C" fn mf_perf_take_reset(out: *mut Counters) {
 
 /// # Safety
 /// Supply null or a disjoint writable record. Preserve padding in native
-/// snapshots because device_parity compares the full counter representation.
-unsafe fn take_counters(out: *mut Counters) {
+/// snapshots because the device workload compares the full representation.
+pub(crate) unsafe fn take_counters(out: *mut Counters) {
     with_frame(|frame| {
         // SAFETY: All counters accept zero bits. Copy from the locked frame
         // into disjoint output before resetting, leaving the trace untouched.

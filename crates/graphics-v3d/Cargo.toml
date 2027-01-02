@@ -21,3 +21,6 @@ compositor-test = []
 compiler-test = []
 # The standalone cache and command-list fixtures use private shader operations.
 prepared-test = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_device_test)'] }

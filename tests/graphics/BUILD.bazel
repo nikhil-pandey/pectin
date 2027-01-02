@@ -36,7 +36,6 @@ cc_library(
     testonly = True,
     hdrs = [
         "device/broadcom/compiler/v3d_compiler.h",
-        "device/compiler/glsl_types.h",
         "device/util/log.h",
         "device/util/os_misc.h",
     ],
@@ -54,34 +53,12 @@ cc_library(
         "device_mesa.c",
         "//crates/graphics-v3d:native/mfv3d_job_abi.c",
     ],
-    hdrs = ["device_mesa.h"],
     copts = ["-UNDEBUG"],
+    visibility = ["//crates/graphics-v3d:__pkg__"],
     deps = [
         ":device_headers",
         "//graphics/v3d:offline_headers",
         "@mesa//:device_probe",
-        "@mesa//:drm_headers",
-    ],
-)
-
-cc_test(
-    name = "device_parity",
-    size = "small",
-    srcs = [
-        "device_parity.c",
-        "device_reference.c",
-    ],
-    copts = ["-UNDEBUG"],
-    linkopts = ["-pthread"],
-    visibility = ["//crates/graphics-v3d:__pkg__"],
-    deps = [
-        ":device_headers",
-        ":device_mesa",
-        "//crates/graphics-v3d:backend_test",
-        "//crates/graphics-v3d:device_abi",
-        "//graphics/v3d:device_source",
-        "//graphics/v3d:offline_headers",
-        "@mesa//:device_info",
         "@mesa//:drm_headers",
     ],
 )

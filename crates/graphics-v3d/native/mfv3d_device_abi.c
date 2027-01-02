@@ -50,8 +50,44 @@ FIELD(mf_backend_ops, submit_csd, 48);
 FIELD(mf_backend_ops, wait_idle, 56);
 FIELD(mf_backend_ops, get_param, 64);
 
+LAYOUT(mf_device, 64, 8);
+FIELD(mf_device, devinfo, 0);
+FIELD(mf_device, compiler, 8);
+FIELD(mf_device, ops, 16);
+FIELD(mf_device, backend, 24);
+FIELD(mf_device, has_draw_index_record, 32);
+FIELD(mf_device, shader_cache, 40);
+FIELD(mf_device, csd_unif_bo, 48);
+FIELD(mf_device, csd_shared_bo, 56);
+FIELD(mf_bo, name, 36);
+FIELD(mf_bo, surface_id, 68);
+_Static_assert(sizeof(struct drm_v3d_get_param) == 16, "GET_PARAM");
+FIELD(drm_v3d_get_param, value, 8);
+LAYOUT(mf_perf_counters, 632, 8);
+FIELD(mf_perf_counters, mem_hits, 40);
+FIELD(mf_perf_counters, direct, 60);
+FIELD(mf_perf_counters, csd_ns, 104);
+FIELD(mf_perf_counters, csd_top_name, 128);
+FIELD(mf_perf_counters, shadow_tfu_ns, 192);
+FIELD(mf_perf_counters, mfrp_ns, 208);
+FIELD(mf_perf_counters, rp_bcl_peak, 232);
+FIELD(mf_perf_counters, mfws_ns, 272);
+FIELD(mf_perf_counters, sync_ns, 288);
+FIELD(mf_perf_counters, k_cl_submit_ns, 320);
+FIELD(mf_perf_counters, k_busy, 420);
+FIELD(mf_perf_counters, job_lat_ns, 424);
+FIELD(mf_perf_counters, flush_calls, 436);
+FIELD(mf_perf_counters, flush_top, 456);
+FIELD(mf_perf_counters, jobs, 600);
+FIELD(mf_perf_counters, jobs_target_px, 616);
+
 #undef FIELD
 #undef LAYOUT
+
+_Static_assert(MF_PERF_K_CL_SUBMIT == 0 && MF_PERF_K_WAIT == 1 && MF_PERF_K_CL_SYNC == 2 &&
+               MF_PERF_K_TFU == 3 && MF_PERF_K_CSD == 4 && MF_PERF_K_BUSY == 5, "kernel events");
+_Static_assert(MF_RP_FINAL == 0 && MF_RP_LIST == 1 && MF_RP_RESOURCE == 2 && MF_RP_BARRIER == 3, "pass reasons");
+_Static_assert(MF_LOAD_LOAD == 1 && MF_LOAD_CLEAR == 2, "job load actions");
 
 /* Parameter IDs used by offline.rs and the last ID checked by its workload. */
 _Static_assert(DRM_V3D_PARAM_V3D_HUB_IDENT3 == 3 &&
@@ -72,6 +108,7 @@ _Static_assert(sizeof(struct v3d_device_info) == 36 && _Alignof(struct v3d_devic
                   _Generic(((struct v3d_device_info *)0)->field, type: 1, default: 0), #field)
 CHECK_INFO(ver, 0, uint8_t);
 CHECK_INFO(rev, 1, uint8_t);
+CHECK_INFO(vpm_size, 4, int32_t);
 CHECK_INFO(qpu_count, 8, int32_t);
 CHECK_INFO(cle_readahead, 20, uint32_t);
 #undef CHECK_INFO

@@ -114,6 +114,9 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
+# The host fixtures exercise compiler lifetimes without generating NIR.
+TEST_COMPILER = ["src/device_test/compiler.rs"]
+
 # Final archives perform LTO after embedding the backend once.
 BACKEND_FLAGS = select({
     ":metal": [
@@ -210,7 +213,7 @@ rust_static_library(
 rust_test(
     name = "offline_unit",
     size = "small",
-    srcs = BACKEND_SRCS + ["src/offline_ffi/tests.rs"],
+    srcs = BACKEND_SRCS + TEST_COMPILER + ["src/offline_ffi/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = ["//crates/graphics-layout"],
@@ -221,7 +224,7 @@ rust_test(
 rust_static_library(
     name = "backend_test",
     testonly = True,
-    srcs = BACKEND_SRCS,
+    srcs = BACKEND_SRCS + TEST_COMPILER,
     crate_name = "pectin_graphics_backend_test",
     edition = "2024",
     deps = ["//crates/graphics-layout"],
@@ -230,9 +233,30 @@ rust_static_library(
 )
 
 rust_test(
+    name = "device_test",
+    size = "small",
+    srcs = BACKEND_SRCS + TEST_COMPILER + [
+        "src/device_test.rs",
+        "src/device_test/counters.rs",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    rustc_flags = ["--cfg=native_device_test"] + select({
+        # The pinned Mesa probe and the native locks remain instrumented.
+        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":device_abi",
+        "//crates/graphics-layout",
+        "//tests/graphics:device_mesa",
+    ],
+)
+
+rust_test(
     name = "iokit_test",
     size = "small",
-    srcs = DEVICE_SRCS + IOKIT_SRCS + [
+    srcs = DEVICE_SRCS + IOKIT_SRCS + TEST_COMPILER + [
         "src/iokit/sys/tests.rs",
         "src/iokit_test.rs",
     ],
@@ -253,23 +277,23 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":backend_test", ":comparison_backend", ":diagnostic", ":graphics-v3d", ":iokit_test", ":offline_unit", ":pipeline_target", ":prepared_test", ":renderer", ":renderer_comparison"],
+    targets = [":backend", ":backend_test", ":comparison_backend", ":device_test", ":diagnostic", ":graphics-v3d", ":iokit_test", ":offline_unit", ":pipeline_target", ":prepared_test", ":renderer", ":renderer_comparison"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":diagnostic", ":graphics-v3d", ":iokit_test", ":offline_unit", ":prepared_test"],
+    targets = [":device_test", ":diagnostic", ":graphics-v3d", ":iokit_test", ":offline_unit", ":prepared_test"],
 )
 
 test_suite(
     name = "tests",
     tests = [
         ":clippy",
+        ":device_test",
         ":iokit_test",
         ":offline_unit",
         ":rustfmt",
         "//tests/graphics:compute_parity",
-        "//tests/graphics:device_parity",
         "//tests/graphics:draw_parity",
         "//tests/graphics:job_parity",
         "//tests/graphics:shader_parity",

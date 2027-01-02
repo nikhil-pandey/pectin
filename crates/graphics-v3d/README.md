@@ -18,6 +18,21 @@ preservation of the non-padding bytes of `T`. The log therefore copies opaque by
 the native field types, alignment and stride. The [device adapter](native/mfv3d_device_abi.c) checks the
 native layouts and Mesa parameter IDs at compile time.
 
+## Device and frame counters
+
+The [device workload](src/device_test.rs) in `//crates/graphics-v3d:device_test` runs the pinned
+[Mesa probe](../../tests/graphics/device_mesa.c) against the offline registers. Four threads each issue
+256 probes for V3D 4.2. The workload checks compiler rejection and [cache teardown](src/device_test/compiler.rs),
+then verifies V3D 7.1 revisions 7 through 10, mapping requests and the legacy allocator. Copied tables use Rust
+callbacks for allocation, release and parameter queries. The native Mesa ioctl callback remains in the probe.
+
+The [frame workload](src/device_test/counters.rs) checks 2,048 concurrent allocations and shadow hits, every
+byte of the 632-byte frame and all 8,192 trace bytes. The expected totals, truncated names, flush callers
+and trace strings follow the [original comparison](https://github.com/nikhil-pandey/pectin/blob/8d8e538c/tests/graphics/device_parity.c)
+and [device implementation](https://github.com/nikhil-pandey/pectin/blob/8d8e538c/graphics/v3d/mfv3d_device.c).
+Explicit padding in the Rust counters keeps the full record initialized. The native adapter still formats
+variadic events, including oversized fields and embedded NUL bytes.
+
 ## Queue ordering
 
 The [queue workload](src/iokit/sys/tests.rs) in `//crates/graphics-v3d:iokit_test` ports the

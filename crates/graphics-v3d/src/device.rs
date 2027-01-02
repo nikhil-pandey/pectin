@@ -1,4 +1,11 @@
 //! Buffer sizes, per-frame timing counters and bounded event traces.
+#![cfg_attr(
+    all(test, not(native_device_test)),
+    allow(
+        dead_code,
+        reason = "only the device workload exercises all frame recorders"
+    )
+)]
 #![forbid(unsafe_code)]
 
 use core::ffi::CStr;
@@ -25,6 +32,8 @@ pub(crate) fn copy_name(out: &mut [u8], name: &CStr) {
 
 // C unsigned counters roll over, including in debug builds. Wrapping<T> has
 // the same layout as T. Peak values are compared without arithmetic.
+// Name the LP64 gaps so zeroing initializes every byte in a native snapshot.
+// Typed Rust assignments need not preserve implicit structure padding.
 type Count = Wrapping<u32>;
 type Total = Wrapping<u64>;
 
@@ -32,6 +41,7 @@ type Total = Wrapping<u64>;
 struct FlushCaller {
     ra: usize,
     n: Count,
+    _after_n: [u8; 4],
     ns: Total,
 }
 
@@ -57,8 +67,10 @@ pub(crate) struct Counters {
     other_slot: Count,
     lost: Count,
     remapped: Count,
+    _after_remapped: [u8; 4],
     csd_ns: Total,
     csd_count: Count,
+    _after_csd_count: [u8; 4],
     csd_top_ns: u64,
     csd_top_name: [u8; 64],
     shadow_tfu_ns: Total,
@@ -78,8 +90,10 @@ pub(crate) struct Counters {
     rp_st_emit: Count,
     rp_st_grid: Count,
     rp_st_full: Count,
+    _after_rp_st_full: [u8; 4],
     mfws_ns: Total,
     mfws_flushes: Count,
+    _after_mfws_flushes: [u8; 4],
     sync_ns: Total,
     sync_bytes: Total,
     sync_skipped_bytes: Total,
@@ -87,14 +101,18 @@ pub(crate) struct Counters {
     sync_skipped: Count,
     k_cl_submit_ns: Total,
     k_cl_submits: Count,
+    _after_k_cl_submits: [u8; 4],
     k_wait_ns: Total,
     k_waits: Count,
+    _after_k_waits: [u8; 4],
     k_cl_sync_ns: Total,
     k_cl_sync_gpu_us: Total,
     k_cl_syncs: Count,
+    _after_k_cl_syncs: [u8; 4],
     k_tfu_ns: Total,
     k_tfu_gpu_us: Total,
     k_tfus: Count,
+    _after_k_tfus: [u8; 4],
     k_csd_ns: Total,
     k_csd_gpu_us: Total,
     k_csds: Count,
@@ -103,11 +121,13 @@ pub(crate) struct Counters {
     job_lats: Count,
     flush_calls: Count,
     flush_work: Count,
+    _after_flush_work: [u8; 4],
     flush_ns: Total,
     flush_top: [FlushCaller; 6],
     jobs: Count,
     jobs_load: Count,
     jobs_clear: Count,
+    _after_jobs_clear: [u8; 4],
     jobs_target_px: Total,
     jobs_render_px: Total,
 }

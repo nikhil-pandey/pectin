@@ -40,19 +40,33 @@ pub(crate) struct SubmitCsd {
     pub bo_post_nosync_mask: u64,
 }
 
+// A copied table exercises the same callback selection in the device
+// workload. Its allocator and query functions are ordinary Rust functions.
+macro_rules! backend_callback {
+    ($name:ident($($ty:ty),*) $(-> $result:ty)?) => {
+        #[cfg(native_device_test)]
+        type $name = unsafe fn($($ty),*) $(-> $result)?;
+        #[cfg(not(native_device_test))]
+        type $name = unsafe extern "C" fn($($ty),*) $(-> $result)?;
+    };
+}
+backend_callback!(Allocate(*mut c_void, u32, *const c_char, *mut Buffer) -> bool);
+backend_callback!(AllocateEx(*mut c_void, u32, *const c_char, bool, *mut Buffer) -> bool);
+backend_callback!(Release(*mut c_void, *mut Buffer));
+backend_callback!(GetParam(*mut c_void, u32, *mut u64) -> bool);
+
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct BackendOps {
-    pub bo_alloc:
-        Option<unsafe extern "C" fn(*mut c_void, u32, *const c_char, *mut Buffer) -> bool>,
-    pub bo_alloc_ex:
-        Option<unsafe extern "C" fn(*mut c_void, u32, *const c_char, bool, *mut Buffer) -> bool>,
-    pub bo_free: Option<unsafe extern "C" fn(*mut c_void, *mut Buffer)>,
+    pub bo_alloc: Option<Allocate>,
+    pub bo_alloc_ex: Option<AllocateEx>,
+    pub bo_free: Option<Release>,
     pub bo_sync: Option<unsafe extern "C" fn(*mut c_void, *const Buffer) -> bool>,
     pub submit_cl: Option<unsafe extern "C" fn(*mut c_void, *const SubmitCl) -> bool>,
     pub submit_tfu: Option<unsafe extern "C" fn(*mut c_void, *const SubmitTfu) -> bool>,
     pub submit_csd: Option<unsafe extern "C" fn(*mut c_void, *const SubmitCsd) -> bool>,
     pub wait_idle: Option<unsafe extern "C" fn(*mut c_void) -> bool>,
-    pub get_param: Option<unsafe extern "C" fn(*mut c_void, u32, *mut u64) -> bool>,
+    pub get_param: Option<GetParam>,
 }
 
 // Native clients can copy an ops table and override individual callbacks.
@@ -85,8 +99,9 @@ impl BackendOps {
 #[repr(C)]
 pub(crate) struct DeviceInfo {
     pub version: u8,
-    revision: u8,
-    _configuration: [core::mem::MaybeUninit<u8>; 6],
+    pub revision: u8,
+    _configuration: [core::mem::MaybeUninit<u8>; 2],
+    pub vpm_size: core::mem::MaybeUninit<i32>,
     pub qpu_count: i32,
     _capabilities: [core::mem::MaybeUninit<u8>; 8],
     pub cle_readahead: u32,
@@ -102,6 +117,7 @@ impl DeviceInfo {
 const _: () = {
     assert!(size_of::<DeviceInfo>() == 36 && align_of::<DeviceInfo>() == 4);
     assert!(offset_of!(DeviceInfo, version) == 0 && offset_of!(DeviceInfo, revision) == 1);
+    assert!(offset_of!(DeviceInfo, vpm_size) == 4);
     assert!(offset_of!(DeviceInfo, qpu_count) == 8 && offset_of!(DeviceInfo, cle_readahead) == 20);
 };
 
@@ -163,7 +179,7 @@ pub(crate) struct Device {
     pub csd_shared_bo: *mut Buffer,
 }
 
-// Match the assertions in native/mfv3d_device_abi.c and tests/graphics/device_parity.c.
+// Match the assertions in native/mfv3d_device_abi.c.
 const _: () = {
     assert!(size_of::<SubmitCl>() == 568 && align_of::<SubmitCl>() == 8);
     assert!(size_of::<SubmitCsd>() == 312 && align_of::<SubmitCsd>() == 8);

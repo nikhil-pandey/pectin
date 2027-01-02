@@ -71,6 +71,7 @@ fn mapping(size: u32, need_map: bool) -> Option<*mut c_void> {
 /// Supply an initialized backend and serialize access to its buffer table as
 /// mf_bo_create_ex does. Lend a separate writable mf_bo slot, kept at a stable
 /// address until bo_free on success. The name is never dereferenced.
+#[cfg(not(native_device_test))]
 unsafe extern "C" fn bo_alloc_ex(
     ctx: *mut c_void,
     size: u32,
@@ -119,6 +120,7 @@ unsafe fn allocate(ctx: *mut c_void, size: u32, need_map: bool, out: *mut Buffer
 
 /// # Safety
 /// Same buffer lifetime and serialization requirements as bo_alloc_ex.
+#[cfg(not(native_device_test))]
 unsafe extern "C" fn bo_alloc(
     ctx: *mut c_void,
     size: u32,
@@ -132,6 +134,7 @@ unsafe extern "C" fn bo_alloc(
 /// # Safety
 /// Lend the original backend's exclusive buffer table and a writable mf_bo.
 /// Its map must be null or owned and returned by this backend, with all use finished.
+#[cfg(not(native_device_test))]
 unsafe extern "C" fn bo_free(ctx: *mut c_void, bo: *mut Buffer) {
     // SAFETY: The caller returns the retired BO to its original backend.
     unsafe { release(ctx, bo) }
@@ -195,6 +198,7 @@ fn idle() -> bool {
 /// # Safety
 /// Supply a live backend with readable identity registers and an exclusive
 /// uint64_t output for supported queries.
+#[cfg(not(native_device_test))]
 unsafe extern "C" fn get_param(ctx: *mut c_void, param: u32, value: *mut u64) -> bool {
     // SAFETY: The backend and output are live through the synchronous query.
     unsafe { read_parameter(ctx, param, value) }
@@ -221,8 +225,16 @@ unsafe fn query(ctx: *mut c_void, param: u32) -> Option<u64> {
     identity.param(param)
 }
 
+#[cfg(native_device_test)]
+use {
+    device_test::{bo_alloc, bo_alloc_ex},
+    read_parameter as get_param, release as bo_free,
+};
+
 // SAFETY: mfv3d_offline.h declares this unique, immutable callback table.
-#[unsafe(no_mangle)]
+// The device workload supplies a private table with Rust callbacks.
+#[cfg_attr(not(native_device_test), unsafe(no_mangle))]
+#[allow(non_upper_case_globals, reason = "same table name as the native ABI")]
 static mf_offline_ops: BackendOps = BackendOps {
     bo_alloc: Some(bo_alloc),
     bo_alloc_ex: Some(bo_alloc_ex),
@@ -269,6 +281,11 @@ pub(crate) unsafe fn initialize(state: *mut Offline) {
     }
 }
 
+#[cfg(native_device_test)]
+#[path = "device_test.rs"]
+mod device_test;
+
+#[cfg(not(native_device_test))]
 #[test]
 fn offline_callbacks() {
     // Native fixtures also set cfg(test) for the backend. Load the workload

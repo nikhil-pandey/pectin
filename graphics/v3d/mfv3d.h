@@ -981,33 +981,20 @@ struct mf_perf_counters {
    uint64_t jobs_target_px, jobs_render_px;
 };
 
-void mf_perf_record_job(uint64_t target_px, uint64_t render_px, int load_action);
-
 /* Frame trace (measurement runs only, see mfcs.c perf_frames_log): while tracing is on, the
  * recorders append one short event each, and mfws waits for each render job right after
  * submitting it so that the wait is the job's GPU time. */
 bool mf_perf_tracing(void);
-void mf_perf_set_tracing(bool on);
 void mf_perf_trace(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-size_t mf_perf_trace_take(char *out, size_t cap);
 
 enum mf_perf_kcall { MF_PERF_K_CL_SUBMIT, MF_PERF_K_WAIT, MF_PERF_K_CL_SYNC, MF_PERF_K_TFU, MF_PERF_K_CSD,
                      MF_PERF_K_BUSY };
-void mf_perf_record_kcall(enum mf_perf_kcall kind, uint64_t ns, uint64_t gpu_us);
-void mf_perf_record_job_latency(uint64_t ns);
-void mf_perf_record_flush(uintptr_t caller, uint64_t ns, bool had_work);
 
 uint64_t mf_perf_now_ns(void);
 void mf_perf_record_setup(uint64_t air_ns, uint64_t variant_ns);
 void mf_perf_record_compile(uint64_t compiler_ns, uint64_t total_ns, bool cached, bool disk_hit,
                             bool disk_attempt, bool stored);
-void mf_perf_record_csd(uint64_t ns, const char *name);
-void mf_perf_record_shadow_tfu(uint64_t ns);
-void mf_perf_record_shadow_hit(void);
-void mf_perf_record_shadow_miss(void);
 enum mf_rp_end { MF_RP_FINAL, MF_RP_LIST, MF_RP_RESOURCE, MF_RP_BARRIER };
-void mf_perf_record_mfrp(uint64_t ns, const struct mf_job *job, enum mf_rp_end reason, unsigned pending);
-void mf_perf_record_mfws(uint64_t ns);
 void mf_perf_record_sync(uint64_t ns, uint64_t synced_bytes, uint64_t skipped_bytes,
                          uint32_t calls, uint32_t skipped);
 void mf_perf_take_reset(struct mf_perf_counters *out);
