@@ -244,7 +244,8 @@ the blend factor and operation numbers used by the [color comparison](src/render
 [Render creation](src/render_ffi/lifetime.rs) rejects an unavailable backend before borrowing the descriptor.
 With rasterization disabled, the [stage planner](src/render/templates.rs) removes the fragment stage from a
 private copy. It checks sample count before allocation and validates the color attachments afterward, preserving
-the original error order. The native allocator initializes the pipeline's mutex and condition variable.
+the original error order. The [pipeline owner](src/render_ffi/pipeline.rs) initializes the Darwin mutex and
+condition variable in place. The native adapter checks their SDK layouts and the offsets of each pipeline field.
 
 [Pipeline lifetime](src/render_ffi/lifetime.rs) separates creator claims from references held by queued translation
 and variant jobs. A matching deferred pipeline gains a creator under the registry lock. A new pipeline keeps its

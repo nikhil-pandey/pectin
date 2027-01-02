@@ -212,9 +212,7 @@ _Static_assert(sizeof(struct pectin_pipeline_jobs) == 120 && _Alignof(struct pec
 /* The pipeline lock lends the reference counts exclusively through unlock.
  * The registry pins its list and immutable keys. Lock the device only after
  * removing a pipeline and dropping the last reference, or on creation failure.
- * drop_stages transfers the original key. Finish frees the pipeline and
- * unlocks the device after all deferred GPU work has drained. */
-struct pectin_pending_ops;
+ * Retire variants only after all deferred GPU work has drained. */
 struct pectin_retired_variant {
    struct rp_variant *next;
    struct mf_device *device;
@@ -225,24 +223,15 @@ _Static_assert(sizeof(struct pectin_retired_variant) == 24 && _Alignof(struct pe
                offsetof(struct pectin_retired_variant, pipeline) == 16, "retired variant");
 struct pectin_lifetime_ops {
    const struct pectin_pipeline_jobs *jobs;
-   const struct pectin_pending_ops *pending;
    struct mfrp_pipeline **(*lock_registry)(void);
    void (*unlock_registry)(void);
-   struct rp_variant *(*lock_device)(struct mfrp_pipeline *);
    struct pectin_retired_variant (*retire)(struct rp_variant *);
-   struct pectin_pipeline_key (*drop_stages)(struct mfrp_pipeline *);
-   void (*finish)(struct mfrp_pipeline *);
-   void (*free_variant)(void *);
 };
-_Static_assert(sizeof(struct pectin_lifetime_ops) == 72 && _Alignof(struct pectin_lifetime_ops) == 8 &&
-               offsetof(struct pectin_lifetime_ops, jobs) == 0 && offsetof(struct pectin_lifetime_ops, pending) == 8 &&
-               offsetof(struct pectin_lifetime_ops, lock_registry) == 16 &&
-               offsetof(struct pectin_lifetime_ops, unlock_registry) == 24 &&
-               offsetof(struct pectin_lifetime_ops, lock_device) == 32 &&
-               offsetof(struct pectin_lifetime_ops, retire) == 40 &&
-               offsetof(struct pectin_lifetime_ops, drop_stages) == 48 &&
-               offsetof(struct pectin_lifetime_ops, finish) == 56 &&
-               offsetof(struct pectin_lifetime_ops, free_variant) == 64, "pectin_lifetime_ops");
+_Static_assert(sizeof(struct pectin_lifetime_ops) == 32 && _Alignof(struct pectin_lifetime_ops) == 8 &&
+               offsetof(struct pectin_lifetime_ops, jobs) == 0 &&
+               offsetof(struct pectin_lifetime_ops, lock_registry) == 8 &&
+               offsetof(struct pectin_lifetime_ops, unlock_registry) == 16 &&
+               offsetof(struct pectin_lifetime_ops, retire) == 24, "pectin_lifetime_ops");
 
 _Static_assert(MFRP_MAX_ATTRS == 16 && MFRP_MAX_RTS == 8, "pipeline key limits");
 _Static_assert(sizeof(struct mfrp_vertex_attr) == 8 && _Alignof(struct mfrp_vertex_attr) == 4 &&
@@ -315,62 +304,18 @@ struct pectin_shader_blend {
    uint8_t src_rgb, dst_rgb, op_rgb, src_a, dst_a, op_a;
 };
 
-struct pectin_samples {
-   uint8_t count;
-   bool msaa, coverage, mask;
-};
-
-/* Supply the initialized immutable descriptor. Each callback borrows its
- * inputs only until return. Allocate initializes the native synchronization
- * objects and returns a zero record on failure. */
-struct pectin_color_plan;
-/* Fresh fields are disjoint, zeroed and unpublished. Reserve returns
- * descriptor storage only after both names and the key have been saved.
- * The registry lock pins every key during iteration and insertion. */
-struct pectin_fresh_pipeline {
-   struct mfrp_pipeline *pipeline;
-   struct pectin_pipeline_refs *refs;
-   char (*names)[2][128];
-   struct mfcs_constants (*tables)[2];
-};
-/* Both creation and the worker retain this source and lend exclusive
- * diagnostic storage until translation finishes. Only the translator can
- * access the unpublished stages. The Mesa operations live in mfcs.c. */
 struct pectin_template_ops;
 struct pectin_creation_ops {
    const struct pectin_lifetime_ops *lifetime;
-   struct pectin_fresh_pipeline (*allocate)(const struct mfrp_pipeline_desc *, const struct pectin_samples *, const char *);
-   void (*colors)(struct mfrp_pipeline *, const struct mfrp_pipeline_desc *, const struct pectin_color_plan *);
-   struct mfrp_pipeline_desc *(*reserve)(struct mfrp_pipeline *);
    void (*count_translation)(void);
    void (*refused)(const struct mfrp_pipeline *, const char *);
    const struct pectin_template_ops *templates;
 };
-_Static_assert(sizeof(struct pectin_fresh_pipeline) == 32 && _Alignof(struct pectin_fresh_pipeline) == 8 &&
-               offsetof(struct pectin_fresh_pipeline, pipeline) == 0 && offsetof(struct pectin_fresh_pipeline, refs) == 8 &&
-               offsetof(struct pectin_fresh_pipeline, names) == 16 && offsetof(struct pectin_fresh_pipeline, tables) == 24,
-               "pectin_fresh_pipeline");
-_Static_assert(sizeof(struct pectin_creation_ops) == 56 && _Alignof(struct pectin_creation_ops) == 8 &&
-               offsetof(struct pectin_creation_ops, lifetime) == 0 && offsetof(struct pectin_creation_ops, allocate) == 8 &&
-               offsetof(struct pectin_creation_ops, colors) == 16 && offsetof(struct pectin_creation_ops, reserve) == 24 &&
-               offsetof(struct pectin_creation_ops, count_translation) == 32 &&
-               offsetof(struct pectin_creation_ops, refused) == 40 && offsetof(struct pectin_creation_ops, templates) == 48,
+_Static_assert(sizeof(struct pectin_creation_ops) == 32 && _Alignof(struct pectin_creation_ops) == 8 &&
+               offsetof(struct pectin_creation_ops, lifetime) == 0 &&
+               offsetof(struct pectin_creation_ops, count_translation) == 8 &&
+               offsetof(struct pectin_creation_ops, refused) == 16 && offsetof(struct pectin_creation_ops, templates) == 24,
                "pectin_creation_ops");
-
-struct pectin_color_plan {
-   struct mfrp_color_desc colors[MFRP_MAX_RTS];
-   enum mf_format formats[MFRP_MAX_RTS];
-   struct pectin_shader_blend blends[MFRP_MAX_RTS];
-   bool software;
-   uint8_t count, error, failed;
-};
-_Static_assert(sizeof(struct pectin_samples) == 4 && _Alignof(struct pectin_samples) == 1, "sample state");
-_Static_assert(MFRP_MAX_RTS == 8 && sizeof(enum mf_format) == 4 &&
-               sizeof(struct pectin_color_plan) == 180 && _Alignof(struct pectin_color_plan) == 4 &&
-               offsetof(struct pectin_color_plan, formats) == 96 &&
-               offsetof(struct pectin_color_plan, blends) == 128 &&
-               offsetof(struct pectin_color_plan, software) == 176 &&
-               offsetof(struct pectin_color_plan, failed) == 179, "pipeline colors");
 
 struct pectin_shader_io {
    bool writes_layer, writes_point_size, reads_point_coord;

@@ -384,12 +384,11 @@ pub enum BlendMode {
     InvalidBlend,
 }
 
-#[repr(C)]
 pub struct Samples {
-    count: u8,
-    msaa: bool,
-    coverage: bool,
-    mask: bool,
+    pub(crate) count: u8,
+    pub(crate) msaa: bool,
+    pub(crate) coverage: bool,
+    pub(crate) mask: bool,
 }
 
 pub fn samples(requested: u32, coverage: bool, mask: bool) -> Samples {
@@ -417,26 +416,16 @@ enum ColorError {
     Blend,
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub struct ColorPlan {
-    colors: [Color; 8],
-    formats: [u32; 8],
-    blends: [Blend; 8],
-    software: bool,
-    count: u8,
+    pub(crate) colors: [Color; 8],
+    pub(crate) formats: [u32; 8],
+    pub(crate) blends: [Blend; 8],
+    pub(crate) software: bool,
+    pub(crate) count: u8,
     error: ColorError,
     failed: u8,
 }
-
-const _: () = {
-    assert!(size_of::<Samples>() == 4 && align_of::<Samples>() == 1);
-    assert!(size_of::<ColorPlan>() == 180 && align_of::<ColorPlan>() == 4);
-    assert!(offset_of!(ColorPlan, formats) == 96);
-    assert!(offset_of!(ColorPlan, blends) == 128);
-    assert!(offset_of!(ColorPlan, software) == 176);
-    assert!(offset_of!(ColorPlan, failed) == 179);
-};
 
 pub fn color_plan(
     colors: &[Color; 8],
@@ -958,12 +947,12 @@ pub(crate) struct PipelineState {
     stencil_format: u32,
     sample_count: u32,
     alpha_to_coverage: u8,
-    alpha_to_one: u8,
-    opengl: u8,
-    logic_op: u8,
+    pub(crate) alpha_to_one: u8,
+    pub(crate) opengl: u8,
+    pub(crate) logic_op: u8,
     has_sample_mask: u8,
-    sample_mask: u8,
-    sample_coverage: f32,
+    pub(crate) sample_mask: u8,
+    pub(crate) sample_coverage: f32,
     rasterization_enabled: u8,
     pub(crate) has_vertex_desc: u8,
     pub(crate) attr: [VertexAttribute; 16],

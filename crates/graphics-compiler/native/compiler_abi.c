@@ -1167,7 +1167,7 @@ struct mfrp_pipeline {
    struct mfrp_pipeline *share_next;
 };
 
-/* The compiler borrows only this prefix during pipeline admission. */
+/* Render stages and the pipeline prefix shared with Rust. */
 _Static_assert(sizeof(struct blob) == 32 && _Alignof(struct blob) == 8, "Mesa blob storage");
 _Static_assert(sizeof(struct rp_stage) == 840 && _Alignof(struct rp_stage) == 8 &&
                offsetof(struct rp_stage, read_only) == 0 && sizeof(((struct rp_stage *)0)->read_only) == 1 &&
@@ -1182,13 +1182,63 @@ _Static_assert(_Alignof(struct mfrp_pipeline) == 8 && offsetof(struct mfrp_pipel
                offsetof(struct mfrp_pipeline, fs) == 1008 && offsetof(struct mfrp_pipeline, cacheable) == 1848,
                "Rust render pipeline prefix");
 
-#ifdef PECTIN_MIP_CACHE_TEST
-/* The fixture initializes the real pthread mutex without copying any
- * platform-specific pthread layout into its Rust allocation. */
-const size_t pectin_mip_pipeline_layout[3] = {
-   sizeof(struct mfrp_pipeline), offsetof(struct mfrp_pipeline, lock), offsetof(struct mfrp_pipeline, xlate),
-};
+/* Pthreads owns both synchronization objects. Rust allocates the complete
+ * pipeline once and passes these exact in-place slots to pthread APIs. */
+#if defined(__linux__) && defined(__aarch64__) && defined(__GLIBC__)
+_Static_assert(sizeof(pthread_mutex_t) == 48, "Linux AArch64 comparison mutex");
+#else
+_Static_assert(sizeof(pthread_mutex_t) == 64, "Darwin render pipeline mutex");
 #endif
+_Static_assert(_Alignof(pthread_mutex_t) == 8 &&
+               sizeof(pthread_cond_t) == 48 && _Alignof(pthread_cond_t) == 8 &&
+               sizeof(pthread_t) == 8, "render pipeline synchronization");
+_Static_assert(sizeof(struct mf_fs_ms) == 55 && _Alignof(struct mf_fs_ms) == 1 &&
+               offsetof(struct mf_fs_ms, msaa) == 0 && offsetof(struct mf_fs_ms, alpha_to_coverage) == 1 &&
+               offsetof(struct mf_fs_ms, alpha_to_one) == 2 && offsetof(struct mf_fs_ms, points) == 3 &&
+               offsetof(struct mf_fs_ms, clip_distances) == 4 && offsetof(struct mf_fs_ms, logic_op) == 5 &&
+               offsetof(struct mf_fs_ms, software_blend) == 6 && offsetof(struct mf_fs_ms, blend) == 7,
+               "Rust pipeline samples");
+#define PIPELINE_COND (2592 + sizeof(pthread_mutex_t))
+_Static_assert(sizeof(struct mfrp_pipeline) == PIPELINE_COND + 5576, "Rust render pipeline allocation");
+#define PIPELINE_FIELD(field, offset) _Static_assert(offsetof(struct mfrp_pipeline, field) == offset, #field)
+PIPELINE_FIELD(cacheable, 1848);
+PIPELINE_FIELD(digest, 1849);
+PIPELINE_FIELD(color, 1884);
+PIPELINE_FIELD(rt_fmt, 1980);
+PIPELINE_FIELD(nrt, 2012);
+PIPELINE_FIELD(samples, 2016);
+PIPELINE_FIELD(ms, 2020);
+PIPELINE_FIELD(opengl, 2075);
+PIPELINE_FIELD(has_sample_mask, 2076);
+PIPELINE_FIELD(sample_mask, 2077);
+PIPELINE_FIELD(sample_coverage, 2080);
+PIPELINE_FIELD(topology_class, 2084);
+PIPELINE_FIELD(nattrs, 2088);
+PIPELINE_FIELD(attr_loc, 2092);
+PIPELINE_FIELD(attr_type, 2108);
+PIPELINE_FIELD(attr_comps, 2124);
+PIPELINE_FIELD(attr_buf, 2140);
+PIPELINE_FIELD(attr_off, 2156);
+PIPELINE_FIELD(layout, 2220);
+PIPELINE_FIELD(lock, 2592);
+PIPELINE_FIELD(cond, PIPELINE_COND);
+PIPELINE_FIELD(variants, PIPELINE_COND + 48);
+PIPELINE_FIELD(nvariants, PIPELINE_COND + 56);
+PIPELINE_FIELD(field, PIPELINE_COND + 60);
+PIPELINE_FIELD(nfields, PIPELINE_COND + 572);
+PIPELINE_FIELD(nvalue_variants, PIPELINE_COND + 576);
+PIPELINE_FIELD(wanted, PIPELINE_COND + 580);
+PIPELINE_FIELD(refs, PIPELINE_COND + 868);
+PIPELINE_FIELD(xlate, PIPELINE_COND + 880);
+PIPELINE_FIELD(runner, PIPELINE_COND + 888);
+PIPELINE_FIELD(ddesc, PIPELINE_COND + 896);
+PIPELINE_FIELD(dconst, PIPELINE_COND + 904);
+PIPELINE_FIELD(dname, PIPELINE_COND + 5032);
+PIPELINE_FIELD(xlate_err, PIPELINE_COND + 5288);
+PIPELINE_FIELD(share_key, PIPELINE_COND + 5544);
+PIPELINE_FIELD(share_next, PIPELINE_COND + 5568);
+#undef PIPELINE_FIELD
+#undef PIPELINE_COND
 
 /* Applications and WindowServer keep many specialized PSOs. Retain their
  * immutable translation in Mesa's compact form between variant builds.
@@ -1204,37 +1254,10 @@ rp_clone_template(const struct rp_stage *stage)
 
 static const struct pectin_lifetime_ops rp_lifetime_ops;
 
-static struct rp_variant *
-rp_lock_device(struct mfrp_pipeline *p)
-{
-   pthread_mutex_lock(&g_lock);
-   return p->variants;
-}
-
 static struct pectin_retired_variant
 rp_retire_variant(struct rp_variant *v)
 {
    return (struct pectin_retired_variant){v->next, &g_dev, v->ok ? &v->rp : NULL};
-}
-
-static struct pectin_pipeline_key
-rp_drop_stages(struct mfrp_pipeline *p)
-{
-   ralloc_free(p->vs.tmpl);
-   ralloc_free(p->fs.tmpl);
-   blob_finish(&p->vs.packed);
-   blob_finish(&p->fs.packed);
-   free(p->ddesc);
-   return p->share_key;
-}
-
-static void
-rp_finish_release(struct mfrp_pipeline *p)
-{
-   pthread_cond_destroy(&p->cond);
-   pthread_mutex_destroy(&p->lock);
-   free(p);
-   pthread_mutex_unlock(&g_lock);
 }
 
 static uint64_t
@@ -1964,8 +1987,7 @@ static const struct pectin_template_ops rp_template_ops = {
 };
 
 const struct pectin_creation_ops pectin_render_creation = {
-   .lifetime = &rp_lifetime_ops, .allocate = rp_allocate_pipeline, .colors = rp_set_pipeline_colors,
-   .reserve = rp_allocate_descriptor, .count_translation = rp_count_translation,
+   .lifetime = &rp_lifetime_ops, .count_translation = rp_count_translation,
    .refused = rp_creation_refused, .templates = &rp_template_ops,
 };
 
@@ -2001,10 +2023,8 @@ static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
 };
 
 static const struct pectin_lifetime_ops rp_lifetime_ops = {
-   .jobs = &rp_pipeline_jobs, .pending = &rp_pending_ops,
-   .lock_registry = rp_lock_registry, .unlock_registry = rp_unlock_registry,
-   .lock_device = rp_lock_device, .retire = rp_retire_variant, .free_variant = free,
-   .drop_stages = rp_drop_stages, .finish = rp_finish_release,
+   .jobs = &rp_pipeline_jobs, .lock_registry = rp_lock_registry, .unlock_registry = rp_unlock_registry,
+   .retire = rp_retire_variant,
 };
 
 void
@@ -2651,12 +2671,6 @@ pectin_fixture_clip_slot(unsigned distance, unsigned component)
    return v3d_slot_from_slot_and_component(VARYING_SLOT_CLIP_DIST0 + distance, component).slot_and_component;
 }
 
-/* Fixture threads use the pipeline's actual mutex and condition variable.
- * The state and error are inspected only while holding that mutex. */
-const size_t pectin_translation_layout[4] = {
-   offsetof(struct mfrp_pipeline, lock), offsetof(struct mfrp_pipeline, cond),
-   offsetof(struct mfrp_pipeline, xlate), offsetof(struct mfrp_pipeline, xlate_err),
-};
 #endif
 #endif
 

@@ -5,12 +5,15 @@
 pub(crate) mod parity;
 
 mod lifetime;
-#[cfg(native_mip_cache)]
-pub(crate) use lifetime::check_joining;
 #[cfg(native_mfcs_test)]
 pub(crate) use lifetime::{cancel_queued, capture_status, set_thread_limit};
 #[cfg(any(native_pipeline_test, native_mfcs_test))]
 pub(crate) use lifetime::{create_render_pipeline, destroy_render_pipeline};
+mod pipeline;
+#[cfg(native_mip_cache)]
+pub(crate) use pipeline::check_joining;
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
+pub(crate) use pipeline::translation_slots;
 mod translation;
 pub(crate) mod variants;
 

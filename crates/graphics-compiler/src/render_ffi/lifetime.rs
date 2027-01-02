@@ -3,15 +3,13 @@
 //! Neither lock is held while publishing a job or draining GPU work.
 
 use super::{
-    Constants, Descriptor, OwnedKey, deferred_names, release_key, share_deferred, share_key,
-    translation,
+    Descriptor, OwnedKey, deferred_names, pipeline::PipelineStorage, release_key, share_deferred,
+    share_key, translation,
 };
-use crate::pass_ffi::pending::{self, Pending};
+use crate::compiler_ffi::{free, startup};
+use crate::pass_ffi::pending::Pending;
 use crate::render::stage::VariantKey;
-use crate::render::{
-    ColorPlan, Samples,
-    templates::{Create, Names},
-};
+use crate::render::templates::Create;
 use crate::schedule::{self, Action, ReferenceEvent, References, Translation, Variant};
 use crate::schedule_ffi::{Job, Queue};
 use core::ffi::{c_char, c_int, c_void};
@@ -125,31 +123,14 @@ pub(super) struct Jobs {
 #[repr(C)]
 pub(super) struct Ops {
     pub(super) jobs: &'static Jobs,
-    pending: &'static pending::Ops,
     lock_registry: unsafe extern "C" fn() -> *mut Pipeline,
     unlock_registry: unsafe extern "C" fn(),
-    lock_device: unsafe extern "C" fn(Pipeline) -> *mut c_void,
     retire: unsafe extern "C" fn(*mut c_void) -> Retired,
-    drop_stages: unsafe extern "C" fn(Pipeline) -> OwnedKey,
-    finish: unsafe extern "C" fn(Pipeline),
-    free_variant: unsafe extern "C" fn(*mut c_void),
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct Fresh {
-    pipeline: Pipeline,
-    refs: *mut References,
-    names: *mut Names,
-    tables: *mut [Constants; 2],
 }
 
 #[repr(C)]
 struct Creation {
     lifetime: &'static Ops,
-    allocate: unsafe extern "C" fn(*const Descriptor, &Samples, *const c_char) -> Fresh,
-    colors: unsafe extern "C" fn(Pipeline, *const Descriptor, &ColorPlan),
-    reserve: unsafe extern "C" fn(Pipeline) -> *mut Descriptor,
     count_translation: unsafe extern "C" fn(),
     refused: unsafe extern "C" fn(Pipeline, *const c_char),
     templates: &'static translation::Ops,
@@ -168,20 +149,12 @@ const _: () = {
     assert!(size_of::<Retired>() == 24 && align_of::<Retired>() == 8);
     assert!(offset_of!(Retired, next) == 0 && offset_of!(Retired, device) == 8);
     assert!(offset_of!(Retired, pipeline) == 16);
-    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, pending) == 8);
-    assert!(offset_of!(Ops, lock_registry) == 16 && offset_of!(Ops, unlock_registry) == 24);
-    assert!(offset_of!(Ops, lock_device) == 32 && offset_of!(Ops, retire) == 40);
-    assert!(offset_of!(Ops, drop_stages) == 48 && offset_of!(Ops, finish) == 56);
-    assert!(offset_of!(Ops, free_variant) == 64);
-    assert!(size_of::<Fresh>() == 32 && align_of::<Fresh>() == 8);
-    assert!(offset_of!(Fresh, pipeline) == 0 && offset_of!(Fresh, refs) == 8);
-    assert!(offset_of!(Fresh, names) == 16 && offset_of!(Fresh, tables) == 24);
-    assert!(size_of::<Creation>() == 56 && align_of::<Creation>() == 8);
-    assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, allocate) == 8);
-    assert!(offset_of!(Creation, colors) == 16 && offset_of!(Creation, reserve) == 24);
-    assert!(offset_of!(Creation, count_translation) == 32 && offset_of!(Creation, refused) == 40);
-    assert!(offset_of!(Creation, templates) == 48);
+    assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, lock_registry) == 8);
+    assert!(offset_of!(Ops, unlock_registry) == 16 && offset_of!(Ops, retire) == 24);
+    assert!(size_of::<Creation>() == 32 && align_of::<Creation>() == 8);
+    assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, count_translation) == 8);
+    assert!(offset_of!(Creation, refused) == 16 && offset_of!(Creation, templates) == 24);
 };
 
 impl Ops {
@@ -203,12 +176,15 @@ impl Ops {
     /// Consume an unpublished pipeline or the sole remaining owner after
     /// removing it from the registry and finishing all background jobs.
     unsafe fn destroy(&self, pipeline: Pipeline) {
-        // SAFETY: The native device lock protects the pending queue and
-        // keeps variant storage alive while older GPU work finishes.
-        let mut variant = unsafe { (self.lock_device)(pipeline) };
+        // SAFETY: The last owner enters without registry, pipeline or device
+        // locks. Hold the compiler mutex through queue drain and disposal.
+        let _lock = unsafe { startup::acquire() };
+        let p = pipeline.cast::<PipelineStorage>();
+        // SAFETY: All workers have released their pipeline references.
+        let mut variant = unsafe { (*p).variants };
         if !variant.is_null() {
             // SAFETY: The same lock covers the queue through final release.
-            unsafe { Pending::locked(self.pending) }.drain();
+            unsafe { Pending::locked(startup::state().pending) }.drain();
         }
         while !variant.is_null() {
             // SAFETY: No readers or jobs remain. Only successful variants
@@ -221,16 +197,12 @@ impl Ops {
                         item.pipeline,
                     );
                 }
-                (self.free_variant)(variant);
+                free(variant);
                 variant = item.next;
             }
         }
-        // SAFETY: No readers remain. Release native templates and descriptor,
-        // then the registry key, mutexes and pipeline before unlocking.
-        unsafe {
-            release_key((self.drop_stages)(pipeline));
-            (self.finish)(pipeline);
-        }
+        // SAFETY: All variants are retired and the device is still locked.
+        unsafe { PipelineStorage::dispose(p) };
     }
 
     /// # Safety
@@ -429,18 +401,19 @@ impl Creation {
     unsafe fn deferred(
         &self,
         d: &Descriptor,
-        fresh: &Fresh,
+        fresh: Pipeline,
         error: *mut c_char,
         size: usize,
     ) -> Pipeline {
         let ops = self.lifetime;
+        let p = fresh.cast::<PipelineStorage>();
         // SAFETY: Both stages are live and their names are terminated.
         let key = unsafe { share_key(d, false) };
         // SAFETY: The newly allocated pipeline exclusively owns both names.
-        let valid = !key.bytes.is_null() && unsafe { deferred_names(d, &mut *fresh.names) };
+        let valid = !key.bytes.is_null() && unsafe { deferred_names(d, &mut (*p).dname) };
         let out = if valid {
             // SAFETY: Only this unpublished pipeline can own the new descriptor.
-            unsafe { (self.reserve)(fresh.pipeline) }
+            unsafe { PipelineStorage::reserve(p) }
         } else {
             ptr::null_mut()
         };
@@ -465,23 +438,23 @@ impl Creation {
                     },
                     d,
                     out,
-                    &*fresh.names,
-                    &mut *fresh.tables,
+                    &(*p).dname,
+                    &mut (*p).dconst,
                 )
             };
             if existing.is_null() {
                 // SAFETY: Publish all initialized state and transfer the key
                 // before exposing this pipeline to any other creator.
                 unsafe {
-                    let fields = (ops.jobs.pipeline)(fresh.pipeline);
+                    let fields = (ops.jobs.pipeline)(fresh);
                     *fields.key = key;
                     *fields.translation = Translation::Pending as i32;
                     *fields.next = *registry;
-                    *registry = fresh.pipeline;
+                    *registry = fresh;
                     (ops.unlock_registry)();
-                    ops.jobs.enqueue(fresh.pipeline, ptr::null());
+                    ops.jobs.enqueue(fresh, ptr::null());
                 }
-                return fresh.pipeline;
+                return fresh;
             }
             // SAFETY: Retain a match before another creator can unlink it.
             unsafe {
@@ -492,7 +465,7 @@ impl Creation {
         // SAFETY: The fresh pipeline and local key were never published.
         unsafe {
             release_key(key);
-            ops.destroy(fresh.pipeline);
+            ops.destroy(fresh);
         }
         existing
     }
@@ -512,7 +485,7 @@ fn creation() -> &'static Creation {
 /// # Safety
 /// Enter without the pipeline lock and retain the creator's reference.
 /// Translation writes the texture masks outside the lock until publication.
-unsafe fn can_join(pipeline: Pipeline) -> bool {
+pub(super) unsafe fn can_join(pipeline: Pipeline) -> bool {
     let jobs = creation().lifetime.jobs;
     let mut translation = Translation::Pending;
     // SAFETY: The live pipeline owns the mutex. The locked translation
@@ -544,51 +517,6 @@ unsafe fn can_join(pipeline: Pipeline) -> bool {
 unsafe extern "C" fn mfrp_can_join(pipeline: Pipeline) -> c_int {
     // SAFETY: The creator retains the pipeline throughout the query.
     unsafe { can_join(pipeline) }.into()
-}
-
-#[cfg(native_mip_cache)]
-pub(crate) fn check_joining() {
-    use crate::compiler_ffi::{calloc, free};
-
-    // SAFETY: The adapter publishes sizeof and offsetof for the private
-    // pipeline built against this SDK. pthread.h defines the two operations
-    // on the mutex storage with null attributes selecting default behavior.
-    unsafe extern "C" {
-        static pectin_mip_pipeline_layout: [usize; 3];
-        fn pthread_mutex_init(lock: *mut c_void, attributes: *const c_void) -> c_int;
-        fn pthread_mutex_destroy(lock: *mut c_void) -> c_int;
-    }
-
-    // SAFETY: The fixture owns all fields exclusively between admission
-    // queries. Only the real pipeline mutex is used. No worker is started.
-    unsafe {
-        let [size, lock, translation] = pectin_mip_pipeline_layout;
-        let raw = calloc(1, size);
-        assert!(!raw.is_null());
-        let mutex = raw.byte_add(lock);
-        pthread_mutex_init(mutex, ptr::null());
-        let p = raw.cast::<super::PipelinePrefix>();
-        let state = raw.byte_add(translation).cast::<c_int>();
-        *(*p).vs.read_only.get_mut() = true;
-        *(*p).fs.read_only.get_mut() = true;
-        *state = 0; // RP_X_DONE
-        assert!(!can_join(raw));
-        (*p).fixed = true;
-        assert!(can_join(raw));
-        (*p).fs.tex_mask = 8;
-        assert!(!can_join(raw));
-        (*p).fs.tex_mask = 0;
-        (*p).vs.tex_mask = 1;
-        assert!(!can_join(raw));
-        (*p).vs.tex_mask = 0;
-        *(*p).fs.read_only.get_mut() = false;
-        assert!(!can_join(raw));
-        *(*p).fs.read_only.get_mut() = true;
-        *state = 1; // RP_X_PENDING
-        assert!(!can_join(raw));
-        pthread_mutex_destroy(mutex);
-        free(raw);
-    }
 }
 
 /// # Safety
@@ -633,7 +561,7 @@ pub(crate) unsafe fn create_render_pipeline(
     }
     // SAFETY: A ready backend requires a live descriptor throughout creation.
     let d = unsafe { &*descriptor };
-    let mut fresh = Fresh::default();
+    let mut fresh = ptr::null_mut();
     let mut vertex_only = MaybeUninit::<Descriptor>::uninit();
     let ok = d
         .stages()
@@ -662,10 +590,10 @@ pub(crate) unsafe fn create_render_pipeline(
                     } else {
                         d.fs_name
                     };
-                    // SAFETY: The native allocator initializes the pipeline's
+                    // SAFETY: The creator initializes the pipeline's
                     // mutex, condition variable and descriptor fields synchronously.
-                    fresh = unsafe { (ops.allocate)(descriptor, samples, fragment) };
-                    if fresh.pipeline.is_null() {
+                    fresh = unsafe { PipelineStorage::allocate(descriptor, samples, fragment) };
+                    if fresh.is_null() {
                         // SAFETY: No ownership transferred on failure.
                         unsafe {
                             crate::pass_ffi::report(
@@ -676,26 +604,24 @@ pub(crate) unsafe fn create_render_pipeline(
                         };
                         return false;
                     }
-                    // SAFETY: Only the creator can access the fresh reference count.
-                    unsafe { *fresh.refs = References::default().update(ReferenceEvent::Create) };
                 }
                 Create::Colors(colors) => {
                     // SAFETY: Allocation succeeded and the plan passed validation.
-                    unsafe { (ops.colors)(fresh.pipeline, descriptor, colors) };
+                    unsafe { PipelineStorage::set_colors(fresh.cast(), descriptor, colors) };
                 }
                 Create::Free => {
                     // SAFETY: A rejected descriptor owns only the native allocation.
-                    unsafe { crate::compiler_ffi::free(fresh.pipeline) };
+                    unsafe { crate::compiler_ffi::free(fresh) };
                 }
                 Create::Defer => {
                     // SAFETY: Only a rasterizing, unlinked pair can reach deferred
                     // creation. It consumes the original pipeline on all paths.
-                    fresh.pipeline = unsafe { ops.deferred(d, &fresh, error, size) };
-                    return !fresh.pipeline.is_null();
+                    fresh = unsafe { ops.deferred(d, fresh, error, size) };
+                    return !fresh.is_null();
                 }
                 Create::Translate => {
                     let source = translation::Source {
-                        pipeline: fresh.pipeline,
+                        pipeline: fresh,
                         descriptor,
                         error,
                         size,
@@ -711,14 +637,14 @@ pub(crate) unsafe fn create_render_pipeline(
                     // SAFETY: The failed pipeline and terminated error remain live
                     // through logging. Teardown then consumes this unpublished owner.
                     unsafe {
-                        (ops.refused)(fresh.pipeline, error);
-                        ops.lifetime.destroy(fresh.pipeline);
+                        (ops.refused)(fresh, error);
+                        ops.lifetime.destroy(fresh);
                     }
                 }
             }
             true
         });
-    if ok { fresh.pipeline } else { ptr::null_mut() }
+    if ok { fresh } else { ptr::null_mut() }
 }
 
 /// # Safety
@@ -846,7 +772,7 @@ unsafe fn cancel_background(ops: &Ops) -> u32 {
                         unlink((jobs.pipeline)(pipeline).variants, entry, |v| {
                             (jobs.variant)(v).next
                         });
-                        (ops.free_variant)(entry);
+                        free(entry);
                     }
                     _ => {}
                 }

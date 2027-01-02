@@ -44,36 +44,12 @@ use std::fs::File;
 use std::io::Read;
 
 #[cfg(feature = "comparison")]
-struct TranslationSlots {
-    lock: *mut c_void,
-    condition: *mut c_void,
-    state: *const c_int,
-    error: *const core::ffi::c_char,
-}
+use crate::render_ffi::translation_slots;
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Keep the pipeline live until the last unlock. Only read state and
-/// diagnostics with its mutex held.
-unsafe fn translation_slots(pipeline: *mut c_void) -> TranslationSlots {
-    // SAFETY: The SDK supplied the offsets for this pipeline's pthread
-    // storage, translation state and diagnostic buffer.
-    unsafe {
-        let [lock, condition, state, error] = pectin_translation_layout;
-        TranslationSlots {
-            lock: pipeline.byte_add(lock),
-            condition: pipeline.byte_add(condition),
-            state: pipeline.byte_add(state).cast(),
-            error: pipeline.byte_add(error).cast(),
-        }
-    }
-}
-
-// SAFETY: compiler_abi.c provides offsetof for the live native pipeline.
-// pthread.h declares the condition wait and mutex operations.
+// SAFETY: pthread.h declares the condition wait and mutex operations
+// for the live native storage retained by each pipeline fixture.
 #[cfg(feature = "comparison")]
 unsafe extern "C" {
-    static pectin_translation_layout: [usize; 4];
     fn pthread_cond_wait(cond: *mut c_void, lock: *mut c_void) -> c_int;
     fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
     fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;

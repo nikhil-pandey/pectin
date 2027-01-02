@@ -1,49 +1,7 @@
-/* Native pipeline creation and Mesa operations for the Rust translator.
+/* Translation accounting and Mesa operations for the Rust translator.
  * Adapted from graphics/compiler/mfcs.c at 9dd5442. */
 #ifndef PECTIN_TEMPLATE_PASS_H
 #define PECTIN_TEMPLATE_PASS_H
-
-/* The native pipeline owns its synchronization objects, shader stages and
- * the retained descriptor. The Rust creator supplies validated state. */
-static struct pectin_fresh_pipeline
-rp_allocate_pipeline(const struct mfrp_pipeline_desc *d, const struct pectin_samples *samples, const char *fragment)
-{
-   struct mfrp_pipeline *p = calloc(1, sizeof(*p));
-   if (!p)
-      return (struct pectin_fresh_pipeline){0};
-   snprintf(p->name, sizeof(p->name), "%s+%s", d->vs_name, fragment);
-   pthread_mutex_init(&p->lock, NULL);
-   pthread_cond_init(&p->cond, NULL);
-   p->samples = samples->count;
-   p->ms.msaa = samples->msaa;
-   p->topology_class = d->topology_class;
-   p->ms.alpha_to_coverage = samples->coverage;
-   p->ms.alpha_to_one = d->alpha_to_one != 0;
-   p->ms.logic_op = d->logic_op;
-   p->opengl = d->opengl;
-   p->has_sample_mask = samples->mask;
-   p->sample_mask = d->sample_mask;
-   p->sample_coverage = d->sample_coverage;
-   return (struct pectin_fresh_pipeline){p, &p->refs, &p->dname, &p->dconst};
-}
-
-static void
-rp_set_pipeline_colors(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d, const struct pectin_color_plan *plan)
-{
-   p->nrt = plan->count;
-   p->ms.software_blend = plan->software;
-   memcpy(p->color, plan->colors, sizeof(plan->colors));
-   memcpy(p->rt_fmt, plan->formats, sizeof(plan->formats));
-   memcpy(p->ms.blend, plan->blends, sizeof(plan->blends));
-   memcpy(p->layout, d->layout, sizeof(p->layout));
-}
-
-static struct mfrp_pipeline_desc *
-rp_allocate_descriptor(struct mfrp_pipeline *p)
-{
-   p->ddesc = malloc(sizeof(*p->ddesc));
-   return p->ddesc;
-}
 
 static void
 rp_count_translation(void)
