@@ -41,9 +41,9 @@ const MUTEX_WORDS: usize = if cfg!(all(
 
 // pthread_t is an opaque pointer on Darwin and unsigned long on glibc.
 #[cfg(target_os = "linux")]
-pub(super) type Runner = usize;
+pub(crate) type Runner = usize;
 #[cfg(not(target_os = "linux"))]
-pub(super) type Runner = *mut c_void;
+pub(crate) type Runner = *mut c_void;
 
 // The pipeline mutex protects the list, state and runner identity. Keys and
 // serial numbers are immutable after insertion. The compiling worker alone
@@ -187,7 +187,7 @@ const _: () = {
 // The SDK checks the opaque storage sizes and alignment in compiler_abi.c.
 // stdlib.h declares malloc. The descriptor allocation is released by free.
 unsafe extern "C" {
-    pub(super) fn pthread_self() -> Runner;
+    pub(crate) fn pthread_self() -> Runner;
     fn pthread_mutex_init(lock: *mut c_void, attributes: *const c_void) -> c_int;
     fn pthread_mutex_destroy(lock: *mut c_void) -> c_int;
     fn pthread_cond_init(condition: *mut c_void, attributes: *const c_void) -> c_int;

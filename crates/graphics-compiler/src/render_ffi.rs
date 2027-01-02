@@ -16,6 +16,8 @@ mod pipeline;
 pub(crate) use pipeline::check_joining;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]
 pub(crate) use pipeline::translation_slots;
+#[cfg(native_config_test)]
+pub(crate) use pipeline::{Runner, pthread_self};
 mod translation;
 pub(crate) mod variants;
 

@@ -6,6 +6,7 @@ use crate::pipeline_test::{
     pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock, translation_slots,
 };
 use crate::render_ffi::variants::fixture::now_us;
+use crate::render_ffi::{Runner, pthread_self};
 use crate::schedule::Translation;
 use core::ffi::c_int;
 use core::mem::MaybeUninit;
@@ -15,8 +16,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 // SAFETY: The adapter checks mach/thread_info.h's count, current-priority
 // offset and flavor. The pthread callback is entered by the native thread.
 unsafe extern "C" {
-    fn pthread_self() -> Ptr;
-    fn pthread_mach_thread_np(thread: Ptr) -> u32;
+    fn pthread_mach_thread_np(thread: Runner) -> u32;
     fn thread_info(thread: u32, flavor: c_int, info: *mut c_int, count: &mut u32) -> c_int;
 }
 
