@@ -4,6 +4,8 @@
 
 mod descriptors;
 pub(crate) mod pump;
+#[cfg(test)]
+mod tests;
 
 use crate::sensor;
 
@@ -83,6 +85,7 @@ impl Default for Effects {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct State {
     pub configuration: u8,
     pub alternate: u8,

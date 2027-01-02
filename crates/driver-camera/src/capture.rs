@@ -112,8 +112,7 @@ const fn capture_word(packet_type: u8) -> u32 {
     (1 << 29) | (7 << 13) | (((packet_type & 63) as u32) << 7) | 1
 }
 
-// Mirror the two C++ static_asserts in cam_rp1_host_test.cpp. Its constexpr
-// calls cannot cross the ABI, even when the workload links the Rust driver.
+// RAW10 and RAW12 control words from cam_rp1_host_test.cpp at 3d37d761.
 const _: () = {
     assert!(capture_word(0x2b) == 0x2000_f581);
     assert!(capture_word(0x2c) == 0x2000_f601);

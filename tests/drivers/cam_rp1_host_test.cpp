@@ -1,20 +1,10 @@
-/* Host ASan/UBSan unit test suite for RP1 CSI-2 Camera driver (cam_rp1_regs.hpp).
- *
- * Verifies:
- *   (a) Synopsys DesignWare I2C register framing, RESTART/STOP, NACK/TX_ABRT & recovery
- *   (b) Multi-sensor auto-probe dispatch (IMX219, OV5647, IMX708+DW9807, IMX477, IMX296)
- *       and IMX219 mode register sequences + exposure/gain math
- *   (c) RP1 Synopsys D-PHY hsfreqrange lookup across all 5 sensors, test-bus 0x44
- *       transaction, LP-11 sequencing, and CSI-2 64-bit RP1 DMA address latching
- *   (d) Integer-only Bayer RGGB10 packed -> YUY2 & NV12 debayer accuracy on synthetic patterns
- */
-
+/* Native camera adapter checks. Portable register, image and UVC cases live in
+ * crates/driver-camera/src/{tests,uvc/tests}.rs. */
+#include "../../drivers/i2c/designware.hpp"
 #include "../../drivers/camera/cam_rp1_regs.hpp"
 #include "../../drivers/camera/cam_uvc_proto.hpp"
 
 #include <assert.h>
-#include <stdio.h>
-#include <string.h>
 #include <cstring>
 #include <map>
 #include <utility>
@@ -22,6 +12,7 @@
 
 namespace {
 
+using namespace pectin::i2c;
 using namespace pectin::cam;
 using namespace pectin::cam::uvc;
 
@@ -193,84 +184,29 @@ struct MockDphyBus {
 
 struct MockCsi2Bus {
     std::vector<std::pair<uint32_t, uint32_t>> writes;
-#ifndef PECTIN_CPP_REFERENCE
-    uint32_t status = csi2_status_irq_fe(0u);
+    uint32_t status = 1u << 4; // Channel 0 frame end
     uint32_t rd32(uint32_t off) const noexcept { return off == kCsi2Status ? status : 0u; }
     void wr32(uint32_t off, uint32_t val) noexcept {
         if (off == kCsi2Status) status &= ~val;
         else writes.push_back({off, val});
     }
-#else
-    uint32_t rd32(uint32_t) const noexcept { return 0u; }
-    void wr32(uint32_t off, uint32_t val) noexcept { writes.push_back({off, val}); }
-#endif
 };
 
 /* =========================================================================
- * Test (a): DW-I2C register framing, NACK/TX_ABRT, recovery, timing
+ * Test (a): DW-I2C timing, NACK/TX_ABRT and recovery through native callbacks
  * ========================================================================= */
 void test_dw_i2c_framing() {
-    /* 1. Timing calculation sanity for 200 MHz clk_sys */
-    const auto ss = compute_dw_i2c_timing(kRp1ClkSysHz, false);
-    const auto fs = compute_dw_i2c_timing(kRp1ClkSysHz, true);
-    assert(ss.hcnt > 800u && ss.hcnt < 900u);
-    assert(ss.lcnt > 1100u && ss.lcnt < 1200u);
-    assert(fs.hcnt > 150u && fs.hcnt < 210u);
-    assert(fs.lcnt > 300u && fs.lcnt < 350u);
-    assert(fs.spklen == 10u);
-
     MockDwI2cBus bus{};
     bus.slaves[0x10u] = MockI2cSlave{false, {}};
     bus.slaves[0x0Cu] = MockI2cSlave{true, {{0x02u, 0xA5u}}};
 
     DwI2cMaster<MockDwI2cBus, void (*)(uint32_t) noexcept> i2c(bus, noop_delay_us, kRp1ClkSysHz);
     assert(i2c.init(false));
-    assert(bus.ss_hcnt == ss.hcnt && bus.ss_lcnt == ss.lcnt);
-    assert(bus.fs_hcnt == fs.hcnt && bus.fs_lcnt == fs.lcnt);
-    assert(bus.spklen == fs.spklen && bus.sda_hold == fs.sda_hold);
+    // Independent 200 MHz counts from the original DesignWare calculation.
+    assert(bus.ss_hcnt == 843u && bus.ss_lcnt == 1139u);
+    assert(bus.fs_hcnt == 163u && bus.fs_lcnt == 319u);
+    assert(bus.spklen == 10u && bus.sda_hold == 60u);
 
-#ifdef PECTIN_CPP_REFERENCE
-    /* Individual Rust transfers run in driver-camera/src/tests.rs. */
-    /* 2. 16-bit reg address -> 8-bit & 16-bit BE write/read */
-    assert(i2c.write_reg16_u8(0x10u, 0x0100u, 0x01u) == I2cStatus::Ok);
-    uint8_t v8 = 0u;
-    assert(i2c.read_reg16_u8(0x10u, 0x0100u, v8) == I2cStatus::Ok);
-    assert(v8 == 0x01u);
-    assert(bus.restart_seen >= 1u);
-    assert(bus.stop_seen >= 2u);
-
-    assert(i2c.write_reg16_u16be(0x10u, 0x0160u, 0x06E3u) == I2cStatus::Ok);
-    assert(bus.slaves[0x10u].regs[0x0160u] == 0x06u);
-    assert(bus.slaves[0x10u].regs[0x0161u] == 0xE3u);
-    uint16_t v16 = 0u;
-    assert(i2c.read_reg16_u16be(0x10u, 0x0160u, v16) == I2cStatus::Ok);
-    assert(v16 == 0x06E3u);
-
-    /* 3. 16-bit LE read (IMX296) */
-    bus.slaves[0x10u].regs[0x3148u] = 0x00u;
-    bus.slaves[0x10u].regs[0x3149u] = 0x4Au;
-    uint16_t le16 = 0u;
-    assert(i2c.read_reg16_u16le(0x10u, 0x3148u, le16) == I2cStatus::Ok);
-    assert(le16 == 0x4A00u);
-
-    /* 4. 8-bit reg address (DW9807 VCM) */
-    uint8_t vcm = 0u;
-    assert(i2c.read_reg8_u8(0x0Cu, 0x02u, vcm) == I2cStatus::Ok);
-    assert(vcm == 0xA5u);
-    assert(i2c.write_reg8_u8(0x0Cu, 0x03u, 0x3Fu) == I2cStatus::Ok);
-    assert(bus.slaves[0x0Cu].regs[0x03u] == 0x3Fu);
-
-    /* 5. NACK / TX_ABRT on missing device + clean recovery for subsequent valid xfer */
-    uint16_t missing = 0u;
-    assert(i2c.read_reg16_u16be(0x36u, 0x300Au, missing) == I2cStatus::TxAbort);
-    assert((i2c.last_abort_source() & 1u) != 0u);
-    assert(i2c.read_reg16_u16be(0x10u, 0x0160u, v16) == I2cStatus::Ok);
-    assert(v16 == 0x06E3u);
-
-    /* 6. Invalid argument guards */
-    assert(i2c.xfer(0x80u, &v8, 1u, nullptr, 0u) == I2cStatus::InvalidArg);
-    assert(i2c.xfer(0x10u, nullptr, 0u, nullptr, 0u) == I2cStatus::InvalidArg);
-#else
     /* Exercise the native callbacks and recovery through the production probe. */
     SensorProbeResult result{};
     assert(!probe_known_sensors(i2c, result));
@@ -282,31 +218,13 @@ void test_dw_i2c_framing() {
     assert(i2c.last_abort_source() == 0u);
     assert(bus.restart_seen >= 1u);
     assert(bus.stop_seen >= 2u);
-#endif
-    printf("[PASS] test_dw_i2c_framing\n");
 }
 
 /* =========================================================================
- * Test (b): Multi-sensor auto-probe dispatch & IMX219 exposure/gain/mode math
+ * Test (b): Native sensor table dispatch and IMX219 programming
  * ========================================================================= */
-void test_sensor_probe_and_imx219() {
-#ifdef PECTIN_CPP_REFERENCE
-    /* An interrupted unlock or PLL change must never continue programming. */
-    struct Sensor {
-        unsigned writes = 0, fail = 0;
-        I2cStatus write_reg16_u8(uint8_t addr, uint16_t, uint8_t) {
-            assert(addr == kImx219I2cAddr);
-            return ++writes == fail ? I2cStatus::TxAbort : I2cStatus::Ok;
-        }
-    };
-    Sensor success;
-    assert(imx219_standby(success) == I2cStatus::Ok);
-    for (unsigned i = 1; i <= success.writes; ++i) {
-        Sensor interrupted{0, i};
-        assert(imx219_standby(interrupted) == I2cStatus::TxAbort);
-        assert(interrupted.writes == i);
-    }
-#endif
+CameraLayout test_sensor_probe_and_imx219() {
+    CameraLayout layout{};
 
     /* 1. Empty bus -> probe returns false cleanly */
     {
@@ -331,7 +249,10 @@ void test_sensor_probe_and_imx219() {
         assert(res.entry->full_mode_init_ready);
 
         /* Configure mode 0: 1640x1232@30 */
-        assert(imx219_configure_mode(i2c, kImx219Modes[0], false) == I2cStatus::Ok);
+        constexpr size_t count = sizeof(kImx219Modes) / sizeof(kImx219Modes[0]);
+        const auto first = pectin_camera_configure(&i2c.master, res.id, kImx219Modes, count, 0, false);
+        assert(first.status == I2cStatus::Ok);
+        layout = first.layout;
         auto &r = bus.slaves[0x10u].regs;
         assert(r[kImx219RegModeSelect] == 0x00u); /* stays in standby */
         assert(r[kImx219RegCsiLaneMode] == 0x01u); /* 2-lane */
@@ -350,7 +271,8 @@ void test_sensor_probe_and_imx219() {
         assert(r[kImx219RegBinningH] == 1u && r[kImx219RegBinningV] == 1u);
 
         /* Configure mode 1: 1280x720@30 with test pattern bars */
-        assert(imx219_configure_mode(i2c, kImx219Modes[1], true) == I2cStatus::Ok);
+        const auto second = pectin_camera_configure(&i2c.master, res.id, kImx219Modes, count, 1, true);
+        assert(second.status == I2cStatus::Ok);
         assert(((static_cast<uint16_t>(r[0x016Cu]) << 8) | r[0x016Du]) == 1280u);
         assert(((static_cast<uint16_t>(r[0x016Eu]) << 8) | r[0x016Fu]) == 720u);
         assert(((static_cast<uint16_t>(r[0x0164u]) << 8) | r[0x0165u]) == 360u);
@@ -404,55 +326,18 @@ void test_sensor_probe_and_imx219() {
         assert(res.id == SensorId::Imx296 && res.mono == (mono == 1));
     }
 
-#ifdef PECTIN_CPP_REFERENCE
-    /* 7. IMX219 exposure clamping & analog gain math (Rust cases in driver-camera/src/tests.rs) */
-    assert(imx219_clamp_exposure(0u, 1763u) == 4u);
-    assert(imx219_clamp_exposure(500u, 1763u) == 500u);
-    assert(imx219_clamp_exposure(5000u, 1763u) == 1759u);
-
-    assert(imx219_gain_x256_to_reg(128u) == 0u);   /* <1x clamps to 0 */
-    assert(imx219_gain_x256_to_reg(256u) == 0u);   /* 1.0x -> 0 */
-    assert(imx219_gain_x256_to_reg(512u) == 128u); /* 2.0x -> 128 */
-    assert(imx219_gain_x256_to_reg(1024u) == 192u);/* 4.0x -> 192 */
-    assert(imx219_gain_x256_to_reg(2048u) == 224u);/* 8.0x -> 224 */
-    assert(imx219_gain_x256_to_reg(9999u) == 232u);/* max clamp -> 232 (10.67x) */
-    assert(imx219_reg_to_gain_x256(0u) == 256u);
-    assert(imx219_reg_to_gain_x256(128u) == 512u);
-    assert(imx219_reg_to_gain_x256(192u) == 1024u);
-    assert(imx219_reg_to_gain_x256(224u) == 2048u);
-#endif
-    printf("[PASS] test_sensor_probe_and_imx219\n");
+    return layout;
 }
 
 /* =========================================================================
  * Test (c): D-PHY hsfreqrange lookup, LP-11 sequencing, and CSI-2 DMA latch
  * ========================================================================= */
-void test_dphy_and_csi2() {
+void test_dphy_and_csi2(CameraLayout layout) {
     uint8_t code = 0u;
-#ifdef PECTIN_CPP_REFERENCE
-    /* Out-of-range checks */
-    assert(!dphy_lookup_hsfreqrange(79u, code));
-    assert(!dphy_lookup_hsfreqrange(1501u, code));
-
-    /* All 5 official Pi cameras' link frequencies (DDR = 2 * link_freq_mhz) */
-    assert(dphy_lookup_hsfreqrange(280u * 2u, code) && code == 0x37u); /* OV5647: 560 Mbps */
-    assert(dphy_lookup_hsfreqrange(450u * 2u, code) && code == 0x29u); /* IMX708/477: 900 Mbps */
-    assert(dphy_lookup_hsfreqrange(456u * 2u, code) && code == 0x29u); /* IMX219: 912 Mbps */
-    assert(dphy_lookup_hsfreqrange(594u * 2u, code) && code == 0x3bu); /* IMX296: 1188 Mbps */
-
-    /* Boundary checks across full 80..1500 Mbps range */
-    assert(dphy_lookup_hsfreqrange(80u, code) && code == 0x00u);
-    assert(dphy_lookup_hsfreqrange(1500u, code) && code == 0x2cu);
-    for (uint32_t mbps = 80u; mbps <= 1500u; ++mbps) {
-        assert(dphy_lookup_hsfreqrange(mbps, code));
-    }
-#endif
 
     /* Verify D-PHY start sequence & test-bus write of (0x29 << 1) = 0x52 to reg 0x44 */
     MockDphyBus dphy{};
-#ifndef PECTIN_CPP_REFERENCE
     MockCsi2Bus mipi{}, startup{};
-    const auto layout = pectin_camera_layout(1640u, 1232u, 10u);
     const CameraReceiver receiver{
         camera_bus(mipi), camera_bus(dphy, noop_delay_us), camera_bus(startup),
     };
@@ -462,11 +347,6 @@ void test_dphy_and_csi2() {
     setup.mhz = 456u;
     const auto armed = pectin_camera_receiver_start(&receiver, &setup, &code);
     assert(armed.ready);
-#else
-    assert(!dphy_start_rx(dphy, noop_delay_us, 2u, 0x800001c8u, code));
-    assert(dphy.log.empty());
-    assert(dphy_start_rx(dphy, noop_delay_us, 2u, 456u, code));
-#endif
     assert(code == 0x29u);
     assert(dphy.test_regs[kDphyTestRegHsRxLane0] == static_cast<uint8_t>(0x29u << 1));
     /* Final writes must release PHY_SHUTDOWNZ=1, DPHY_RSTZ=1, RESETN=0xffffffff */
@@ -477,15 +357,9 @@ void test_dphy_and_csi2() {
 
     /* Verify CSI-2 16-byte shifted 64-bit RP1 DMA programming & ADDR1-before-ADDR0 latch order */
     MockCsi2Bus csi2{};
-#ifndef PECTIN_CPP_REFERENCE
     const uint32_t stride = layout.stride;
-#else
-    const uint64_t rp1_dma = 0x1012345670ULL; /* phys 0x12345670 | 0x10_0000_0000 */
-    const uint32_t stride = compute_csi_packed_stride(1640u, 10u);
-#endif
     const uint32_t frame_sz = stride * 1232u;
     assert(stride == 2048u + 64u); /* 1640*5/4 = 2050 -> aligned up to 64B = 2112 */
-#ifndef PECTIN_CPP_REFERENCE
     const CameraTarget slots[2] = {{}, setup.first};
     const auto io = camera_bus(csi2);
     const CameraRing ring{
@@ -494,9 +368,6 @@ void test_dphy_and_csi2() {
         [](const void *context, uint32_t index) noexcept { return static_cast<const CameraTarget *>(context)[index]; },
     };
     (void)pectin_camera_advance(&io, &ring);
-#else
-    csi2_program_dma_buffer(csi2, 0u, rp1_dma, stride, frame_sz);
-#endif
     assert(csi2.writes.size() == 4u);
     assert(csi2.writes[0] == std::make_pair(csi2_ch_stride(0u), stride >> 4));
     assert(csi2.writes[1] == std::make_pair(csi2_ch_length(0u), frame_sz >> 4));
@@ -504,23 +375,15 @@ void test_dphy_and_csi2() {
     assert(csi2.writes[3] == std::make_pair(csi2_ch_addr0(0u), 0x01234567u));
 
     constexpr uint32_t ctrl = 0x2000f581u;
-    static_assert(csi2_capture_word(kMipiDtRaw10) == ctrl);
-    static_assert(csi2_capture_word(kMipiDtRaw12) == 0x2000f601u);
 
-    /* Verify csi2_start_channel_and_arm writes CH_CTRL BEFORE ADDR0 latch! */
+    /* Check that CH_CTRL is written before the ADDR0 latch. */
     csi2.writes.clear();
-#ifndef PECTIN_CPP_REFERENCE
     const uint32_t armed_ctrl = armed.control;
     /* Skip the three idle writes and IRQ mask, control and QoS setup.
      * The mock consumes the W1C status write separately. */
     constexpr size_t prefix = 6u;
     if (startup.writes.size() >= prefix)
         csi2.writes.assign(startup.writes.begin() + prefix, startup.writes.end());
-#else
-    const uint32_t armed_ctrl = csi2_start_channel_and_arm(
-        csi2, 0u, kMipiDtRaw10,
-        1640u, 1232u, rp1_dma, stride, frame_sz);
-#endif
     assert(armed_ctrl == ctrl);
     assert(csi2.writes.size() == 7u);
     assert(csi2.writes[0] == std::make_pair(csi2_ch_comp_ctrl(0u), 0u));
@@ -534,462 +397,95 @@ void test_dphy_and_csi2() {
     /* Both low-address commits must target the selected channel. */
     for (unsigned channel : {0u, 1u}) {
         csi2.writes.clear();
-#ifndef PECTIN_CPP_REFERENCE
         const CameraReceiver stop{receiver.mipi, receiver.phy, camera_bus(csi2)};
         pectin_camera_receiver_stop(&stop, channel, /*streaming=*/false);
-#else
-        csi2_stop_channel(csi2, channel);
-#endif
         assert(csi2.writes.size() == 3);
         assert(csi2.writes.front() == std::make_pair(csi2_ch_ctrl(channel), 8u));
         for (size_t i = 1; i < csi2.writes.size(); ++i)
             assert(csi2.writes[i] == std::make_pair(csi2_ch_addr0(channel), 0u));
     }
-    printf("[PASS] test_dphy_and_csi2\n");
 }
 
-/* =========================================================================
- * Test (d): Bayer RGGB10 packed -> YUY2 and NV12 debayer correctness
- * ========================================================================= */
-void fill_rggb10_packed_patch(std::vector<uint8_t> &raw, uint32_t stride,
-                              uint32_t w, uint32_t h,
-                              uint8_t r8, uint8_t g8, uint8_t b8) {
-    raw.assign(static_cast<size_t>(stride) * h, 0u);
-    for (uint32_t y = 0; y < h; ++y) {
-        uint8_t *row = raw.data() + y * stride;
-        const bool even_y = (y & 1u) == 0u;
-        for (uint32_t x = 0; x < w; x += 4u) {
-            const uint32_t grp = (x >> 2) * 5u;
-            if (even_y) {
-                /* R Gr R Gr */
-                row[grp + 0u] = r8;
-                row[grp + 1u] = g8;
-                row[grp + 2u] = r8;
-                row[grp + 3u] = g8;
-            } else {
-                /* Gb B Gb B */
-                row[grp + 0u] = g8;
-                row[grp + 1u] = b8;
-                row[grp + 2u] = g8;
-                row[grp + 3u] = b8;
-            }
-            row[grp + 4u] = 0u; /* LSBs */
-        }
-    }
-}
-
-#ifndef PECTIN_CPP_REFERENCE
-bool debayer_rggb10_packed_half_to_yuy2(const uint8_t *data, uint32_t stride, uint32_t w, uint32_t h,
-                                        uint8_t *output, uint32_t pitch) {
-    if (pitch < w) return false;
-    const UvcFramePlan plan{0, w / 2, h / 2, UvcConversion::Half};
-    const UvcCapture capture{data, 1, stride, w, h};
+// Exercise the native pointer and geometry guards and the packed capture
+// record used by the UVC pump. Six half-resolution patches are checked in Rust.
+void test_capture_buffers() {
     IspStats stats{};
-    return pectin_camera_convert(&plan, &capture, 0, output, 256, 256, 0, &stats);
-}
-#endif
+    uint8_t half_output[16 * 4]{};
+    uint8_t raw[64 * 8]{};
+    UvcFramePlan half{0, 8, 4, UvcConversion::Half};
+    UvcCapture invalid{nullptr, 1, 64, 16, 8};
+    assert(!pectin_camera_convert(&half, &invalid, 0, half_output, 256, 256, 0, &stats));
+    half.width = 3;
+    invalid.data = raw;
+    invalid.width = 6;
+    assert(!pectin_camera_convert(&half, &invalid, 0, half_output, 256, 256, 0, &stats));
 
-void test_bayer_debayer() {
-    struct ColorCase {
-        const char *name;
-        uint8_t r, g, b;
-    };
-    const ColorCase cases[] = {
-        { "black", 0u,   0u,   0u   },
-        { "white", 255u, 255u, 255u },
-        { "red",   255u, 0u,   0u   },
-        { "green", 0u,   255u, 0u   },
-        { "blue",  0u,   0u,   255u },
-        { "gray",  128u, 128u, 128u },
-    };
-
-    const uint32_t src_w = 16u, src_h = 8u;
-#ifndef PECTIN_CPP_REFERENCE
-    const uint32_t src_stride = pectin_camera_layout(src_w, src_h, 10u).stride;
-#else
-    const uint32_t src_stride = compute_csi_packed_stride(src_w, 10u);
-#endif
-    std::vector<uint8_t> raw;
-    std::vector<uint8_t> yuy2((src_w / 2u) * 2u * (src_h / 2u), 0u);
-#ifdef PECTIN_CPP_REFERENCE
-    std::vector<uint8_t> nv12_y(src_w * src_h, 0u);
-    std::vector<uint8_t> nv12_uv(src_w * (src_h / 2u), 0u);
-#endif
-
-    for (const auto &c : cases) {
-        fill_rggb10_packed_patch(raw, src_stride, src_w, src_h, c.r, c.g, c.b);
-        uint8_t exp_y, exp_u, exp_v;
-        rgb8_to_bt601(c.r, c.g, c.b, exp_y, exp_u, exp_v);
-
-        assert(debayer_rggb10_packed_half_to_yuy2(raw.data(), src_stride, src_w, src_h,
-                                                  yuy2.data(), (src_w / 2u) * 2u));
-        for (size_t i = 0; i < yuy2.size(); i += 4u) {
-            assert(yuy2[i + 0u] == exp_y);
-            assert(yuy2[i + 1u] == exp_u);
-            assert(yuy2[i + 2u] == exp_y);
-            assert(yuy2[i + 3u] == exp_v);
-        }
-
-#ifdef PECTIN_CPP_REFERENCE
-        /* The Rust NV12 case uses the same six patches in driver-camera/src/tests.rs. */
-        assert(debayer_rggb10_packed_to_nv12(raw.data(), src_stride, src_w, src_h,
-                                             nv12_y.data(), src_w, nv12_uv.data(), src_w));
-        for (uint8_t yv : nv12_y) assert(yv == exp_y);
-        for (size_t i = 0; i < nv12_uv.size(); i += 2u) {
-            assert(nv12_uv[i + 0u] == exp_u);
-            assert(nv12_uv[i + 1u] == exp_v);
-        }
-#endif
+    // Full-resolution 64x32 mid-gray RAW10, padded to 128 bytes per row.
+    constexpr uint32_t width = 64, height = 32, stride = 128;
+    std::vector<uint8_t> patch(stride * height);
+    for (size_t y = 0; y < height; ++y) {
+        for (size_t group = 0; group < width / 4; ++group)
+            std::memset(&patch[y * stride + group * 5], 100, 4);
     }
-
-    /* Invalid geometry / null pointer guards */
-    assert(!debayer_rggb10_packed_half_to_yuy2(nullptr, src_stride, src_w, src_h, yuy2.data(), src_w));
-    assert(!debayer_rggb10_packed_half_to_yuy2(raw.data(), src_stride, 6u, src_h, yuy2.data(), src_w));
-#ifdef PECTIN_CPP_REFERENCE
-    assert(!debayer_rggb10_packed_to_nv12(raw.data(), src_stride, src_w, 3u,
-                                          nv12_y.data(), src_w, nv12_uv.data(), src_w));
-#endif
-    printf("[PASS] test_bayer_debayer\n");
-}
-
-/* =========================================================================
- * Test (e): UVC 1.1 Descriptor Tree Integrity & Length Walking
- * ========================================================================= */
-void test_uvc_descriptors() {
-    UvcDeviceState cam0{}, cam1{};
-    cam0.init(0u, "Raspberry Pi Camera (CAM0)", "PI5-CAM0-CSI");
-    cam1.init(1u, "Raspberry Pi Camera (CAM1)", "PI5-CAM1-CSI");
-
-    /* Device descriptor checks (18 B, USB 2.0, 0xEF/0x02/0x01 IAD, PID 0xC001 / 0xC002) */
-    assert(cam0.desc.device[0] == 18u && cam0.desc.device[1] == kUsbDescDevice);
-    assert(cam0.desc.device[4] == 0xEFu && cam0.desc.device[5] == 0x02u && cam0.desc.device[6] == 0x01u);
-    assert(cam0.desc.device[8] == 0x8Au && cam0.desc.device[9] == 0x2Eu);
-    assert(cam0.desc.device[10] == 0x01u && cam0.desc.device[11] == 0xC0u);
-    assert(cam1.desc.device[10] == 0x02u && cam1.desc.device[11] == 0xC0u);
-
-    /* Device Qualifier descriptor (10 B) */
-    assert(cam0.desc.qualifier[0] == 10u && cam0.desc.qualifier[1] == kUsbDescDeviceQualifier);
-
-    /* Walk EVERY descriptor in the 201-byte Config tree and verify lengths sum cleanly */
-    const uint8_t *cfg = cam0.desc.config;
-    const uint16_t wTotalLength = static_cast<uint16_t>(cfg[2] | (cfg[3] << 8));
-    assert(wTotalLength == kUvcConfigTotalLen);
-    assert(kUvcConfigTotalLen == 201u);
-
-    uint32_t off = 0u;
-    uint32_t desc_count = 0u;
-    bool saw_iad = false, saw_vc_hdr = false, saw_vs_hdr = false, saw_bulk_ep = false;
-    uint32_t vs_frames = 0u;
-    while (off < kUvcConfigTotalLen) {
-        const uint8_t len = cfg[off];
-        const uint8_t dtype = cfg[off + 1u];
-        assert(len >= 2u);
-        assert(off + len <= kUvcConfigTotalLen);
-        if (dtype == kUsbDescIad) {
-            assert(len == 8u && cfg[off + 2u] == 0u && cfg[off + 3u] == 2u);
-            assert(cfg[off + 4u] == 0x0Eu && cfg[off + 5u] == 0x03u);
-            saw_iad = true;
-        } else if (dtype == kUsbDescCsInterface && cfg[off + 2u] == 0x01u && len == 13u) {
-            const uint16_t vc_tot = static_cast<uint16_t>(cfg[off + 5u] | (cfg[off + 6u] << 8));
-            assert(vc_tot == kUvcVcTotalLen);
-            saw_vc_hdr = true;
-        } else if (dtype == kUsbDescCsInterface && cfg[off + 2u] == 0x01u && len == 14u) {
-            const uint16_t vs_tot = static_cast<uint16_t>(cfg[off + 4u] | (cfg[off + 5u] << 8));
-            assert(vs_tot == kUvcVsTotalLen);
-            assert(cfg[off + 6u] == kUvcBulkInEpAddr);
-            saw_vs_hdr = true;
-        } else if (dtype == kUsbDescCsInterface && cfg[off + 2u] == 0x05u && len == 30u) {
-            const uint16_t fw = static_cast<uint16_t>(cfg[off + 5u] | (cfg[off + 6u] << 8));
-            const uint16_t fh = static_cast<uint16_t>(cfg[off + 7u] | (cfg[off + 8u] << 8));
-            if (vs_frames == 0u) assert(fw == 1280u && fh == 720u);
-            if (vs_frames == 1u) assert(fw == 640u && fh == 360u);
-            ++vs_frames;
-        } else if (dtype == kUsbDescEndpoint) {
-            assert(len == 7u && cfg[off + 2u] == kUvcBulkInEpAddr && cfg[off + 3u] == 0x02u);
-            const uint16_t mps = static_cast<uint16_t>(cfg[off + 4u] | (cfg[off + 5u] << 8));
-            assert(mps == 512u);
-            saw_bulk_ep = true;
-        }
-        off += len;
-        ++desc_count;
-    }
-    assert(off == kUvcConfigTotalLen);
-    assert(saw_iad && saw_vc_hdr && saw_vs_hdr && saw_bulk_ep && vs_frames == 2u);
-    assert(desc_count == 14u);
-
-#ifdef PECTIN_CPP_REFERENCE
-    /* String descriptor UTF-16LE encoding */
-    uint8_t sbuf[64]{};
-    const uint32_t slen = build_usb_string_desc("PI5", sbuf, sizeof(sbuf));
-    assert(slen == 8u && sbuf[0] == 8u && sbuf[1] == kUsbDescString);
-    assert(sbuf[2] == 'P' && sbuf[3] == 0u && sbuf[4] == 'I' && sbuf[5] == 0u && sbuf[6] == '5' && sbuf[7] == 0u);
-#endif
-    printf("[PASS] test_uvc_descriptors (%u descriptors, %uB config)\n", desc_count, kUvcConfigTotalLen);
-}
-
-/* =========================================================================
- * Test (f): UVC 1.1 EP0 Control State Machine (Standard + VS_PROBE/COMMIT + VC)
- * ========================================================================= */
-void test_uvc_ep0_state_machine() {
-    UvcDeviceState dev{};
-    dev.init(0u, "Raspberry Pi Camera (CAM0)", "PI5-CAM0-CSI");
-    uint8_t buf[256]{};
-    uint32_t out_len = 0u;
-    UvcControlSideEffects fx{};
-
-    /* 1. GET_DESCRIPTOR Device & Config & Strings 0..3 */
-    UsbSetupPacket get_dev{0x80u, kUsbReqGetDescriptor, static_cast<uint16_t>(kUsbDescDevice << 8), 0u, 18u};
-    assert(dev.handle_ep0(get_dev, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && out_len == 18u);
-    assert(buf[0] == 18u && buf[4] == 0xEFu);
-
-    UsbSetupPacket get_cfg{0x80u, kUsbReqGetDescriptor, static_cast<uint16_t>(kUsbDescConfiguration << 8), 0u, 255u};
-    assert(dev.handle_ep0(get_cfg, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && out_len == kUvcConfigTotalLen);
-
-    for (uint8_t idx = 0u; idx <= 3u; ++idx) {
-        UsbSetupPacket gs{0x80u, kUsbReqGetDescriptor, static_cast<uint16_t>((kUsbDescString << 8) | idx), 0x0409u, 64u};
-        assert(dev.handle_ep0(gs, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && out_len >= 4u);
-        assert(buf[0] == out_len && buf[1] == kUsbDescString);
-    }
-
-    /* 2. SET_CONFIGURATION(1) + GET_CONFIGURATION */
-    UsbSetupPacket set_cfg{0x00u, kUsbReqSetConfiguration, 1u, 0u, 0u};
-    assert(dev.handle_ep0(set_cfg, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && dev.configuration == 1u);
-    UsbSetupPacket get_cfg_val{0x80u, kUsbReqGetConfiguration, 0u, 0u, 1u};
-    assert(dev.handle_ep0(get_cfg_val, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && out_len == 1u && buf[0] == 1u);
-
-    /* 3. VS_PROBE GET_LEN / GET_INFO / GET_DEF / SET_CUR(frame 2) / GET_CUR */
-    UsbSetupPacket vs_len{0xA1u, kUvcGetLen, static_cast<uint16_t>(kUvcVsProbeCtrl << 8), 1u, 2u};
-    assert(dev.handle_ep0(vs_len, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && out_len == 2u);
-    assert(buf[0] == 26u && buf[1] == 0u);
-
-    UsbSetupPacket vs_info{0xA1u, kUvcGetInfo, static_cast<uint16_t>(kUvcVsProbeCtrl << 8), 1u, 1u};
-    assert(dev.handle_ep0(vs_info, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && out_len == 1u && buf[0] == 0x03u);
-
-    UvcStreamingControl req_ctrl{};
-    req_ctrl.bFormatIndex = 1u;
-    req_ctrl.bFrameIndex = 2u; /* 640x360 */
-    req_ctrl.dwFrameInterval = kUvcDefaultInterval;
-    std::memcpy(buf, &req_ctrl, sizeof(req_ctrl));
-    UsbSetupPacket vs_probe_set{0x21u, kUvcSetCur, static_cast<uint16_t>(kUvcVsProbeCtrl << 8), 1u, 26u};
-    assert(dev.handle_ep0(vs_probe_set, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && !fx.commit_changed);
-
-    UsbSetupPacket vs_probe_get{0xA1u, kUvcGetCur, static_cast<uint16_t>(kUvcVsProbeCtrl << 8), 1u, 26u};
-    assert(dev.handle_ep0(vs_probe_get, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && out_len == 26u);
-    UvcStreamingControl got_ctrl{};
-    std::memcpy(&got_ctrl, buf, sizeof(got_ctrl));
-    assert(got_ctrl.bFrameIndex == 2u && got_ctrl.dwMaxVideoFrameSize == 640u * 360u * 2u);
-
-    /* 4. VS_COMMIT SET_CUR triggers commit_changed side effect */
-    req_ctrl.bFrameIndex = 1u; /* 1280x720 */
-    std::memcpy(buf, &req_ctrl, sizeof(req_ctrl));
-    UsbSetupPacket vs_commit_set{0x21u, kUvcSetCur, static_cast<uint16_t>(kUvcVsCommitCtrl << 8), 1u, 26u};
-    assert(dev.handle_ep0(vs_commit_set, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok);
-    assert(fx.commit_changed && fx.committed_frame_index == 1u && dev.committed);
-
-    /* 5. VideoControl: CT_AE_MODE, CT_EXPOSURE_TIME_ABSOLUTE, PU_BRIGHTNESS, PU_GAIN */
-    buf[0] = 0x01u; /* Manual AE */
-    UsbSetupPacket ae_set{0x21u, kUvcSetCur, static_cast<uint16_t>(kUvcCtAeModeCtrl << 8),
-                          static_cast<uint16_t>(kUvcEntityCameraTerm << 8), 1u};
-    assert(dev.handle_ep0(ae_set, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok);
-    assert(fx.ae_mode_changed && !fx.ae_auto);
-
-    const uint32_t exp_val = 250u;
-    std::memcpy(buf, &exp_val, 4u);
-    UsbSetupPacket exp_set{0x21u, kUvcSetCur, static_cast<uint16_t>(kUvcCtExposureAbsCtrl << 8),
-                           static_cast<uint16_t>(kUvcEntityCameraTerm << 8), 4u};
-    assert(dev.handle_ep0(exp_set, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok);
-    assert(fx.exposure_changed && fx.exposure_100us == 250u);
-
-    const int16_t bright = 24;
-    std::memcpy(buf, &bright, 2u);
-    UsbSetupPacket br_set{0x21u, kUvcSetCur, static_cast<uint16_t>(kUvcPuBrightnessCtrl << 8),
-                          static_cast<uint16_t>(kUvcEntityProcUnit << 8), 2u};
-    assert(dev.handle_ep0(br_set, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && dev.brightness == 24);
-
-    const uint16_t gain = 400u;
-    std::memcpy(buf, &gain, 2u);
-    UsbSetupPacket gn_set{0x21u, kUvcSetCur, static_cast<uint16_t>(kUvcPuGainCtrl << 8),
-                          static_cast<uint16_t>(kUvcEntityProcUnit << 8), 2u};
-    assert(dev.handle_ep0(gn_set, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok);
-    assert(fx.gain_changed && fx.gain_x100 == 400u);
-
-    /* 6. Invalid control -> Stall + non-zero VC_REQUEST_ERROR_CODE_CONTROL */
-    UsbSetupPacket bogus{0xA1u, kUvcGetCur, static_cast<uint16_t>(0x3Fu << 8),
-                         static_cast<uint16_t>(kUvcEntityProcUnit << 8), 2u};
-    assert(dev.handle_ep0(bogus, buf, sizeof(buf), out_len, fx) == Ep0Result::Stall);
-    assert(dev.last_error_code != 0u);
-    UsbSetupPacket err_get{0xA1u, kUvcGetCur, static_cast<uint16_t>(kUvcVcReqErrorCodeCtrl << 8), 0u, 1u};
-    assert(dev.handle_ep0(err_get, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && out_len == 1u && buf[0] != 0u);
-    printf("[PASS] test_uvc_ep0_state_machine\n");
-}
-
-/* =========================================================================
- * Test (g): Bulk IN 12-Byte UVC Payload Framer & FID/EOF Toggling
- * ========================================================================= */
-void test_uvc_payload_framer() {
-    UvcPayloadFramer framer{};
-    framer.reset();
-
-    const uint32_t frame_bytes = 640u * 360u * 2u; /* 460,800 B */
-    std::vector<uint8_t> src0(frame_bytes), src1(frame_bytes);
-    for (uint32_t i = 0; i < frame_bytes; ++i) {
-        src0[i] = static_cast<uint8_t>((i * 7u + 3u) & 0xFFu);
-        src1[i] = static_cast<uint8_t>((i * 13u + 91u) & 0xFFu);
-    }
-
-    /* Stream Frame 0 in 64 KiB Bulk IN transfers and Frame 1 in odd 5120 B transfers */
-    const uint32_t xfer_sizes[2] = {65536u, 5120u};
-    const std::vector<uint8_t> *srcs[2] = {&src0, &src1};
-
-    for (uint32_t f = 0; f < 2u; ++f) {
-        std::vector<uint8_t> reassembled;
-        reassembled.reserve(frame_bytes);
-        std::vector<uint8_t> pkt(xfer_sizes[f], 0u);
-        const uint8_t expected_fid = static_cast<uint8_t>(f & 1u);
-        uint32_t chunks = 0u;
-        bool done = false;
-        while (!done) {
-#ifndef PECTIN_CPP_REFERENCE
-            // One extra wrap on frame 1 gives integral microseconds for the same 24 MHz stamp.
-            const uint64_t clock_us = (0x12345678ULL + f * (0x100000000ULL + 800000ULL)) / 24;
-            const uint32_t n = pectin_camera_bulk(&framer, srcs[f]->data(), frame_bytes, pkt.data(),
-                                                   xfer_sizes[f], xfer_sizes[f], clock_us, (100u + chunks) * 1000u,
-                                                   &done);
-#else
-            const uint32_t n = framer.fill_bulk_packet(
-                srcs[f]->data(), frame_bytes, pkt.data(), xfer_sizes[f],
-                0x12345678u + f * 800000u, static_cast<uint16_t>(100u + chunks), done);
-#endif
-            assert(n > kUvcPayloadHdrLen && n <= xfer_sizes[f]);
-            assert(pkt[0] == kUvcPayloadHdrLen);
-            const uint8_t flags = pkt[1];
-            assert((flags & (kUvcHdrEoh | kUvcHdrPts | kUvcHdrScr)) == (kUvcHdrEoh | kUvcHdrPts | kUvcHdrScr));
-            assert((flags & kUvcHdrFid) == expected_fid);
-            if (done) {
-                assert((flags & kUvcHdrEof) != 0u);
-            } else {
-                assert((flags & kUvcHdrEof) == 0u);
-            }
-            reassembled.insert(reassembled.end(), pkt.begin() + kUvcPayloadHdrLen, pkt.begin() + n);
-            ++chunks;
-            assert(chunks < 200u);
-        }
-        assert(reassembled.size() == frame_bytes);
-        assert(reassembled == *srcs[f]);
-        assert(framer.frame_offset == 0u);
-        assert(framer.fid == ((f + 1u) & 1u)); /* FID flipped ONLY after EOF */
-    }
-    printf("[PASS] test_uvc_payload_framer (2 full frames, 64KiB & 5120B chunks, exact FID/EOF)\n");
-}
-
-/* =========================================================================
- * Test (h): 1:1 ISP Debayer (1280x720) + Mean-Luma AE & Gray-World AWB Stability
- * ========================================================================= */
-void test_uvc_isp_debayer_and_ae_awb() {
-    const uint32_t w = 64u, h = 32u;
-#ifndef PECTIN_CPP_REFERENCE
-    const uint32_t stride = pectin_camera_layout(w, h, 10u).stride;
-#else
-    const uint32_t stride = compute_csi_packed_stride(w, 10u);
-#endif
-    std::vector<uint8_t> raw;
-    std::vector<uint8_t> yuy2(w * h * 2u, 0u);
-    IspStats stats{};
-
-    /* 1. Neutral mid-gray patch with unity gains and +16 brightness */
-    fill_rggb10_packed_patch(raw, stride, w, h, 100u, 100u, 100u);
-#ifndef PECTIN_CPP_REFERENCE
-    const UvcFramePlan plan{0, w, h, UvcConversion::Full};
-    const UvcCapture capture{raw.data(), 1, stride, w, h};
+    std::vector<uint8_t> yuy2(width * height * 2);
+    const UvcFramePlan plan{0, width, height, UvcConversion::Full};
+    const UvcCapture capture{patch.data(), 1, stride, width, height};
     assert(pectin_camera_convert(&plan, &capture, 0, yuy2.data(), 256, 256, 16, &stats));
-#else
-    assert(debayer_rggb10_packed_to_yuy2_isp(raw.data(), stride, w, h, yuy2.data(), w * 2u,
-                                             256u, 256u, 16, stats));
-#endif
     assert(stats.samples > 0u);
     assert(stats.mean_r == 100u && stats.mean_g == 100u && stats.mean_b == 100u);
-    /* Verify Y channel and mean_y reflect BT.601 +16 brightness offset */
-    uint8_t exp_y, exp_u, exp_v;
-    rgb8_to_bt601(100u, 100u, 100u, exp_y, exp_u, exp_v);
-    assert(stats.mean_y == static_cast<uint32_t>(exp_y + 16u));
-    assert(yuy2[0] == static_cast<uint8_t>(exp_y + 16u));
-    assert(yuy2[1] == exp_u && yuy2[3] == exp_v);
-
-    /* 2. AE dark scene -> ramps exposure up, then ramps gain up */
-    AeAwbController ctrl{};
-#ifndef PECTIN_CPP_REFERENCE
-    UvcPayloadFramer framer{};
-    uint64_t last_sequence = 0, last_us = 0;
-    auto reset = [&] {
-        (void)pectin_camera_start_stream(1u, true, false, &framer, &ctrl, &last_sequence, &last_us);
-    };
-#else
-    auto reset = [&] { ctrl.reset(1763u); };
-#endif
-    reset();
-    const uint32_t exp0 = ctrl.exposure_lines;
-    IspStats dark{20u, 20u, 20u, 20u, 100u};
-    bool exp_ch = false, gain_ch = false;
-#ifndef PECTIN_CPP_REFERENCE
-    uint32_t fallback = 0;
-    auto update = [&](const IspStats &sample) {
-        const auto changes = pectin_camera_publish(&plan, &ctrl, &sample, last_sequence + 1,
-                                                    &last_sequence, &fallback, true, yuy2.data());
-        exp_ch = changes.set_exposure;
-        gain_ch = changes.set_gain;
-        return exp_ch || gain_ch;
-    };
-#else
-    auto update = [&](const IspStats &sample) { return ctrl.update(sample, 1763u, exp_ch, gain_ch); };
-#endif
-    for (uint32_t f = 0; f < 40u; ++f) {
-        (void)update(dark);
-    }
-    assert(ctrl.exposure_lines > exp0);
-    assert(ctrl.exposure_lines == 1759u);
-    assert(ctrl.gain_x256 > 256u);
-
-    /* 3. AE bright scene -> lowers gain first, then lowers exposure */
-    IspStats bright{230u, 230u, 230u, 230u, 100u};
-    for (uint32_t f = 0; f < 80u; ++f) {
-        (void)update(bright);
-    }
-    assert(ctrl.gain_x256 == 256u);
-    assert(ctrl.exposure_lines < exp0);
-
-    /* 4. AE deadband stability: scene at target luma causes ZERO changes */
-    const uint32_t stable_exp = ctrl.exposure_lines;
-    const uint32_t stable_gain = ctrl.gain_x256;
-    IspStats neutral{118u, 118u, 118u, 118u, 100u};
-    for (uint32_t f = 0; f < 20u; ++f) {
-        assert(!update(neutral));
-        assert(!exp_ch && !gain_ch);
-    }
-    assert(ctrl.exposure_lines == stable_exp && ctrl.gain_x256 == stable_gain);
-
-    /* 5. Gray-World AWB: reddish scene lowers r_gain_x256 and raises b_gain_x256 smoothly */
-    reset();
-    IspStats warm{160u, 110u, 70u, 118u, 100u};
-    for (uint32_t f = 0; f < 30u; ++f) {
-        (void)update(warm);
-    }
-    assert(ctrl.r_gain_x256 < 256u && ctrl.r_gain_x256 >= 128u);
-    assert(ctrl.b_gain_x256 > 256u && ctrl.b_gain_x256 <= 640u);
-    printf("[PASS] test_uvc_isp_debayer_and_ae_awb (r_gain=%u b_gain=%u)\n",
-           ctrl.r_gain_x256, ctrl.b_gain_x256);
+    // BT.601 studio-range luma for RGB(100,100,100) is 102 before brightness.
+    assert(stats.mean_y == 118u && yuy2[0] == 118u);
+    assert(yuy2[1] == 128u && yuy2[3] == 128u);
 }
 
-}  // namespace
+// Exercise the installed descriptors, native string pointers and packed
+// probe/commit exchange. The complete EP0 state machine runs directly in Rust.
+void test_usb_records() {
+    UvcDeviceState dev{}, second{};
+    dev.init(0u, "Raspberry Pi Camera (CAM0)", "PI5-CAM0-CSI");
+    second.init(1u, "Raspberry Pi Camera (CAM1)", "PI5-CAM1-CSI");
+    assert(dev.desc.device[10] == 1 && dev.desc.device[11] == 0xc0);
+    assert(second.desc.device[10] == 2 && second.desc.device[11] == 0xc0);
+
+    uint8_t buf[256]{};
+    uint32_t out_len = 0;
+    UvcControlSideEffects fx{};
+    for (uint8_t index = 0; index <= 3; ++index) {
+        const UsbSetupPacket setup{0x80, 6, static_cast<uint16_t>(0x0300 | index), 0x0409, 64};
+        assert(dev.handle_ep0(setup, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && out_len >= 4);
+        assert(buf[0] == out_len && buf[1] == 3);
+    }
+    UvcStreamingControl control{};
+    control.bFormatIndex = 1;
+    control.bFrameIndex = 2;
+    control.dwFrameInterval = 333333;
+    std::memcpy(buf, &control, sizeof(control));
+    const UsbSetupPacket probe{0x21, 1, 0x0100, 1, 26};
+    assert(dev.handle_ep0(probe, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && !fx.commit_changed);
+    const UsbSetupPacket read{0xa1, 0x81, 0x0100, 1, 26};
+    assert(dev.handle_ep0(read, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok && out_len == 26);
+    UvcStreamingControl reply{};
+    std::memcpy(&reply, buf, sizeof(reply));
+    assert(reply.bFrameIndex == 2 && reply.dwMaxVideoFrameSize == 640 * 360 * 2);
+
+    control.bFrameIndex = 1;
+    std::memcpy(buf, &control, sizeof(control));
+    const UsbSetupPacket commit{0x21, 1, 0x0200, 1, 26};
+    assert(dev.handle_ep0(commit, buf, sizeof(buf), out_len, fx) == Ep0Result::Ok);
+    assert(fx.commit_changed && fx.committed_frame_index == 1 && dev.committed);
+
+    const UsbSetupPacket invalid{0xa1, 0x81, 0x3f00, 0x0200, 2};
+    assert(dev.handle_ep0(invalid, buf, sizeof(buf), out_len, fx) == Ep0Result::Stall);
+    assert(dev.last_error_code != 0);
+}
+
+} // namespace
 
 int main() {
     test_dw_i2c_framing();
-    test_sensor_probe_and_imx219();
-    test_dphy_and_csi2();
-    test_bayer_debayer();
-    test_uvc_descriptors();
-    test_uvc_ep0_state_machine();
-    test_uvc_payload_framer();
-    test_uvc_isp_debayer_and_ae_awb();
-    printf("[ALL PASS] RP1 CSI-2 + Option B Virtual UVC host unit tests (8/8) succeeded!\n");
+    const auto layout = test_sensor_probe_and_imx219();
+    test_dphy_and_csi2(layout);
+    test_capture_buffers();
+    test_usb_records();
     return 0;
 }

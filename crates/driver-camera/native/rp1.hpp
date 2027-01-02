@@ -143,7 +143,6 @@ CameraConfigured pectin_camera_configure(CameraMaster *, SensorId, const CamMode
                                          uint32_t index, bool bars) noexcept;
 I2cStatus pectin_camera_stream_on(CameraMaster *, SensorId) noexcept;
 bool pectin_camera_control(CameraMaster *, SensorId, bool *ready, CameraControl, uint32_t value, uint16_t vts) noexcept;
-CameraLayout pectin_camera_layout(uint32_t, uint32_t, uint8_t) noexcept;
 CameraArmed pectin_camera_receiver_start(const CameraReceiver *, const CameraSetup *, uint8_t *) noexcept;
 void pectin_camera_receiver_stop(const CameraReceiver *, uint32_t channel, bool streaming,
                                  CameraMaster * = nullptr, SensorId = SensorId::None) noexcept;
@@ -171,12 +170,5 @@ bool probe_known_sensors(Master &i2c, SensorProbeResult &out, bool enter_standby
     out = {result.id, &kSensorProbeTable[result.index], result.raw, result.mono, result.vcm};
     return true;
 }
-
-#if __STDC_HOSTED__
-template <class Master>
-I2cStatus imx219_configure_mode(Master &i2c, const CamModeSpec &m, bool bars = false) noexcept {
-    return pectin_camera_configure(&i2c.master, SensorId::Imx219, &m, 1, 0, bars).status;
-}
-#endif
 
 } // namespace pectin::cam

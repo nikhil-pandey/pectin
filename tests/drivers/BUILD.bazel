@@ -303,29 +303,24 @@ cc_test(
     ],
 )
 
-[
-    cc_test(
-        name = "camera_host_" + implementation,
-        size = "small",
-        srcs = [
-            "cam_rp1_host_test.cpp",
-            "//:drivers/camera/cam_rp1_regs.hpp",
-            "//:drivers/camera/cam_uvc_proto.hpp",
-            "//:drivers/i2c/designware.hpp",
-        ] + adapters,
-        copts = ["-std=c++20", "-UNDEBUG"],
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        visibility = ["//crates/driver-camera:__pkg__", "//crates/driver-i2c-timing:__pkg__"],
-        deps = ["//crates/driver-camera"] if implementation == "rust" else [],
-    )
-    for implementation, adapters in [
-        ("cpp", []),
-        ("rust", [
-            "//crates/driver-camera:native/rp1.hpp",
-            "//crates/driver-camera:native/uvc.hpp",
-        ]),
-    ]
-]
+cc_test(
+    name = "camera_native",
+    size = "small",
+    srcs = [
+        "cam_rp1_host_test.cpp",
+        "//:drivers/camera/cam_rp1_regs.hpp",
+        "//:drivers/camera/cam_uvc_proto.hpp",
+        "//:drivers/i2c/designware.hpp",
+        "//crates/driver-camera:native/rp1.hpp",
+        "//crates/driver-camera:native/uvc.hpp",
+    ],
+    copts = ["-std=c++20", "-UNDEBUG"],
+    visibility = [
+        "//crates/driver-camera:__pkg__",
+        "//crates/driver-i2c-timing:__pkg__",
+    ],
+    deps = ["//crates/driver-camera"],
+)
 
 [
     cc_test(

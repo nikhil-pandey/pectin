@@ -215,7 +215,7 @@ pub unsafe extern "C" fn pectin_camera_probe(
 /// # Safety
 /// Supply a master as for i2c_init and a separate, aligned array of count
 /// initialized immutable modes in one allocation. The extent must fit isize.
-// SAFETY: The native caller lends the complete table or a single fixture mode.
+// SAFETY: The native caller lends the complete mode table for this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_configure(
     master: &mut CameraMaster,
@@ -257,13 +257,6 @@ pub unsafe extern "C" fn pectin_camera_control(
         _ => return false,
     };
     sensor::control(&mut master.borrow(), id, ready, control, value, vts)
-}
-
-// Native comparison callers still request geometry without programming a sensor.
-// SAFETY: The packed row geometry is passed by value.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_camera_layout(width: u32, height: u32, bpp: u8) -> Layout {
-    capture::layout(width, height, bpp)
 }
 
 /// # Safety
@@ -347,6 +340,12 @@ fn install<const N: usize>(destination: &mut [u8; N], template: &[u8; N]) {
     }
 }
 
+pub(super) fn install_descriptors(desc: &mut Descriptors) {
+    install(&mut desc.device, &uvc::TEMPLATE.device);
+    install(&mut desc.qualifier, &uvc::TEMPLATE.qualifier);
+    install(&mut desc.config, &uvc::TEMPLATE.config);
+}
+
 /// # Safety
 /// Lend exclusive, initialized device state. A non-null product or serial
 /// string must remain readable and NUL-terminated for the device lifetime.
@@ -359,9 +358,7 @@ pub unsafe extern "C" fn pectin_camera_uvc_init(
     serial: *const u8,
 ) {
     device.port = port;
-    install(&mut device.desc.device, &uvc::TEMPLATE.device);
-    install(&mut device.desc.qualifier, &uvc::TEMPLATE.qualifier);
-    install(&mut device.desc.config, &uvc::TEMPLATE.config);
+    install_descriptors(&mut device.desc);
     device.product = if product.is_null() {
         c"Raspberry Pi Camera".as_ptr().cast()
     } else {
@@ -416,7 +413,7 @@ pub unsafe extern "C" fn pectin_camera_ep0(
 
 // Keep the address by value while tying the reader to the call's pointer
 // variable. The native DMA ring can be rearmed and is never borrowed as a slice.
-struct RawFrame<'a> {
+pub(super) struct RawFrame<'a> {
     base: *const u8,
     stride: usize,
     rows: usize,
@@ -489,19 +486,18 @@ unsafe fn plane(
     Some(Plane { data, stride })
 }
 
-// Exercise the same packed RAW10 reader and geometry checks as both YUY2 paths.
+// Exercise the same packed RAW10 reader and geometry checks as the native pump.
 #[cfg(test)]
-pub(super) fn nv12(
+pub(super) fn with_raw10(
     src: &[u8],
     stride: u32,
     width: u32,
     height: u32,
-    luma: Plane<'_>,
-    chroma: Plane<'_>,
+    convert: impl FnOnce(&RawFrame<'_>) -> Option<()>,
 ) -> Option<()> {
     let bytes = (stride as usize).checked_mul(height as usize)?;
     let base = src.get(..bytes)?.as_ptr();
     // SAFETY: The checked frame is initialized and immutably borrowed through conversion.
     let raw = unsafe { RawFrame::new(&base, stride, width, height) }?;
-    crate::image::nv12(&raw, width as usize, luma, chroma)
+    convert(&raw)
 }

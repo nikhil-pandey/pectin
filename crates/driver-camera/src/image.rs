@@ -23,6 +23,7 @@ pub struct Stats {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct Controller {
     pub exposure: u32,
     pub gain: u32,

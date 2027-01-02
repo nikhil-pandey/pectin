@@ -14,7 +14,7 @@ The [sensor operations](src/sensor.rs) follow Pectin's
 and requests standby. A failed standby write leaves the identification intact. The native probe fixture uses
 the same search without the port's standby write. Only IMX219 has a complete mode table. Rust selects the first
 mode for an out-of-range index and returns the selected index, register status and frame layout together.
-The native fixture still requests layout separately for its simulated capture and pixel conversions.
+The native fixture uses the first configured mode's layout to arm its simulated CSI receiver.
 The twelve IMX219 tuning values retain their [Zephyr attribution](../../ACKNOWLEDGMENTS.md#camera) and
 [Apache 2.0 license](../../third_party/licenses/zephyr.txt).
 
@@ -47,23 +47,23 @@ the current exposure controller or draw the next color bars. Sensor writes happe
 [pump adapter](src/ffi/pump.rs) borrows each buffer only for the current operation. CSI waits and sensor writes
 stay outside the callbacks because polling and sensor programming can themselves call Rust.
 
-The [UVC descriptor builder](src/uvc/descriptors.rs) constructs the 229-byte template at compile time from the
-[C++ reference](../../drivers/camera/cam_uvc_proto.hpp) at `4d547ee`. The 720p and 360p YUY2 formats share frame
+The [UVC descriptor builder](src/uvc/descriptors.rs) constructs the 229-byte template at compile time using the
+wire format from `cam_uvc_proto.hpp` at `4d547ee`. The 720p and 360p YUY2 formats share frame
 sizes and the 30 fps interval with [EP0 probe and commit](src/uvc.rs). [Slot initialization](src/ffi.rs)
 installs the device, qualifier and configuration bytes in wire order, then sets the strings and product ID for
 the camera port. Volatile byte stores preserve the original copy and avoid a
 [freestanding copy using x18](../../docs/issues/fixed/087-camera-copy.md).
 
-Run `bazelisk test //crates/driver-camera:tests` for the [direct Rust cases](src/tests.rs), both versions of the
-[native fixture](../../tests/drivers/cam_rp1_host_test.cpp), Clippy and formatting.
+Run `bazelisk test //crates/driver-camera:tests` for the host workloads, Clippy and formatting.
 
-- Rust checks individual register transfers, command words, byte order, invalid arguments and recovery from a
-  missing device. The Rust-linked native fixture also probes a simulated bus, checks the abort source and
-  repeats the probe successfully on the same controller.
-- NV12 runs only in unit tests. The six 16 × 8 patches use expected bytes from the
-  [C++ BT.601 calculation](../../drivers/camera/cam_rp1_regs.hpp). The Rust test checks both planes and sends
-  a three-row frame through the same geometry check used for YUY2. Both native fixtures retain the independent
-  YUY2 comparison. The C++ reference also runs the original NV12 and individual transfer cases.
+- The [Rust register and image cases](src/tests.rs) check I²C timing, command words, byte order and recovery,
+  sensor controls, D-PHY rates and six 16 × 8 RAW10 patches. YUY2 and both NV12 planes use fixed BT.601
+  expectations from `cam_rp1_regs.hpp` at `3d37d761`. NV12 is test-only.
+- The [UVC cases](src/uvc/tests.rs) walk the installed 201-byte configuration, exercise the EP0 state machine,
+  reassemble two complete frames and check exposure and white balance across four scenes.
+- The [native fixture](../../tests/drivers/cam_rp1_host_test.cpp) checks register callbacks and abort recovery,
+  the five real sensor records, both IMX219 modes, D-PHY sequencing and CSI address latching. It also checks
+  RAW10 pointer and geometry guards, full-resolution YUY2 statistics, native strings and packed USB requests.
 
-The two test interfaces need no hardware. Verify sensor controls, streaming and
+Verify sensor controls, streaming and
 [CAM0 slot reuse](../../docs/issues/open/076-camera-frame-ownership.md) in the final Pi pass.

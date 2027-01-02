@@ -103,7 +103,7 @@ Thank you to the ravynOS community and the developers of the open-source project
 
 ## Camera
 
-The twelve settings in [`imx219_tune`](drivers/camera/cam_rp1_regs.hpp) are adapted from [Zephyr’s IMX219 driver](https://github.com/zephyrproject-rtos/zephyr/blob/b1f715b45efc9d36f757394d7128609842fdc76c/drivers/video/imx219.c#L118-L140), copyright 2022–2023 Circuit Valley and 2024–2025 tinyVision.ai Inc., under the [Apache License 2.0](third_party/licenses/zephyr.txt).
+The twelve settings in [the IMX219 tuning table](crates/driver-camera/src/sensor.rs) are adapted from [Zephyr’s IMX219 driver](https://github.com/zephyrproject-rtos/zephyr/blob/b1f715b45efc9d36f757394d7128609842fdc76c/drivers/video/imx219.c#L118-L140), copyright 2022–2023 Circuit Valley and 2024–2025 tinyVision.ai Inc., under the [Apache License 2.0](third_party/licenses/zephyr.txt).
 
 The [Rust sensor sequencer](crates/driver-camera/src/sensor.rs) retains these settings and their notices
 from Pectin’s C++ camera driver at `fa7c578`.

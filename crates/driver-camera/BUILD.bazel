@@ -44,9 +44,13 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = CAMERA_SRCS + ["src/tests.rs"],
+    srcs = CAMERA_SRCS + [
+        "src/tests.rs",
+        "src/uvc/tests.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
+    visibility = ["//crates/driver-i2c-timing:__pkg__"],
     deps = CAMERA_DEPS,
 )
 
@@ -66,7 +70,6 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:camera_host_cpp",
-        "//tests/drivers:camera_host_rust",
+        "//tests/drivers:camera_native",
     ],
 )

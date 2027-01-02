@@ -163,7 +163,6 @@ filegroup(
         "drivers/display/display_bcm2712.hpp",
         "drivers/display/transfer.hpp",
         "drivers/gpio/header.hpp",
-        "drivers/i2c/designware.hpp",
         "drivers/nvram/nvram_controller.hpp",
         "drivers/power/act_led.hpp",
         "drivers/sensors/fan_rp1.hpp",

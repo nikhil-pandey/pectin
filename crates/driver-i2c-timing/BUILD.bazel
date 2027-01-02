@@ -27,8 +27,8 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        "//tests/drivers:camera_host_cpp",
-        "//tests/drivers:camera_host_rust",
+        "//crates/driver-camera:unit",
+        "//tests/drivers:camera_native",
         "//crates/driver-i2c:unit",
     ],
 )

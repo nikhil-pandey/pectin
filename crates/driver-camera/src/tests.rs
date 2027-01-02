@@ -8,12 +8,22 @@ use std::vec::Vec;
 
 use crate::capture::{Bus, range, stride};
 use crate::i2c::{Master, State, Status};
-use crate::image::Plane;
+use crate::image::{self, Adjustments, Plane, Stats};
 use crate::sensor::{clamp_exposure, gain_register, register_gain, standby};
+use crate::uvc::pump::{Conversion, Frame};
 use crate::uvc::string_descriptor;
 
 #[test]
 fn dw_i2c_framing() {
+    // Standard and fast SCL timing bounds for RP1's 200 MHz system clock.
+    let standard = pectin_driver_i2c_timing::compute(200_000_000, false);
+    let fast = pectin_driver_i2c_timing::compute(200_000_000, true);
+    assert!((801..900).contains(&standard.hcnt));
+    assert!((1101..1200).contains(&standard.lcnt));
+    assert!((151..210).contains(&fast.hcnt));
+    assert!((301..350).contains(&fast.lcnt));
+    assert_eq!(fast.spklen, 10);
+
     // Record IC_DATA_CMD as seen by the controller. Offsets and bits follow
     // drivers/i2c/designware.hpp independently of the Rust master.
     const READ: u32 = 1 << 8;
@@ -135,27 +145,23 @@ fn dw_i2c_framing() {
 }
 
 #[test]
-fn bayer_debayer_nv12() {
+fn bayer_debayer() {
     const WIDTH: usize = 16;
     const HEIGHT: usize = 8;
     let pitch = stride(WIDTH as u32, 10);
     let mut raw = std::vec![0; pitch as usize * HEIGHT];
     let mut y = [0; WIDTH * HEIGHT];
     let mut uv = [0; WIDTH * HEIGHT / 2];
-    let convert = |height, src: &[u8], y: &mut [u8], uv: &mut [u8]| {
-        let stride = NonZeroUsize::new(WIDTH).unwrap();
-        crate::ffi::nv12(
-            src,
-            pitch,
-            WIDTH as u32,
-            height,
-            Plane { data: y, stride },
-            Plane { data: uv, stride },
-        )
+    let mut yuy2 = [0; WIDTH * HEIGHT / 2];
+    let stride = NonZeroUsize::new(WIDTH).unwrap();
+    let plan = Frame {
+        deadline_us: 0,
+        width: WIDTH as u32 / 2,
+        height: HEIGHT as u32 / 2,
+        conversion: Conversion::Half,
     };
 
-    // Expected values from rgb8_to_bt601 in drivers/camera/cam_rp1_regs.hpp.
-    // The C++ fixture also checks the Rust YUY2 output against that calculation.
+    // Independent bytes from rgb8_to_bt601 in cam_rp1_regs.hpp at 3d37d761.
     for ([r, g, b], [luma, u, v]) in [
         ([0, 0, 0], [16, 128, 128]),
         ([255, 255, 255], [235, 128, 128]),
@@ -172,11 +178,59 @@ fn bayer_debayer_nv12() {
             };
             row[..WIDTH / 4 * 5].as_chunks_mut::<5>().0.fill(group);
         }
-        convert(HEIGHT as u32, &raw, &mut y, &mut uv).unwrap();
+        crate::ffi::with_raw10(&raw, pitch, WIDTH as u32, HEIGHT as u32, |frame| {
+            assert!(plan.convert(
+                frame,
+                WIDTH,
+                Plane {
+                    data: &mut yuy2,
+                    stride
+                },
+                Adjustments {
+                    red: 256,
+                    blue: 256,
+                    brightness: 0
+                },
+                &mut Stats::default(),
+            ));
+            image::nv12(
+                frame,
+                WIDTH,
+                Plane {
+                    data: &mut y,
+                    stride,
+                },
+                Plane {
+                    data: &mut uv,
+                    stride,
+                },
+            )
+        })
+        .unwrap();
+        assert_eq!(
+            yuy2.as_chunks::<4>().0,
+            &[[luma, u, luma, v]; WIDTH * HEIGHT / 8]
+        );
         assert_eq!(y, [luma; WIDTH * HEIGHT]);
         assert_eq!(uv.as_chunks::<2>().0, &[[u, v]; WIDTH * HEIGHT / 4]);
     }
-    assert!(convert(3, &raw, &mut y, &mut uv).is_none());
+    assert!(
+        crate::ffi::with_raw10(&raw, pitch, WIDTH as u32, 3, |frame| {
+            image::nv12(
+                frame,
+                WIDTH,
+                Plane {
+                    data: &mut y,
+                    stride,
+                },
+                Plane {
+                    data: &mut uv,
+                    stride,
+                },
+            )
+        })
+        .is_none()
+    );
 }
 
 #[test]
