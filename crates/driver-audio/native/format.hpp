@@ -10,6 +10,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace pectin::platform {
+struct StorageOps;
+struct UncachedDmaRegion;
+}
+
 namespace pectin::hdmi_packets {
 
 // Rates that a sink takes per channel count (2, 6 or 8) and sample size (16, 20 or 24 bits),
@@ -31,9 +36,6 @@ namespace pectin::hdmi_audio {
 inline constexpr uint32_t kMaxChannels = 8;
 inline constexpr uint32_t kBlockFrames = 192;
 inline constexpr uint32_t kRingFrames = 64 * kBlockFrames;
-inline constexpr uint32_t kMaxDmaBytes = kRingFrames * kMaxChannels * sizeof(uint32_t);
-
-inline constexpr uint32_t kDescriptorBytes = 32;
 
 struct StreamFormat {
     uint32_t hz;
@@ -182,7 +184,6 @@ static_assert(sizeof(DmaRoute) == 8 && alignof(DmaRoute) == 4);
 static_assert(offsetof(DmaRoute, dreq) == 0 && offsetof(DmaRoute, config) == 4);
 static_assert(sizeof(StreamFormat) == 8 && alignof(StreamFormat) == 4);
 static_assert(offsetof(StreamFormat, channels) == 4 && offsetof(StreamFormat, bits) == 5);
-static_assert(kMaxDmaBytes == 393216 && kMaxDmaBytes % 32 == 0 && kDescriptorBytes == 32);
 static_assert(kBlockFrames == 192 && kRingFrames == 12288);
 
 extern "C" {
@@ -200,15 +201,15 @@ Deadline pectin_audio_poll(const LinkIo *, const Running *, const uint64_t *base
 bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates *, LpcmRates *) noexcept;
 void pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state) noexcept;
 DmaWindow pectin_audio_window(uint32_t state) noexcept;
-bool pectin_audio_preflight(const LinkIo *) noexcept;
+bool pectin_audio_prepare(const LinkIo *, DmaRoute *, platform::UncachedDmaRegion *,
+                          const platform::StorageOps *, uint32_t revision, uint64_t fifo,
+                          uint32_t request, bool (*setup_irq)() noexcept) noexcept;
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 bool pectin_audio_acknowledge(const LinkIo *) noexcept;
 #endif
 bool pectin_audio_start(const LinkIo *, Running *, Session *, const StartRequest *, const LpcmRates *,
                         uint32_t *ring) noexcept;
 bool pectin_audio_finish(const LinkIo *, Running, Session *, uint32_t config, Action) noexcept;
-bool pectin_audio_describe(const LinkIo *, DmaRoute *, uint32_t revision, uint32_t *ring,
-                           uint64_t physical, uint64_t fifo, uint32_t request, bool interrupt) noexcept;
 bool pectin_audio_clip(uint32_t *ring, const uint8_t *mix, uint8_t *pcm, uint32_t first, uint32_t count,
                        const AudioFormat *format, StreamFormat stream) noexcept;
 void pectin_audio_erase(uint32_t *ring, uint32_t first, uint32_t count) noexcept;

@@ -58,17 +58,21 @@ private:
 
 namespace platform {
 alignas(kHostPageSize) inline uint32_t ring[64 * 192 * 8 + 8]; // Eight channels and the DMA descriptor
+struct StorageOps {
+    uint32_t *address;
+    size_t bytes, alignment;
+    uint64_t physical;
+};
+inline constexpr StorageOps kStorageOps{ring, sizeof(ring), kHostPageSize, 0x200000};
 struct UncachedDmaRegion {
     uint64_t phys{}, uncached_va{};
     bool valid() const noexcept { return phys != 0; }
-    bool alloc(size_t length, size_t alignment) noexcept {
-        assert(length <= sizeof(ring) && alignment == kHostPageSize);
-        phys = 0x200000;
-        uncached_va = reinterpret_cast<uintptr_t>(ring);
-        return true;
-    }
-    void release() noexcept { phys = uncached_va = 0; }
 };
+static_assert(sizeof(StorageOps) == 32 && alignof(StorageOps) == 8);
+static_assert(offsetof(StorageOps, address) == 0 && offsetof(StorageOps, bytes) == 8);
+static_assert(offsetof(StorageOps, alignment) == 16 && offsetof(StorageOps, physical) == 24);
+static_assert(sizeof(UncachedDmaRegion) == 16 && alignof(UncachedDmaRegion) == 8);
+static_assert(offsetof(UncachedDmaRegion, phys) == 0 && offsetof(UncachedDmaRegion, uncached_va) == 8);
 inline void dsb_sy() noexcept {}
 }
 

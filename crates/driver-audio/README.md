@@ -29,7 +29,7 @@ direct atomic reads. The [stream plan](src/stream.rs) decodes the clock, filters
 MAI settings, HDMI InfoFrame and IEC status for a supported stream. Rust also selects the DMA request for
 the chip revision. Startup requires a generation match after all eleven writes. Shutdown counts both stores
 even if a notification arrives immediately after the second one. The
-[native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp) retains the register mappings and pinned buffer.
+[native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp) retains the register mappings and buffer storage.
 
 The display lends [boot sink storage](native/format.hpp) exclusively during capture. Following
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `5dba7249`, Rust checks the EDID and HVS revision and
@@ -71,8 +71,15 @@ both the selected channel and the mapping against its independent register trace
 The [initial ring](src/link/dma.rs) follows `drivers/audio/hdmi_audio_bcm2712.cpp` at `98f2af4b`.
 The D0 override goes only to IOLog. Rust records the selected request before describing the silent
 ring, then publishes the configuration after the system barrier. A failed description skips the
-barrier and configuration write. The native owner releases the idle buffer on that failure. The
+barrier and configuration write. The
 [scripted cases](src/link/tests.rs) now enter through the same initialization routine.
+
+Following `drivers/audio/hdmi_audio_bcm2712.cpp` at `7530025f`, Rust checks the link, DMA channel
+and packet enable bit before pinning the buffer through [IOKit](../kernel-iokit/src/storage_ffi.rs).
+The driver requests 393,216 ring bytes plus the 32-byte descriptor at 16 KiB alignment. Native
+interrupt setup runs only after allocation. A failed description releases the idle allocation.
+After successful setup the driver retains the pin for the boot, even on reset failure. The hosted
+fixture keeps the original exact-size array and page-alignment check without IOKit page rounding.
 
 The [DMA10 transaction](src/link/dma.rs) translates `drivers/audio/stream_transaction.hpp` and the
 channel operations at `948ecf00`. Startup checks the generation between publishing the descriptor and

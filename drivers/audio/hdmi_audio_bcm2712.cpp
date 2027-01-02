@@ -200,16 +200,14 @@ bool prepare() noexcept {
         !g_packet.map(port.packets, kAudioSlotOffset + pectin::packet::group_bytes) ||
         !g_clock.map(kDvpClock, 0x0c) ||
         !g_dma.map(window.address, window.size) ||
-        !g_phy.map(port.phy, kPhyVco + sizeof(uint32_t)) || !g_rm.map(port.rate_manager, kRmOffset + sizeof(uint32_t)) ||
-        !pectin_audio_preflight(&link_io) ||
-        !g_buffer.alloc(kMaxDmaBytes + kDescriptorBytes, kHostPageSize)) return false;
-    setup_dma10_irq();
-    auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
-    if (!pectin_audio_describe(&link_io, &g_route, g_boot.revision, ring, g_buffer.phys,
-                               ring_fifo(), dma_request, g_dma_irq_enabled)) {
-        g_buffer.release();
-        return false;
-    }
+        !g_phy.map(port.phy, kPhyVco + sizeof(uint32_t)) ||
+        !g_rm.map(port.rate_manager, kRmOffset + sizeof(uint32_t))) return false;
+    const auto setup_irq = []() noexcept {
+        setup_dma10_irq();
+        return g_dma_irq_enabled;
+    };
+    if (!pectin_audio_prepare(&link_io, &g_route, &g_buffer, &platform::kStorageOps,
+                              g_boot.revision, ring_fifo(), dma_request, setup_irq)) return false;
     klog("[pectin:audio] HDMI%u %s: DMA10 DREQ=%u FIFO=0x%llx\n",
          g_boot.port, g_controller_compatible, g_route.dreq, static_cast<unsigned long long>(ring_fifo()));
     return true;

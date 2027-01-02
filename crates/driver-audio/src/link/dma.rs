@@ -52,26 +52,60 @@ pub fn window(state: u32) -> Window {
     }
 }
 
-// prepare at 98f2af4b. Preserve the firmware policy bits separately from
-// the five-bit request. Publish the channel config only after the silent
-// ring and the descriptor behind it are visible to DMA10.
-pub fn initialize(
+pub struct Setup {
+    pub revision: u32,
+    pub request: u32,
+    pub fifo: u64,
+}
+
+// Only a freshly allocated, idle buffer may be released on failure. A
+// successful boot pin belongs to the driver even after a failed DMA reset.
+pub struct Pinned<Describe, Release> {
+    pub physical: u64,
+    pub describe: Describe,
+    pub release: Release,
+}
+
+// prepare at 7530025f. Check the live link and idle channel before pinning
+// the ring. Register the interrupt before choosing the descriptor's IRQ bit.
+pub fn prepare<Describe: FnOnce(Dma) -> bool, Release: FnOnce()>(
     io: &impl Registers,
     route: &mut Route,
-    revision: u32,
-    mut dma: Dma,
-    describe: impl FnOnce(Dma) -> bool,
+    setup: Setup,
+    pin: impl FnOnce(usize, usize) -> Option<Pinned<Describe, Release>>,
+    setup_irq: impl FnOnce() -> bool,
     barrier: impl FnOnce(),
 ) -> bool {
+    let link = Link {
+        io,
+        state: io.generation(),
+    };
+    if !link.prepare() {
+        return false;
+    }
+    const DESCRIPTOR_BYTES: usize = size_of::<[u32; 8]>();
+    const _: () = assert!(MAX_BYTES.is_multiple_of(32) && DESCRIPTOR_BYTES == 32);
+    let Some(ring) = pin(MAX_BYTES + DESCRIPTOR_BYTES, 16384) else {
+        return false;
+    };
+    let interrupt = setup_irq();
+    // Preserve the firmware policy bits separately from the five-bit
+    // request. Commit the configuration only after the system barrier.
     let port = io.port();
-    let firmware = dma.request & 31;
-    let selected = stream::dma_route(port, revision, dma.request);
+    let firmware = setup.request & 31;
+    let selected = stream::dma_route(port, setup.revision, setup.request);
     if selected.dreq != firmware {
         diagnostics::override_request(io, port, firmware, selected.dreq);
     }
     route.dreq = selected.dreq;
-    dma.request = selected.dreq;
-    if !describe(dma) {
+    let dma = Dma {
+        physical: ring.physical,
+        fifo: setup.fifo,
+        request: selected.dreq,
+        interrupt,
+    };
+    if !(ring.describe)(dma) {
+        (ring.release)();
         return false;
     }
     barrier();

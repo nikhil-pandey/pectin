@@ -9,14 +9,14 @@ use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::link::{dma, notifications};
 use crate::sink::LpcmRates;
 use crate::stream::Route;
-use crate::transport::{Deadline, Dma, Watchdog};
+use crate::transport::{Deadline, Watchdog};
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 #[cfg(target_os = "none")]
-use pectin_kernel_iokit::Mapping;
+use pectin_kernel_iokit::{Mapping, Operations, UncachedDmaRegion};
 #[cfg(not(target_os = "none"))]
-use scripted::Mapping;
+use scripted::{Mapping, Operations, UncachedDmaRegion};
 
 #[repr(C)]
 struct LinkIo {
@@ -338,50 +338,60 @@ extern "C" fn pectin_audio_window(state: u32) -> dma::Window {
 }
 
 /// # Safety
-/// Retain the HDMI and DMA10 mappings and callbacks for preflight.
-// SAFETY: prepare has mapped both regions before this probe.
+/// Lend the initialized boot route and sole owning, idle or empty region
+/// exclusively. Keep the register mappings and synchronous callbacks live.
+/// The supplied operations must pin an aligned, writable mapping covering
+/// the requested length. IRQ registration must not touch this buffer.
+// SAFETY: The owner maps all seven regions before starting DMA preparation.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_preflight(io: &LinkIo) -> bool {
-    Link {
-        io,
-        state: io.generation(),
-    }
-    .prepare()
-}
-
-/// # Safety
-/// Exclusively lend the initialized boot route and the aligned, writable
-/// mapping of MAX_BYTES followed by a 32-byte descriptor until return.
-/// Supply the permanent audio port and synchronous logging and barrier calls.
-// SAFETY: The owner pins an idle ring and releases it on failure.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_describe(
+unsafe extern "C" fn pectin_audio_prepare(
     io: &LinkIo,
     route: &mut Route,
+    region: &mut UncachedDmaRegion,
+    ops: &Operations,
     revision: u32,
-    base: *mut u32,
-    physical: u64,
     fifo: u64,
     request: u32,
-    interrupt: bool,
+    setup_irq: extern "C" fn() -> bool,
 ) -> bool {
-    let plan = Dma {
-        physical,
+    let setup = dma::Setup {
+        revision,
         fifo,
         request,
-        interrupt,
     };
-    let output = super::Output {
-        ring: &super::RING,
-        base,
-    };
-    dma::initialize(
+    dma::prepare(
         io,
         route,
-        revision,
-        plan,
-        // SAFETY: The native owner lends the exclusive descriptor and ring.
-        |dma| unsafe { output.describe(dma) },
+        setup,
+        |bytes, alignment| {
+            #[cfg(target_os = "none")]
+            // SAFETY: The owner provides the idle region and matching operations.
+            let pinned = unsafe { ops.allocate_uncached(region, bytes, alignment) };
+            #[cfg(not(target_os = "none"))]
+            let pinned = ops.pin(region, bytes, alignment);
+            if !pinned {
+                return None;
+            }
+            let output = super::Output {
+                ring: &super::RING,
+                base: region.address as *mut u32,
+            };
+            Some(dma::Pinned {
+                physical: region.physical,
+                // SAFETY: The pin covers the ring and trailing descriptor.
+                describe: move |dma| unsafe { output.describe(dma) },
+                release: || {
+                    #[cfg(target_os = "none")]
+                    // SAFETY: Only a failed description releases this idle pin.
+                    unsafe {
+                        ops.release_uncached(region)
+                    };
+                    #[cfg(not(target_os = "none"))]
+                    region.release();
+                },
+            })
+        },
+        || setup_irq(),
         || (io.barrier)(),
     )
 }
@@ -497,6 +507,56 @@ unsafe extern "C" fn pectin_audio_finish(
 mod scripted {
     use core::ffi::c_void;
     use core::mem::offset_of;
+
+    // The slot fixture lends its exact-size, page-aligned array. It has
+    // no IOKit descriptor and no page rounding at either end of the ring.
+    #[repr(C)]
+    pub(super) struct Operations {
+        address: *mut u32,
+        bytes: usize,
+        alignment: usize,
+        physical: u64,
+    }
+
+    #[repr(C)]
+    pub(super) struct UncachedDmaRegion {
+        pub(super) physical: u64,
+        pub(super) address: usize,
+    }
+
+    const _: () = {
+        assert!(size_of::<Operations>() == 32 && align_of::<Operations>() == 8);
+        assert!(offset_of!(Operations, address) == 0 && offset_of!(Operations, bytes) == 8);
+        assert!(offset_of!(Operations, alignment) == 16 && offset_of!(Operations, physical) == 24);
+        assert!(size_of::<UncachedDmaRegion>() == 16 && align_of::<UncachedDmaRegion>() == 8);
+        assert!(
+            offset_of!(UncachedDmaRegion, physical) == 0
+                && offset_of!(UncachedDmaRegion, address) == 8
+        );
+    };
+
+    impl Operations {
+        pub(super) fn pin(
+            &self,
+            region: &mut UncachedDmaRegion,
+            bytes: usize,
+            alignment: usize,
+        ) -> bool {
+            if bytes > self.bytes || alignment != self.alignment {
+                return false;
+            }
+            region.physical = self.physical;
+            region.address = self.address as usize;
+            true
+        }
+    }
+
+    impl UncachedDmaRegion {
+        pub(super) fn release(&mut self) {
+            self.physical = 0;
+            self.address = 0;
+        }
+    }
 
     #[repr(C)]
     pub(super) struct Mapping {

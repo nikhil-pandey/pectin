@@ -17,7 +17,7 @@ use crate::format::StreamFormat;
 use crate::loan::Loan;
 use crate::sink::LpcmRates;
 use crate::stream::Route;
-use crate::transport::{Dma, Ring};
+use crate::transport::Ring;
 use core::cell::RefCell;
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -418,27 +418,28 @@ impl Case {
         self.io.get_mut().running = self.running.state;
         self.session = empty_session();
         self.rates = [[0x7f; 3]; 3];
-        assert!(
-            (Link {
-                io: &self.io,
-                state: 1
-            })
-            .prepare()
-        );
-        assert_ne!(*self.word(Bank::Hdmi, CONFIG) & ENABLE, 0);
+        assert_eq!(self.io.generation(), 1);
         let request = self.request();
-        let plan = Dma {
-            physical: PHYSICAL,
+        let setup = dma::Setup {
+            revision: self.chip,
             fifo: request.fifo,
             request: if self.port == 0 { 10 } else { 17 },
-            interrupt: false,
         };
-        assert!(dma::initialize(
+        assert!(dma::prepare(
             &self.io,
             &mut self.route,
-            self.chip,
-            plan,
-            |dma| describe(&mut self.ring, &mut self.buffer, dma),
+            setup,
+            |bytes, alignment| {
+                assert_ne!(*self.io.borrow_mut().word(Bank::Hdmi, CONFIG) & ENABLE, 0);
+                // The original scripted pin checks in hdmi_audio_mock/platform.hpp.
+                assert!(bytes <= size_of_val(self.buffer.as_slice()) && alignment == 16384);
+                Some(dma::Pinned {
+                    physical: PHYSICAL,
+                    describe: |dma| describe(&mut self.ring, &mut self.buffer, dma),
+                    release: || {},
+                })
+            },
+            || false,
             || {},
         ));
     }
