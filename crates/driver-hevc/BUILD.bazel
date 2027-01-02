@@ -17,6 +17,7 @@ HEVC_SRCS = [
     "src/engine.rs",
     "src/ffi.rs",
     "src/identity.rs",
+    "src/interrupt.rs",
     "src/lib.rs",
     "src/probe.rs",
     "src/session.rs",

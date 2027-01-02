@@ -12,6 +12,7 @@ use pectin_platform_firmware::Tree;
 use crate::address::{self, Layout, Mapping, Streams};
 use crate::engine::{self, Health};
 use crate::identity;
+use crate::interrupt::{self, Interrupt};
 use crate::probe;
 use crate::session::{Completion, Picture, Progress, Request};
 use crate::submission::{self, Decode, Job};
@@ -99,6 +100,86 @@ pub unsafe extern "C" fn pectin_hevc_flush(
         // SAFETY: The native monotonic timer stays callable until the poll completes.
         || unsafe { usec() },
     )
+}
+
+#[repr(C)]
+pub struct InterruptBus {
+    read: unsafe extern "C" fn() -> u32,
+    write: unsafe extern "C" fn(u32),
+    sample_entropy: unsafe extern "C" fn(),
+}
+
+const _: () = {
+    assert!(size_of::<InterruptBus>() == 24 && align_of::<InterruptBus>() == 8);
+    assert!(offset_of!(InterruptBus, read) == 0 && offset_of!(InterruptBus, write) == 8);
+    assert!(offset_of!(InterruptBus, sample_entropy) == 16);
+};
+
+impl interrupt::Bus for InterruptBus {
+    fn read(&self) -> u32 {
+        // SAFETY: The native engine retains the live interrupt register.
+        unsafe { (self.read)() }
+    }
+
+    fn write(&self, value: u32) {
+        // SAFETY: The engine owns the line and serializes these writes.
+        unsafe { (self.write)(value) }
+    }
+
+    fn sample_entropy(&self) {
+        // SAFETY: The handler holds the lock. The native APB reads fill
+        // separate result words without accessing the borrowed interrupt.
+        unsafe { (self.sample_entropy)() }
+    }
+}
+
+/// # Safety
+/// Supply live, synchronous, non-throwing device callbacks and exclusive
+/// access to the interrupt controller before registering the handler.
+// SAFETY: hevc_engine.cpp binds the interrupt only after this check succeeds.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_hevc_irq_initialize(bus: &InterruptBus) -> bool {
+    interrupt::initialize(bus)
+}
+
+/// # Safety
+/// Under the line lock, lend the exclusive, initially zeroed interrupt record
+/// and live, non-throwing device callbacks that cannot reenter the line.
+// SAFETY: The native guard spans both arming and issuing the phase trigger.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_hevc_irq_arm(
+    line: &mut Interrupt,
+    bus: &InterruptBus,
+    wanted: u32,
+) -> bool {
+    line.arm(bus, wanted)
+}
+
+/// # Safety
+/// Hold the line lock, lend the exclusive interrupt record and supply live,
+/// non-throwing callbacks. The sample callback may touch only the three
+/// entropy registers and their disjoint result words.
+// SAFETY: The ISR borrows the record only until the native wake-up.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_hevc_irq_acknowledge(
+    line: &mut Interrupt,
+    bus: &InterruptBus,
+    own_source: bool,
+) {
+    line.acknowledge(bus, own_source);
+}
+
+/// # Safety
+/// Lend the exclusive interrupt record and live, non-throwing callbacks
+/// under the same lock as the handler, after the optional native wait.
+// SAFETY: No Rust borrow spans a wait, wake-up or release of the line lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_hevc_irq_finish(
+    line: &mut Interrupt,
+    bus: &InterruptBus,
+    wanted: u32,
+) -> bool {
+    line.finish(bus, wanted)
 }
 
 /// # Safety

@@ -11,6 +11,7 @@ mod address;
 mod engine;
 mod ffi;
 mod identity;
+mod interrupt;
 mod probe;
 mod session;
 mod submission;

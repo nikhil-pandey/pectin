@@ -57,7 +57,6 @@ SOURCES = [
     "vc_mailbox.cpp",
     "cpu_report.cpp",
     "hevc_bus.cpp",
-    "hevc_irq_bus.cpp",
     "hevc_engine.cpp",
     "hevc_service.cpp",
     "rtc_bcm2712.cpp",

@@ -23,6 +23,12 @@ reference and motion availability again. A late failure changes accepted state o
 still the newest writer. Completion and cancellation update the same 16-entry ring. Waiters recheck
 the session after each wake and receive a copy of the last matching nonzero serial.
 
+The [interrupt code](src/interrupt.rs) checks the startup mask and arms, acknowledges and completes each decoder
+phase. It uses the register sequence from `drivers/video/hevc_engine.cpp` and `hevc_irq_bus.cpp` at `a53dcd85`.
+The [native engine](../../drivers/video/hevc_engine.cpp) retains the controller mapping, ordered APB access, EL2
+relay, lock and kernel wait event. Rust borrows the interrupt state only while that lock is held. A missing
+interrupt masks the line and stops the decoder until reboot. A late wake with a valid completion can proceed.
+
 Run `bazelisk test //crates/driver-hevc:tests //crates/hevc-bitstream:tests //crates/hevc-layout:tests`
 for the Rust checks and command workloads.
 The [identity script](../../tests/drivers/run_hevc_identity_tests.sh) supplies local firmware and its mutations

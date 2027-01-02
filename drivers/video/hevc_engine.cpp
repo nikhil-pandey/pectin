@@ -1,6 +1,5 @@
 #include "hevc_engine.hpp"
 #include "hevc_bus.hpp"
-#include "hevc_irq_bus.hpp"
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
 #include "../../crates/driver-hevc/native/engine.hpp"
@@ -15,13 +14,11 @@ using namespace pectin;
 using hw::bus::Reg;
 using hw::bus::read;
 using hw::bus::write;
-namespace irqbus=hw::irqbus;
 constexpr uint32_t operating=(1u<<26)|(1u<<19)|(1u<<16)|(1u<<11)|3u;
 constexpr uint32_t clear_tlb=4u, clearing=128u, shared_busy=4u;
 constexpr uint32_t c0_disabled=0x80000000u, c0_enabled=0x80000001u;
 constexpr uint32_t single=1u<<31, cap=0x8000000fu;
 constexpr uint32_t debug_c0=0x20804774u, misc_c0=0x80003ffcu;
-constexpr uint32_t enabled_hevc=0x44u, latch=0x11u;
 constexpr uint64_t ram_end=16ull<<30;
 constexpr uint64_t phase_limit=500000000ull;    // ns. A picture needs a few ms
 
@@ -130,11 +127,41 @@ bool select(Space &s) noexcept {
 struct Line {
     IOSimpleLock *lock;
     IOService *nub;
-    uint32_t wanted;        // exact word for the running phase, 0 when idle
-    bool triggered,pending,broken;
-    uint32_t value,consumed,count,status;
+    Interrupt irq;
+    uint32_t consumed,count,status;
     uint64_t began,ended;
 } line;
+MmioRegion controller;
+
+// The mailbox owns the APB mapping. Complete each store before starting the
+// next register transaction, including the final trigger under the line lock.
+void issue(volatile uint32_t *base,hfe_write word) noexcept {
+    __asm__ volatile("dsb sy" ::: "memory");
+    base[word.reg/4]=word.value;
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+uint32_t read_apb(unsigned offset) noexcept {
+    const uint32_t value=apb[offset/4];
+    __asm__ volatile("dmb ld" ::: "memory");
+    return value;
+}
+constexpr InterruptBus interrupt_bus{
+    []() noexcept { return controller.rd32(0); },
+    [](uint32_t value) noexcept { controller.wr32(0,value); },
+    []() noexcept {
+        line.consumed=read_apb(116);
+        line.count=read_apb(112);
+        line.status=read_apb(56);
+    },
+};
+bool enable_relay() noexcept {
+    register uint64_t x0 __asm__("x0")=0x77770008ull;
+    register uint64_t x1 __asm__("x1")=130u;
+    register uint64_t x2 __asm__("x2")=1u;
+    __asm__ volatile("hvc #0" : "+r"(x0) : "r"(x1),"r"(x2) : "memory");
+    return x0==0;
+}
+
 struct Guard {
     bool on;
     Guard() noexcept : on(kpi_ml_set_interrupts_enabled(false)) { kpi_IOSimpleLockLock(line.lock); }
@@ -144,23 +171,9 @@ void isr(OSObject *,void *,IOService *nub,int source) noexcept {
     uint64_t now=0;
     kpi_clock_get_uptime(&now);
     kpi_IOSimpleLockLock(line.lock);
-    const uint32_t value=irqbus::read();
-    // Acknowledge only our own latches and leave everything masked until the
-    // next arm. Any other bit, a second or an unasked interrupt is final.
-    irqbus::write(value&latch);
-    if (irqbus::read() || source || nub!=line.nub || line.pending || !line.triggered ||
-        !line.wanted || value!=line.wanted) line.broken=true;
-    if (!line.broken && line.wanted==0x45u) {
-        line.consumed=irqbus::apb(apb,116);
-        line.count=irqbus::apb(apb,112);
-        line.status=irqbus::apb(apb,56);
-    }
-    line.value=value;
+    pectin_hevc_irq_acknowledge(&line.irq,&interrupt_bus,!source && nub==line.nub);
     line.ended=now;
-    line.triggered=false;
-    line.wanted=0;
-    line.pending=true;
-    (void)kpi_thread_wakeup_prim(&line.pending,true,kThreadAwakened);
+    (void)kpi_thread_wakeup_prim(&line.irq.pending,true,kThreadAwakened);
     kpi_IOSimpleLockUnlock(line.lock);
 }
 bool bind() noexcept {
@@ -168,47 +181,34 @@ bool bind() noexcept {
     if (!entry) return false;
     line.nub=static_cast<IOService *>(kpi_OSMetaClassBase_metaCast(entry,"IOService"));
     line.lock=kpi_IOSimpleLockAlloc();
-    if (!line.nub || !line.lock || !irqbus::map_once()) return false;
-    // Exact C0 startup word, then the two-way mask test. No source is foreign.
-    if (irqbus::read()!=0x444444u || irqbus::read()!=0x444444u) return false;
-    irqbus::write(0);
-    if (irqbus::read() || irqbus::read()) return false;
-    irqbus::write(enabled_hevc);
-    const auto on=irqbus::read();
-    irqbus::write(0);
-    if (on!=enabled_hevc || irqbus::read()) return false;
+    if (!line.nub || !line.lock || (!controller.valid() && !controller.map(0x1000840000ull,0x1000)))
+        return false;
+    if (!pectin_hevc_irq_initialize(&interrupt_bus)) return false;
     // The handler and its state are static and stay registered until reboot.
     return kpi_IOService_registerInterrupt(line.nub,0,reinterpret_cast<OSObject *>(line.nub),isr,nullptr)==kIOReturnSuccess &&
-        kpi_IOService_enableInterrupt(line.nub,0)==kIOReturnSuccess && irqbus::relay(true);
+        kpi_IOService_enableInterrupt(line.nub,0)==kIOReturnSuccess && enable_relay();
 }
 // Writes one phase, starts it and sleeps until its interrupt.
 bool phase(const hfe_write *w,unsigned n,uint32_t wanted) noexcept {
-    for (unsigned i=0;i<n-1;++i) irqbus::issue(apb,w[i].reg,w[i].value);
+    for (unsigned i=0;i<n-1;++i) issue(apb,w[i]);
     uint64_t limit=0,now=0;
     kpi_nanoseconds_to_absolutetime(phase_limit,&limit);
     bool block=false;
     {
         Guard g;
-        if (line.broken || line.pending || line.triggered || line.wanted || irqbus::read()) return false;
-        irqbus::write(enabled_hevc);
-        if (irqbus::read()!=enabled_hevc) { irqbus::write(0); return false; }
-        line.wanted=wanted;
-        line.triggered=true;
+        if (!pectin_hevc_irq_arm(&line.irq,&interrupt_bus,wanted)) return false;
         kpi_clock_get_uptime(&now);
         line.began=now;
-        irqbus::issue(apb,w[n-1].reg,w[n-1].value);
+        issue(apb,w[n-1]);
     }
     const uint64_t deadline=now+limit;
     {
         Guard g;
-        if (!line.pending) block=kpi_assert_wait_deadline(&line.pending,kThreadUnint,deadline)==kThreadWaiting;
+        if (!line.irq.pending) block=kpi_assert_wait_deadline(&line.irq.pending,kThreadUnint,deadline)==kThreadWaiting;
     }
     if (block) (void)kpi_thread_block(nullptr);
     Guard g;
-    // A late wake-up is not a timeout. Only a missing interrupt is.
-    if (!line.pending) { irqbus::write(0); line.broken=true; line.wanted=0; return false; }
-    line.pending=false;
-    return !line.broken && line.value==wanted;
+    return pectin_hevc_irq_finish(&line.irq,&interrupt_bus,wanted);
 }
 uint32_t micros(uint64_t from,uint64_t to) noexcept {
     uint64_t ns=0;
@@ -251,7 +251,7 @@ bool start() noexcept {
     MUST(read(Reg::debug)==debug_c0 && read(Reg::misc)==misc_c0 && !read(Reg::control) && !read(Reg::shoot));
     MUST(!read(Reg::root) && !read(Reg::illegal) && !read(Reg::start));
     MUST(read(Reg::cap)==0xfffu && read(Reg::end)==0xfffu && read(Reg::shared)==c0_disabled);
-    MUST(irqbus::apb(apb,60)==0x202u);
+    MUST(read_apb(60)==0x202u);
     MUST(bind());
     // Enable translation with an empty root table: nothing is reachable.
     write(Reg::misc,misc_c0&~single);
@@ -289,7 +289,7 @@ Ran run(Space &s,const hfe_write (&one)[HFE_PHASE1_WRITES],const hfe_write (&two
     if (!mbox::hevc_clocks_live() || !fit()) { MUST(mbox::hevc_clocks_owned()); return Ran::refused; }
     MUST(peaceful() && translating());
     MUST(select(s));
-    MUST(irqbus::apb(apb,60)==0x202u);
+    MUST(read_apb(60)==0x202u);
     MUST(phase(one,HFE_PHASE1_WRITES,0x45u));
     const uint64_t began=line.began;
     t.entropy=micros(line.began,line.ended);
