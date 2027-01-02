@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -17,18 +18,30 @@ BLUETOOTH_SRCS = [
     "src/worker.rs",
 ]
 
-rust_static_library(
-    name = "driver-bluetooth",
+BLUETOOTH_DEPS = [
+    "//crates/driver-serial-stream",
+    "//crates/kernel-iokit:registration",
+    "//crates/platform-bcm2712:aon",
+    "//crates/platform-firmware",
+    "//crates/platform-mailbox-channel",
+]
+
+rust_library(
+    name = "startup",
     srcs = BLUETOOTH_SRCS,
     crate_name = "pectin_driver_bluetooth",
     edition = "2024",
-    deps = [
-        "//crates/driver-serial-stream",
-        "//crates/kernel-iokit:registration",
-        "//crates/platform-bcm2712:aon",
-        "//crates/platform-firmware",
-        "//crates/platform-mailbox-channel",
-    ],
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = BLUETOOTH_DEPS,
+)
+
+rust_static_library(
+    name = "driver-bluetooth",
+    srcs = BLUETOOTH_SRCS,
+    crate_features = ["native"],
+    crate_name = "pectin_driver_bluetooth",
+    edition = "2024",
+    deps = BLUETOOTH_DEPS,
 )
 
 rust_test(
@@ -45,13 +58,7 @@ rust_test(
         "//crates/driver-wifi:__pkg__",
     ],
     edition = "2024",
-    deps = [
-        "//crates/driver-serial-stream",
-        "//crates/kernel-iokit:registration",
-        "//crates/platform-bcm2712:aon",
-        "//crates/platform-firmware",
-        "//crates/platform-mailbox-channel",
-    ],
+    deps = BLUETOOTH_DEPS,
 )
 
 rust_clippy_test(

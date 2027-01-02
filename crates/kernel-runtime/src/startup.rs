@@ -1,16 +1,17 @@
-//! Startup decisions from kernel/runtime/root_search.cpp.
+//! Startup decisions from kernel/runtime/root_search.cpp at 164adca9.
 #![forbid(unsafe_code)]
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 /// Consume the single discovery attempt before the native boot argument query.
-pub fn take_discovery(pending: &mut bool) -> bool {
-    core::mem::take(pending)
+pub fn take_discovery(pending: &AtomicBool) -> bool {
+    pending.swap(false, Ordering::Relaxed)
 }
 
 pub fn board_enabled(present: bool, enabled: i32) -> bool {
     present && enabled == 1
 }
 
-#[repr(C)]
 pub struct RootActions {
     pub report_media: bool,
     pub publish_uuid: bool,
@@ -28,7 +29,7 @@ pub fn root_actions(has_name: bool, capacity: u32, status: i32) -> RootActions {
     }
 }
 
-// display::ScanoutResult values checked by native/startup_policy.hpp.
+// display::ScanoutResult values checked by display_bcm2712.cpp.
 const OK: u32 = 0;
 const UNAVAILABLE: u32 = 1;
 const BAD_STATE: u32 = 3;

@@ -63,7 +63,6 @@ static_assert(static_cast<uint8_t>(UidSource::BoardOtp) == 2);
 
 extern "C" const BoardKeys *pectin_keystore_init(const mbox::property::Channel *, uint32_t *revision,
                                                   bool (*prepare)() noexcept,
-                                                  bool (*ethernet)(uint8_t *) noexcept,
-                                                  void (*log)(const char *, const uint64_t *, size_t)) noexcept;
+                                                  bool (*ethernet)(uint8_t *) noexcept) noexcept;
 
 } // namespace pectin::keystore

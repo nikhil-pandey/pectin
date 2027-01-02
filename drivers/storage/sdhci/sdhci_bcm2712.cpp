@@ -49,6 +49,8 @@ namespace {
 
 inline constexpr uint64_t kSdhciPhys       = 0x1000fff000ULL;
 inline constexpr uint64_t kGioAonPhys      = aon_gpio::kPhys;
+// The ACT bank starts before SD in kernel-runtime/src/services.rs.
+static_assert(kGioAonPhys == 0x107d517c00ULL && kHostPageSize == 16384);
 inline constexpr uint64_t kBlockSize = card::sector;
 inline constexpr size_t   kDmaBufBytes = card::dmaBytes;
 inline constexpr uint32_t kMaxAdmaDescs    = 128u;

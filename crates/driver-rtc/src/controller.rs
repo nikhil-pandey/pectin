@@ -232,9 +232,7 @@ unsafe fn retire_previous_clocks(replacement: Object) {
 /// # Safety
 /// Call from serialized board startup. Supply the boot-lifetime mailbox when
 /// ready, an optional charging voltage and the selected IORTC method indices.
-// SAFETY: root_search.cpp checks each index against the release's slot count.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_rtc_register(
+pub unsafe fn register(
     channel: Option<&'static Channel>,
     charge: Option<&u32>,
     slots: &[u32; 9],

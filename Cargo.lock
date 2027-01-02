@@ -433,12 +433,25 @@ dependencies = [
 name = "pectin-kernel-keystore"
 version = "0.1.0"
 dependencies = [
+ "pectin-kernel-iokit",
  "pectin-platform-mailbox-channel",
 ]
 
 [[package]]
 name = "pectin-kernel-runtime"
 version = "0.1.0"
+dependencies = [
+ "pectin-driver-bluetooth",
+ "pectin-driver-ethernet",
+ "pectin-driver-nvram",
+ "pectin-driver-power",
+ "pectin-driver-rtc",
+ "pectin-driver-sensors",
+ "pectin-kernel-iokit",
+ "pectin-kernel-keystore",
+ "pectin-platform-mailbox-channel",
+ "pectin-platform-rp1",
+]
 
 [[package]]
 name = "pectin-platform-bcm2712"

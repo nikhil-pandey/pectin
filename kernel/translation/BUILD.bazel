@@ -1,10 +1,5 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
-exports_files(
-    ["kept_sites.h"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 cc_library(
     name = "x86_float",
     testonly = True,

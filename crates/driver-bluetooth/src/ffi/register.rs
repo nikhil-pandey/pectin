@@ -143,7 +143,7 @@ unsafe fn install(service: *mut Service, slots: &[u32; 16]) -> bool {
             log!(c"[pectin:bluetooth] Failed to clone IORS232SerialStreamSync vtable\n");
             return false;
         }
-        // root_search.cpp supplies checked address-point indices from the
+        // kernel-runtime supplies checked address-point indices from the
         // generated release table, in this order. Each method has XNU's ABI.
         for (slot, method) in [
             (meta, get_meta as *const ()),
@@ -301,10 +301,10 @@ unsafe extern "C" fn bring_up(context: Object) {
     }
 }
 
-// SAFETY: The one-time discovery path supplies the boot-lifetime channel,
-// native board callbacks and the selected release's checked slot sequence.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bluetooth_register(
+/// # Safety
+/// The one-time discovery path supplies the boot-lifetime channel,
+/// native board callbacks and the selected release's checked slot sequence.
+pub unsafe fn register(
     channel: &'static Channel,
     revision: extern "C" fn() -> u32,
     ethernet: unsafe extern "C" fn(*mut u8) -> bool,

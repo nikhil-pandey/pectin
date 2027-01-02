@@ -81,7 +81,6 @@ SOURCES = [
     "cyw43455_debug.cpp",
     "aes_accel.cpp",
     "sysinfo_pi5.cpp",
-    "root_search.cpp",
 ]
 
 NATIVE_WIFI_SOURCES = (
@@ -262,6 +261,46 @@ def gen_pwrbtn_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
         print(progress.decode())
     (build / "pwrbtn_kpi_addrs.ld").write_bytes(addresses)
     (build / "pwrbtn_kpi_slots.hpp").write_bytes(header)
+
+
+# Preserve the method order consumed by each startup owner. Use exactly
+# the profile checked by bindings.py for both synthetic and device links.
+STARTUP_TABLES = {
+    "pci": (
+        "kVtableSlotsIOService", "kSlotDtorD1", "kSlotDtorD0", "kSlotGetMetaClass",
+        "kSlotMatchPropertyTableScore", "kSlotMatchPropertyTable",
+    ),
+    "rtc": (
+        "kVtableSlotsIORTC", "kSlotDtorD0", "kSlotDtorD1", "kSlotGetMetaClass",
+        "kSlotRtcGetGMTTimeOfDay", "kSlotRtcSetGMTTimeOfDay", "kSlotRtcGetUTCTimeOfDay",
+        "kSlotRtcSetUTCTimeOfDay", "kSlotRtcSetAlarmEnable",
+    ),
+    "nvram": (
+        "kVtableSlotsIONVRAMController", "kSlotDtorD0", "kSlotDtorD1", "kSlotGetMetaClass",
+        "kSlotNvramSync", "kSlotNvramRead", "kSlotNvramWrite",
+    ),
+    "serial": (
+        "kVtableSlotsIORS232SerialStreamSync", "kSlotGetMetaClass", "kSlotFree", "kSlotSerAttach",
+        "kSlotSerAcquirePort", "kSlotSerReleasePort", "kSlotSerSetState", "kSlotSerGetState",
+        "kSlotSerWatchState", "kSlotSerNextEvent", "kSlotSerExecuteEvent", "kSlotSerRequestEvent",
+        "kSlotSerEnqueueEvent", "kSlotSerDequeueEvent", "kSlotSerEnqueueData", "kSlotSerDequeueData",
+    ),
+}
+
+
+def startup_tables() -> str:
+    values = bindings.constants(bindings.PROFILE["tables"])
+    if values["kSlotMetaClassAlloc"] != 21 or values["kVtableSlotsOSMetaClass"] != 30:
+        raise ValueError("Unexpected startup OSMetaClass layout")
+    lines = [". = ALIGN(4);"]
+    lengths = {"pci": 6, "rtc": 9, "nvram": 7, "serial": 16}
+    for name, fields in STARTUP_TABLES.items():
+        slots = [values[field] for field in fields]
+        if len(slots) != lengths[name] or any(index >= slots[0] for index in slots[1:]):
+            raise ValueError(f"Invalid {name} startup method list")
+        lines.append(f"pectin_startup_{name} = .;")
+        lines.append(" ".join(f"LONG({value})" for value in slots))
+    return "\n    ".join(lines)
 
 
 def link_rust_object(archive: Path, exports: list[str], obj: Path) -> None:
@@ -592,7 +631,17 @@ SKYWALK_IMPORTS = frozenset({
     "kpi_SkywalkTxQueue_enqueuePackets",
 })
 KERNEL_IMPORTS = {
+    "kernel-keystore": frozenset({"kpi_IOLog"}),
     "kernel-runtime": frozenset({
+        "kpi_IOFindBSDRoot",
+        "kpi_IOMallocData",
+        "kpi_OSKextLoadKextWithIdentifier",
+        "kpi_OSKext_sKextLock",
+        "kpi_PE_parse_boot_argn",
+        "pectin_addon_slot",
+        "pectin_ethernet_hooks",
+        "pectin_kept_sites",
+        *(f"pectin_startup_{name}" for name in STARTUP_TABLES),
         "kpi_PE_get_default",
         "kpi_proc_selfname",
         "kpi_sysctl_handle_int",
@@ -611,17 +660,62 @@ KERNEL_IMPORTS = {
 }
 
 
+# These Rust libraries share a single kernel-runtime archive. Startup calls
+# their Rust APIs, while native callers can still select their other methods.
+STARTUP_OWNERS = (
+    "driver-bluetooth", "driver-ethernet", "driver-nvram", "driver-power",
+    "driver-rtc", "driver-sensors", "kernel-keystore", "platform-rp1",
+)
+
+
+def check_startup_owners(archive: Path, exports: list[str], build: Path, callers: list[Path]) -> frozenset[str]:
+    """Check each owner in isolation using the actual startup and native references."""
+    symbols = subprocess.check_output(["llvm-nm", "-g", "--format=posix", archive], text=True)
+    definitions = {name: set() for name in STARTUP_OWNERS}
+    startup = set()
+    provided = set()
+    owner = None
+    for line in symbols.splitlines():
+        if line.endswith(":"):
+            # Archive members begin with crate_name[-metadata]. No Rust
+            # mangling or codegen unit number is part of this interface.
+            owner = line.partition(".")[0].partition("-")[0].removeprefix("pectin_").replace("_", "-")
+        elif line:
+            symbol, kind, *_ = line.split()
+            if kind == "U" and owner == "kernel-runtime":
+                startup.add(symbol)
+            elif kind != "U":
+                provided.add(symbol)
+                if owner in definitions:
+                    definitions[owner].add(symbol)
+
+    # Only genuine Pectin C++ services provided by these translation units
+    # may satisfy the startup bindings. Keep all KPI imports explicit.
+    native = subprocess.check_output(["llvm-nm", "-jg", "--defined-only", *callers], text=True)
+    services = {name for name in native.splitlines() if name.startswith("_ZN6pectin")}
+    expected = KERNEL_IMPORTS["kernel-runtime"] | (startup & services)
+    direct = startup - provided
+    if direct != expected:
+        raise ValueError(f"Unexpected direct startup imports in {archive}: {sorted(direct ^ expected)}")
+    for name, defined in definitions.items():
+        roots = startup & defined
+        if not roots:
+            raise ValueError(f"No direct Rust startup caller for {name}")
+        inspection = build / f"{name.replace('-', '_')}_startup.o"
+        link_rust_object(archive, sorted(roots | defined.intersection(exports)), inspection)
+        check_rust_object(inspection, KERNEL_IMPORTS[name])
+        expected |= KERNEL_IMPORTS[name]
+    return expected
+
+
 def build_rust_objects(
     root: Path, build: Path, callers: list[Path], *, synthetic: bool, native_wifi: bool
 ) -> list[Path]:
     """Link and inspect the Rust entry points used by this driver configuration."""
     crates = (
-        "driver-audio", "driver-bluetooth", "driver-camera", "driver-display", "driver-ethernet",
-        "driver-gpio", "driver-gpu", "driver-hevc", "driver-i2c", "driver-nvme", "driver-nvram",
-        "driver-power", "driver-rtc", "driver-sdhci", "driver-sensors", "driver-serial", "driver-spi",
-        "driver-storage", "driver-usb", "driver-wifi",
-        "kernel-iokit", "kernel-keystore", "kernel-runtime",
-        "platform-bcm2712", "platform-mailbox", "platform-rp1",
+        "driver-audio", "driver-camera", "driver-display", "driver-gpio", "driver-gpu", "driver-hevc",
+        "driver-i2c", "driver-nvme", "driver-sdhci", "driver-serial", "driver-spi", "driver-storage",
+        "driver-usb", "driver-wifi", "kernel-iokit", "kernel-runtime", "platform-bcm2712", "platform-mailbox",
     )
     # The native Wi-Fi and diagnostic builds use different subsets of the ABI.
     # Keep host-only exports out of both. Never select a compiler helper as a root.
@@ -630,8 +724,8 @@ def build_rust_objects(
         name for name in undefined.splitlines()
         if name.startswith("pectin_") or name in REGISTRATION_WRAPPERS
     }
-    # XNU enters this sysctl handler directly. It has no native driver caller.
-    imports.add("pectin_hv_vmm_present_hook")
+    # Both kernel entry points are reached directly from XNU.
+    imports.update({"pectin_find_bsd_root", "pectin_hv_vmm_present_hook"})
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--symlink_prefix=build/kernel/bazel-",
@@ -657,6 +751,8 @@ def build_rust_objects(
             "llvm-objcopy", *(f"--keep-global-symbol={symbol}" for symbol in exports), obj,
         ], check=True)
         expected = KERNEL_IMPORTS.get(crate, frozenset())
+        if crate == "kernel-runtime":
+            expected = check_startup_owners(archive, exports, build, callers)
         if crate == "driver-wifi" and native_wifi:
             expected |= SKYWALK_IMPORTS | WCL_IMPORTS
         check_rust_object(obj, expected)
@@ -837,6 +933,7 @@ SECTIONS {{
   .rodata : ALIGN(16) {{
     KEEP(*(.rodata.apple_usb_msi_frame))
     *(.rodata*)
+    {startup_tables()}
   }}
   _ro_end = .;
 

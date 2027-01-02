@@ -27,13 +27,13 @@ pub unsafe extern "C" fn pectin_led_discover(tree: Tree<'_>) -> Config {
 }
 
 #[repr(C)]
-struct Hardware {
+pub struct Hardware {
     activity: Activity,
     map: unsafe extern "C" fn(&IoPages, usize) -> bool,
 }
 
 #[repr(u8)]
-enum Startup {
+pub enum Startup {
     Failed,
     Input,
     Running,
@@ -119,11 +119,11 @@ unsafe extern "C" fn blink(arg: *mut c_void) {
     );
 }
 
-// SAFETY: Board discovery runs once before SD starts. It supplies exclusive
-// hardware storage and a valid shared lock slot. The mapped bank, callbacks
-// and activity record outlive all SD operations and the dedicated thread.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_led_start(
+/// # Safety
+/// Board discovery runs once before SD starts. It supplies exclusive
+/// hardware storage and a valid shared lock slot. The mapped bank, callbacks
+/// and activity record outlive all SD operations and the dedicated thread.
+pub unsafe fn start_led(
     config: Config,
     hardware: *mut Hardware,
     physical: u64,

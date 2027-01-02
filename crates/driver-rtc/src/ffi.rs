@@ -58,7 +58,7 @@ pub(crate) unsafe fn output<'a>(
     unsafe { core::slice::from_raw_parts_mut(buf, cap) }
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The kernel cannot unwind. Trap without accessing memory and

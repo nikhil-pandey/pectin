@@ -18,3 +18,5 @@ mod sha256;
 
 #[cfg(native_nvstore_host)]
 mod nvstore_host;
+
+pub use ffi::identity::init;

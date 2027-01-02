@@ -40,7 +40,7 @@ unsafe extern "C" {
     pub(super) fn pectin_nv_ean_write(owner: Object, key: u32, buf: Object, len: u32) -> i32;
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The kernel cannot unwind. Trap without accessing memory and

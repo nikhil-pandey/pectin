@@ -2,11 +2,6 @@ load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/scanout_policy.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 DISPLAY_SRCS = [
     "src/ddc.rs",
     "src/ddc/discovery.rs",

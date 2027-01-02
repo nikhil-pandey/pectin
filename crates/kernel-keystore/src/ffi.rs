@@ -288,7 +288,7 @@ pub unsafe extern "C" fn pectin_keystore_plan_erase(
     journal::plan_erase(fields(images), key)
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The kernel cannot unwind. Trap again if resumed. The driver link

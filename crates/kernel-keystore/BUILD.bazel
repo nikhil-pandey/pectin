@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -27,12 +28,27 @@ KEYSTORE_SRCS = [
     "src/sha256.rs",
 ]
 
-rust_static_library(
-    name = "kernel-keystore",
+KEYSTORE_DEPS = ["//crates/platform-mailbox-channel"] + select({
+    "@platforms//os:none": ["//crates/kernel-iokit:registration"],
+    "//conditions:default": [],
+})
+
+rust_library(
+    name = "startup",
     srcs = KEYSTORE_SRCS,
     crate_name = "pectin_kernel_keystore",
     edition = "2024",
-    deps = ["//crates/platform-mailbox-channel"],
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = KEYSTORE_DEPS,
+)
+
+rust_static_library(
+    name = "kernel-keystore",
+    srcs = KEYSTORE_SRCS,
+    crate_features = ["native"],
+    crate_name = "pectin_kernel_keystore",
+    edition = "2024",
+    deps = KEYSTORE_DEPS,
 )
 
 rust_static_library(

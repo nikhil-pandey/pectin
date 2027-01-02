@@ -28,3 +28,6 @@ mod firmware;
 mod msi;
 #[cfg(target_os = "none")]
 mod service;
+
+#[cfg(target_os = "none")]
+pub use service::{base, initialize, provider};

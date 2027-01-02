@@ -1,16 +1,18 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/startup_policy.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
-RUNTIME_SRCS = [
-    "src/ffi.rs",
-    "src/lib.rs",
+SHARED_SRCS = [
+    "src/addon.rs",
+    "src/discovery.rs",
     "src/startup.rs",
     "src/vmm_identity.rs",
+]
+
+RUNTIME_SRCS = SHARED_SRCS + [
+    "src/ffi.rs",
+    "src/lib.rs",
+    "src/services.rs",
 ]
 
 rust_static_library(
@@ -18,7 +20,21 @@ rust_static_library(
     srcs = RUNTIME_SRCS,
     crate_name = "pectin_kernel_runtime",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
+    deps = select({
+        "@platforms//os:none": [
+            "//crates/driver-bluetooth:startup",
+            "//crates/driver-ethernet:startup",
+            "//crates/driver-nvram:startup",
+            "//crates/driver-power:startup",
+            "//crates/driver-rtc:startup",
+            "//crates/driver-sensors:startup",
+            "//crates/kernel-iokit:registration",
+            "//crates/kernel-keystore:startup",
+            "//crates/platform-mailbox-channel",
+            "//crates/platform-rp1:startup",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 _APPLE_SILICON = [
@@ -26,20 +42,17 @@ _APPLE_SILICON = [
     "@platforms//os:macos",
 ]
 
-# Both archives contain the real Rust startup policy. The Mach-O entry and
-# service doubles are available only when linking the native startup probe.
+# Build the real startup sequence with scripted providers in a fresh process
+# for each workload and an empty or installed executable Mach-O slot.
 [
-    rust_static_library(
+    rust_binary(
         name = "startup_host" + suffix,
         testonly = True,
-        srcs = [
-            "src/ffi.rs",
-            "src/startup.rs",
+        srcs = SHARED_SRCS + [
             "src/startup_host.rs",
             "src/startup_host/addon.rs",
             "src/startup_host/native.rs",
             "src/startup_host/services.rs",
-            "src/vmm_identity.rs",
         ],
         crate_features = features,
         crate_name = "startup_host" + suffix,

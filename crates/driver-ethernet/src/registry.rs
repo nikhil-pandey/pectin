@@ -341,14 +341,11 @@ unsafe fn publish_interface(
 /// a live RP1 provider or null and the verified 26B131 counts and indices.
 /// The MAC and power callbacks run synchronously. XNU calls the installed
 /// shutdown and ifnet methods directly for the lifetime of the boot.
-// SAFETY: eth_rp1_macb.cpp supplies the four matching function pointers
-// and checks every index against the corresponding table before linking.
 #[cold]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ethernet_register(
+pub unsafe fn register_timesync(
     provider: Object,
     slots: &[u32; 12],
-    get_mac: unsafe extern "C" fn(*mut [u8; 6]) -> bool,
+    get_mac: unsafe extern "C" fn(*mut u8) -> bool,
     join_power: unsafe extern "C" fn(Object) -> bool,
     shutdown: unsafe extern "C" fn(Object, u32),
     ifnet: unsafe extern "C" fn(*const c_void) -> Object,
@@ -394,7 +391,7 @@ unsafe extern "C" fn pectin_ethernet_register(
 
     let mut mac = [0; 6];
     // SAFETY: The driver copies the available MAC into the six-byte buffer.
-    let mac = unsafe { get_mac(&mut mac) }.then_some(&mac);
+    let mac = unsafe { get_mac(mac.as_mut_ptr()) }.then_some(&mac);
     // SAFETY: Each object has its own fresh, correctly sized storage and
     // matching table. The controller must publish before its interface.
     unsafe {

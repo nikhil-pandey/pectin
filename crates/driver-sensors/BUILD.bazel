@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -20,18 +21,27 @@ SENSOR_SRCS = [
 SENSOR_DEPS = [
     "//crates/driver-gpu:report",
     "//crates/kernel-io-pages",
-    "//crates/kernel-iokit:dma",
     "//crates/platform-firmware",
     "//crates/platform-mailbox-channel",
 ]
 
-rust_static_library(
-    name = "driver-sensors",
+rust_library(
+    name = "startup",
     srcs = SENSOR_SRCS,
     crate_name = "pectin_driver_sensors",
     edition = "2024",
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = SENSOR_DEPS + ["//crates/kernel-iokit:registration"],
+)
+
+rust_static_library(
+    name = "driver-sensors",
+    srcs = SENSOR_SRCS,
+    crate_features = ["native"],
+    crate_name = "pectin_driver_sensors",
+    edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = SENSOR_DEPS,
+    deps = SENSOR_DEPS + ["//crates/kernel-iokit:dma"],
 )
 
 rust_test(
@@ -40,7 +50,7 @@ rust_test(
     srcs = SENSOR_SRCS + ["src/fan/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = SENSOR_DEPS,
+    deps = SENSOR_DEPS + ["//crates/kernel-iokit:dma"],
 )
 
 rust_clippy_test(

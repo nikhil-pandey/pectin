@@ -16,3 +16,6 @@ mod ring;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(target_os = "none")]
+pub use registry::register_timesync;

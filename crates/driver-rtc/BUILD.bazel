@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -12,15 +13,27 @@ RTC_SRCS = [
     "src/mailbox.rs",
 ]
 
-rust_static_library(
-    name = "driver-rtc",
+RTC_DEPS = [
+    "//crates/kernel-iokit:registration",
+    "//crates/platform-mailbox-channel",
+]
+
+rust_library(
+    name = "startup",
     srcs = RTC_SRCS,
     crate_name = "pectin_driver_rtc",
     edition = "2024",
-    deps = [
-        "//crates/kernel-iokit:registration",
-        "//crates/platform-mailbox-channel",
-    ],
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = RTC_DEPS,
+)
+
+rust_static_library(
+    name = "driver-rtc",
+    srcs = RTC_SRCS,
+    crate_features = ["native"],
+    crate_name = "pectin_driver_rtc",
+    edition = "2024",
+    deps = RTC_DEPS,
 )
 
 rust_test(

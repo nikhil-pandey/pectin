@@ -322,6 +322,7 @@ bool init() noexcept {
 
 bool is_ready() noexcept { return g.ready; }
 uint32_t cached_board_revision() noexcept { return g.board_rev; }
+uint32_t *board_revision_slot() noexcept { return &g.board_rev; }
 
 bool hevc_clocks_owned() noexcept {
     const bool is_bcm2712 = ((g.board_rev & (1u << 23)) != 0u) && (((g.board_rev >> 12) & 0xfu) == 4u);
@@ -841,6 +842,6 @@ bool latest_pmic(uint64_t *out_uv, uint64_t *out_ua) noexcept {
 namespace pectin::keystore {
 const BoardKeys &init() noexcept {
     return *pectin_keystore_init(&mbox::kChannel, &mbox::g.board_rev, mbox::prepare,
-                                 eth::get_mac_address, pectin_darwin_iolog_tramp);
+                                 eth::get_mac_address);
 }
 } // namespace pectin::keystore

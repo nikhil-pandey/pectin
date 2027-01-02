@@ -160,9 +160,7 @@ unsafe extern "C" fn get_meta(_: *const c_void) -> *const c_void {
 /// # Safety
 /// Call on the serialized board discovery path, supplying the selected
 /// IONVRAMController table length and its six verified method slots.
-// SAFETY: root_search.cpp uses the generated release-specific constants.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_nvram_register(
+pub unsafe fn register(
     count: u32,
     d0: u32,
     d1: u32,

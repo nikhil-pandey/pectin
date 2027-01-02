@@ -1,6 +1,6 @@
 //! Apple silicon startup workload from tests/drivers/startup_host_test.cpp at 90a38f77.
 //! Each process gets one discovery opportunity and four calls to the actual
-//! kernel/runtime/root_search.cpp entry, including successful and failed retries.
+//! Rust root lookup, including successful and failed retries.
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
@@ -9,13 +9,11 @@ use std::cell::RefCell;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-// Link the production startup policy into the same archive as this workload.
-mod ffi;
+mod addon;
+mod discovery;
 mod startup;
 mod vmm_identity;
 
-#[path = "startup_host/addon.rs"]
-mod addon;
 #[path = "startup_host/native.rs"]
 mod native;
 #[path = "startup_host/services.rs"]
@@ -45,8 +43,11 @@ fn expect(trace: &[&str]) {
     });
 }
 
-fn run(argument: &str) {
-    SCENARIO.set(argument.to_owned()).unwrap();
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let argument = args.next().unwrap();
+    assert!(args.next().is_none());
+    SCENARIO.set(argument.clone()).unwrap();
     RESULT.store(17, Ordering::Relaxed);
     assert_eq!(native::search(true, 32), 17);
     let enabled = matches!(scenario(), "normal" | "unavailable");

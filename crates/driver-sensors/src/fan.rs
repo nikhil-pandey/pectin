@@ -22,7 +22,7 @@ pub(crate) struct Step {
 
 #[repr(C)]
 #[cfg_attr(test, derive(Default))]
-pub(crate) struct Config {
+pub struct Config {
     pub(crate) route: u8,
     pub(crate) tach: bool,
     pub(crate) valid: bool,

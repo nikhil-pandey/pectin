@@ -23,7 +23,7 @@ pub(crate) enum Trigger {
 }
 
 #[repr(u8)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) enum Start {
     #[default]
     Off,
@@ -32,11 +32,11 @@ pub(crate) enum Start {
 }
 
 #[repr(C)]
-#[derive(Default)]
-pub(crate) struct Config {
+#[derive(Clone, Copy, Default)]
+pub struct Config {
     pub(crate) valid: bool,
     pub(crate) active_low: bool,
-    pub(crate) pin: u8,
+    pub pin: u8,
     pub(crate) trigger: Trigger,
     pub(crate) start: Start,
 }

@@ -25,9 +25,6 @@
 
 namespace pectin::eth {
 
-extern "C" bool pectin_ethernet_register(IOService *, const uint32_t (*)[12], decltype(&get_mac_address),
-                                         decltype(&power::join), void (*)(void *, uint32_t) noexcept,
-                                         void *(*)(const void *) noexcept) noexcept;
 extern "C" void pectin_ethernet_publish_mac(const uint8_t mac[6]) noexcept;
 extern "C" void pectin_ethernet_publish_link(bool up, uint32_t speed_mbps) noexcept;
 
@@ -1316,30 +1313,41 @@ bool get_mac_address(uint8_t out_mac[6]) noexcept {
     return true;
 }
 
-bool register_timesync_stub() noexcept {
-    static_assert(kpi::kSlotMetaClassAlloc == 21 && kpi::kVtableSlotsOSMetaClass == 30);
-    static constexpr uint32_t slots[] = {
+// The two installed methods need live MAC state. XNU calls them directly.
+// The startup path borrows this immutable record before the MAC worker starts.
+struct EthernetHooks {
+    uint32_t slots[12];
+    decltype(&power::join) join;
+    void (*shutdown)(void *, uint32_t) noexcept;
+    void *(*ifnet)(const void *) noexcept;
+};
+static_assert(sizeof(EthernetHooks) == 72 && offsetof(EthernetHooks, join) == 48);
+static_assert(offsetof(EthernetHooks, shutdown) == 56 && offsetof(EthernetHooks, ifnet) == 64);
+
+extern "C" constexpr EthernetHooks pectin_ethernet_hooks = {
+    {
         kpi::kVtableSlotsIOService, kpi::kVtableSlotsIOEthernetInterface,
         kpi::kSlotDtorD1, kpi::kSlotDtorD0, kpi::kSlotGetMetaClass, kpi::kSlotSystemWillShutdown,
         kpi::kSlotEthIsPrimary, kpi::kSlotEthIsRegistered, kpi::kSlotEthGetController,
         kpi::kSlotEthGetNamePrefix, kpi::kSlotEthGetUnitNumber, kpi::kSlotEthGetIfnet,
-    };
-    static_assert([] {
-        for (unsigned i = 2; i < 12; ++i) {
-            if (i < 6 && slots[i] >= slots[0]) return false;
-            if (i != 5 && slots[i] >= slots[1]) return false;
-        }
-        return true;
-    }());
-    // These two methods need live MAC state. XNU calls them directly.
-    return pectin_ethernet_register(rp1::provider(), &slots, get_mac_address, power::join,
-        [](void *self, uint32_t specifier) noexcept {
-            if (power::stopping(specifier)) shutdown();
-            kpi_IOService_systemWillShutdown(static_cast<IOService *>(self), specifier);
-        },
-        [](const void *) noexcept -> void * {
-            return (g_drv && g_drv->online) ? static_cast<void *>(g_drv->ifp) : nullptr;
-        });
-}
+    },
+    power::join,
+    [](void *self, uint32_t specifier) noexcept {
+        if (power::stopping(specifier)) shutdown();
+        kpi_IOService_systemWillShutdown(static_cast<IOService *>(self), specifier);
+    },
+    [](const void *) noexcept -> void * {
+        return (g_drv && g_drv->online) ? static_cast<void *>(g_drv->ifp) : nullptr;
+    },
+};
+static_assert(kpi::kSlotMetaClassAlloc == 21 && kpi::kVtableSlotsOSMetaClass == 30);
+static_assert([] {
+    const auto &slots = pectin_ethernet_hooks.slots;
+    for (unsigned i = 2; i < 12; ++i) {
+        if (i < 6 && slots[i] >= slots[0]) return false;
+        if (i != 5 && slots[i] >= slots[1]) return false;
+    }
+    return true;
+}());
 
 }  // namespace pectin::eth

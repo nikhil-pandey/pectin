@@ -1,14 +1,27 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
+NVRAM_SRCS = [
+    "src/bank.rs",
+    "src/controller.rs",
+    "src/ffi.rs",
+    "src/lib.rs",
+]
+
+rust_library(
+    name = "startup",
+    srcs = NVRAM_SRCS,
+    crate_name = "pectin_driver_nvram",
+    edition = "2024",
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = ["//crates/kernel-iokit:registration"],
+)
+
 rust_static_library(
     name = "driver-nvram",
-    srcs = [
-        "src/bank.rs",
-        "src/controller.rs",
-        "src/ffi.rs",
-        "src/lib.rs",
-    ],
+    srcs = NVRAM_SRCS,
+    crate_features = ["native"],
     crate_name = "pectin_driver_nvram",
     edition = "2024",
     deps = ["//crates/kernel-iokit:registration"],

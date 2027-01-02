@@ -2,7 +2,7 @@
 
 The [controller](src/controller.rs) replaces the controller in `drivers/nvram` at `47c71a1b`. The Pi has
 no Apple VM host device. macOS needs a registered IONVRAMController before it publishes the IONVRAM
-resource. The [startup path](../../kernel/runtime/root_search.cpp) supplies the target's generated
+resource. The [startup path](../kernel-runtime/src/discovery.rs) supplies the target's generated
 virtual method indices and calls registration between the RTC and storage drivers.
 
 Registration copies the firmware bank from `/chosen` after validating its size. The service, class,

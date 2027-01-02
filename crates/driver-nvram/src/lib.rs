@@ -10,3 +10,5 @@ extern crate std;
 mod bank;
 mod controller;
 mod ffi;
+
+pub use controller::register;

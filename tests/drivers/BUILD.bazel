@@ -46,57 +46,18 @@ _STORAGE_COPTS = _KPI_COPTS + [
     "-Iplatform/bcm2712",
 ]
 
-# Compile the actual entry point against the driver's declarations and
-# link the Rust workload with either the empty or installed add-on slot.
-[
-    cc_binary(
-        name = "startup_host_rust" + suffix,
-        testonly = True,
-        srcs = [
-            "//:kernel/runtime/root_search.cpp",
-            "//:platform/bcm2712/cooling.hpp",
-            "//crates/driver-sensors:native/cooling_policy.hpp",
-            "//:startup_headers",
-            "//crates/driver-display:native/scanout_policy.hpp",
-            "//crates/driver-power:native/button_policy.hpp",
-            "//crates/driver-power:native/led_policy.hpp",
-            "//crates/platform-firmware:native/tree.hpp",
-            "//crates/kernel-runtime:native/startup_policy.hpp",
-            "//drivers/gpu:completion.hpp",
-            "//drivers/gpu:v3d71_hw.hpp",
-            "//drivers/gpu:v3d_service.hpp",
-            "//kernel/translation:kept_sites.h",
-        ] + _KPI_HEADERS,
-        copts = _STORAGE_COPTS + [
-            "-Idrivers/audio",
-            "-Idrivers/camera",
-            "-Idrivers/gpio",
-            "-Idrivers/gpu",
-            "-Idrivers/power",
-            "-Idrivers/sensors",
-            "-Idrivers/wifi",
-        ],
-        target_compatible_with = _APPLE_SILICON,
-        deps = [
-            "//crates/kernel-runtime:startup_host" + suffix,
-            "//drivers/gpu:jobs",
-        ],
-    )
-    for suffix in ["", "_addon"]
-]
-
 sh_test(
     name = "startup_rust",
     size = "small",
     srcs = ["run_startup_tests.sh"],
     args = [
         "--binaries",
-        "$(rootpath :startup_host_rust)",
-        "$(rootpath :startup_host_rust_addon)",
+        "$(rootpath //crates/kernel-runtime:startup_host)",
+        "$(rootpath //crates/kernel-runtime:startup_host_addon)",
     ],
     data = [
-        ":startup_host_rust",
-        ":startup_host_rust_addon",
+        "//crates/kernel-runtime:startup_host",
+        "//crates/kernel-runtime:startup_host_addon",
     ],
     target_compatible_with = _APPLE_SILICON,
     visibility = ["//crates/kernel-runtime:__pkg__"],

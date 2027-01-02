@@ -179,7 +179,7 @@ pub unsafe extern "C" fn pectin_rp1_resolve(header: &mut Header) {
     header.config.resolve();
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The kernel cannot unwind. Trap without touching memory and trap

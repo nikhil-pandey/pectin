@@ -17,7 +17,7 @@ macro_rules! log {
 
 mod boot;
 mod port;
-mod register;
+pub(crate) mod register;
 mod uart;
 
 use core::mem::{align_of, offset_of, size_of};
@@ -52,7 +52,7 @@ const _: () = {
     assert!(Publication::WithChip as u8 == 2);
 };
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The kernel cannot unwind. Trap without accessing memory and

@@ -133,7 +133,7 @@ static mut STORAGE: MaybeUninit<Fan> = MaybeUninit::uninit();
 static SERVICE: AtomicPtr<Fan> = AtomicPtr::new(ptr::null_mut());
 
 fn service() -> Option<&'static Fan> {
-    // SAFETY: Only pectin_fan_init publishes a fully initialized, permanent
+    // SAFETY: Only start_fan publishes a fully initialized, permanent
     // instance. All subsequent writes are to State under its IOLock.
     unsafe { SERVICE.load(Ordering::Acquire).as_ref() }
 }
@@ -229,7 +229,7 @@ static mut GPU: Option<Reporter> = None;
 /// # Safety
 /// Supply the boot-owned V3D counters and service exactly once before
 /// launching the fan worker, as required by Reporter::new.
-// SAFETY: root_search calls register_service once before pectin_fan_init.
+// SAFETY: BSD discovery calls register_service once before start_fan.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_sensor_start_gpu(sources: &'static Sources) {
     let slot = &raw mut GPU;
@@ -263,9 +263,7 @@ unsafe extern "C" fn worker(arg: *mut c_void) {
 /// Call once during board discovery, before service publication. Keep the
 /// configuration, mailbox and AVS mapping valid for boot. Supply RP1's
 /// enumerated BAR or zero. Native calls must not unwind.
-// SAFETY: root_search.cpp starts this after boot device, mailbox and RP1 setup.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_fan_init(
+pub unsafe fn start_fan(
     config: &'static Config,
     mailbox: &'static Channel,
     avs: &'static Mapping,

@@ -225,9 +225,7 @@ unsafe fn publish(state: *mut State, slots: &[u32; 6]) -> bool {
 
 /// # Safety
 /// Run on the serialized startup path with 26B131's validated slot list.
-// SAFETY: root_search.cpp checks both table lengths and every index.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_rp1_initialize(slots: &[u32; 6]) {
+pub unsafe fn initialize(slots: &[u32; 6]) {
     if !STATE.load(Ordering::Acquire).is_null() {
         return;
     }
@@ -261,6 +259,10 @@ unsafe extern "C" fn pectin_rp1_initialize(slots: &[u32; 6]) {
 // SAFETY: Native consumers receive only the immutable enumerated BAR1.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_rp1_base() -> u64 {
+    base()
+}
+
+pub fn base() -> u64 {
     let state = STATE.load(Ordering::Acquire);
     if state.is_null() {
         return 0;
@@ -272,6 +274,10 @@ extern "C" fn pectin_rp1_base() -> u64 {
 // SAFETY: Native consumers receive a borrowed permanent IOService or null.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_rp1_provider() -> Object {
+    provider()
+}
+
+pub fn provider() -> Object {
     let state = STATE.load(Ordering::Acquire);
     if state.is_null() {
         return ptr::null_mut();

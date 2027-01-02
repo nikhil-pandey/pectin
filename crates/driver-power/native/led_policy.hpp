@@ -32,7 +32,6 @@ struct Config {
     Start start;
 };
 
-enum class Startup : uint8_t { failed, input, running, unsupported };
 struct Hardware {
     aon_gpio::Activity activity;
     bool (*map)(const IoPages *, size_t) noexcept;
@@ -48,6 +47,5 @@ static_assert(unsigned(Trigger::none) == 0 && unsigned(Trigger::on) == 1 && unsi
               unsigned(Trigger::heartbeat) == 3 && unsigned(Trigger::timer) == 4 && unsigned(Trigger::other) == 5);
 static_assert(unsigned(Start::off) == 0 && unsigned(Start::on) == 1 && unsigned(Start::keep) == 2);
 extern "C" Config pectin_led_discover(firmware::Tree) noexcept;
-extern "C" Startup pectin_led_start(Config, Hardware *, uint64_t physical, uint64_t page_mask) noexcept;
 
 } // namespace pectin::led

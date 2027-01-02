@@ -7,8 +7,17 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+#[cfg(target_os = "none")]
+mod addon;
+#[cfg(target_os = "none")]
+mod discovery;
+#[cfg(target_os = "none")]
 mod ffi;
+#[cfg(target_os = "none")]
+mod services;
+#[cfg(any(target_os = "none", test))]
 mod startup;
+#[cfg(any(target_os = "none", test))]
 mod vmm_identity;
 
 #[cfg(test)]

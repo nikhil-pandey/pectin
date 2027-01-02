@@ -1,6 +1,6 @@
 //! Board acquisition and cache publication from keystore_identity.cpp at 33de758c.
 
-use core::ffi::{CStr, c_char};
+use core::ffi::CStr;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::sync::atomic::{AtomicBool, Ordering};
 use pectin_platform_mailbox_channel::Channel;
@@ -18,22 +18,17 @@ const _: () = {
 static READY: AtomicBool = AtomicBool::new(false);
 static mut KEYS: MaybeUninit<BoardKeys> = MaybeUninit::uninit();
 
-type Log = unsafe extern "C" fn(*const c_char, *const u64, usize);
-
 /// # Safety
 /// The serial board startup path must complete the first call before AES
 /// registration permits concurrent readers. No provider may reenter during
 /// acquisition. Lend the revision cache exclusively on that first call and
 /// retain the initialized channel and synchronous callbacks for the call.
-// SAFETY: The native board supplies a property channel, boot-owned
-// revision and the Darwin logging bridge.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_keystore_init(
+pub unsafe fn init(
     channel: &Channel,
     revision: *mut u32,
     prepare: extern "C" fn() -> bool,
     ethernet: unsafe extern "C" fn(*mut u8) -> bool,
-    log: Log,
+    report: unsafe fn(&CStr, &[u64]),
 ) -> *const BoardKeys {
     let collect = |input: &mut HardwareInputs| {
         // SAFETY: Only the first call reaches the boot-owned revision.
@@ -49,17 +44,32 @@ pub unsafe extern "C" fn pectin_keystore_init(
             },
         );
     };
-    let report = |format: &CStr, args: &[u64]| {
-        let data = if args.is_empty() {
-            core::ptr::null()
-        } else {
-            args.as_ptr()
-        };
-        // SAFETY: The logger consumes the format and argument slice synchronously.
-        unsafe { log(format.as_ptr(), data, args.len()) };
-    };
-    // SAFETY: The native entry requires serialized startup before any readers.
-    unsafe { initialize(collect, report) }
+    // SAFETY: Startup is serialized before any readers. The logger receives
+    // each static format and its matching stack words for one synchronous call.
+    unsafe { initialize(collect, |format, words| report(format, words)) }
+}
+
+#[cfg(target_os = "none")]
+// SAFETY: Native AES and journal callers share the same permanent board cache.
+// The mailbox supplies its boot-owned revision location and both providers.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_keystore_init(
+    channel: &Channel,
+    revision: *mut u32,
+    prepare: extern "C" fn() -> bool,
+    ethernet: unsafe extern "C" fn(*mut u8) -> bool,
+) -> *const BoardKeys {
+    // SAFETY: Startup serializes acquisition. The logger borrows only the
+    // matching static format and initialized words for this synchronous call.
+    unsafe {
+        init(
+            channel,
+            revision,
+            prepare,
+            ethernet,
+            pectin_kernel_iokit::log_words,
+        )
+    }
 }
 
 /// # Safety

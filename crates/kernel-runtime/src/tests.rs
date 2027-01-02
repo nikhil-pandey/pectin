@@ -13,23 +13,23 @@ fn discovery_and_root_retries() {
         (true, 0, false),
         (true, 2, false),
     ] {
-        let mut pending = true;
-        assert!(take_discovery(&mut pending));
+        let pending = core::sync::atomic::AtomicBool::new(true);
+        assert!(take_discovery(&pending));
         assert_eq!(board_enabled(present, enabled), discover);
 
         // A failed lookup can still supply a name for store verification.
         let failed = root_actions(true, 32, 17);
         assert!(failed.report_media && !failed.publish_uuid && !failed.start_services);
 
-        assert!(!take_discovery(&mut pending));
+        assert!(!take_discovery(&pending));
         let selected = root_actions(true, 32, 0);
         assert!(selected.report_media && selected.publish_uuid && selected.start_services);
 
-        assert!(!take_discovery(&mut pending));
+        assert!(!take_discovery(&pending));
         let unnamed = root_actions(false, 32, 0);
         assert!(!unnamed.report_media && !unnamed.publish_uuid && unnamed.start_services);
 
-        assert!(!take_discovery(&mut pending));
+        assert!(!take_discovery(&pending));
         let empty = root_actions(true, 0, -1);
         assert!(!empty.report_media && !empty.publish_uuid && !empty.start_services);
     }

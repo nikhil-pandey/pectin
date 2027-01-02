@@ -19,7 +19,7 @@ mod pmic_ffi;
 #[cfg(test)]
 mod tests;
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 #[allow(unsafe_code, reason = "Freestanding kernel panic trap")]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
@@ -27,3 +27,6 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // trap again if resumed. The driver build rejects reachable panic code.
     unsafe { core::arch::asm!("2: brk #0", "b 2b", options(noreturn, nostack)) }
 }
+
+pub use led::Config as LedConfig;
+pub use led_ffi::{Hardware as LedHardware, Startup as LedStartup, start_led};

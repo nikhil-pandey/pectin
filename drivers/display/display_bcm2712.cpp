@@ -126,6 +126,18 @@ static constexpr display_link::Device session{
 
 namespace pectin::display {
 
+static_assert(static_cast<uint32_t>(ScanoutResult::kOk) == 0);
+static_assert(static_cast<uint32_t>(ScanoutResult::kUnavailable) == 1);
+static_assert(static_cast<uint32_t>(ScanoutResult::kBusy) == 2);
+static_assert(static_cast<uint32_t>(ScanoutResult::kBadState) == 3);
+static_assert(sizeof(addon_host) == 64 && alignof(addon_host) == 8);
+static_assert(offsetof(addon_host, bytes) == 0 && offsetof(addon_host, name) == 8);
+static_assert(offsetof(addon_host, kext_lock) == 16 && offsetof(addon_host, scanout_view) == 24);
+static_assert(offsetof(addon_host, scanout_target) == 32 && offsetof(addon_host, scanout_flip) == 40);
+static_assert(offsetof(addon_host, scanout_release) == 48 && offsetof(addon_host, monitor) == 56);
+static_assert(sizeof(addon_scanout) == 64 && alignof(addon_scanout) == 8);
+static_assert(offsetof(addon_scanout, width) == 8 && offsetof(addon_scanout, flip) == 20);
+
 namespace {
 
 static_assert(kHostPageSize > 0u && (kHostPageSize & (kHostPageSize - 1u)) == 0u);

@@ -17,3 +17,5 @@ mod mailbox;
 
 #[cfg(test)]
 mod tests;
+
+pub use controller::register;

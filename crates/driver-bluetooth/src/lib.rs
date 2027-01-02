@@ -18,3 +18,5 @@ mod worker;
 
 #[cfg(test)]
 mod tests;
+
+pub use ffi::register::register;

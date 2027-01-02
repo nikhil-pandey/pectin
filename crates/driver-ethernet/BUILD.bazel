@@ -1,5 +1,6 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -44,15 +45,27 @@ ETHERNET_SRCS = [
     "src/ring/queues.rs",
 ]
 
-rust_static_library(
-    name = "driver-ethernet",
+ETHERNET_DEPS = select({
+    "@platforms//os:none": ["//crates/kernel-iokit:registration"],
+    "//conditions:default": [],
+})
+
+rust_library(
+    name = "startup",
     srcs = ETHERNET_SRCS,
     crate_name = "pectin_driver_ethernet",
     edition = "2024",
-    deps = select({
-        "@platforms//os:none": ["//crates/kernel-iokit:registration"],
-        "//conditions:default": [],
-    }),
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = ETHERNET_DEPS,
+)
+
+rust_static_library(
+    name = "driver-ethernet",
+    srcs = ETHERNET_SRCS,
+    crate_features = ["native"],
+    crate_name = "pectin_driver_ethernet",
+    edition = "2024",
+    deps = ETHERNET_DEPS,
 )
 
 rust_test(

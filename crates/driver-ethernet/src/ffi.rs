@@ -61,7 +61,7 @@ pub extern "C" fn pectin_ethernet_changes(
     interface::changes(running, promiscuous, flags)
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The kernel cannot unwind. Trap without accessing memory and

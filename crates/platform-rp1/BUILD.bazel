@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -27,16 +28,28 @@ RP1_DEPS = [
     "//crates/platform-pcie",
 ]
 
-rust_static_library(
-    name = "platform-rp1",
+RP1_DRIVER_DEPS = RP1_DEPS + select({
+    "@platforms//os:none": ["//crates/kernel-iokit:registration"],
+    "//conditions:default": [],
+})
+
+rust_library(
+    name = "startup",
     srcs = RP1_SRCS,
     crate_name = "pectin_platform_rp1",
     edition = "2024",
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = RP1_DRIVER_DEPS,
+)
+
+rust_static_library(
+    name = "platform-rp1",
+    srcs = RP1_SRCS,
+    crate_features = ["native"],
+    crate_name = "pectin_platform_rp1",
+    edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = RP1_DEPS + select({
-        "@platforms//os:none": ["//crates/kernel-iokit:registration"],
-        "//conditions:default": [],
-    }),
+    deps = RP1_DRIVER_DEPS,
 )
 
 # No driver objects, KPI imports or post-MMU services enter the boot image.

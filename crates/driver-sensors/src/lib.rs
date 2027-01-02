@@ -13,3 +13,6 @@ mod fan_driver;
 mod ffi;
 mod smc;
 mod smc_ffi;
+
+pub use fan::Config as FanConfig;
+pub use fan_driver::start_fan;

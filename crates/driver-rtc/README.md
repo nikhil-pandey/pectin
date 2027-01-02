@@ -3,7 +3,7 @@
 The [clock policy](src/clock.rs) and [mailbox protocol](src/mailbox.rs) serve the
 [IORTC controller](src/controller.rs) from `drivers/rtc/rtc_bcm2712.cpp` at `d5565395`.
 Each eight-word frame goes directly to the [shared VideoCore channel](../platform-mailbox-channel/README.md).
-The [startup path](../../kernel/runtime/root_search.cpp) lends the permanent channel, optional charging
+The [startup path](../kernel-runtime/src/discovery.rs) lends the permanent channel, optional charging
 voltage and the target's IORTC method slots. An unready mailbox suppresses the register diagnostic.
 After a failed exchange the logger sees any partial reply after the mailbox lock is released.
 

@@ -1,0 +1,230 @@
+//! Boot-owned service records and Darwin interfaces for macOS 26B131.
+#![allow(
+    unsafe_code,
+    reason = "Native providers, startup lifetimes and XNU calls"
+)]
+
+use core::ffi::{c_char, c_void};
+
+use pectin_driver_power::{LedConfig, LedHardware, LedStartup};
+use pectin_driver_sensors::FanConfig;
+use pectin_kernel_iokit::Mapping;
+use pectin_platform_mailbox_channel::Channel;
+
+pub(super) use pectin_kernel_iokit::log_words as log;
+
+// SAFETY: These are the freestanding Itanium symbols and primitive or
+// borrowed arguments called by kernel/runtime/root_search.cpp at 164adca9.
+// All providers are built without exceptions and keep boot-owned data live.
+unsafe extern "C" {
+    #[link_name = "_ZN6pectin7bootdev4initEv"]
+    pub(super) fn boot();
+    #[link_name = "_ZN6pectin6header7prepareEv"]
+    pub(super) fn prepare();
+    #[link_name = "_ZN6pectin6header5startEv"]
+    pub(super) fn pins();
+    #[link_name = "_ZN6pectin3eth16prepare_boot_macEv"]
+    pub(super) fn mac();
+    #[link_name = "_ZN6pectin3aes16register_serviceEv"]
+    pub(super) fn aes() -> bool;
+    #[link_name = "_ZN6pectin4mbox4initEv"]
+    pub(super) fn mailbox() -> bool;
+    #[link_name = "_ZN6pectin7sysinfo7publishEv"]
+    pub(super) fn board();
+    #[link_name = "_ZN6pectin7nvstore4initEv"]
+    pub(super) fn store();
+    #[link_name = "_ZN6pectin5sdhci16register_serviceEv"]
+    pub(super) fn sd() -> bool;
+    #[link_name = "_ZN6pectin4nvme13register_nvmeEv"]
+    pub(super) fn nvme() -> bool;
+    #[link_name = "_ZN6pectin3v3d4initEv"]
+    pub(super) fn gpu() -> bool;
+    #[link_name = "_ZN6pectin7v3d_svc16register_serviceEv"]
+    pub(super) fn accelerator() -> bool;
+    #[link_name = "_ZN6pectin7display16register_displayEv"]
+    pub(super) fn display() -> bool;
+    #[link_name = "_ZN6pectin3eth17register_ethernetEv"]
+    pub(super) fn ethernet() -> bool;
+    #[link_name = "_ZN6pectin4wifi5probeEv"]
+    pub(super) fn wifi();
+    #[link_name = "_ZN6pectin6pwrbtn5startEv"]
+    pub(super) fn button() -> bool;
+    #[link_name = "_ZN6pectin3smc5startEv"]
+    pub(super) fn smc() -> bool;
+    #[link_name = "_ZN6pectin5sdhci20root_device_resolvedEv"]
+    pub(super) fn release();
+    #[link_name = "_ZN6pectin10hdmi_audio15register_deviceEv"]
+    pub(super) fn audio();
+    #[link_name = "_ZN6pectin3cam4initEv"]
+    pub(super) fn camera() -> bool;
+    #[link_name = "_ZN6pectin7bootdev13root_resolvedEPKc"]
+    pub(super) fn resolved(path: *const c_char) -> u64;
+    #[link_name = "_ZN6pectin7nvstore11verify_rootEmPKc"]
+    pub(super) fn verify(id: u64, path: *const c_char);
+    #[link_name = "_ZN6pectin7bootdev17publish_boot_uuidEm"]
+    pub(super) fn uuid(id: u64);
+    #[link_name = "_ZN6pectin7bootdev12activity_ledEv"]
+    fn activity_led() -> &'static LedConfig;
+    #[link_name = "_ZN6pectin3led8hardwareE"]
+    static mut HARDWARE: LedHardware;
+    #[link_name = "_ZN6pectin7bootdev7coolingEv"]
+    fn cooling() -> &'static FanConfig;
+    #[link_name = "_ZN6pectin7bootdev21rtc_charge_microvoltsERj"]
+    fn charge(voltage: &mut u32) -> bool;
+    #[link_name = "_ZN6pectin4mbox8is_readyEv"]
+    fn ready() -> bool;
+    #[link_name = "_ZN6pectin4mbox13board_channelEv"]
+    fn channel() -> &'static Channel;
+    #[link_name = "_ZN6pectin4mbox11avs_mappingEv"]
+    fn avs() -> &'static Mapping;
+    #[link_name = "_ZN6pectin4mbox21cached_board_revisionEv"]
+    safe fn revision() -> u32;
+    #[link_name = "_ZN6pectin4mbox19board_revision_slotEv"]
+    fn revision_slot() -> *mut u32;
+    #[link_name = "_ZN6pectin4mbox7prepareEv"]
+    safe fn prepare_mailbox() -> bool;
+    #[link_name = "_ZN6pectin3eth15get_mac_addressEPh"]
+    fn address(output: *mut u8) -> bool;
+    static pectin_ethernet_hooks: EthernetHooks;
+
+    #[link_name = "kpi_PE_parse_boot_argn"]
+    pub(super) fn parse(key: *const c_char, value: *mut c_void, size: i32) -> i32;
+    #[link_name = "kpi_IOFindBSDRoot"]
+    pub(super) fn lookup(
+        name: *mut c_char,
+        capacity: u32,
+        device: *mut u32,
+        flags: *mut u32,
+    ) -> i32;
+    #[link_name = "kpi_OSKextLoadKextWithIdentifier"]
+    pub(super) fn load(id: *const c_char) -> i32;
+    #[link_name = "kpi_IOMallocData"]
+    pub(super) fn allocate(size: usize) -> *mut c_void;
+
+    // The linker emits one aligned word in .data and each verified
+    // method list in .rodata from the release-specific binding profile.
+    static mut pectin_kept_sites: *mut u64;
+    static pectin_startup_pci: [u32; 6];
+    static pectin_startup_rtc: [u32; 9];
+    static pectin_startup_nvram: [u32; 7];
+    static pectin_startup_serial: [u32; 16];
+}
+
+#[repr(C)]
+struct EthernetHooks {
+    slots: [u32; 12],
+    join: unsafe extern "C" fn(*mut c_void) -> bool,
+    shutdown: unsafe extern "C" fn(*mut c_void, u32),
+    ifnet: unsafe extern "C" fn(*const c_void) -> *mut c_void,
+}
+
+const _: () = {
+    assert!(size_of::<EthernetHooks>() == 72);
+    assert!(core::mem::offset_of!(EthernetHooks, join) == 48);
+    assert!(core::mem::offset_of!(EthernetHooks, shutdown) == 56);
+    assert!(core::mem::offset_of!(EthernetHooks, ifnet) == 64);
+};
+
+pub(super) unsafe fn publish_sites(sites: *mut u64) {
+    // SAFETY: The linker places this writable, aligned word at the start
+    // of driver data. Preserve the single ARM64 release store consumed
+    // across the EL1 boundary after the entire table is initialized.
+    unsafe {
+        core::arch::asm!(
+            "stlr {value}, [{slot}]",
+            value = in(reg) sites,
+            slot = in(reg) &raw mut pectin_kept_sites,
+            options(nostack, preserves_flags),
+        );
+    }
+}
+
+pub(super) unsafe fn rp1() {
+    // SAFETY: Discovery runs once with the linker-checked IOService slots.
+    unsafe { pectin_platform_rp1::initialize(&pectin_startup_pci) }
+}
+
+pub(super) unsafe fn sync() -> bool {
+    // SAFETY: The native driver supplies permanent callbacks and validates
+    // the slot list before linking. The MAC worker has not started yet.
+    unsafe {
+        let hooks = &pectin_ethernet_hooks;
+        pectin_driver_ethernet::register_timesync(
+            pectin_platform_rp1::provider(),
+            &hooks.slots,
+            address,
+            hooks.join,
+            hooks.shutdown,
+            hooks.ifnet,
+        )
+    }
+}
+
+pub(super) unsafe fn keys() {
+    // SAFETY: This is the initial, serialized acquisition. AES and journal
+    // readers reach the same cache only after this operation has returned.
+    unsafe {
+        pectin_kernel_keystore::init(channel(), revision_slot(), prepare_mailbox, address, log);
+    }
+}
+
+pub(super) unsafe fn led() {
+    // SAFETY: The firmware record and bank live throughout boot. No SD
+    // operation has accessed the activity record yet. Logging borrows
+    // only static formats and the one indicated unsigned GPIO number.
+    unsafe {
+        let config = *activity_led();
+        let result =
+            pectin_driver_power::start_led(config, &raw mut HARDWARE, 0x10_7d51_7c00, 16_384 - 1);
+        if matches!(result, LedStartup::Input) {
+            log(
+                c"[pectin:led] ACT pin %u is not an output, leaving it alone\n",
+                &[config.pin.into()],
+            );
+        }
+        if matches!(result, LedStartup::Unsupported) {
+            log(
+                c"[pectin:led] ACT trigger not supported, keeping its default state\n",
+                &[],
+            );
+        }
+        if matches!(result, LedStartup::Failed | LedStartup::Input) {
+            log(c"[pectin:led] ACT LED left as the firmware set it\n", &[]);
+        }
+    }
+}
+
+pub(super) unsafe fn rtc() -> bool {
+    // SAFETY: The board channel is permanent. The optional charge is
+    // consumed synchronously and the linker checks the IORTC slots.
+    unsafe {
+        let mut voltage = 0;
+        let channel = if ready() { Some(channel()) } else { None };
+        let setting = (channel.is_some() && charge(&mut voltage)).then_some(&voltage);
+        pectin_driver_rtc::register(channel, setting, &pectin_startup_rtc)
+    }
+}
+
+pub(super) unsafe fn nvram() -> bool {
+    // SAFETY: The linker validates all six indices before controller startup.
+    unsafe {
+        let [count, d0, d1, meta, sync, read, write] = pectin_startup_nvram;
+        pectin_driver_nvram::register(count, d0, d1, meta, sync, read, write)
+    }
+}
+
+pub(super) unsafe fn fan() -> bool {
+    // SAFETY: Boot device, mailbox and RP1 initialization are complete.
+    // The cooling configuration and both mappings are permanent.
+    unsafe {
+        pectin_driver_sensors::start_fan(cooling(), channel(), avs(), pectin_platform_rp1::base())
+    }
+}
+
+pub(super) unsafe fn bluetooth() -> bool {
+    // SAFETY: WLAN probing finished. The shared channel and callbacks
+    // are permanent and the linker validates the selected UART slots.
+    unsafe {
+        pectin_driver_bluetooth::register(channel(), revision, address, &pectin_startup_serial)
+    }
+}

@@ -1,8 +1,5 @@
-//! Darwin process entry, XNU calls and the simulated first driver data word.
-#![allow(
-    unsafe_code,
-    reason = "native startup entry point and XNU test bindings"
-)]
+//! Scripted XNU calls and the simulated first driver data word.
+#![allow(unsafe_code, reason = "the simulated XNU pointer contracts")]
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
@@ -16,33 +13,11 @@ static mut NAME: [c_char; 32] = [0; 32];
 static mut DEVICE: u32 = 0;
 static mut FLAGS: u32 = 0;
 
-// SAFETY: These symbols supply the two aligned, zero-initialized pointer
-// slots the driver and the add-on reference. Neither address changes.
-#[unsafe(export_name = "pectin_kept_sites")]
 static KEPT: AtomicPtr<u64> = AtomicPtr::new(ptr::null_mut());
-// SAFETY: The add-on checks only the address of the kext lock slot.
-#[unsafe(export_name = "kpi_OSKext_sKextLock")]
-pub(super) static mut KEXT_LOCK: *mut c_void = ptr::null_mut();
+pub(crate) static mut KEXT_LOCK: *mut c_void = ptr::null_mut();
 
-// SAFETY: This is the real entry in kernel/runtime/root_search.cpp,
-// linked separately against the same driver headers as the kernel.
-unsafe extern "C" {
-    fn pectin_find_bsd_root(
-        name: *mut c_char,
-        capacity: u32,
-        device: *mut u32,
-        flags: *mut u32,
-    ) -> i32;
-}
-
-// SAFETY: The Darwin process supplies argc valid C strings in argv.
-#[unsafe(export_name = "main")]
-unsafe extern "C" fn process_main(argc: i32, argv: *const *const c_char) -> i32 {
-    assert_eq!(argc, 2);
-    // SAFETY: The second argument is a live, terminated scenario name.
-    let argument = unsafe { CStr::from_ptr(*argv.add(1)) };
-    crate::run(argument.to_str().unwrap());
-    0
+pub(crate) fn publish_sites(table: *mut u64) {
+    KEPT.store(table, Ordering::Release);
 }
 
 fn name() -> *mut c_char {
@@ -54,7 +29,7 @@ pub(super) fn search(named: bool, capacity: u32) -> i32 {
     let buffer = if named { name() } else { ptr::null_mut() };
     // SAFETY: The single startup thread lends disjoint static outputs.
     // A null name or zero capacity exercises the original unnamed lookup.
-    unsafe { pectin_find_bsd_root(buffer, capacity, &raw mut DEVICE, &raw mut FLAGS) }
+    unsafe { crate::discovery::find(buffer, capacity, &raw mut DEVICE, &raw mut FLAGS) }
 }
 
 pub(super) fn check_sites(enabled: bool) {
@@ -80,9 +55,7 @@ fn check_path(path: *const c_char) {
     assert_eq!(unsafe { CStr::from_ptr(path) }, c"disk0s4");
 }
 
-// SAFETY: Native startup asks for one signed 32-bit boot argument.
-#[unsafe(export_name = "kpi_PE_parse_boot_argn")]
-unsafe extern "C" fn parse(key: *const c_char, value: *mut c_void, size: i32) -> i32 {
+pub(crate) unsafe fn parse(key: *const c_char, value: *mut c_void, size: i32) -> i32 {
     // SAFETY: XNU receives a static C string and a writable integer slot.
     assert_eq!(unsafe { CStr::from_ptr(key) }, c"pectin_pi5");
     assert_eq!(size as usize, size_of::<i32>());
@@ -97,9 +70,7 @@ unsafe extern "C" fn parse(key: *const c_char, value: *mut c_void, size: i32) ->
     i32::from(scenario() != "absent")
 }
 
-// SAFETY: The real driver must forward this workload's original pointers.
-#[unsafe(export_name = "kpi_IOFindBSDRoot")]
-unsafe extern "C" fn lookup(
+pub(crate) unsafe fn lookup(
     buffer: *mut c_char,
     size: u32,
     device: *mut u32,
@@ -119,10 +90,8 @@ unsafe extern "C" fn lookup(
     RESULT.load(Ordering::Relaxed)
 }
 
-// SAFETY: The caller passes the static host extension identifier.
-#[unsafe(export_name = "kpi_OSKextLoadKextWithIdentifier")]
-unsafe extern "C" fn load(id: *const c_char) -> i32 {
-    // SAFETY: The identifier is a terminated literal from root_search.cpp.
+pub(crate) unsafe fn load(id: *const c_char) -> i32 {
+    // SAFETY: The identifier is a terminated literal from discovery.rs.
     assert_eq!(unsafe { CStr::from_ptr(id) }, c"com.apple.filesystems.acfs");
     if record("host") {
         0
@@ -131,13 +100,9 @@ unsafe extern "C" fn load(id: *const c_char) -> i32 {
     }
 }
 
-// SAFETY: The diagnostic sink deliberately ignores the borrowed arguments.
-#[unsafe(export_name = "pectin_darwin_iolog_tramp")]
-extern "C" fn log(_: *const c_char, _: *const u64, _: usize) {}
+pub(crate) fn log(_: &CStr, _: &[u64]) {}
 
-// SAFETY: The native startup path allocates this table once, before publication.
-#[unsafe(export_name = "kpi_IOMallocData")]
-unsafe extern "C" fn allocate(size: usize) -> *mut c_void {
+pub(crate) unsafe fn allocate(size: usize) -> *mut c_void {
     assert_eq!(size, KEPT_SITES * size_of::<u64>());
     assert!(KEPT.load(Ordering::Acquire).is_null());
     let table = &raw mut SITES;
@@ -146,9 +111,7 @@ unsafe extern "C" fn allocate(size: usize) -> *mut c_void {
     table.cast()
 }
 
-// SAFETY: Native startup reports a successful name write even on failed lookup.
-#[unsafe(export_name = "_ZN6pectin7bootdev13root_resolvedEPKc")]
-extern "C" fn resolved(path: *const c_char) -> u64 {
+pub(crate) fn resolved(path: *const c_char) -> u64 {
     check_path(path);
     record("media");
     crate::MEDIA
