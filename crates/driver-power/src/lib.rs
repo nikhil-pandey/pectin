@@ -30,3 +30,4 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 
 pub use led::{Config as LedConfig, discover as discover_led};
 pub use led_ffi::{Hardware as LedHardware, Startup as LedStartup, start_led};
+pub use pmic_ffi::latest_pmic;

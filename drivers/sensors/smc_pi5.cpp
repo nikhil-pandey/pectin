@@ -101,8 +101,7 @@ static_assert(kIOReturnSuccess == 0 && uint32_t(kIOReturnNotPrivileged) == 0xe00
               uint32_t(kIOReturnNotReady) == 0xe00002d8);
 
 extern "C" {
-Command pectin_smc_command(uintptr_t, const SmcKeyData *, SmcKeyData *, bool (*online)() noexcept,
-                           bool (*pmic)(uint64_t *, uint64_t *) noexcept) noexcept;
+Command pectin_smc_command(uintptr_t, const SmcKeyData *, SmcKeyData *, bool (*online)() noexcept) noexcept;
 int32_t pectin_smc_reading(SmcKeyData *, Action, uint32_t millic, bool available) noexcept;
 }
 
@@ -184,7 +183,7 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
     mem_copy(&in, args->structureInput, sizeof(in));
 
     const auto command = pectin_smc_command(reinterpret_cast<uintptr_t>(self), &in, &out,
-                                            nvme::is_online, mbox::latest_pmic);
+                                            nvme::is_online);
     if (command.status != kIOReturnSuccess) return command.status;
     if (command.action != Action::Done) (void)live_temperature(command.action, &out);
 

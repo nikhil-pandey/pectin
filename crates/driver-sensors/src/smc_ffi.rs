@@ -60,7 +60,7 @@ pub extern "C" fn pectin_smc_key_count(online: extern "C" fn() -> bool) -> Keys 
 
 /// # Safety
 /// Supply the calling client's identity, immutable input and a disjoint zeroed
-/// output. Native readers must not unwind or retain the PMIC outputs.
+/// output. The online reader must not unwind.
 // SAFETY: uc_externalMethod uses separate stack records with the checked AppleSMC layout.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_smc_command(
@@ -68,7 +68,6 @@ pub unsafe extern "C" fn pectin_smc_command(
     input: &Data,
     out: &mut Data,
     online: extern "C" fn() -> bool,
-    pmic: extern "C" fn(&mut u64, &mut u64) -> bool,
 ) -> Command {
     let mut fan = Telemetry::default();
     fan_driver::telemetry(&mut fan);
@@ -76,10 +75,12 @@ pub unsafe extern "C" fn pectin_smc_command(
         has_nvme: online(),
         fan: &fan,
     }
-    .command(input, out, cached_temperature, || {
-        let (mut uv, mut ua) = (0, 0);
-        pmic(&mut uv, &mut ua).then_some((uv, ua))
-    });
+    .command(
+        input,
+        out,
+        cached_temperature,
+        pectin_driver_power::latest_pmic,
+    );
     // IOReturn values are checked against darwin_abi.hpp in smc_pi5.cpp.
     let status: u32 = match decision.action {
         Action::ReadSoc | Action::ReadNvme => {

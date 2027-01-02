@@ -392,7 +392,7 @@ GPU_IMPORTS = frozenset({
     "kpi_OSMetaClass_instanceConstructed",
     "kpi_OSObject_release",
 })
-# ACT worker and the CPU clock service from cpu_report.cpp.
+# ACT worker, power rail publication and the CPU clock service from cpu_report.cpp.
 POWER_IMPORTS = frozenset({
     "kpi_IOCreateThread",
     "kpi_IOFreeData",
@@ -400,7 +400,9 @@ POWER_IMPORTS = frozenset({
     "kpi_IORegistryEntry_fromPath",
     "kpi_IORegistryEntry_getPlane",
     "kpi_IORegistryEntry_setName",
+    "kpi_IORegistryEntry_setPropBool",
     "kpi_IORegistryEntry_setPropObj",
+    "kpi_IORegistryEntry_setPropU64",
     "kpi_IOReportLegend_addReporterLegend",
     "kpi_IOReporter_addChannel",
     "kpi_IOReporter_configureReport",
@@ -408,6 +410,7 @@ POWER_IMPORTS = frozenset({
     "kpi_IOService_alloc",
     "kpi_IOService_attach",
     "kpi_IOService_detach",
+    "kpi_IOService_getPlatform",
     "kpi_IOService_init",
     "kpi_IOService_registerService",
     "kpi_IOService_start",
@@ -416,6 +419,9 @@ POWER_IMPORTS = frozenset({
     "kpi_IOStateReporter_setChannelState",
     "kpi_IOStateReporter_with",
     "kpi_OSData_withBytes",
+    "kpi_OSDictionary_setObject",
+    "kpi_OSDictionary_withCapacity",
+    "kpi_OSNumber_withNumber",
     "kpi_OSObject_release",
     "kpi_kernel_sysctlbyname",
 })

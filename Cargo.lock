@@ -304,6 +304,7 @@ name = "pectin-driver-sensors"
 version = "0.1.0"
 dependencies = [
  "pectin-driver-gpu",
+ "pectin-driver-power",
  "pectin-kernel-io-pages",
  "pectin-kernel-iokit",
  "pectin-platform-firmware",

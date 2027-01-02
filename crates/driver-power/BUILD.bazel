@@ -28,6 +28,7 @@ rust_library(
     crate_name = "pectin_driver_power",
     edition = "2024",
     visibility = [
+        "//crates/driver-sensors:__pkg__",
         "//crates/driver-storage:__pkg__",
         "//crates/kernel-runtime:__pkg__",
     ],
@@ -45,7 +46,7 @@ rust_static_library(
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
     deps = POWER_DEPS + [
-        "//crates/kernel-iokit:dma",
+        "//crates/kernel-iokit:registration",
         "//crates/platform-bcm2712:aon",
     ],
 )
@@ -62,7 +63,7 @@ rust_test(
     edition = "2024",
     deps = [
         "//crates/kernel-io-pages",
-        "//crates/kernel-iokit:dma",
+        "//crates/kernel-iokit:registration",
         "//crates/platform-bcm2712:aon",
         "//crates/platform-firmware",
         "//crates/platform-mailbox-channel:for_tests",

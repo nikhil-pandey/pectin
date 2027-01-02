@@ -7,7 +7,6 @@
 #include "../../crates/platform-mailbox/native/clock_policy.hpp"
 #include "platform.hpp"
 #include "../../crates/driver-power/native/dvfs_policy.hpp"
-#include "../../crates/driver-power/native/pmic_policy.hpp"
 #include "vma2_kpi.hpp"
 
 namespace pectin::mbox {
@@ -22,9 +21,6 @@ inline constexpr uint32_t kTagGetMaxTemp       = 0x0003000au;
 inline constexpr uint32_t kTagGetClockMeasured = 0x00030047u;
 inline constexpr uint32_t kTagSetClockState    = 0x00038001u;
 inline constexpr uint32_t kTagSetClockRate     = 0x00038002u;
-/* GET_GENCMD_RESULT: run a VideoCore "vcgencmd" command over the property channel (how
- * vcgencmd itself talks to the Pi 5 firmware, which has no VCHIQ gencmd service). */
-inline constexpr uint32_t kTagGetGencmdResult  = 0x00030080u;
 inline constexpr uint32_t kGencmdMaxString     = 1024u;   /* vcgencmd's MAX_STRING */
 
 struct State {
@@ -269,8 +265,6 @@ struct Dvfs {
     uint32_t ncpu;
     uint64_t tick_ns;
     uint64_t prev_tis_ns;
-    uint64_t pmic_uv, pmic_ua;
-    bool pmic_ok;
     char state[48];
 };
 
@@ -375,60 +369,10 @@ bool dvfs_keep_v3d(uint32_t *fw_hz_out) noexcept {
  * the mailbox for the firmware's PMIC reads, so it runs rarely (pi5_dvfs_pmic_s, default 30 s,
  * 0 = never) and the first call logs how long it took. */
 uint32_t g_pmic_period_s = 30u;
-void report_pmic(uint64_t start, uint32_t status) noexcept {
-    static bool logged = false;
-    if (logged) return;
-    logged = true;
-    klog("[pectin:clock] pmic_read_adc: %s in %llu us (status %u)\n", status == 0 ? "ok" : "unavailable",
-         (now_nsec() - start) / 1000u, status);
-}
+extern "C" void pectin_pmic_sample(const property::Channel *, char text[1024]) noexcept;
 
-void rail_value(OSDictionary *rail, const char *name, uint64_t value) noexcept {
-    if (auto *number = kpi_OSNumber_withNumber(value, 64u)) {
-        kpi_OSDictionary_setObject(rail, name, number);
-        kpi_OSObject_release(number);
-    }
-}
-
-// One dictionary per firmware reply. Never pair channels from different
-// samples or retain a previous rail when a channel disappears.
 void sample_rails() noexcept {
-    if (!g_pmic_period_s) return;
-    pmic::Rail rails[pmic::kRailCount];
-    static_assert(kTagGetGencmdResult == 0x30080 && kGencmdMaxString == 1024);
-    pmic::pectin_pmic_sample(&channel, g_pmic_text, rails, now_nsec(), report_pmic);
-    const auto &core = rails[0]; // VDD_CORE
-    const bool paired = core.paired;
-    constexpr auto count = pmic::kRailCount;
-    if (paired) {
-        __atomic_store_n(&gd.pmic_uv, core.uv, __ATOMIC_RELAXED);
-        __atomic_store_n(&gd.pmic_ua, core.ua, __ATOMIC_RELAXED);
-    }
-    __atomic_store_n(&gd.pmic_ok, paired, __ATOMIC_RELEASE);
-
-    IOService *pe = kpi_IOService_getPlatform();
-    if (!pe) return;
-    if (paired) {
-        kpi_IORegistryEntry_setPropU64(pe, "Pi5CoreRailMicrovolts", core.uv, 64u);
-        kpi_IORegistryEntry_setPropU64(pe, "Pi5CoreRailMicroamps", core.ua, 64u);
-    }
-    kpi_IORegistryEntry_setPropBool(pe, "Pi5CoreRailValid", paired);
-
-    auto *sample = kpi_OSDictionary_withCapacity(count);
-    if (!sample) return;
-    for (const auto &r : rails) {
-        const char *name = r.name;
-        if (!name) continue;
-        auto *rail = kpi_OSDictionary_withCapacity(3u);
-        if (!rail) continue;
-        if (r.voltage) rail_value(rail, "Microvolts", r.uv);
-        if (r.current) rail_value(rail, "Microamps", r.ua);
-        if (r.paired) rail_value(rail, "Microwatts", r.power);
-        kpi_OSDictionary_setObject(sample, name, reinterpret_cast<OSObject *>(rail));
-        kpi_OSObject_release(reinterpret_cast<OSObject *>(rail));
-    }
-    kpi_IORegistryEntry_setPropObj(pe, "Pi5PowerRails", reinterpret_cast<OSObject *>(sample));
-    kpi_OSObject_release(reinterpret_cast<OSObject *>(sample));
+    if (g_pmic_period_s) pectin_pmic_sample(&channel, g_pmic_text);
 }
 
 void dvfs_publish() noexcept {
@@ -454,7 +398,6 @@ void dvfs_summary() noexcept {
     uint32_t meas = 0u, temp = 0u;
     get_clock_measured(kClkArm, &meas);
     get_temperature(&temp);
-    const dv::Readings sample{gd.pmic_uv, gd.pmic_ua, gd.cur_hz, meas, temp, gd.pmic_ok};
     const auto report = [](const dv::Summary *s, const char *times) noexcept {
         klog("[pectin:clock] %s arm=%u MHz meas=%u MHz busiest-cpu load avg=%llu.%llu%% peak=%u.%u%% "
              "transitions=%llu set-failures=%llu v3d-restores=%llu die=%u.%u C core=%llu uV %llu uA "
@@ -463,7 +406,7 @@ void dvfs_summary() noexcept {
              s->peak, s->peak_tenth, gd.transitions, gd.set_failures, gd.v3d_restores,
              s->degrees, s->degree_tenth, s->core_uv, s->core_ua, times);
     };
-    dv::pectin_dvfs_summary(&gd.table, &gd.load, gd.tis_ns, &sample, g_tis_text, report);
+    dv::pectin_dvfs_summary(&gd.table, &gd.load, gd.tis_ns, gd.cur_hz, meas, temp, g_tis_text, report);
 }
 
 /* Governor off (self-test or repeated mailbox failures): back to the fixed clock. */
@@ -580,13 +523,6 @@ void cpu_dvfs_status(CpuDvfsStatus &out) noexcept {
     out.max_hz = g.clocks.arm.high;
     out.ceiling_hz = dvfs_ceiling_hz();
     out.transitions = gd.transitions;
-}
-
-bool latest_pmic(uint64_t *out_uv, uint64_t *out_ua) noexcept {
-    if (!__atomic_load_n(&gd.pmic_ok, __ATOMIC_ACQUIRE)) return false;
-    if (out_uv) *out_uv = __atomic_load_n(&gd.pmic_uv, __ATOMIC_RELAXED);
-    if (out_ua) *out_ua = __atomic_load_n(&gd.pmic_ua, __ATOMIC_RELAXED);
-    return true;
 }
 
 }  // namespace pectin::mbox

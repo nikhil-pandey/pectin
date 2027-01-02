@@ -5,7 +5,7 @@
 use core::ffi::CStr;
 use pectin_platform_mailbox_channel::Mailbox;
 
-/// The native diagnostic times the exchange only. Leave all rails absent
+/// The governor diagnostic times the exchange only. Leave all rails absent
 /// on firmware errors, even if an earlier reply filled the same buffer.
 pub(crate) fn query<'a>(
     channel: &impl Mailbox,
@@ -150,12 +150,40 @@ pub(crate) fn read(text: &[u8], rail: &[u8]) -> Reading {
     }
 }
 
-// Build the complete set from one reply. A missing channel suppresses power,
-// and a rail with neither channel has no dictionary entry.
-pub(crate) fn sample(text: &[u8]) -> impl Iterator<Item = (Option<&'static CStr>, Reading)> {
-    RAILS.iter().map(move |&name| {
+#[derive(Clone, Copy)]
+pub(crate) struct Rail {
+    pub name: Option<&'static CStr>,
+    pub reading: Reading,
+    pub power: u64,
+    pub paired: bool,
+}
+
+impl Rail {
+    pub const EMPTY: Self = Self {
+        name: None,
+        reading: Reading {
+            uv: 0,
+            ua: 0,
+            voltage: false,
+            current: false,
+        },
+        power: 0,
+        paired: false,
+    };
+}
+
+// Build the complete set from one reply before publishing any properties.
+// A missing channel suppresses power. A rail with neither channel has no key.
+// Fill the driver's storage in place. Mapping the array by value pulls
+// in a freestanding memcpy that uses XNU's reserved x18 register.
+pub(crate) fn sample(text: &[u8], rails: &mut [Rail; RAILS.len()]) {
+    for (slot, &name) in rails.iter_mut().zip(RAILS.iter()) {
         let reading = read(text, name.to_bytes());
-        let key = (reading.voltage || reading.current).then_some(name);
-        (key, reading)
-    })
+        *slot = Rail {
+            name: (reading.voltage || reading.current).then_some(name),
+            power: reading.microwatts(),
+            paired: reading.paired(),
+            reading,
+        };
+    }
 }

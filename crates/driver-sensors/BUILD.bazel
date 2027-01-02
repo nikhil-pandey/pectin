@@ -15,6 +15,7 @@ SENSOR_SRCS = [
 
 SENSOR_DEPS = [
     "//crates/driver-gpu:report",
+    "//crates/driver-power:startup",
     "//crates/kernel-io-pages",
     "//crates/platform-firmware",
     "//crates/platform-mailbox-channel",

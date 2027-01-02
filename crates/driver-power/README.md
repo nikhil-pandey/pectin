@@ -38,10 +38,16 @@ Firmware reads, sleep timing and the resulting reports still need verification o
 ## Power rails
 
 The [rail query](src/pmic.rs) sends `pmic_read_adc` through the [shared channel](../platform-mailbox-channel/)
-and parses the reply directly. The governor supplies the initialized 1024-byte scratch buffer and
-14 rail records. It times the first request before parsing and publishes the resulting measurements
-after the Rust borrows end. A failed command reports no rails even if an older reply occupied the buffer.
-The [rail cases](src/tests.rs) check the parser and the native rail records with the same replies.
+and parses the reply directly. The governor supplies a 1,024-byte scratch buffer. The
+[publisher](src/pmic_ffi.rs) times the first request before parsing, builds all 14 rail records from
+one reply and publishes a new IORegistry dictionary. A failed command reports no rails even if an
+older reply occupied the buffer. The [rail cases](src/tests.rs) check the parser and the published
+reading fields with the same replies.
+
+The [AppleSMC reader](../driver-sensors/src/smc_ffi.rs) checks the core rail validity flag with acquire
+ordering before reading voltage and current separately. As in `vc_mailbox.cpp` at `8f17b8e2`, a new
+sample can overlap those two relaxed loads. Verify whether readers can observe different sampling
+intervals on the Pi before changing that synchronization contract.
 The [simulated FIFO](../platform-mailbox-channel/src/channel/simulation.rs) sends 263-word frames
 through the production channel and models a missing reply separately from an empty string.
 Run the power suite with [run_cpu_dvfs_tests.sh](../../tests/drivers/run_cpu_dvfs_tests.sh).

@@ -93,11 +93,6 @@ struct Schedule {
     uint32_t sleep_ms;
     bool sample_rails, publish, summarize;
 };
-struct Readings {
-    uint64_t core_uv, core_ua;
-    uint32_t arm_hz, measured_hz, milli_c;
-    bool paired;
-};
 struct Summary {
     uint64_t average, average_tenth, core_uv, core_ua;
     uint32_t arm_mhz, measured_mhz, peak, peak_tenth, degrees, degree_tenth;
@@ -108,10 +103,6 @@ static_assert(offsetof(Schedule, period_ns) == 0 && offsetof(Schedule, next_pmic
 static_assert(offsetof(Schedule, next_publish) == 16 && offsetof(Schedule, next_summary) == 24);
 static_assert(offsetof(Schedule, sleep_ms) == 32 && offsetof(Schedule, sample_rails) == 36);
 static_assert(offsetof(Schedule, publish) == 37 && offsetof(Schedule, summarize) == 38);
-static_assert(sizeof(Readings) == 32 && alignof(Readings) == 8);
-static_assert(offsetof(Readings, core_uv) == 0 && offsetof(Readings, core_ua) == 8);
-static_assert(offsetof(Readings, arm_hz) == 16 && offsetof(Readings, measured_hz) == 20);
-static_assert(offsetof(Readings, milli_c) == 24 && offsetof(Readings, paired) == 28);
 static_assert(sizeof(Summary) == 56 && alignof(Summary) == 8);
 static_assert(offsetof(Summary, average) == 0 && offsetof(Summary, average_tenth) == 8);
 static_assert(offsetof(Summary, core_uv) == 16 && offsetof(Summary, core_ua) == 24);
@@ -126,7 +117,8 @@ void pectin_dvfs_tick(Schedule *, uint64_t now_ns, bool enabled, uint32_t sample
                       uint32_t multiplier) noexcept;
 // The callback reads only its arguments and the native thread's separate
 // state label and lifetime counters. It must neither reenter nor retain data.
-void pectin_dvfs_summary(const Table *, Load *, const uint64_t times[kMaxLevels], const Readings *,
+void pectin_dvfs_summary(const Table *, Load *, const uint64_t times[kMaxLevels],
+                         uint32_t arm_hz, uint32_t measured_hz, uint32_t milli_c,
                          char text[kMaxLevels * 14], void (*log)(const Summary *, const char *) noexcept) noexcept;
 Startup pectin_dvfs_start(Table *, Options) noexcept;
 ArmReply pectin_dvfs_arm_reply(const Table *, uint32_t request, uint32_t actual, uint32_t previous,

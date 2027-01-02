@@ -20,7 +20,8 @@ search without board discovery leaves the SMC service with zeroed fan readings.
 The [key directory](src/smc.rs) preserves the 13 AppleSMC keys and their order from
 `drivers/sensors/smc_keys.hpp` at `d5f88acc`. The [Rust SMC interface](src/smc_ffi.rs)
 takes a locked fan snapshot for key lookup. A SoC temperature request takes a second snapshot, just as
-the native implementation does. The PMIC callback only reads published rail samples.
+the native implementation does. AppleSMC reads [published rail samples](../driver-power/src/pmic_ffi.rs)
+directly from the power driver.
 
 Live mailbox and NVMe reads enter their own Rust drivers. The [sensor interface](src/smc_ffi.rs) returns a
 request before either read starts, then finishes the reply from its result. AppleSMC reports zero for an

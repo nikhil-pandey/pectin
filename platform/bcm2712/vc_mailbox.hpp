@@ -128,7 +128,6 @@ struct CpuDvfsStatus {
 };
 void cpu_dvfs_start() noexcept;
 void cpu_dvfs_status(CpuDvfsStatus &out) noexcept;
-bool latest_pmic(uint64_t *out_uv, uint64_t *out_ua) noexcept;
 void query_telemetry(Telemetry &out) noexcept;
 void set_target_clocks(uint32_t arm_mhz, uint32_t v3d_mhz,
                        uint32_t *actual_arm_mhz, uint32_t *actual_v3d_mhz) noexcept;

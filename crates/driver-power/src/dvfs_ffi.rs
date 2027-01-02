@@ -99,11 +99,23 @@ pub unsafe extern "C" fn pectin_dvfs_summary(
     table: &Table,
     load: &mut Load,
     times: &[u64; MAX_LEVELS],
-    readings: &Readings,
+    arm_hz: u32,
+    measured_hz: u32,
+    milli_c: u32,
     text: &mut [MaybeUninit<u8>; TEXT_BYTES],
     log: unsafe extern "C" fn(&Summary, *const c_char),
 ) {
-    load.summarize(table, times, readings, text, |summary, text| {
+    let core = crate::latest_pmic();
+    let (core_uv, core_ua) = core.unwrap_or_default();
+    let readings = Readings {
+        core_uv,
+        core_ua,
+        arm_hz,
+        measured_hz,
+        milli_c,
+        paired: core.is_some(),
+    };
+    load.summarize(table, times, &readings, text, |summary, text| {
         // SAFETY: Table::format_time initializes through the terminator in
         // this nonempty buffer. The logger retains neither borrow.
         unsafe { log(summary, text.as_ptr().cast()) }
