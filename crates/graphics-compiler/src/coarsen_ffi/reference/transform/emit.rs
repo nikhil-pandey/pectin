@@ -143,11 +143,13 @@ impl<'a> Transform<'a> {
         // SAFETY: This is the extraction gap. Nest the break test in the
         // new loop and retain the enclosing builder for the entire range.
         let (lp, k) = unsafe {
-            let lp = (ops.push_loop)(builder).expect("round loop");
+            let lp = builder.push_loop().expect("round loop");
             let k = b.load(self.counter);
-            let exit = (ops.push_if)(builder, b.ge(k, self.rounds.into())).expect("round exit");
-            (ops.break_loop)(builder);
-            (ops.pop_if)(builder, exit);
+            let exit = builder
+                .push_if(b.ge(k, self.rounds.into()))
+                .expect("round exit");
+            builder.break_loop();
+            builder.pop_if(exit);
             (lp, k)
         };
 
@@ -156,8 +158,7 @@ impl<'a> Transform<'a> {
         let guard = (!self.count.is_multiple_of(256)).then(|| {
             // SAFETY: The exit test closed in the same loop body. The
             // predicate and index both dominate this insertion point.
-            unsafe { (ops.push_if)(builder, b.lt(index, self.count.into())) }
-                .expect("partial round")
+            unsafe { builder.push_if(b.lt(index, self.count.into())) }.expect("partial round")
         });
         self.load_inputs(id, &b, k);
         // SAFETY: Exactly one extraction is pending. The guard, if
@@ -171,10 +172,10 @@ impl<'a> Transform<'a> {
         // matching guard and loop on the original builder in reverse order.
         unsafe {
             if let Some(branch) = guard {
-                (ops.pop_if)(builder, branch);
+                builder.pop_if(branch);
             }
             b.store(self.counter, b.add_imm(k, 1));
-            (ops.pop_loop)(builder, lp);
+            builder.pop_loop(lp);
         }
     }
 }

@@ -207,6 +207,9 @@ SAMPLE_OP(fround_even);
 SAMPLE_OP(b2f32);
 SAMPLE_OP(inot);
 SAMPLE_OP(mov);
+SAMPLE_OP(pack_32_2x16_split);
+SAMPLE_OP(unpack_32_2x16_split_x);
+SAMPLE_OP(unpack_32_2x16_split_y);
 SAMPLE_OP(unpack_unorm_4x8);
 SAMPLE_OP(unpack_half_2x16);
 SAMPLE_OP(unpack_unorm_2x16);
@@ -324,9 +327,10 @@ SAMPLE_INLINE(intrinsic_access);
 SAMPLE_INLINE(intrinsic_range);
 SAMPLE_INLINE(intrinsic_range_base);
 const uint32_t pectin_nir_control_flow = nir_metadata_control_flow;
-#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 SAMPLE_INLINE(load_workgroup_id);
-#endif
+SAMPLE_INLINE(uge_imm);
+SAMPLE_INLINE(umod_imm);
+SAMPLE_INLINE(undef);
 SAMPLE_INLINE(shader_get_entrypoint);
 SAMPLE_INLINE(intrinsic_format);
 SAMPLE_INLINE(load_local_invocation_id);
@@ -353,7 +357,6 @@ SAMPLE_INLINE(load_subgroup_id);
 SAMPLE_INLINE(load_num_subgroups);
 SAMPLE_INLINE(load_array_var);
 SAMPLE_INLINE(store_array_var);
-SAMPLE_INLINE(uge_imm);
 #endif
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST) || defined(PECTIN_CONFIG_TEST)
 SAMPLE_INLINE(validate_shader);
@@ -491,10 +494,6 @@ _Static_assert(sizeof(nir_shader) >= 384 && _Alignof(nir_shader) == 8 &&
 _Static_assert(sizeof(nir_metadata) == 4 && nir_metadata_none == 0, "fixture progress");
 _Static_assert(GLSL_SAMPLER_DIM_MS == 8 && nir_type_float16 == 144 && nir_texop_texture_samples == 12,
                "TMU probe fields");
-
-#ifdef PECTIN_TEXTURE_TEST
-__typeof__(&nir_undef) const pectin_fixture_undef = nir_undef;
-#endif
 #endif
 
 /* ---- Parallel workgroup imageblock slice flush ----------------------------

@@ -90,6 +90,8 @@ alu! { nir_build_alu1,
     b2f32(x: Pred<'a>) -> Def;
     inot(x: Pred<'a>) -> Pred;
     mov(x: Def<'a>) -> Def;
+    unpack_32_2x16_split_x(x: Def<'a>) -> Def;
+    unpack_32_2x16_split_y(x: Def<'a>) -> Def;
     unpack_unorm_4x8(x: Def<'a>) -> Def;
     unpack_half_2x16(x: Def<'a>) -> Def;
     unpack_unorm_2x16(x: Def<'a>) -> Def;
@@ -101,6 +103,7 @@ alu! { nir_build_alu1,
 
 alu! { nir_build_alu2,
     vec2(x: Def<'a>, y: Def<'a>) -> Def;
+    pack_32_2x16_split(x: Def<'a>, y: Def<'a>) -> Def;
     iand(x: Pred<'a>, y: Pred<'a>) -> Pred;
     ior(x: Pred<'a>, y: Pred<'a>) -> Pred;
     fmin(x: Def<'a>, y: Def<'a>) -> Def;
@@ -196,11 +199,9 @@ inline! {
     ibitfield_extract_imm(x: Def<'a>, offset: u32, bits: u32) -> Def;
     ishr_imm(x: Def<'a>, y: u32) -> Def;
     fsub_imm(x: f64, y: Def<'a>) -> Def;
-}
-
-#[cfg(any(native_texture_test, native_coarsen_test, native_variant_test))]
-inline! {
     load_workgroup_id() -> Def;
+    uge_imm(x: Def<'a>, y: u64) -> Pred;
+    umod_imm(x: Def<'a>, y: u64) -> Def;
 }
 
 #[cfg(native_texture_test)]
@@ -217,7 +218,6 @@ inline! {
     load_num_workgroups() -> Def;
     load_subgroup_id() -> Def;
     load_num_subgroups() -> Def;
-    uge_imm(x: Def<'a>, y: u64) -> Pred;
     u2u16(x: Def<'a>) -> Def;
 }
 
@@ -250,7 +250,35 @@ convert! {
     format_pack_11f11f10f,
 }
 
+impl<'a> Pred<'a> {
+    pub(crate) fn definition(self) -> Def<'a> {
+        Def(self.0, PhantomData)
+    }
+}
+
+impl<'a> Def<'a> {
+    pub(crate) fn predicate(self) -> Pred<'a> {
+        require(self.shape().1 == 1);
+        Pred(self.0, PhantomData)
+    }
+}
+
 impl<'a> Alu<'a> {
+    pub(crate) fn undefined(self, count: u32, bits: u32) -> Def<'a> {
+        // SAFETY: compiler_abi.c supplies the generated nir_undef address.
+        unsafe extern "C" {
+            safe static pectin_sample_inline_undef:
+                for<'b> unsafe extern "C" fn(Alu<'b>, u32, u32) -> Option<Def<'b>>;
+        }
+        require(matches!(count, 1..=5 | 8 | 16) && matches!(bits, 1 | 8 | 16 | 32 | 64));
+        // SAFETY: Both scalar width and component count are valid for NIR.
+        unsafe { pectin_sample_inline_undef(self, count, bits) }.expect("undefined value")
+    }
+
+    pub(crate) fn select(self, test: Def<'a>, yes: Def<'a>, no: Def<'a>) -> Def<'a> {
+        self.bcsel(test.predicate(), yes, no)
+    }
+
     pub(crate) fn channel(self, value: Def<'a>, index: u32) -> Def<'a> {
         require(index < u32::from(value.shape().0));
         // SAFETY: The selected lane exists in this shader's definition.

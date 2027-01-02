@@ -104,6 +104,13 @@ pub(crate) unsafe fn tag(instr: Ptr) -> u8 {
 }
 
 impl<'a> Alu<'a> {
+    pub(crate) fn unsigned(self, value: Def<'a>, bits: u32) -> Def<'a> {
+        assert!(matches!(bits, 8 | 16 | 32 | 64));
+        // SAFETY: The input belongs to this shader and the destination
+        // width selects one of Mesa's defined unsigned conversions.
+        unsafe { pectin_sample_inline_u2uN(self, value, bits) }.expect("unsigned conversion")
+    }
+
     /// # Safety
     /// The implementation and its shader must stay live while borrowed.
     pub(crate) unsafe fn borrow(builder: &'a mut NirBuilder) -> Self {

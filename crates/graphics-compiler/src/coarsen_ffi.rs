@@ -17,6 +17,10 @@ mod workload;
 
 use crate::coarsen::{self, Edit, Item, Kind, List, Pass, Piece};
 use crate::compiler::variant::CleanupPass;
+use crate::sampling_nir::{
+    Alu,
+    imageblock::{Jump, nir_pop_if, nir_pop_loop, nir_push_if, nir_push_loop, pectin_ib_jump},
+};
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
@@ -159,33 +163,62 @@ pub(crate) struct Emit<'a> {
     builder: Builder<'a>,
 }
 
+impl<'a> Builder<'a> {
+    fn alu(self) -> Alu<'a> {
+        // SAFETY: This cursor belongs to a single synchronous workgroup
+        // edit. No value escapes its shader or outlives the pass.
+        unsafe { Alu::workgroup(self.0.as_ptr()) }
+    }
+
+    /// # Safety
+    /// The current position must accept a loop. Retain this builder
+    /// through the matching pop, closing any inner branches first.
+    unsafe fn push_loop(self) -> Option<Loop<'a>> {
+        // SAFETY: The caller holds the exclusive insertion position.
+        NonNull::new(unsafe { nir_push_loop(self.0.as_ptr()) }).map(|p| Loop(p, PhantomData))
+    }
+
+    /// # Safety
+    /// Close the innermost loop on this exact builder.
+    unsafe fn pop_loop(self, node: Loop<'a>) {
+        // SAFETY: The caller provides the matching active loop.
+        unsafe { nir_pop_loop(self.0.as_ptr(), node.0.as_ptr()) }
+    }
+
+    /// # Safety
+    /// This position must accept a branch dominated by the predicate.
+    unsafe fn push_if(self, test: Def<'a>) -> Option<If<'a>> {
+        // SAFETY: Mesa borrows the live predicate from this same graph.
+        NonNull::new(unsafe { nir_push_if(self.0.as_ptr(), test.predicate()) })
+            .map(|p| If(p, PhantomData))
+    }
+
+    /// # Safety
+    /// Close the innermost branch on this exact builder.
+    unsafe fn pop_if(self, node: If<'a>) {
+        // SAFETY: The caller supplies the corresponding open branch.
+        unsafe { nir_pop_if(self.0.as_ptr(), node.0.as_ptr()) }
+    }
+
+    /// # Safety
+    /// End a live exit branch inside a loop without an existing jump.
+    unsafe fn break_loop(self) {
+        // SAFETY: The surrounding loop and branch stay open for this jump.
+        unsafe { pectin_ib_jump(self.0.as_ptr(), Jump::Break) }
+    }
+}
+
 // SAFETY: The table layout, slot offsets and signatures match
-// WG_OPERATIONS in mfcs_coarsen.h. Structural callbacks remain private
-// unsafe function pointers. Only straight-line emission is wrapped here.
+// WG_OPERATIONS in mfcs_coarsen.h. Structural callbacks remain private.
 macro_rules! operations {
-    ($( $index:literal $name:ident($($ty:ty),*) -> $result:ty; )*
-     @emit $( $slot:literal $op:ident($($param:ident:$input:ty),* $(,)?) -> $out:ty; )*) => {
+    ($( $index:literal $name:ident($($ty:ty),*) -> $result:ty; )*) => {
         #[repr(C)]
         struct Ops<'a> {
             $( $name: unsafe extern "C" fn($($ty),*) -> $result, )*
-            $( $op: unsafe extern "C" fn(Builder<'a>, $($input),*) -> Option<$out>, )*
         }
         const _: () = {
             $(assert!(offset_of!(Ops, $name) == $index * 8);)*
-            $(assert!(offset_of!(Ops, $op) == $slot * 8);)*
         };
-        impl<'a> Emit<'a> {
-            $(
-                pub(crate) fn $op(&self, $($param:$input),*) -> $out {
-                    $($param.validate(self.ops);)*
-                    // SAFETY: This cursor is borrowed only during emission
-                    // into its current block. All operands belong to the same
-                    // shader, and any definitions have been checked for liveness.
-                    unsafe { (self.ops.$op)(self.builder, $($param),*) }
-                        .expect(concat!("Mesa returned null for ", stringify!($op)))
-                }
-            )*
-        }
     };
 }
 
@@ -208,47 +241,58 @@ operations! {
     15 replace(Def<'a>, Def<'a>) -> ();
     16 remove(Instr<'a>) -> ();
     17 store(Builder<'a>, Var<'a>, Def<'a>, u32) -> ();
-    18 pop_if(Builder<'a>, If<'a>) -> ();
-    19 pop_loop(Builder<'a>, Loop<'a>) -> ();
-    20 break_loop(Builder<'a>) -> ();
-    21 variable(Ctx<'a>, Shape, Name) -> Option<Var<'a>>;
-    22 split(Flow<'a>, Site<'a>) -> Option<Flow<'a>>;
-    23 extract(Ctx<'a>, Site<'a>, Site<'a>) -> Option<Builder<'a>>;
-    24 reinsert(Ctx<'a>, Option<If<'a>>, Def<'a>) -> Option<Builder<'a>>;
-    25 at_entry(Ctx<'a>) -> Option<Builder<'a>>;
-    26 at_site(Ctx<'a>, Site<'a>) -> Option<Builder<'a>>;
-    27 after_def(Ctx<'a>, Def<'a>) -> Option<Builder<'a>>;
-    28 push_loop(Builder<'a>) -> Option<Loop<'a>>;
-    29 push_if(Builder<'a>, Def<'a>) -> Option<If<'a>>;
-    30 load(Builder<'a>, Var<'a>) -> Option<Def<'a>>;
-    31 undef(Builder<'a>, u32, u32) -> Option<Def<'a>>;
-    @emit
-    32 constant(x: i32) -> Def<'a>;
-    33 extent(x: i32, y: i32, z: i32) -> Def<'a>;
-    34 group_id() -> Def<'a>;
-    35 local_index() -> Def<'a>;
-    36 copy(value: Def<'a>) -> Def<'a>;
-    37 channel(value: Def<'a>, index: u32) -> Def<'a>;
-    38 vec2(x: Def<'a>, y: Def<'a>) -> Def<'a>;
-    39 vec3(x: Def<'a>, y: Def<'a>, z: Def<'a>) -> Def<'a>;
-    40 vec4(x: Def<'a>, y: Def<'a>, z: Def<'a>, w: Def<'a>) -> Def<'a>;
-    41 pack(low: Def<'a>, high: Def<'a>) -> Def<'a>;
-    42 low(word: Def<'a>) -> Def<'a>;
-    43 high(word: Def<'a>) -> Def<'a>;
-    44 convert(value: Def<'a>, bits: u32) -> Def<'a>;
-    45 select(test: Def<'a>, yes: Def<'a>, no: Def<'a>) -> Def<'a>;
-    46 eq(value: Def<'a>, other: u64) -> Def<'a>;
-    47 ge(value: Def<'a>, other: u64) -> Def<'a>;
-    48 lt(value: Def<'a>, other: u64) -> Def<'a>;
-    49 shr(value: Def<'a>, shift: u32) -> Def<'a>;
-    50 div(value: Def<'a>, other: u64) -> Def<'a>;
-    51 rem(value: Def<'a>, other: u64) -> Def<'a>;
-    52 add_imm(value: Def<'a>, other: u64) -> Def<'a>;
-    53 mul_imm(value: Def<'a>, other: u64) -> Def<'a>;
-    54 add(x: Def<'a>, y: Def<'a>) -> Def<'a>;
-    55 mul(x: Def<'a>, y: Def<'a>) -> Def<'a>;
-    56 unsigned_lt(x: Def<'a>, y: Def<'a>) -> Def<'a>;
-    57 and(x: Def<'a>, y: Def<'a>) -> Def<'a>;
+    18 variable(Ctx<'a>, Shape, Name) -> Option<Var<'a>>;
+    19 split(Flow<'a>, Site<'a>) -> Option<Flow<'a>>;
+    20 extract(Ctx<'a>, Site<'a>, Site<'a>) -> Option<Builder<'a>>;
+    21 reinsert(Ctx<'a>, Option<If<'a>>, Def<'a>) -> Option<Builder<'a>>;
+    22 at_entry(Ctx<'a>) -> Option<Builder<'a>>;
+    23 at_site(Ctx<'a>, Site<'a>) -> Option<Builder<'a>>;
+    24 after_def(Ctx<'a>, Def<'a>) -> Option<Builder<'a>>;
+    25 load(Builder<'a>, Var<'a>) -> Option<Def<'a>>;
+}
+
+// Check that each producer is still linked before borrowing its definition
+// for the operation. Only the current cursor can insert new instructions.
+macro_rules! emit {
+    ($( $op:ident($($param:ident:$input:ty),*) => $method:ident $(.$convert:ident)?; )*) => {
+        impl<'a> Emit<'a> {
+            $(
+                pub(crate) fn $op(&self, $($param:$input),*) -> Def<'a> {
+                    $($param.validate(self.ops);)*
+                    self.builder.alu().$method($($param),*)$(.$convert())?
+                }
+            )*
+        }
+    };
+}
+
+emit! {
+    constant(x: i32) => imm_int;
+    extent(x: i32, y: i32, z: i32) => imm_ivec3;
+    group_id() => load_workgroup_id;
+    local_index() => local_index;
+    copy(value: Def<'a>) => mov;
+    channel(value: Def<'a>, index: u32) => channel;
+    vec2(x: Def<'a>, y: Def<'a>) => vec2;
+    vec3(x: Def<'a>, y: Def<'a>, z: Def<'a>) => vec3;
+    vec4(x: Def<'a>, y: Def<'a>, z: Def<'a>, w: Def<'a>) => vec4;
+    pack(low: Def<'a>, high: Def<'a>) => pack_32_2x16_split;
+    low(word: Def<'a>) => unpack_32_2x16_split_x;
+    high(word: Def<'a>) => unpack_32_2x16_split_y;
+    convert(value: Def<'a>, bits: u32) => unsigned;
+    select(test: Def<'a>, yes: Def<'a>, no: Def<'a>) => select;
+    eq(value: Def<'a>, other: u64) => ieq_imm.definition;
+    ge(value: Def<'a>, other: u64) => uge_imm.definition;
+    lt(value: Def<'a>, other: u64) => ult_imm.definition;
+    shr(value: Def<'a>, shift: u32) => ushr_imm;
+    div(value: Def<'a>, other: u64) => udiv_imm;
+    rem(value: Def<'a>, other: u64) => umod_imm;
+    add_imm(value: Def<'a>, other: u64) => iadd_imm;
+    mul_imm(value: Def<'a>, other: u64) => imul_imm;
+    add(x: Def<'a>, y: Def<'a>) => iadd;
+    mul(x: Def<'a>, y: Def<'a>) => imul;
+    unsigned_lt(x: Def<'a>, y: Def<'a>) => ult.definition;
+    and(x: Def<'a>, y: Def<'a>) => bit_and;
 }
 
 const _: () = {
@@ -256,7 +300,7 @@ const _: () = {
     assert!(offset_of!(Site, instr) == 0 && offset_of!(Site, node) == 8);
     assert!(size_of::<Shape>() == 8 && align_of::<Shape>() == 4);
     assert!(offset_of!(Shape, components) == 0 && offset_of!(Shape, bits) == 4);
-    assert!(size_of::<Ops>() == 58 * 8 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 26 * 8 && align_of::<Ops>() == 8);
 };
 
 trait Operand<'a> {
@@ -298,9 +342,7 @@ impl<'a> Emit<'a> {
 
     pub(crate) fn undef(&self, shape: Shape) -> Def<'a> {
         shape.check();
-        // SAFETY: The requested shape fits one Mesa definition.
-        unsafe { (self.ops.undef)(self.builder, shape.components, shape.bits) }
-            .expect("Mesa failed to initialize a round variable")
+        self.builder.alu().undefined(shape.components, shape.bits)
     }
 }
 
@@ -434,19 +476,19 @@ unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[
     pass.initialize(&b, id);
     // SAFETY: The extraction cursor is current. Each nested region is
     // closed on the same builder, last opened first, before leaving this call.
-    let lp = unsafe { (ops.push_loop)(builder) }.expect("Mesa failed to create a round loop");
+    let lp = unsafe { builder.push_loop() }.expect("Mesa failed to create a round loop");
     let number = b.load(pass.counter);
     let done = b.ge(number, pass.rounds.into());
     // SAFETY: done is a fresh scalar comparison inside this loop.
-    let exit = unsafe { (ops.push_if)(builder, done) }.expect("Mesa failed to create an exit");
+    let exit = unsafe { builder.push_if(done) }.expect("Mesa failed to create an exit");
     // SAFETY: This if belongs to lp and contains only its conditional break.
-    unsafe { (ops.break_loop)(builder) };
+    unsafe { builder.break_loop() };
     // SAFETY: exit is the innermost open region on this builder.
-    unsafe { (ops.pop_if)(builder, exit) };
+    unsafe { builder.pop_if(exit) };
     let mut round = pass.round(&b, number);
     let guard = pass.guard(&b, &round).map(|test| {
         // SAFETY: test is the scalar partial-round predicate just emitted.
-        unsafe { (ops.push_if)(builder, test) }.expect("Mesa failed to guard the final round")
+        unsafe { builder.push_if(test) }.expect("Mesa failed to guard the final round")
     });
 
     for value in pass.inputs(id) {
@@ -520,11 +562,11 @@ unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[
     }
     if let Some(guard) = guard {
         // SAFETY: The guard remained innermost on the body cursor.
-        unsafe { (ops.pop_if)(builder, guard) };
+        unsafe { builder.pop_if(guard) };
     }
     b.store(pass.counter, b.add_imm(number, 1));
     // SAFETY: All nested regions are closed. No cursor escapes this call.
-    unsafe { (ops.pop_loop)(builder, lp) };
+    unsafe { builder.pop_loop(lp) };
 }
 
 /// # Safety

@@ -9,7 +9,7 @@ use crate::coarsen::{
     List,
     hoist::{self, Edit},
 };
-use crate::sampling_nir::{Alu, instruction, lower::Inputs};
+use crate::sampling_nir::{instruction, lower::Inputs};
 use core::mem::offset_of;
 use pectin_graphics_v3d::compiler::NirAlu;
 
@@ -142,11 +142,6 @@ pub(crate) struct Message<'a> {
 }
 
 impl<'a> Message<'a> {
-    fn alu(&self) -> Alu<'a> {
-        // SAFETY: Each message finishes before the workgroup cursor is reused.
-        unsafe { Alu::workgroup(self.b.builder.0.as_ptr()) }
-    }
-
     fn check_operand(&self, value: Def<'a>, allowed: &[u32]) {
         // SAFETY: wg_shape verifies the producer is attached to this shader.
         let shape = unsafe { (self.b.ops.shape)(value) };
@@ -154,7 +149,7 @@ impl<'a> Message<'a> {
     }
 
     pub(crate) fn barrier(&self) {
-        self.alu().shared_barrier(true);
+        self.b.builder.alu().shared_barrier(true);
     }
 
     pub(crate) fn store(&self, value: Def<'a>, offset: u32) {
@@ -162,18 +157,24 @@ impl<'a> Message<'a> {
         assert!(offset.is_multiple_of(16));
         let address = self.b.constant(offset as i32);
         let mask = (1 << value.shape().0) - 1;
-        self.alu().store_shared(value, address, 0, 16, 0, mask);
+        self.b
+            .builder
+            .alu()
+            .store_shared(value, address, 0, 16, 0, mask);
     }
 
     pub(crate) fn load(&self, offset: u32, components: u32) -> Def<'a> {
         assert!(matches!(components, 1 | 4) && offset.is_multiple_of(16));
         let address = self.b.constant(offset as i32);
-        self.alu().load_shared(components, 32, address, 0, 16, 0)
+        self.b
+            .builder
+            .alu()
+            .load_shared(components, 32, address, 0, 16, 0)
     }
 
     pub(crate) fn nonzero(&self, value: Def<'a>) -> Def<'a> {
         self.check_operand(value, &[1]);
-        self.alu().nonzero(value)
+        self.b.builder.alu().ine_imm(value, 0).definition()
     }
 
     pub(crate) fn when(&self, condition: Def<'a>, body: impl FnOnce()) {
@@ -181,12 +182,12 @@ impl<'a> Message<'a> {
         let shape = unsafe { (self.b.ops.shape)(condition) };
         assert!(shape.components == 1 && shape.bits == 1);
         // SAFETY: A scalar condition in the current shader opens the branch.
-        let guard = unsafe { (self.b.ops.push_if)(self.b.builder, condition) }
+        let guard = unsafe { self.b.builder.push_if(condition) }
             .expect("Mesa could not open a mailbox guard");
         body();
         // SAFETY: No safe operation can reposition this builder or leave a
         // nested guard open, so this is the matching branch.
-        unsafe { (self.b.ops.pop_if)(self.b.builder, guard) }
+        unsafe { self.b.builder.pop_if(guard) }
     }
 
     pub(crate) fn flush(&self, desc: &Descriptor<'a>, values: [Def<'a>; 5]) {
@@ -196,7 +197,10 @@ impl<'a> Message<'a> {
         }
         self.check_operand(dst, &[4]);
         self.check_operand(origin, &[4]);
-        self.alu().imageblock_store(values, desc.format, true);
+        self.b
+            .builder
+            .alu()
+            .imageblock_store(values, desc.format, true);
     }
 }
 

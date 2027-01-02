@@ -114,10 +114,6 @@ impl<'a> Alu<'a> {
         }
     }
 
-    pub(crate) fn nonzero(self, value: Def<'a>) -> Def<'a> {
-        Def(self.ine_imm(value, 0).0, core::marker::PhantomData)
-    }
-
     pub(crate) fn imageblock_store(self, sources: [Def<'a>; 5], format: u32, coherent: bool) {
         // SAFETY: The five inputs belong to this compute shader. Mesa
         // treats the subpass store as an image with unsigned 32-bit sources.

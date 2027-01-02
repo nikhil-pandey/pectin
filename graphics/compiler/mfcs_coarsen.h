@@ -395,7 +395,6 @@ wg_after_def(struct wg_context *ctx, nir_def *def)
    return &ctx->at;
 }
 
-static void wg_break(nir_builder *b) { nir_jump(b, nir_jump_break); }
 static void
 wg_remove(nir_instr *i)
 {
@@ -444,22 +443,6 @@ wg_store(nir_builder *b, nir_variable *var, nir_def *value, uint32_t mask)
    nir_store_var(b, var, value, mask);
 }
 
-static nir_def *
-wg_channel(nir_builder *b, nir_def *value, uint32_t channel)
-{
-   if (channel >= value->num_components)
-      abort();
-   return nir_channel(b, value, channel);
-}
-
-static nir_def *
-wg_convert(nir_builder *b, nir_def *value, uint32_t bits)
-{
-   if (bits != 8 && bits != 16 && bits != 32 && bits != 64)
-      abort();
-   return nir_u2uN(b, value, bits);
-}
-
 /* Keep the signatures checked by the C compiler and the slot offsets
  * checked by both consumers. */
 #define WG_OPERATIONS(X) \
@@ -481,46 +464,14 @@ wg_convert(nir_builder *b, nir_def *value, uint32_t bits)
    X(15, wg_replace, void, nir_def *, nir_def *) \
    X(16, wg_remove, void, nir_instr *) \
    X(17, wg_store, void, nir_builder *, nir_variable *, nir_def *, uint32_t) \
-   X(18, nir_pop_if, void, nir_builder *, nir_if *) \
-   X(19, nir_pop_loop, void, nir_builder *, nir_loop *) \
-   X(20, wg_break, void, nir_builder *) \
-   X(21, wg_variable, nir_variable *, struct wg_context *, struct wg_shape, uint8_t) \
-   X(22, wg_split, nir_cf_node *, nir_cf_node *, struct wg_site) \
-   X(23, wg_extract, nir_builder *, struct wg_context *, struct wg_site, struct wg_site) \
-   X(24, wg_reinsert, nir_builder *, struct wg_context *, nir_if *, nir_def *) \
-   X(25, wg_at_entry, nir_builder *, struct wg_context *) \
-   X(26, wg_at_site, nir_builder *, struct wg_context *, struct wg_site) \
-   X(27, wg_after_def, nir_builder *, struct wg_context *, nir_def *) \
-   X(28, nir_push_loop, nir_loop *, nir_builder *) \
-   X(29, nir_push_if, nir_if *, nir_builder *, nir_def *) \
-   X(30, wg_load, nir_def *, nir_builder *, nir_variable *) \
-   X(31, nir_undef, nir_def *, nir_builder *, uint32_t, uint32_t) \
-   X(32, nir_imm_int, nir_def *, nir_builder *, int) \
-   X(33, nir_imm_ivec3, nir_def *, nir_builder *, int, int, int) \
-   X(34, nir_load_workgroup_id, nir_def *, nir_builder *) \
-   X(35, nir_load_local_invocation_index, nir_def *, nir_builder *) \
-   X(36, nir_mov, nir_def *, nir_builder *, nir_def *) \
-   X(37, wg_channel, nir_def *, nir_builder *, nir_def *, uint32_t) \
-   X(38, nir_vec2, nir_def *, nir_builder *, nir_def *, nir_def *) \
-   X(39, nir_vec3, nir_def *, nir_builder *, nir_def *, nir_def *, nir_def *) \
-   X(40, nir_vec4, nir_def *, nir_builder *, nir_def *, nir_def *, nir_def *, nir_def *) \
-   X(41, nir_pack_32_2x16_split, nir_def *, nir_builder *, nir_def *, nir_def *) \
-   X(42, nir_unpack_32_2x16_split_x, nir_def *, nir_builder *, nir_def *) \
-   X(43, nir_unpack_32_2x16_split_y, nir_def *, nir_builder *, nir_def *) \
-   X(44, wg_convert, nir_def *, nir_builder *, nir_def *, uint32_t) \
-   X(45, nir_bcsel, nir_def *, nir_builder *, nir_def *, nir_def *, nir_def *) \
-   X(46, nir_ieq_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
-   X(47, nir_uge_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
-   X(48, nir_ult_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
-   X(49, nir_ushr_imm, nir_def *, nir_builder *, nir_def *, uint32_t) \
-   X(50, nir_udiv_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
-   X(51, nir_umod_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
-   X(52, nir_iadd_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
-   X(53, nir_imul_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
-   X(54, nir_iadd, nir_def *, nir_builder *, nir_def *, nir_def *) \
-   X(55, nir_imul, nir_def *, nir_builder *, nir_def *, nir_def *) \
-   X(56, nir_ult, nir_def *, nir_builder *, nir_def *, nir_def *) \
-   X(57, nir_iand, nir_def *, nir_builder *, nir_def *, nir_def *)
+   X(18, wg_variable, nir_variable *, struct wg_context *, struct wg_shape, uint8_t) \
+   X(19, wg_split, nir_cf_node *, nir_cf_node *, struct wg_site) \
+   X(20, wg_extract, nir_builder *, struct wg_context *, struct wg_site, struct wg_site) \
+   X(21, wg_reinsert, nir_builder *, struct wg_context *, nir_if *, nir_def *) \
+   X(22, wg_at_entry, nir_builder *, struct wg_context *) \
+   X(23, wg_at_site, nir_builder *, struct wg_context *, struct wg_site) \
+   X(24, wg_after_def, nir_builder *, struct wg_context *, nir_def *) \
+   X(25, wg_load, nir_def *, nir_builder *, nir_variable *)
 
 struct wg_operations {
 #define WG_FIELD(index, fn, type, ...) type (*fn)(__VA_ARGS__);
@@ -530,7 +481,7 @@ struct wg_operations {
 #define WG_CHECK(index, fn, type, ...) _Static_assert(offsetof(struct wg_operations, fn) == 8 * (index), #fn);
 WG_OPERATIONS(WG_CHECK)
 #undef WG_CHECK
-_Static_assert(sizeof(struct wg_operations) == 58 * 8 && _Alignof(struct wg_operations) == 8, "wg_operations");
+_Static_assert(sizeof(struct wg_operations) == 26 * 8 && _Alignof(struct wg_operations) == 8, "wg_operations");
 static const struct wg_operations wg_ops = {
 #define WG_BIND(index, fn, type, ...) .fn = fn,
    WG_OPERATIONS(WG_BIND)

@@ -34,9 +34,6 @@ unsafe extern "C" {
     pub(crate) safe static MESA_SLICE_FORMATS: [u32; 17];
     #[cfg(any(native_texture_test, native_variant_test))]
     fn nir_tex_instr_create(shader: Ptr, count: u32) -> *mut TextureInstruction;
-    #[cfg(native_texture_test)]
-    safe static pectin_fixture_undef:
-        for<'a> unsafe extern "C" fn(Alu<'a>, u32, u32) -> Option<Def<'a>>;
 }
 
 #[cfg(any(native_texture_test, native_variant_test))]
@@ -120,8 +117,7 @@ impl<'a> Alu<'a> {
     pub(super) fn undef(self, count: u32) -> Def<'a> {
         // The five-lane TMU probe checks the compiler rejection.
         assert!((1..=5).contains(&count));
-        // SAFETY: Emit a 32-bit scalar or vector into this live shader.
-        unsafe { pectin_fixture_undef(self, count, 32) }.expect("texture operand")
+        self.undefined(count, 32)
     }
 
     #[cfg(native_texture_test)]
