@@ -13,6 +13,7 @@ use crate::control::{self, Glom, Header};
 #[cfg(any(test, target_os = "none"))]
 use crate::firmware;
 use crate::firmware::Descriptor;
+#[cfg(any(test, target_os = "none"))]
 use crate::station_ffi::ByteView;
 
 const _: () = {
@@ -29,6 +30,7 @@ const _: () = {
     assert!(offset_of!(Glom, bytes) == 132);
 };
 
+#[cfg(any(test, target_os = "none"))]
 fn publish<T>(out: &mut MaybeUninit<T>, value: Option<T>) -> bool {
     if let Some(value) = value {
         out.write(value);
@@ -57,18 +59,6 @@ pub(crate) unsafe fn copied_board_mac(copy: ByteView) -> Option<[u8; 6]> {
     firmware::board_mac(unsafe { copy.as_slice() }?)
 }
 
-// SAFETY: Native control code passes only byte counts by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_remaining(bytes: u32, capacity: u32) -> u32 {
-    control::remaining(bytes, capacity)
-}
-
-// SAFETY: Native control code passes sequence and reported credit by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_credit(sequence: u8, reported: u8) -> u8 {
-    control::credit(sequence, reported)
-}
-
 /// # Safety
 /// Lend twelve exclusively writable bytes for the SDPCM header.
 // SAFETY: native/control.hpp supplies the start of the transmit frame.
@@ -79,76 +69,6 @@ pub unsafe extern "C" fn pectin_wifi_pack_header(
     sequence: u8,
 ) {
     control::pack_header(out.write([0; 12]), size, sequence)
-}
-
-/// # Safety
-/// Lend a complete twelve-byte header and a disjoint aligned writable result.
-// SAFETY: native/control.hpp checks the available length before borrowing.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_header(
-    data: &[u8; 12],
-    limit: u32,
-    out: &mut MaybeUninit<Header>,
-) -> bool {
-    publish(out, control::header(data, limit))
-}
-
-/// # Safety
-/// Lend the descriptor range in one allocation read-only and a separate
-/// aligned, initialized Glom exclusively for this call.
-// SAFETY: receive_glom supplies a zero-initialized local aggregate.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_glom_descriptor(
-    data: *const u8,
-    count: u32,
-    glom: &mut Glom,
-) -> bool {
-    let packet = ByteView::new(data, if count > 128 { 0 } else { count as usize });
-    // SAFETY: The native caller lends the descriptor from the current packet.
-    let descriptor = unsafe { packet.as_slice() };
-    glom.parse(descriptor.unwrap_or_default())
-}
-
-/// # Safety
-/// Lend the initialized aggregate and the first glom.bytes bytes of the FIFO
-/// read immutably and an aligned, disjoint, exclusively writable header.
-// SAFETY: receive_glom waits for the read to complete before validation.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_validate_glom(
-    buffer: *const u8,
-    glom: &Glom,
-    out: &mut MaybeUninit<Header>,
-) -> bool {
-    if glom.count == 0 || glom.bytes > control::GLOM_LIMIT {
-        return false;
-    }
-    let packet = ByteView::new(buffer, glom.bytes as usize);
-    // SAFETY: glom.bytes is the unpadded length of the completed read.
-    let Some(buffer) = (unsafe { packet.as_slice() }) else {
-        return false;
-    };
-    let Some(outer) = control::header(buffer, control::GLOM_LIMIT) else {
-        return false;
-    };
-    out.write(outer);
-    glom.validate(buffer, outer)
-}
-
-/// # Safety
-/// Lend one complete twelve-byte header read-only and a separate aligned,
-/// exclusively writable header result.
-// SAFETY: The native adapter checks segment length and passes its first byte.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_subframe(
-    data: &[u8; 12],
-    segment: u32,
-    out: &mut MaybeUninit<Header>,
-) -> bool {
-    let Some(frame) = control::header(data, 2048) else {
-        return false;
-    };
-    out.write(frame);
-    frame.subframe(segment as usize)
 }
 
 /// # Safety

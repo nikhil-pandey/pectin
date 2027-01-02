@@ -78,7 +78,19 @@ extern "C" void pectin_link_tx_ring(ControlLink *link, ControlLink::ServiceTxRin
 }
 
 #ifndef PECTIN_RUST_WIFI
-// In the C++ profile the header packer is a constexpr function.
+// The reference profile binds the original constexpr functions directly.
+static_assert(sizeof(SdpcmHeader) == 8 && alignof(SdpcmHeader) == 2);
+static_assert(offsetof(SdpcmHeader, size) == 0 && offsetof(SdpcmHeader, channel) == 2);
+static_assert(offsetof(SdpcmHeader, offset) == 3 && offsetof(SdpcmHeader, credit) == 4);
+static_assert(offsetof(SdpcmHeader, flow) == 5 && offsetof(SdpcmHeader, descriptor) == 6);
+static_assert(sizeof(SdpcmGlom) == 136 && alignof(SdpcmGlom) == 4);
+static_assert(offsetof(SdpcmGlom, segments) == 0 && offsetof(SdpcmGlom, count) == 128);
+static_assert(offsetof(SdpcmGlom, bytes) == 132);
+extern "C" decltype(&parse_sdpcm_header) const pectin_link_parse = parse_sdpcm_header;
+extern "C" decltype(&sdpcm_remaining) const pectin_link_remaining = sdpcm_remaining;
+extern "C" decltype(&parse_sdpcm_glom_descriptor) const pectin_link_descriptor = parse_sdpcm_glom_descriptor;
+extern "C" decltype(&validate_sdpcm_glom) const pectin_link_validate = validate_sdpcm_glom;
+extern "C" decltype(&sdpcm_glom_subframe) const pectin_link_subframe = sdpcm_glom_subframe;
 extern "C" decltype(&pack_sdpcm_control) const pectin_link_header = pack_sdpcm_control;
 extern "C" decltype(&eapol_frame) const pectin_link_eapol = eapol_frame;
 extern "C" decltype(&flow_stopped) const pectin_link_priority = flow_stopped;

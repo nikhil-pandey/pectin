@@ -6,7 +6,10 @@ exports_files(
     visibility = ["//tests/wifi:__pkg__"],
 )
 
-WIFI_SRCS = glob(["src/*.rs"], exclude = ["src/link_host.rs", "src/tests.rs"])
+WIFI_SRCS = glob(
+    ["src/*.rs", "src/link_ffi/*.rs"],
+    exclude = ["src/link_host.rs", "src/tests.rs"],
+)
 
 rust_static_library(
     name = "driver-wifi",
@@ -23,7 +26,7 @@ rust_static_library(
 )
 
 # Both hosted profiles use the same scripts and controller lifetime.
-# Only the C++ reference calls its own constexpr SDPCM header packer.
+# Only the C++ reference calls its own constexpr frame parsers and packers.
 [
     rust_static_library(
         name = "link_fixture_" + implementation,
@@ -31,6 +34,7 @@ rust_static_library(
         srcs = WIFI_SRCS + [
             "src/link_host.rs",
             "src/link_host/firmware.rs",
+            "src/link_host/frames.rs",
             "src/link_host/native.rs",
             "src/link_host/radio.rs",
         ],

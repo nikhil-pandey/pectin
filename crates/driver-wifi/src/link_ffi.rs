@@ -16,9 +16,11 @@ use core::ffi::c_void as Card;
 use core::ffi::c_void as Radio;
 use core::mem::{MaybeUninit, offset_of};
 
+mod receive;
+
 const RX: usize = 2112;
 const TX: usize = 2560;
-const GLOM: usize = 32768;
+const GLOM: usize = crate::control::GLOM_LIMIT as usize;
 
 #[repr(C)]
 pub(crate) struct Transport {
@@ -88,8 +90,7 @@ impl crate::link::Port for Backplane<'_> {
 #[cfg(target_os = "none")]
 use crate::boot_ffi::{kpi_IOFreeData as release, kpi_IOMallocData as allocate};
 
-// The fixture also allocates a receive aggregate in the C++ controller.
-// Both sides of the host use the same libc allocator.
+// All three hosted transfer buffers use the same allocator.
 #[cfg(native_wifi_link)]
 // SAFETY: These match stdlib.h on both LP64 hosts.
 unsafe extern "C" {
@@ -236,28 +237,14 @@ extern "C" fn pectin_wifi_link_blocked(transport: &Transport, category: u8) -> b
     transport.blocked(category)
 }
 
-// SAFETY: C++ lends the transport and a disjoint buffer for one synchronous
-// FIFO access. Writes include initialized padding. Reads may begin uninitialized.
+// SAFETY: The worker has packed and padded the first size bytes in the
+// controller's TX buffer and lends them for this synchronous transfer.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_fifo(
-    transport: &mut Transport,
-    write: bool,
-    data: *mut u8,
-    size: u32,
-) -> bool {
-    let (_, mut bus) = transport.split();
-    if size == 0 {
-        return bus.read_frame(&mut []);
-    }
-    if data.is_null() {
+unsafe extern "C" fn pectin_wifi_link_write(transport: &mut Transport, size: u32) -> bool {
+    if size as usize > TX || transport.tx.is_null() {
         return false;
     }
-    if write {
-        // SAFETY: The caller packed and padded all size bytes.
-        bus.write_frame(unsafe { core::slice::from_raw_parts(data, size as usize) })
-    } else {
-        // SAFETY: The caller reserved the full receive span. On failure
-        // only the bytes actually read may have been initialized.
-        bus.read_frame(unsafe { core::slice::from_raw_parts_mut(data.cast(), size as usize) })
-    }
+    // SAFETY: exchange initialized the entire padded frame before this call.
+    let frame = unsafe { core::slice::from_raw_parts(transport.tx.cast(), size as usize) };
+    transport.split().1.write_frame(frame)
 }

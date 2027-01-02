@@ -13,73 +13,24 @@ ControlLink::~ControlLink() {
     pectin_wifi_link_close(&transport);
 }
 
-void ControlLink::update_credits(const SdpcmHeader &header) noexcept {
-#ifdef PECTIN_RUST_WIFI
-    transport.flow.credit = pectin_wifi_credit(transport.flow.sequence, header.credit);
-#else
-    const auto advance = static_cast<uint8_t>(header.credit - transport.flow.sequence);
-    transport.flow.credit = advance > 0x40u ? static_cast<uint8_t>(transport.flow.sequence + 2u) : header.credit;
-#endif
-    transport.flow.priority = header.flow;
-}
+// Rust calls this class method synchronously until event and station
+// delivery move with the remaining native callback state.
+extern "C" bool pectin_wifi_link_receive(LinkTransport *, SdpcmHeader *, ControlLink *,
+                                           void (*)(ControlLink *, ByteView, unsigned) noexcept) noexcept;
 
-void ControlLink::dispatch(ByteView body, unsigned channel) noexcept {
+void ControlLink::dispatch(ControlLink *link, ByteView body, unsigned channel) noexcept {
     if (channel == kSdpcmEventChannel) {
-        receive_event(body);
-    } else if (channel == kSdpcmDataChannel && input_ &&
-               station_ != Station::Idle && station_ != Station::Failed) {
+        link->receive_event(body);
+    } else if (channel == kSdpcmDataChannel && link->input_ &&
+               link->station_ != Station::Idle && link->station_ != Station::Failed) {
         BdcFrame data{};
         if (!parse_bdc(body, data) || data.interface || data.ethernet.count > kStationFrameMax) {
             klog("[pectin:wifi] invalid or non-primary BDC data (bytes=%zu ifidx=%u)\n", body.count, data.interface);
             return;
         }
-        if (station_ == Station::Connected || eapol_frame(data.ethernet)) input_(input_context_, data.ethernet);
+        if (link->station_ == Station::Connected || eapol_frame(data.ethernet))
+            link->input_(link->input_context_, data.ethernet);
     }
-}
-
-bool ControlLink::receive_glom(ByteView descriptor) noexcept {
-    SdpcmGlom glom{};
-    SdpcmHeader outer{};
-    if (!parse_sdpcm_glom_descriptor(descriptor.bytes, static_cast<unsigned>(descriptor.count), glom)) {
-        klog("[pectin:wifi] invalid SDPCM aggregate descriptor (bytes=%zu)\n", descriptor.count);
-        return false;
-    }
-    if (!transport.glom) transport.glom = static_cast<uint8_t *>(kpi_IOMallocData(kSdpcmGlomMaximum));
-    if (!transport.glom || !pectin_wifi_fifo(&transport, false, transport.glom, sdpcm_round_block(glom.bytes)) ||
-        !validate_sdpcm_glom(transport.glom, glom, outer)) {
-        klog("[pectin:wifi] SDPCM aggregate read or validation failed (bytes=%u frames=%u)\n",
-             glom.bytes, glom.count);
-        return false;
-    }
-    update_credits(outer);
-    unsigned offset = outer.offset;
-    for (unsigned index = 0; index < glom.count; ++index) {
-        const unsigned segment = glom.segments[index] - (index ? 0u : outer.offset);
-        SdpcmHeader header{};
-        if (!sdpcm_glom_subframe(transport.glom, offset, segment, header)) return false;
-        dispatch({transport.glom + offset + header.offset, static_cast<size_t>(header.size - header.offset)}, header.channel);
-        offset += segment;
-    }
-    return true;
-}
-
-[[gnu::cold, clang::minsize]] bool ControlLink::receive(SdpcmHeader &header) noexcept {
-    if (!pectin_wifi_fifo(&transport, false, transport.rx, kSdpcmFirstRead)) return false;
-    header = {};
-    if (load_le32(transport.rx) == 0) return true; // Empty FIFO indication.
-    const unsigned limit = (transport.rx[5] & 15u) == kSdpcmControlChannel ? kControlRxMaximum : kSdpcmRxMaximum;
-    if (!parse_sdpcm_header(transport.rx, kSdpcmFirstRead, header, limit) || header.channel > kSdpcmGlomChannel ||
-        (header.channel == kSdpcmGlomChannel && !header.descriptor)) {
-        klog("[pectin:wifi] invalid SDPCM header (tag=%08x sw=%08x)\n", load_le32(transport.rx), load_le32(transport.rx + 4));
-        return false;
-    }
-    const unsigned tail = sdpcm_remaining(header.size, limit);
-    if (tail && !pectin_wifi_fifo(&transport, false, transport.rx + kSdpcmFirstRead, tail)) return false;
-    update_credits(header);
-    if (header.channel == kSdpcmGlomChannel)
-        return receive_glom({transport.rx + kSdpcmHeader, static_cast<size_t>(header.size - kSdpcmHeader)});
-    dispatch({transport.rx + header.offset, static_cast<size_t>(header.size - header.offset)}, header.channel);
-    return true;
 }
 
 bool ControlLink::exchange(uint32_t command, bool set, const char *name, uint8_t *data,
@@ -100,7 +51,7 @@ bool ControlLink::exchange(uint32_t command, bool set, const char *name, uint8_t
         if (!pectin_wifi_link_poll(&transport, &signals)) return false;
         if (transport.mailbox.drain) {
             SdpcmHeader rx{};
-            if (!receive(rx)) {
+            if (!pectin_wifi_link_receive(&transport, &rx, this, dispatch)) {
                 klog("[pectin:wifi] invalid SDPCM receive frame (%s)\n", label);
                 return false;
             }
@@ -134,7 +85,7 @@ bool ControlLink::exchange(uint32_t command, bool set, const char *name, uint8_t
             if (name_bytes) mem_copy(frame + payload_offset, name, name_bytes);
             if (set && bytes) mem_copy(frame + payload_offset + name_bytes, data, bytes);
             if (!set && selector.count) mem_copy(frame + payload_offset + name_bytes, selector.bytes, selector.count);
-            const bool written = pectin_wifi_fifo(&transport, true, frame, padded);
+            const bool written = pectin_wifi_link_write(&transport, padded);
             if (command == 268u ||
                 (name_bytes == 9 && same_bytes(reinterpret_cast<const uint8_t *>(name),
                                                reinterpret_cast<const uint8_t *>("wsec_key"), 9))) erase_secret(frame, padded);
@@ -856,7 +807,7 @@ bool ControlLink::service() noexcept {
     if (!pectin_wifi_link_poll(&transport, &signals)) return false;
     for (unsigned n = 0; n < 64 && transport.mailbox.drain; ++n) {
         SdpcmHeader header{};
-        if (!receive(header)) return false;
+        if (!pectin_wifi_link_receive(&transport, &header, this, dispatch)) return false;
         transport.mailbox.drain = header.size != 0;
     }
     return true;

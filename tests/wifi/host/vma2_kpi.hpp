@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 
 struct IOService;
@@ -25,7 +24,5 @@ struct MmioRegion;
 template <class... Args> void klog(const char *, Args...) noexcept {}
 inline void mem_zero(void *bytes, size_t count) noexcept { std::memset(bytes, 0, count); }
 inline void mem_copy(void *to, const void *from, size_t count) noexcept { std::memcpy(to, from, count); }
-inline void *kpi_IOMallocData(size_t count) noexcept { return std::malloc(count); }
-inline void kpi_IOFreeData(void *bytes, size_t) noexcept { std::free(bytes); }
 
 } // namespace pectin

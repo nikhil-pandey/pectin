@@ -27,6 +27,7 @@ struct LinkTransport {
     LinkFlow flow{};
 };
 
+static_assert(kSdpcmFirstRead == 64 && kSdpcmControlChannel == 0 && kSdpcmGlomChannel == 3);
 static_assert(kControlRxMaximum == 2112 && kControlFrameMax == 2560 && kSdpcmGlomMaximum == 32768);
 static_assert(sizeof(LinkTransport) == 56 && alignof(LinkTransport) == 8);
 static_assert(offsetof(LinkTransport, host) == 0 && offsetof(LinkTransport, card) == 8);
@@ -41,7 +42,7 @@ static_assert(offsetof(LinkFlow, sequence) == 0 && offsetof(LinkFlow, credit) ==
 static_assert(kStationFrameMax == 1514 && kStationFrameHead == 16 && kSdioF2Block == 512);
 static_assert(sdpcm_round_block(kStationFrameHead + kStationFrameMax) == 1536);
 
-extern "C" bool pectin_wifi_fifo(LinkTransport *, bool write, uint8_t *, uint32_t) noexcept;
+extern "C" bool pectin_wifi_link_write(LinkTransport *, uint32_t) noexcept;
 extern "C" bool pectin_wifi_link_ready(LinkTransport *, uint32_t core) noexcept;
 extern "C" bool pectin_wifi_link_poll(LinkTransport *, uint32_t *signals) noexcept;
 extern "C" void pectin_wifi_link_close(LinkTransport *) noexcept;
@@ -132,12 +133,9 @@ public:
               const EscanTarget *target) noexcept;
 
 private:
-    bool receive(SdpcmHeader &header) noexcept;
     bool exchange(uint32_t command, bool set, const char *name, uint8_t *data,
                   uint32_t bytes, bool allow_short, ByteView selector = {}, uint32_t *read_bytes = nullptr) noexcept;
-    bool receive_glom(ByteView descriptor) noexcept;
-    void update_credits(const SdpcmHeader &header) noexcept;
-    void dispatch(ByteView body, unsigned channel) noexcept;
+    static void dispatch(ControlLink *, ByteView body, unsigned channel) noexcept;
     void receive_event(ByteView body) noexcept;
     Backplane &bus_;
     bool enable_sae_events() noexcept;

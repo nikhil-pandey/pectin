@@ -9,8 +9,8 @@ keep the previous output after a failed discovery.
 
 The [hosted link cases](src/link_host.rs) drive the production [ControlLink](../../drivers/wifi/cyw43455_link.cpp)
 against one [timed firmware model](src/link_host/firmware.rs). Both profiles exercise the same joins, hidden networks,
-scan timing, DAT1 registration, packet flow and halt reporting. The C++ profile uses its original SDPCM header
-packer. The Rust profile calls [control](src/control.rs) directly. The [native fixture](../../tests/wifi/test_wifi_link.cpp)
+scan timing, DAT1 registration, packet flow and halt reporting. The C++ profile uses its original SDPCM
+parsers and packers. The Rust profile calls [control](src/control.rs) directly. The [native fixture](../../tests/wifi/test_wifi_link.cpp)
 constructs the controller objects in dependency order, retains the class references and exposes the private interrupt
 state for the [virtual clock and FIFO](src/link_host/radio.rs). The [host bindings](src/link_host/native.rs) call
 the out-of-line driver methods through the Darwin and Linux C++ ABI.
@@ -22,6 +22,12 @@ and aggregate buffers before the next radio reset. Both hosted profiles substitu
 The worker checks the current credit window and firmware flow bits before packing a data frame. It copies
 the header, payload and transfer padding into one stack buffer and advances the sequence only after a successful
 FIFO write. The C++ comparison profile retains its original 802.1D priority, flow and frame helpers.
+
+[Receive](src/link_ffi/receive.rs) reads 64 bytes first and bounds the remaining transfer by the channel limit.
+The worker updates credits from the descriptor and then from the validated aggregate header. It validates all
+subframes before delivering the first one. The station still owns the native input and event callbacks, so its
+dispatch method and class pointer are borrowed for a single synchronous read. Neither a transport borrow nor an
+aggregate slice spans a callback. This boundary can go when the station and event handlers move to Rust.
 
 The [kernel adapter](src/sdio_ffi.rs) gives the worker exclusive command state. The interrupt filter
 borrows only the stable controller mapping and can mask DAT1 during a command. The station must stay
