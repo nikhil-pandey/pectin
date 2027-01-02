@@ -79,9 +79,10 @@ against the actual kernel declarations.
 `drivers/display/phy_sequence.hpp` and `hdmi_kms_bcm2712.cpp` at `1082000a`. The nine PLL calibration words
 and three lane profiles come from `phy_sequence.hpp` and `output_signal.hpp` at `852edf0a`.
 
-The [native adapter](native/link_policy.hpp) lends the plan, raster and region callbacks for one locked call.
-Shutdown passes neither image and clears the gates at offsets `0x04` and `0x00`, in that order. Startup clears them
-before programming the PHY and rate manager. Rust checks the register windows, calibration span, repeated
+The [native adapter](native/link_policy.hpp) lends the plan, raster, AVI frame, wait record and region callbacks
+for one locked call. Shutdown passes no startup record and clears the gates at offsets `0x04` and `0x00`, in
+that order. Startup clears them before programming the PHY and rate manager.
+Rust checks the register windows, calibration span, repeated
 destinations and 17,003 µs delay budget at compile time. The
 [mode setter](../../drivers/display/hdmi_kms_bcm2712.cpp) checks both ports' aperture sizes.
 
@@ -93,6 +94,13 @@ The [pixel pipeline](src/link/pipeline.rs) follows `drivers/display/pixel_pipeli
 at `852edf0a`. It programs both progressive fields, announces the packer depth, samples PixelValve control
 again after disabling the valve and installs the six RGB identity words before enabling the FIFO. The PHY
 and pixel programs retain Cam396’s Project Malum credit and [MIT license](../../third_party/licenses/cam396.txt).
+
+[Output confirmation](src/link/completion.rs) follows `drivers/display/output_completion.hpp` and its
+packet, FIFO and wait helpers at `8e44528e` under the same credit. After unblanking, Rust
+checks the scheduler up to 201 times and each packet state up to 51 times. An unconfirmed HDR packet logs
+a warning before AVI. A missed AVI check stops startup. The two FIFO pulses use a single initial snapshot
+and up to 11 subsequent samples. Only the sampled waits contribute to the report. A confirmed mode alone
+does not release either framebuffer.
 
 The [Rust KMS cases](src/tests/kms.rs) cover timing and storage limits, the three drive profiles, the
 60 → 120 → 60 Hz transition, SCDC writes, HDR10 and SDR packets and both revisions' primary HVS words.

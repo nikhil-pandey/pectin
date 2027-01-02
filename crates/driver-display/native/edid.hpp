@@ -11,10 +11,7 @@ extern "C" uint32_t pectin_display_block_count(uint8_t, const uint8_t *) noexcep
 }
 
 namespace pectin::display::hdr {
-extern "C" {
-uint32_t pectin_display_hdr_nits(uint8_t) noexcept;
-void pectin_display_hdr_infoframe(uint8_t, uint32_t *) noexcept;
-}
+extern "C" uint32_t pectin_display_hdr_nits(uint8_t) noexcept;
 }
 
 namespace pectin::monitor_controller {

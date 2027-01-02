@@ -7,6 +7,7 @@
 #include "descriptor_setup.hpp"
 #include "level_cycle.hpp"
 #include "producer_stop.hpp"
+#include "word_access.hpp"
 
 namespace pectin::hdmi_kms::native {
 
@@ -31,7 +32,7 @@ static void quiet_output(uint32_t port) noexcept {
         (void)operations::replace_word(hvs, control, reset, reset);
         (void)operations::replace_word(hvs, control, enabled, 0);
     }
-    (void)run_phy(local, nullptr, false);
+    (void)run_phy(local, nullptr);
     (void)operations::replace_word(local.hdmi, 0x1e4, 1, 0);
     (void)state.sinks[port].retire(mbox::scdc_write, kpi_IOSleep);
 }
@@ -111,8 +112,22 @@ static void start_output(uint32_t port, const mbox::EdidTiming& t, bool hdmi,
     }
     out.vco_div = values.plan.divider;
     out.rm_offset = values.plan.count;
-    if (!run_phy(local, &values, t.hdr_peak != 0)) return;
-    complete_output(port, t, hdmi, values, out, before);
+    const auto raster = calc::raster_input(t);
+    display_link::Start start{&values.plan, &values.image, &values.frame, &out.waits,
+                              port, hdmi, raster.hpositive, raster.vpositive, t.hdr_peak};
+    if (!run_phy(local, &start)) return;
+
+    const auto after = state.sinks[port].live(mbox::scdc_write, kpi_IOSleep);
+    const bool acknowledged = before.success || after.success;
+    out.pclk_hz = t.pclk_hz;
+    out.hvs_d0 = state.chip == 0x54;
+    out.hvs_ctrl0 = shared.hvs.rd32(values.channel.control0);
+    out.ok = display_guard::confirmed(true, values.high, acknowledged);
+    klog("[pectin:kms] port %u %ux%u %u mHz pixel %u kHz chip %02x div %u mult %u "
+         "SCDC required %u accepted %u ctrl0 %08x hdr %u\n",
+         port, t.width, t.height, t.refresh_mhz, t.pclk_hz / 1000, state.chip,
+         out.vco_div, out.rm_offset, values.high, acknowledged, out.hvs_ctrl0,
+         unsigned(t.hdr_peak));
 }
 
 } // namespace pectin::hdmi_kms::native

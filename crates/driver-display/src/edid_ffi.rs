@@ -90,12 +90,6 @@ pub extern "C" fn pectin_display_hdr_nits(code: u8) -> u32 {
     hdr::nits(code)
 }
 
-// SAFETY: The adapter lends all nine initialized words of a local packet image.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_hdr_infoframe(peak: u8, image: &mut [u32; 9]) {
-    hdr::infoframe(peak, image)
-}
-
 #[repr(C)]
 struct Discovery<'a> {
     ports: [Option<&'a Callbacks>; 2],

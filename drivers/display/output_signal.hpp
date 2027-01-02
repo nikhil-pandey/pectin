@@ -39,9 +39,4 @@ namespace pectin::board_signal {
     return capable && pectin_display_classify(hz) == 2;
 }
 
-[[nodiscard]] inline uint32_t startup(uint32_t old, bool horizontal_positive,
-                                      bool vertical_positive) noexcept {
-    return pectin_display_startup(old, horizontal_positive, vertical_positive);
-}
-
 } // namespace pectin::board_signal
