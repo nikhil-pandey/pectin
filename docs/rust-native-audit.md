@@ -30,6 +30,25 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Metal and compositor workloads through 3af8a84c
+
+The [Apple AIR checker](../crates/graphics-air/src/test_air_stitch.rs) reads the original capture format.
+A Rust-only [inspection module](../crates/graphics-air/src/stitch/ffi/inspection.rs) replaces two C exports.
+The system runtime still enters the executable through `main`. Capturing fresh data requires Metal on a Mac.
+
+The [binary16 blend](../crates/graphics-metal/src/fragment/blend.rs) rounds each product and addition
+at the original conversion points. The peak includes masked color components. The three component operations
+and source-over predicate have [native rasterizer callers](../graphics/metal/device.m). The last
+`PECTIN_METAL_RENDER_REFERENCE` branches and the fragment comparison selector are gone. The draw workload
+still checks both grid variants and the [fixed Pi probe](../tests/pi/fixed.c) still uses the pass interface.
+The inspection links resolved all 191 Metal-prefixed imports. Native display, draw and resource fixture links
+used the existing IOKit declarations because the cross SDK lacks the framework. Neither device was exercised.
+
+The [compositor unit target](../crates/graphics-compositor/src/unit.rs) checks picture eligibility, collisions,
+ring reservations, pass scheduling and recovery directly. The comparison archive dropped four picture, two ring,
+five scheduling and seven submission exports. The other 17 native compositor workloads linked on Linux ARM64
+and both Darwin architectures. Their outstanding dependencies still require review.
+
 ## Decoder and graphics workloads through e74cdd40
 
 [HEVC bitstream](../crates/hevc-bitstream/) owns the context emitter, 1,536 scalar context comparisons
@@ -719,7 +738,7 @@ The [Rust adapter](../crates/graphics-compositor/src/flight_ffi.rs) checks
 missing buffers and marks zero bytes as one. [`mfws.c`](../graphics/compositor/mfws.c) keeps `same_picture_locked`,
 `ring_usage` and `encode_batch` under `#if 0`. It still holds the lock, reads client bytes in `hash_bytes`,
 and provides trace and failure reporting callbacks. Only the
-[recording](../tests/graphics/recording_parity.c) and [ring](../tests/graphics/rings_parity.c) comparisons
+[recording](../tests/graphics/recording_parity.c) and [ring](https://github.com/nikhil-pandey/pectin/blob/b7ba5dcbca54c9bb5bf7fb3261a636d1e081bab8/tests/graphics/rings_parity.c) comparisons
 call `pectin_remember_picture` and `pectin_compact_used`. A replay with a simulated device and encoder
 matched the original on 86,016 batches across all 24 slots. Each run destroyed the recording exactly once.
 
@@ -751,7 +770,7 @@ comparison still uses the original traversal and native fast enumeration. Verify
 with the framework on the target build.
 
 At `63f7599`, [buffer placement and texture reuse](../crates/graphics-metal/src/heap.rs) moved to Rust.
-The [heap header](../graphics/metal/heap_cache.h) remains for comparison. At `8cd2e6c` the
+The [heap header](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/graphics/metal/heap_cache.h) remains for comparison. At `8cd2e6c` the
 [library reader](../crates/graphics-metal/src/metallib.rs) owned archive parsing, shader name and origin
 checks. The native device still maps system libraries, calls selectors and keeps texture lifetimes.
 

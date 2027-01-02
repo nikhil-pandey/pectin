@@ -46,6 +46,28 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Mailbox and expansion header
+
+[Fixed property requests](../crates/platform-mailbox/src/property.rs) preserve the eight tag shapes and
+response policies from `7c4949aa`. Board revision and the ordinary setters still use transport success.
+Display count and ID require an answered four-byte tag. Physical size requires two nonzero words.
+The two output pointers can alias, so the driver receives width before height. The EDID caller can supply
+a null output and skip the transaction. A failed exchange leaves the destination untouched.
+
+The first [EDID publisher](../crates/platform-mailbox/src/display.rs) and an inlined loop both introduced
+a freestanding `memcpy` using w18. At `92d42049` a separate four-byte store preserved byte alignment and
+kept x18 free. The [mailbox workloads](../crates/platform-mailbox/src/tests.rs) retain 3,807 EDID length
+and fault combinations, 180 display clock replies, the 32 clock IDs and framebuffer publication checks.
+The unanswered-tag case has a successful message status. At `32f79cd8` these cases and the rail workload
+share [one Rust simulation](../crates/platform-mailbox-channel/src/channel/simulation.rs) with an independent
+DMA buffer. Both driver configurations built at `b7ba5dcb`. No firmware replies have been exercised on a Pi.
+
+The [expansion header workload](../tests/drivers/run_header_tests.sh) still builds the native pin and console
+checks. The [RP1 firmware workload](../crates/platform-rp1/src/firmware/header/tests.rs) takes the private
+Device Trees at execution time, outside Bazel inputs. The [I²C](../crates/driver-i2c/src/tests.rs) and
+[SPI](../crates/driver-spi/src/tests.rs) fixtures provide Rust register models. The [serial](../crates/driver-serial/src/tests.rs)
+and [GPIO](../crates/driver-gpio/src/tests.rs) cases call Rust queue, admission and permission logic directly.
+
 ## Driver ownership through 520eb57e
 
 - The seven [HDMI rate records](../crates/driver-audio/src/format.rs) matched the 42 integer fields in
@@ -155,7 +177,7 @@ cover both diagnostic settings. Reference board checks remain open.
 | [RTC](../drivers/rtc/) | 3 | 19 | 31 | 0 |
 | [Sensors](../drivers/sensors/) | 6 | 36 | 21 | 0 |
 | [Serial](../drivers/serial/) | 4 | 37 | 6 | 0 |
-| [SPI](../drivers/spi/) | 1 | 0 | 3 | 0 |
+| [SPI](https://github.com/nikhil-pandey/pectin/tree/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/spi) | 1 | 0 | 3 | 0 |
 | [Storage, top level](../drivers/storage/) | 10 | 68 | 8 | 0 |
 | [NVMe](../drivers/storage/nvme/) | 8 | 88 | 44 | 0 |
 | [SDHCI](../drivers/storage/sdhci/) | 6 | 96 | 23 | 0 |
@@ -184,9 +206,9 @@ this audit. No test result or hardware milestone is implied.
 | Rust owner and source | Function-level change | Existing check and boundary |
 | --- | --- | --- |
 | `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](../platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](../tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](../drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](../drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
-| `driver-serial` · [queue.hpp](../drivers/serial/queue.hpp) and [pl011.cpp](../drivers/serial/pl011.cpp) | Move `Queue::clear`, `push`, `pop`, `Port::receive` and `transmitting` as a unit with the existing Rust event and watermark decisions. Preserve 16-bit samples, byte returns, wrap and XON/XOFF. | [Header workload](../tests/drivers/header_test.cpp) exercises the queue. Keep the simple lock, interrupt masking and FIFO reads and writes in `pump`. Check flow control and interrupt-driven loopback on the Pi. |
+| `driver-serial` · [queue.hpp](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) and [pl011.cpp](../drivers/serial/pl011.cpp) | Move `Queue::clear`, `push`, `pop`, `Port::receive` and `transmitting` as a unit with the existing Rust event and watermark decisions. Preserve 16-bit samples, byte returns, wrap and XON/XOFF. | [Header workload](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_test.cpp) exercises the queue. Keep the simple lock, interrupt masking and FIFO reads and writes in `pump`. Check flow control and interrupt-driven loopback on the Pi. |
 | `driver-wifi` · [wifi_native_skywalk.hpp](../drivers/wifi/wifi_native_skywalk.hpp) | Move the index changes in `PacketRing::push`, `front`, `pop` and the category selection in `PacketRings::waiting`, `next`. Preserve the empty slot and priority of unblocked traffic. | [Skywalk workload](../tests/wifi/test_wifi_native_skywalk.cpp) covers full queues, blocking and retry. Keep packet pointers, ownership transfer and completion in [Skywalk](../drivers/wifi/wifi_native_skywalk.cpp) and [`service_tx_ring`](../drivers/wifi/wifi_native_boot.cpp). |
-| `driver-storage` · [boot_device.cpp](../drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](../tests/drivers/bootdev_host_test.cpp) and [header trees](../tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
+| `driver-storage` · [boot_device.cpp](../drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](../tests/drivers/bootdev_host_test.cpp) and [header trees](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
 | `kernel-keystore` · [nvstore_ean.cpp](../kernel/runtime/nvstore_ean.cpp) | Extend the existing journal plans with the read length and padding in `ean_read_locked`, key reassignment in `ean_swap_locked` and slot removal in `ean_erase_locked`. Preserve the distinct missing-key results and the two output forms. | The [journal workload](../tests/drivers/nvstore_host_test.cpp) exercises reads and swaps but stubs descriptor I/O. Keep `commit_locked`, copies, write ordering and freeing the old image under the current owner. Publish the new set only after a successful commit. |
 
 ## Next ports by subsystem
@@ -230,7 +252,7 @@ The table already counts these functions.
   [camera](../crates/driver-camera/native/rp1.hpp) now receives the controller clock and calls
   [the same Rust library](../crates/driver-i2c-timing/README.md) during initialization and recovery.
   Both optimized and native sanitizer runs matched 4,786 transfers and 3,332,165 ordered events. The legacy
-  [I²C transfer](../drivers/i2c/transaction.hpp) and [SPI exchange](../drivers/spi/ssi.hpp) are comparisons.
+  [I²C transfer](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/i2c/transaction.hpp) and [SPI exchange](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/spi/ssi.hpp) are comparisons.
   The bus interrupt handlers in `header.cpp` remain live even though no definition in `drivers/spi/` is selected.
 - **RTC.** [Rust](../crates/driver-rtc/src/mailbox.rs) builds and validates the eight-word mailbox frame.
   [Clock updates](../crates/driver-rtc/src/clock.rs) record a write only after the firmware acknowledges it,
@@ -314,22 +336,20 @@ The table already counts these functions.
   byte for byte on 16,384 simulated monitor records spanning one to four blocks on both ports, with
   and without native ASan and UBSan. The comparison covered 349,943 timings, including 3,633 full lists,
   plus status, retries, per-port buffers and logs from 16,957 attempts to read additional blocks.
-  The Rust variants of the [extension](../tests/drivers/edid_extension_test.cpp),
-  [HDR](../tests/drivers/hdr_test.cpp) and [scanout](../tests/drivers/scanout_host_test.cpp)
-  fixtures pass [complete blocks](../tests/drivers/edid_rust.hpp)
-  through `pectin_display_edid_extension`. [Direct Rust checks](../crates/driver-display/src/tests.rs)
-  inspect the raw DisplayID timing flags before the mode list consumes the preference bit.
-- **Display properties.** The generic [`scan` and `check`](../platform/bcm2712/property_pair.hpp)
-  remain visible to the compiler, but the selected [`checked`](../platform/bcm2712/display_properties.hpp)
-  routes fixed display requests through the Rust mailbox helper. Verify a runtime caller before porting the
-  generic multi-tag parser.
+  The [EDID workload](../crates/driver-display/src/tests/edid.rs) now checks raw DisplayID flags and
+  descriptor parsing directly. [Scripted DDC](../crates/driver-display/src/tests/ddc.rs) covers register
+  traffic and timeouts. The [hotplug workload](../tests/drivers/hotplug_host_test.cpp) compiles the native
+  layout checks.
+- **Display properties.** The fixed encoders and EDID checks now belong to the [Rust mailbox](../crates/platform-mailbox/).
+  The generic multi-tag parser had no remaining consumer and left with its comparison header.
 - **Display test interfaces.** At `15f0158`, the [display and scanout interfaces](../crates/driver-display/src/)
   dropped seven unused or test exports and restricted five HDR, SDR and tint helpers to hosted builds. After
   `062db75`, [direct HDR cases](../crates/driver-display/src/scanout/tests/hdr.rs) replaced those five helpers.
   Cases for [monitor identity](../crates/driver-display/src/tests.rs),
   [pointer words and redraw state](../crates/driver-display/src/scanout/tests.rs) replaced the other three
-  test exports. Keep the [native HDR](../tests/drivers/hdr_test.cpp) and
-  [scanout](../tests/drivers/scanout_host_test.cpp) comparisons for the original calculations.
+  test exports. The [HDR cases](../crates/driver-display/src/scanout/tests/hdr.rs) now include the
+  independent color calculations. Keep [scanout](../tests/drivers/scanout_host_test.cpp) for the native
+  buffer checks and volatile cursor stores.
 - **HDMI connection.** At `7c9ef907`, [Rust](../crates/driver-display/src/link/sink.rs) selects the next
   write and delay. The [native adapter](../crates/driver-display/native/sink.hpp) holds the HDMI lock
   and retries mapping for each attempt after Rust returns. At `eb1befc6`, [connector polling](../crates/driver-display/src/hotplug/watch.rs)

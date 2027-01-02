@@ -20,4 +20,4 @@ and verify both callers receive the result. Repeat under concurrent cold pipelin
 
 - [`mfcs.c`](../../../graphics/compiler/mfcs.c)
 - [`compile.rs`](../../../crates/graphics-compiler/src/schedule/compile.rs)
-- [`schedule_parity.c`](../../../tests/graphics/schedule_parity.c)
+- [Scheduling workload](../../../crates/graphics-compositor/src/schedule/tests.rs)

@@ -19,7 +19,7 @@ acknowledged 2,400 MHz ARM and 960 MHz V3D at startup. At 83.15°C UART reported
 800 MHz. No simultaneous measured rates or firmware throttle flags were captured. No failed write was
 demonstrated on that boot.
 
-The [policy](../../../platform/bcm2712/clock_policy.hpp) enters the hot state at 82°C and clears it at
+The [policy](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/platform/bcm2712/clock_policy.hpp) enters the hot state at 82°C and clears it at
 or below 72°C. Its ARM cap only reduces requests above 2,400 MHz. The governor owns ARM clock changes
 while active. The [existing governor checks](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/cpu_dvfs_host_test.cpp) explicitly
 expect the stock ceiling to stay unchanged. The mailbox suite and both C++ and Rust governor suites passed
@@ -33,5 +33,5 @@ Exercise a rejected V3D write and an unexpected reply in a controlled host diagn
 sample in the same state. Check both entry and recovery. Distinguish a failed request from independent firmware
 throttling. Verify that failures are observable and that a missed transition can recover without repeated
 unnecessary clock writes. Compare the recorded limits, acknowledgements, measured rates and firmware flags
-at a naturally occurring transition. Retain the [mailbox policy checks](../../../tests/drivers/mailbox_host_test.cpp)
+at a naturally occurring transition. Retain the [mailbox policy checks](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/tests/drivers/mailbox_host_test.cpp)
 and evaluate [boost duration](067-cpu-boost-duration.md) separately.

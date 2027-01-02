@@ -5,6 +5,19 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Mailbox and graphics workloads](rust-migration.md#mailbox-and-graphics-workloads).**
+At `d3a24cc5` the default and all-feature LLVM scans covered all 55 packages. Each Linux ARM64 and Darwin Intel
+pass covered 129 units and each Darwin ARM64 pass covered 130. The extra units include the standalone AIR
+checker, the Pi diagnostics and the ARM64-only Mac instruction comparison. No direct calls through a Rust
+C export or named Rust functions passed to the checked indirect calls were found. The Darwin scan compiled the
+Pi probes to IR separately because the SDK lacks user-space IOKit. The 74 other executables per architecture
+and feature setting linked with no undefined Mach-O symbols.
+
+The [simulated FIFO](../crates/platform-mailbox-channel/src/channel/simulation.rs) illustrates the limit of
+these scans. A function pointer stored in a table can reach Rust without a direct call site. At `32f79cd8`
+the power and mailbox workloads moved to static Rust dispatch. The C table remains a native driver interface.
+Dynamic registration and dispatch still need runtime verification.
+
 **January 2, 2027 · [Driver and decoder workloads](rust-migration.md#driver-and-decoder-workloads).**
 At `64ee9148` the new power workloads called `pectin_dvfs_format` and `pectin_pmic_sample` via their C ABI.
 At `d70ea55f` the [residency check](../crates/driver-power/src/dvfs_ffi.rs) calls the table formatter
@@ -32,6 +45,12 @@ and IOKit replies. The remaining provider comparison supplies its own engine sym
 
 ### Driver and firmware interfaces
 
+At `b7ba5dcb` both sets of 26 archives supply **500 names**. The two synthetic links each select 452 functions
+and one data symbol with 646 direct branches. The former `pectin_mailbox_single` entry is replaced by
+[`pectin_mailbox_property` and `pectin_mailbox_edid`](../crates/platform-mailbox/src/ffi.rs). They accept
+different outputs and both have native callers. The normal link had 47 callback roots and no detected return
+to a Rust export. The optimized native scan still reports the four metadata associations below.
+
 At `520eb57e` all 26 hosted and 26 freestanding archives agree on 499 names. Both synthetic links select
 452 names, including one data symbol, and contain 644 direct branches. Static inspection of the normal
 link found no route from the 47 detected callbacks back to a Rust export. Live dispatch is unverified.
@@ -52,7 +71,7 @@ separate Wi-Fi object checks still apply to the unchanged worker.
 | [HDMI](../crates/driver-display/src/link_ffi.rs) | `pectin_display_phy` takes a plan for startup or no plan for shutdown. The four [native callbacks](../drivers/display/hdmi_kms_bcm2712.cpp) write, read, delay and sleep under the HDMI lock. |
 | [Power](../crates/driver-power/src/dvfs_ffi.rs) | `pectin_dvfs_{start,arm_reply,check_v3d}` replace `pectin_dvfs_{params,build,accepted,exact}`. Host comparisons use the production operations. |
 | [Mailbox](../crates/platform-mailbox/src/ffi.rs) | Display settings, MAC and serial operations replace `pectin_mailbox_frame`. The generic command export introduced at `57773330` was removed at `c13c7478`. |
-| [Board](../crates/platform-bcm2712/src/ffi.rs) | `pectin_board_{register,version,config,product}` replace `pectin_board_{read_mr,version_line,decode_soc_name,format_product_name}`. Board and PMIC call [Channel::command](../crates/platform-mailbox-channel/src/channel.rs) through Rust dependencies. |
+| [Board](../crates/platform-bcm2712/src/ffi.rs) | `pectin_board_{register,version,config,product}` replace `pectin_board_{read_mr,version_line,decode_soc_name,format_product_name}`. Board and PMIC call [Mailbox::command](../crates/platform-mailbox-channel/src/channel.rs) through Rust dependencies. |
 | [Storage](../crates/driver-sdhci/src/ffi/card.rs) and [audio](../crates/driver-audio/src/ffi.rs) | Added `pectin_sdhci_hotplug` and `pectin_audio_{progress,watchdog_ms}`. The [NVMe wait](../crates/driver-nvme/src/queue.rs) is shared inside Rust. |
 | [Wi-Fi](../crates/driver-wifi/native/worker.hpp) | Five native worker operations cover join selection, failed attempts, wake intervals, scan matching and channels. These account for the difference between the archive and synthetic link deltas. |
 
@@ -62,6 +81,12 @@ the unoptimized scan found no candidate pair. The optimized scan retained the fo
 [keystore metadata associations](#driver-callback-tables). Full Wi-Fi linkage is still pending.
 
 ### Renderer interfaces
+
+At `d3a24cc5` the renderer archives supply 314 project names, with 294 selected in all four inspection
+links. Each restricted link exports the device class alone. Both architectures resolve 191
+`pectin_metal_*` imports. The [native rasterizer](../graphics/metal/device.m) calls Rust for source-over
+classification and three fragment operations. The [compositor workloads](../crates/graphics-compositor/src/unit.rs)
+at `3af8a84c` remove 18 comparison-only entries across picture, rings, schedule and submission.
 
 At `7dae6379` the two production archives supply **309 project names**. Renderer objects use **289**
 on ARM64 and Intel, with diagnostics off and on. The same 20 [workload and DRM names](#earlier-checks-through-45229764)
@@ -1042,7 +1067,7 @@ object import 20 Rust symbols. The Metal device has 40 `pectin_metal_*` imports.
 
 At `e00e009`, [generic fragments](../crates/graphics-metal/src/fragment.rs) added
 `pectin_metal_window_generic` to the device. Each architecture now imports 41 `pectin_metal_*` symbols.
-Only [fixture builds](../crates/graphics-metal/src/draw_ffi/comparison.rs) expose the image, fragment
+Only [fixture builds](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/crates/graphics-metal/src/draw_ffi/comparison.rs) expose the image, fragment
 and blend grammar separately.
 
 At `d11b3e3`, [surface queries](../crates/graphics-metal/native/surface.h) replaced the format
@@ -1123,7 +1148,7 @@ had 422 native imports from Rust and 370 in the opposite direction.
 | --- | ---: | ---: | --- |
 | graphics-air | 42 | 262 | [AIR translation](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) drops five imports. Rust calls `pectin_air_input_value` for a planned input. |
 | graphics-compiler | 176 | 0 | [Pass layout](../crates/graphics-compiler/src/pass.rs) shares stencil pitch with Metal. The native pass implementation retains `pectin_pass_pitch`. |
-| graphics-compositor | 71 | 15 | [Batch closure](../graphics/compositor/mfws.c) drops `pectin_remember_picture` and `pectin_compact_used`. [Recording](../tests/graphics/recording_parity.c) and [ring](../tests/graphics/rings_parity.c) comparisons retain them. |
+| graphics-compositor | 71 | 15 | [Batch closure](../graphics/compositor/mfws.c) drops `pectin_remember_picture` and `pectin_compact_used`. [Recording](../tests/graphics/recording_parity.c) and [ring](https://github.com/nikhil-pandey/pectin/blob/b7ba5dcbca54c9bb5bf7fb3261a636d1e081bab8/tests/graphics/rings_parity.c) comparisons retain them. |
 | graphics-v3d | 85 | 87 | [Device timing](../crates/graphics-v3d/src/device_ffi.rs) drops `mf_perf_trace`. The native compiler and compositor still call it. |
 | graphics-metal device | 32 | 0 | [Texture allocation](../graphics/metal/device.m) replaces `pectin_metal_image` and `pectin_metal_mip_chain` with `pectin_metal_texture_image` and `pectin_metal_texture_mips`. |
 | hevc-videotoolbox | 9 | 6 | [Provider registration](../crates/hevc-videotoolbox/native/provider_spi.c) is unchanged. |

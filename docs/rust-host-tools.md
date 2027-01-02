@@ -378,6 +378,12 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `3af8a84c` all 58 runtime roots, 22 fixed entries and 165 exact exclusions resolve. The [Pi tools](../crates/tools-pi/)
+are outside the runtime trees. They add no registry dependencies. Test-only Apple Silicon instruction,
+AIR, display, bus, Metal and compositor modules stay outside the key. The [fragment implementation](../crates/graphics-metal/src/fragment/blend.rs)
+and the [native interface](../crates/graphics-metal/native/fragment.h) remain covered. This check inspected
+the source selection without producing a receipt.
+
 At `520eb57e` the [selector](../crates/tools-installer/src/source_key.rs) contains 58 runtime trees,
 22 fixed entries and 154 exact exclusions. Every entry resolved in the committed tree. Retiring the
 comparison-only decoder crate removed one tree. Ten of the 11 remaining original C files are excluded
@@ -393,7 +399,7 @@ At `b6b5f222`, all 22 fixed file entries and 176 exact exclusions are present. T
 The shared renderer headers, [grid](../crates/graphics-layout/src/lib.rs), driver sequence and
 [receipt hashing](../crates/tools-installer/src/sha256.rs) remain inputs for either Intel setting.
 At `1082000a`, the 175 exact exclusions included the comparison-only
-[native frame check](../platform/bcm2712/property_frame.hpp). Production
+[native frame check](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/platform/bcm2712/property_frame.hpp). Production
 [display settings](../crates/platform-mailbox/src/display.rs) call the
 [Rust frame check](../crates/platform-mailbox/src/property.rs) directly.
 
@@ -470,7 +476,7 @@ Only the [mailbox C++ reference](../platform/bcm2712/vc_mailbox.cpp) includes
 [`sink_caps.hpp`](../drivers/display/sink_caps.hpp). The [Bazel glob](../BUILD.bazel) makes it visible to
 [driver tests](../tests/drivers/BUILD.bazel), but none include it. The production key covers the
 [Rust block parser](../crates/driver-display/src/modes/edid/blocks.rs),
-[`edid_extension.hpp`](../drivers/display/edid_extension.hpp) in the mailbox and
+[`edid_extension.hpp`](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/drivers/display/edid_extension.hpp) in the mailbox and
 [`detailed_timing.hpp`](../drivers/display/detailed_timing.hpp) through the HDMI
 [video plan](../drivers/display/video_plan.hpp).
 
@@ -547,7 +553,7 @@ and [V3D compiler queue](../crates/graphics-v3d/src/iokit/compiler.rs).
 At `dc9c740`, both Intel settings selected 1,270 distinct inputs. The [heap adapter](../crates/graphics-metal/src/heap_ffi.rs),
 [shader library reader](../crates/graphics-metal/src/metallib.rs) and relocated
 [LLVM compatibility symbols](../crates/graphics-air/src/zstd_stubs.rs) participate. The retained
-[`heap_cache.h`](../graphics/metal/heap_cache.h) is excluded. The compiler still builds `mfcs.c`.
+[`heap_cache.h`](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/graphics/metal/heap_cache.h) is excluded. The compiler still builds `mfcs.c`.
 
 At `3e0a65b`, both 26B131 source keys read 1,264 files. The GPU queue, workgroup passes and deferred
 Metal commands participate. The standalone compiler comparison module stays out of both keys.
@@ -583,7 +589,7 @@ Neither key changed for edits to the 138 exclusions.
 
 At `326e738`, 24 Rust edits and 11 native edits changed both keys across 1,213 inputs, including
 726 crate files. The 138 exclusions had no effect. All four production Metal dependency lists
-omitted [the HDR matcher](../graphics/compositor/hdr_backdrop_match.h). Both reference architectures
+omitted [the HDR matcher](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/graphics/compositor/hdr_backdrop_match.h). Both reference architectures
 still include it with diagnostics on or off.
 
 At `48fbc1f`, 12 Rust edits and nine native edits changed both keys across 1,208 inputs, including
@@ -595,7 +601,7 @@ including 717 crate files. The 137 exclusions had no effect.
 
 At `01ea78f`, both keys changed for five edits among 1,194 inputs, including 706 crate files.
 At `e00e009`, both keys changed for 13 Rust edits and five native edits among 1,196 inputs, including
-708 crate files. The Metal [fragment fixtures](../crates/graphics-metal/src/draw_ffi/comparison.rs)
+708 crate files. The Metal [fragment fixtures](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/crates/graphics-metal/src/draw_ffi/comparison.rs)
 raised the exclusion count from 136 to 137.
 
 At `f264b6e`, all eight edits changed both keys across 1,185 inputs, including 697 crate files.
