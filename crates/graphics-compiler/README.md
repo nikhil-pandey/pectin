@@ -260,7 +260,7 @@ the blend factor and operation numbers used by the [color comparison](src/render
 With rasterization disabled, the [stage planner](src/render/templates.rs) removes the fragment stage from a
 private copy. It checks sample count before allocation and validates the color attachments afterward, preserving
 the original error order. The [pipeline owner](src/render_ffi/pipeline.rs) initializes the Darwin mutex and
-condition variable in place. The native adapter checks their SDK layouts and the offsets of each pipeline field.
+condition variable in place. The native adapter checks both SDK layouts. Rust checks the offsets of each pipeline field.
 
 [Pipeline lifetime](src/render_ffi/lifetime.rs) separates creator claims from references held by queued translation
 and variant jobs. A matching deferred pipeline gains a creator under the registry lock. A new pipeline keeps its
@@ -441,8 +441,8 @@ the same storage on one thread. Cache and pool operations borrow only their acti
 spans a device operation.
 
 [Pass creation](src/pass_ffi/start.rs) validates the descriptor and allocates the
-[recording](src/pass_ffi/record.rs) before taking the compiler lock. Rust and the
-[compiler layout checks](native/compiler_abi.c) agree on every field offset. The recording stays at its
+[recording](src/pass_ffi/record.rs) before taking the compiler lock. Rust checks each field offset. The
+[compiler layout checks](native/compiler_abi.c) cover the embedded V3D types. The recording stays at its
 allocated address through cancellation, synchronous completion or queue retirement.
 Rust binds each color and its resolve before reserving a job pool.
 When the pool is full, Rust retires one pending pass and takes a fresh snapshot before trying again.

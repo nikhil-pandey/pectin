@@ -117,8 +117,8 @@ impl Bindings {
     }
 }
 
-// Lookup compares every byte. The C and Rust layouts both name the
-// reserved bytes so that whole-record copies preserve their zero values.
+// Lookup compares every byte. Name the reserved bytes so that whole-record
+// copies preserve their zero values and the original variant key format.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct VariantKey {

@@ -24,13 +24,7 @@ const STUBS: &[&str] = &[
 
 const COMPOSITOR_HEADERS: &[&str] = &["mfws.h", "drawing.h", "params.h", "stream.h"];
 
-const COMPILER_HEADERS: &[&str] = &[
-    "mfcs.h",
-    "mfcs_dispatch.h",
-    "mfcs_pass.h",
-    "mfcs_render.h",
-    "mfcs_texture.h",
-];
+const COMPILER_HEADERS: &[&str] = &["mfcs.h", "mfcs_dispatch.h", "mfcs_pass.h", "mfcs_render.h"];
 
 fn modified(path: &Path) -> io::Result<SystemTime> {
     fs::metadata(path)

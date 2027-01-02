@@ -1,7 +1,7 @@
-//! Private records and exports for graphics/compiler/mfcs_texture.h.
+//! Selected texture and sampler descriptors from graphics/compiler/mfcs.h.
 #![allow(
     unsafe_code,
-    reason = "C exports for native shader lowering and binding"
+    reason = "Borrow only initialized fields of the Metal stage bindings"
 )]
 
 use crate::pass::Texture;

@@ -12,7 +12,6 @@ _Static_assert(MFCS_MAX_BUFFERS == 31 && sizeof(struct mfcs_buffer) == 48 && _Al
                offsetof(struct mfcs_buffer, bytes) == 16 && offsetof(struct mfcs_buffer, bytes_len) == 24 &&
                offsetof(struct mfcs_buffer, attr_stride) == 28 && offsetof(struct mfcs_buffer, contents) == 40,
                "render stage buffer");
-#define RP_MAX_POOLS 16
 _Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
                offsetof(struct mf_bo, handle) == 0 && offsetof(struct mf_bo, offset) == 4 &&
                offsetof(struct mf_bo, size) == 8 && offsetof(struct mf_bo, map) == 16 && offsetof(struct mf_bo, no_sync) == 24 &&
@@ -58,7 +57,6 @@ _Static_assert(sizeof(struct pectin_pending_ops) == 16 && _Alignof(struct pectin
                offsetof(struct pectin_pending_ops, queue) == 0 &&
                offsetof(struct pectin_pending_ops, diagnostics) == 8, "pectin_pending_ops");
 
-enum { RP_MAX_COUNTERS = 32768, RP_BO_COUNTERS = 1024, RP_COUNTER_BYTES = 65536 };
 _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Alignof(struct mfrp_pass_desc) == 8 &&
                offsetof(struct mfrp_pass_desc, color) == 0 && offsetof(struct mfrp_pass_desc, depth) == 768 &&
                offsetof(struct mfrp_pass_desc, stencil) == 864 && offsetof(struct mfrp_pass_desc, width) == 960 &&
@@ -104,6 +102,15 @@ _Static_assert(sizeof(struct mfrp_attachment) == 96 && _Alignof(struct mfrp_atta
                offsetof(struct mfrp_attachment, no_post_sync) == 89 &&
                offsetof(struct mfrp_attachment, layer_stride) == 92,
                "mfrp_attachment");
+_Static_assert(sizeof(struct mfcs_sampler) == 20 && _Alignof(struct mfcs_sampler) == 4 &&
+               offsetof(struct mfcs_sampler, valid) == 0 && offsetof(struct mfcs_sampler, min_linear) == 1 &&
+               offsetof(struct mfcs_sampler, mag_linear) == 2 && offsetof(struct mfcs_sampler, addr_s) == 3 &&
+               offsetof(struct mfcs_sampler, addr_t) == 4 && offsetof(struct mfcs_sampler, normalized) == 5 &&
+               offsetof(struct mfcs_sampler, border) == 6 && offsetof(struct mfcs_sampler, mip) == 7 &&
+               offsetof(struct mfcs_sampler, addr_r) == 8 && offsetof(struct mfcs_sampler, compare) == 9 &&
+               offsetof(struct mfcs_sampler, lod_clamp) == 10 && offsetof(struct mfcs_sampler, max_aniso) == 11 &&
+               offsetof(struct mfcs_sampler, lod_min) == 12 && offsetof(struct mfcs_sampler, lod_max) == 16,
+               "mfcs_sampler");
 _Static_assert(sizeof(struct mfcs_texture) == 184 && _Alignof(struct mfcs_texture) == 8 &&
                offsetof(struct mfcs_texture, handle) == 0 && offsetof(struct mfcs_texture, va) == 4 &&
                offsetof(struct mfcs_texture, offset) == 8 && offsetof(struct mfcs_texture, width) == 12 &&

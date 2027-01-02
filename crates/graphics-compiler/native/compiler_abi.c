@@ -6,7 +6,6 @@
 #include "mfcs_dispatch.h"
 #include "mfcs_pass.h"
 #include "mfcs_render.h"
-#include "mfcs_texture.h"
 #include "tile_pass.h"
 
 #include <pthread.h>
@@ -100,11 +99,6 @@ const struct pectin_cs_state pectin_cs_state = {
 
 #define SMP_LOD_ONE 256u
 #define SMP_LOD_TOP 0xfffu
-struct rp_unit {
-   uint8_t tex;   /* texture slot */
-   uint8_t smp;   /* sampler key index (argument samplers, then inline), 0xff = none (read) */
-};
-
 _Static_assert(sizeof(struct mfcs_arg_resource) == 8 && _Alignof(struct mfcs_arg_resource) == 4 &&
                offsetof(struct mfcs_arg_resource, offset) == 0 && offsetof(struct mfcs_arg_resource, buffer) == 4 &&
                offsetof(struct mfcs_arg_resource, slot) == 5 && offsetof(struct mfcs_arg_resource, sampler) == 6,
@@ -448,8 +442,6 @@ _Static_assert(nir_type_float32 == 160 && nir_type_int32 == 34 && nir_type_uint3
 _Static_assert(MFCS_MAX_TEXTURES == 16 && MFCS_MAX_SAMPLERS == 16 && MF_AIR_INLINE_SAMPLER_BASE == 16 &&
                MF_AIR_MAX_INLINE_SAMPLERS == 8 && MF_MAX_DRAW_TEXTURES == 24 && MF_CS_MAX_TEXTURES == 16,
                "texture and sampler slots");
-_Static_assert(sizeof(struct rp_unit) == 2 && _Alignof(struct rp_unit) == 1 &&
-               offsetof(struct rp_unit, tex) == 0 && offsetof(struct rp_unit, smp) == 1, "rp_unit");
 _Static_assert(MFCS_PARAM_UBO == 31, "texture parameter UBO");
 _Static_assert(GLSL_SAMPLER_DIM_RECT == 4 && GLSL_SAMPLER_DIM_SUBPASS == 9 && MESA_SHADER_COMPUTE == 5 &&
                nir_instr_type_tex == 3 && nir_instr_type_intrinsic == 4, "texture instruction tags");
@@ -664,150 +656,17 @@ _Static_assert(RP_PARAM_BYTES <= RP_MIP_TABLE, "render mip table overlaps the pa
 /* Rust drives the render visitors. Mesa owns the graph, variables and metadata. */
 _Static_assert(RP_PARAM_BASE_VERTEX == 0, "render parameter offset");
 
-#define RP_NUM_SMP (MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS)
 _Static_assert(MF_AIR_MAX_INLINE_SAMPLERS == 8, "render stage inline samplers");
 #define RP_ZERO_BYTES (16u << 10)
-#define RP_MAX_SHADOWS 32
 
-struct rp_stage {
-   bool read_only;
-   nir_shader *tmpl;
-   struct blob packed;
-   const struct nir_shader_compiler_options *options;
-   struct mf_air_info info;
-   uint32_t tex_mask, smp_mask;
-   /* fragment: texture slots every access of which can go to the TMU, and the
-    * argument samplers used only with such slots (their state is not compiled in) */
-   uint32_t tmu_tex_mask, tmu_smp_mask;
-   /* Argument samplers associated with each fragment texture slot. */
-   uint32_t tmu_tex_smp[MFCS_MAX_TEXTURES];
-};
-
-// Full set of resource bindings baked into the vertex shader. Both the
-// speculative and final reuse decisions compare this single key.
-struct vertex_bindings {
-   uint8_t format[MFCS_MAX_TEXTURES];
-   uint32_t swizzle[MFCS_MAX_TEXTURES];
-   struct sampler_key sampler[RP_NUM_SMP];
-};
-
-_Static_assert(sizeof(struct vertex_bindings) == 464 && _Alignof(struct vertex_bindings) == 4 &&
-               offsetof(struct vertex_bindings, format) == 0 && offsetof(struct vertex_bindings, swizzle) == 16 &&
-               offsetof(struct vertex_bindings, sampler) == 80, "vertex bindings");
-
-struct rp_key {
-   /* a vertex function writing [[render_target_array_index]]: 1 + the MF_GS_PRIM_* class of
-    * the draw's primitives, which the layer geometry shader takes in; 0: no geometry shader */
-   uint8_t layer_prim;
-   /* Point draws with [[point_size]] or [[point_coord]] compile the fragment shader
-    * with is_points. A value of 2 also flips the point coordinate. */
-   uint8_t points;
-   uint8_t stencil_step;   /* mfrp_draw_state.stencil_step */
-   uint8_t reserved;          /* explicit padding for bytewise comparison */
-   uint32_t raster_fragment_mask;
-   struct vertex_bindings vertex;
-   uint8_t fs_tex[MFCS_MAX_TEXTURES];
-   uint32_t fs_swz[MFCS_MAX_TEXTURES];   /* normalized read swizzle, zero for identity */
-   struct sampler_key fs_smp[RP_NUM_SMP];
-   uint8_t fs_config_size;
-   uint8_t fs_config[MFRP_MAX_CONFIG];   /* mfrp_draw_state.fs_config */
-   uint8_t fs_values[RP_MAX_FIELDS / 4];   /* two bits for each mfrp_pipeline.field: enum rp_value */
-   uint8_t tail[3];
-};
-
-_Static_assert(sizeof(struct rp_key) == 1036 && _Alignof(struct rp_key) == 4 &&
-               offsetof(struct rp_key, layer_prim) == 0 && offsetof(struct rp_key, points) == 1 &&
-               offsetof(struct rp_key, stencil_step) == 2 && offsetof(struct rp_key, raster_fragment_mask) == 4 &&
-               offsetof(struct rp_key, vertex) == 8 && offsetof(struct rp_key, fs_tex) == 472 &&
-               offsetof(struct rp_key, fs_swz) == 488 && offsetof(struct rp_key, fs_smp) == 552 &&
-               offsetof(struct rp_key, fs_config_size) == 936 && offsetof(struct rp_key, fs_config) == 937 &&
-               offsetof(struct rp_key, fs_values) == 1001 && offsetof(struct rp_key, tail) == 1033, "render variant key");
-
-struct rp_variant {
-   struct rp_key key;
-   struct mf_render_pipeline rp;
-   struct rp_unit units[MF_MAX_DRAW_TEXTURES];   /* fragment TMU units */
-   uint32_t nunits, tex32;
-   uint32_t mip_used;   /* mip table slots the stages read (RP_MIP_TABLE): fragment t, vertex 16 + t */
-   uint32_t serial;
-   enum rp_variant_state state;
-   pthread_t runner;   /* who compiles it (RP_V_COMPILING) */
-   bool ok;
-   char err[256];    /* why it failed */
-   struct rp_variant *next;
-};
-
-_Static_assert(sizeof(struct rp_variant) == 1648 && _Alignof(struct rp_variant) == 8 &&
-               offsetof(struct rp_variant, key) == 0 && offsetof(struct rp_variant, rp) == 1040 &&
-               offsetof(struct rp_variant, units) == 1296 && offsetof(struct rp_variant, nunits) == 1344 &&
-               offsetof(struct rp_variant, tex32) == 1348 && offsetof(struct rp_variant, mip_used) == 1352 &&
-               offsetof(struct rp_variant, serial) == 1356 && offsetof(struct rp_variant, state) == 1360 &&
-               offsetof(struct rp_variant, runner) == 1368 && offsetof(struct rp_variant, ok) == 1376 &&
-               offsetof(struct rp_variant, err) == 1377 && sizeof(((struct rp_variant *)0)->err) == 256 &&
-               offsetof(struct rp_variant, next) == 1640, "render variant storage");
-
-struct mfrp_pipeline {
-   char name[160];
-   bool qc_fixed_position;
-   bool vertex_only;   /* rasterizationEnabled NO */
-   struct rp_stage vs, fs;
-   bool cacheable;
-   uint8_t digest[32];   /* names the translated pair on disk (rp_disk_key), if cacheable */
-   struct mfrp_color_desc color[MFRP_MAX_RTS];
-   enum mf_format rt_fmt[MFRP_MAX_RTS];
-   uint32_t nrt;
-   /* rasterSampleCount (1 or 4) and its alpha to coverage / alpha to one (struct mf_fs_ms) */
-   uint32_t samples;
-   struct mf_fs_ms ms;
-   bool opengl, has_sample_mask;
-   uint8_t sample_mask;
-   float sample_coverage;
-   uint8_t topology_class;       /* mfrp_pipeline_desc.topology_class */
-   /* vertex attribute records, in attribute-location order */
-   uint32_t nattrs;
-   uint8_t attr_loc[MFRP_MAX_ATTRS], attr_type[MFRP_MAX_ATTRS], attr_comps[MFRP_MAX_ATTRS];
-   uint8_t attr_buf[MFRP_MAX_ATTRS];
-   uint32_t attr_off[MFRP_MAX_ATTRS];
-   struct mfrp_vertex_layout layout[MFCS_MAX_BUFFERS];
-   /* variants, their states and refs: under lock */
-   pthread_mutex_t lock;
-   pthread_cond_t cond;          /* a variant's compile finished */
-   struct rp_variant *variants;
-   uint32_t nvariants;
-   /* mfrp_draw_state.fs_values: the places a large fragment function reads (written before RP_X_DONE), and under lock
-    * the number of versions made for their values and how often draws had values without a version */
-   struct rp_field field[RP_MAX_FIELDS];
-   uint32_t nfields, nvalue_variants;
-   struct rp_wanted wanted[8];
-   struct pectin_pipeline_refs refs;
-   /* defer_translation: the AIR is translated on a compile thread (xlate under lock; the
-    * stages, attributes and texture masks require RP_X_DONE except for atomic read_only
-    * queries). ddesc holds the description with its own copies of names and constants. Pipelines
-    * with the same description are shared until the last creator releases it. */
-   int xlate;                    /* enum rp_xlate */
-   pthread_t runner;             /* who translates it (RP_X_RUNNING) */
-   struct mfrp_pipeline_desc *ddesc;
-   struct mfcs_constants dconst[2];
-   char dname[2][128];
-   char xlate_err[256];
-   struct pectin_pipeline_key share_key;
-   struct mfrp_pipeline *share_next;
-};
-
-/* Render stages and the pipeline prefix shared with Rust. */
+/* Opaque Rust render records embed these SDK and V3D types directly. */
 _Static_assert(sizeof(struct blob) == 32 && _Alignof(struct blob) == 8, "Mesa blob storage");
-_Static_assert(sizeof(struct rp_stage) == 840 && _Alignof(struct rp_stage) == 8 &&
-               offsetof(struct rp_stage, read_only) == 0 && sizeof(((struct rp_stage *)0)->read_only) == 1 &&
-               offsetof(struct rp_stage, tmpl) == 8 && offsetof(struct rp_stage, packed) == 16 &&
-               offsetof(struct rp_stage, options) == 48 && offsetof(struct rp_stage, info) == 56 &&
-               offsetof(struct rp_stage, tex_mask) == 760 && offsetof(struct rp_stage, smp_mask) == 764 &&
-               offsetof(struct rp_stage, tmu_tex_mask) == 768 && offsetof(struct rp_stage, tmu_smp_mask) == 772 &&
-               offsetof(struct rp_stage, tmu_tex_smp) == 776, "Rust render stage");
-_Static_assert(_Alignof(struct mfrp_pipeline) == 8 && offsetof(struct mfrp_pipeline, name) == 0 &&
-               offsetof(struct mfrp_pipeline, qc_fixed_position) == 160 &&
-               offsetof(struct mfrp_pipeline, vertex_only) == 161 && offsetof(struct mfrp_pipeline, vs) == 168 &&
-               offsetof(struct mfrp_pipeline, fs) == 1008 && offsetof(struct mfrp_pipeline, cacheable) == 1848,
-               "Rust render pipeline prefix");
+_Static_assert(sizeof(struct mf_render_pipeline) == 256 && _Alignof(struct mf_render_pipeline) == 8,
+               "compiled variant program");
+_Static_assert(sizeof(struct mf_job) == 2160 && _Alignof(struct mf_job) == 8,
+               "render recording job");
+_Static_assert(sizeof(struct mf_draw) == 1360 && _Alignof(struct mf_draw) == 8,
+               "render draw storage");
 
 /* Pthreads owns both synchronization objects. Rust allocates the complete
  * pipeline once and passes these exact in-place slots to pthread APIs. */
@@ -825,48 +684,6 @@ _Static_assert(sizeof(struct mf_fs_ms) == 55 && _Alignof(struct mf_fs_ms) == 1 &
                offsetof(struct mf_fs_ms, clip_distances) == 4 && offsetof(struct mf_fs_ms, logic_op) == 5 &&
                offsetof(struct mf_fs_ms, software_blend) == 6 && offsetof(struct mf_fs_ms, blend) == 7,
                "Rust pipeline samples");
-#define PIPELINE_COND (2592 + sizeof(pthread_mutex_t))
-_Static_assert(sizeof(struct mfrp_pipeline) == PIPELINE_COND + 5576, "Rust render pipeline allocation");
-#define PIPELINE_FIELD(field, offset) _Static_assert(offsetof(struct mfrp_pipeline, field) == offset, #field)
-PIPELINE_FIELD(cacheable, 1848);
-PIPELINE_FIELD(digest, 1849);
-PIPELINE_FIELD(color, 1884);
-PIPELINE_FIELD(rt_fmt, 1980);
-PIPELINE_FIELD(nrt, 2012);
-PIPELINE_FIELD(samples, 2016);
-PIPELINE_FIELD(ms, 2020);
-PIPELINE_FIELD(opengl, 2075);
-PIPELINE_FIELD(has_sample_mask, 2076);
-PIPELINE_FIELD(sample_mask, 2077);
-PIPELINE_FIELD(sample_coverage, 2080);
-PIPELINE_FIELD(topology_class, 2084);
-PIPELINE_FIELD(nattrs, 2088);
-PIPELINE_FIELD(attr_loc, 2092);
-PIPELINE_FIELD(attr_type, 2108);
-PIPELINE_FIELD(attr_comps, 2124);
-PIPELINE_FIELD(attr_buf, 2140);
-PIPELINE_FIELD(attr_off, 2156);
-PIPELINE_FIELD(layout, 2220);
-PIPELINE_FIELD(lock, 2592);
-PIPELINE_FIELD(cond, PIPELINE_COND);
-PIPELINE_FIELD(variants, PIPELINE_COND + 48);
-PIPELINE_FIELD(nvariants, PIPELINE_COND + 56);
-PIPELINE_FIELD(field, PIPELINE_COND + 60);
-PIPELINE_FIELD(nfields, PIPELINE_COND + 572);
-PIPELINE_FIELD(nvalue_variants, PIPELINE_COND + 576);
-PIPELINE_FIELD(wanted, PIPELINE_COND + 580);
-PIPELINE_FIELD(refs, PIPELINE_COND + 868);
-PIPELINE_FIELD(xlate, PIPELINE_COND + 880);
-PIPELINE_FIELD(runner, PIPELINE_COND + 888);
-PIPELINE_FIELD(ddesc, PIPELINE_COND + 896);
-PIPELINE_FIELD(dconst, PIPELINE_COND + 904);
-PIPELINE_FIELD(dname, PIPELINE_COND + 5032);
-PIPELINE_FIELD(xlate_err, PIPELINE_COND + 5288);
-PIPELINE_FIELD(share_key, PIPELINE_COND + 5544);
-PIPELINE_FIELD(share_next, PIPELINE_COND + 5568);
-#undef PIPELINE_FIELD
-#undef PIPELINE_COND
-
 _Static_assert(sizeof(struct mfrp_linked_function) == sizeof(struct mf_air_linked_function) &&
                   offsetof(struct mfrp_linked_function, bitcode) == offsetof(struct mf_air_linked_function, bitcode) &&
                   offsetof(struct mfrp_linked_function, size) == offsetof(struct mf_air_linked_function, size),
@@ -927,7 +744,6 @@ _Static_assert(VARYING_SLOT_POS == 0 && VARYING_SLOT_PSIZ == 12 && FRAG_RESULT_S
 
 static pthread_mutex_t g_rpq_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_rpq_cond = PTHREAD_COND_INITIALIZER;
-_Static_assert(sizeof(((struct mfrp_pipeline *)0)->xlate_err) == 256, "pipeline error capacity");
 
 static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
    .mutex = &g_rpq_lock, .condition = &g_rpq_cond,
@@ -946,162 +762,6 @@ _Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_
 #endif
 #endif
 
-/* ---- passes ---------------------------------------------------------------- */
-
-enum { RP_CHUNK_CAPACITY = 128 };
-struct rp_chunk {
-   struct rp_chunk *next;
-   uint32_t used, cap;
-   struct mf_bo bo[];
-};
-_Static_assert(sizeof(struct rp_chunk) == 16 && _Alignof(struct rp_chunk) == 8 &&
-               offsetof(struct rp_chunk, next) == 0 && offsetof(struct rp_chunk, used) == 8 &&
-               offsetof(struct rp_chunk, cap) == 12 && offsetof(struct rp_chunk, bo) == 16,
-               "Rust client buffer chunk");
-
-/* A desktop pass with more draws than this renders the whole bounding box of its draws. */
-#define RP_BOUND_DRAWS 64
-struct mfrp_pass {
-   struct mfrp_output output;
-   bool writes_memory;             /* a draw used a pipeline that stores to buffers or textures */
-   struct mfrp_ticket *ticket;
-   struct mf_submit_cl submitted;
-   uint64_t receipt;               /* 0 while a shared pass waits in the compositor's job */
-   const void *share;              /* the compositor's surface it can join, until the pass ends */
-   bool shared;                    /* it has joined */
-   bool post_sync;
-   struct mf_job job;
-   struct mf_job_pool *pool;
-   struct mf_bo *arena[64];        /* upload BOs: parameter blocks, setBytes data */
-   uint32_t narena, arena_used;
-   struct rp_chunk *wraps;         /* struct mf_bo wrappers of client BOs (the job points at them) */
-   uint32_t width, height;
-   bool has_depth, has_stencil;
-   struct mf_bo *zero_bo;          /* zeroed memory for declared-but-unbound buffers */
-   uint32_t zero_off;
-   /* textures the TMU samples: UIF copies made by the TFU right before the job runs */
-   struct rp_shadow {
-      uint32_t handle, offset, pitch, width, height, mtl;
-      struct mf_surface src, dst;
-      /* a mipmapped texture: its raster levels (src) go into the mip chain 'mt' (dst level 0) */
-      uint32_t levels;
-      uint32_t level_offset[MFCS_MAX_LEVELS], level_pitch[MFCS_MAX_LEVELS];
-      struct mf_miptree mt;
-      struct shadow_cache_ent *cache_ent;
-      bool needs_copy;
-      uint64_t receipts[MFCS_MAX_LEVELS]; /* queued copies, one per level, checked once the pass has run */
-   } shadow[RP_MAX_SHADOWS];
-   uint32_t nshadow;
-   uint32_t nshadow_copied;        /* shadows the TFU has filled (before an earlier job) */
-   bool failed;
-   /* A pass whose draws do not fit one V3D job (MF_MAX_JOB_BOS buffers, control
-    * list space) runs as several jobs in order: each one after the first loads
-    * the previous job's attachments. Transient aspects need scratch only on split. */
-   struct mf_rt_target rts[MFRP_MAX_RTS];
-   uint32_t nrt;
-   uint32_t samples;               /* 1, or 4: 4x tile buffer (mf_job.msaa), attachments in V3D's sample layout */
-   uint32_t layers;                /* layered pass: 1, or renderTargetArrayLength */
-   struct mf_surface resolve_surf[MFRP_MAX_RTS];   /* resolve textures (bo NULL: none) */
-   bool zs_on;
-   enum mf_format zs_fmt;
-   float zs_clear_depth;
-   uint8_t zs_clear_stencil;
-   struct mf_zs_target zs[2];   /* depth and stencil, independently loaded and stored */
-   struct mf_bo *zs_scratch[2];
-   uint8_t *vis_results;
-   size_t vis_size;
-   bool vis_add;                   /* add to what the buffer holds */
-   uint8_t *vis_mode;              /* of each result: 0 not used, 1 boolean, 2 counting */
-   struct mf_bo *vis_bo[RP_MAX_COUNTERS / RP_BO_COUNTERS];   /* the GPU's counters */
-   uint32_t njobs, draws_done;
-   uint32_t barriers;              /* jobs ended by mfrp_pass_barrier */
-   void (*prepare_split)(void *);
-   void *prepare_ctx;
-   /* These refer to pass-owned arena uploads or client BO wrappers, never
-    * caller setBytes pointers. The mirrors themselves are resolved at submit. */
-   struct rp_qc_bounds {
-      const struct mf_bo *vertex, *matrix, *index;
-      uint32_t voff, moff, ioff, n, index_bytes, vertex_bytes;
-      struct mf_rect clip;
-      bool strip;
-   } qc[RP_BOUND_DRAWS];
-   uint64_t gpu_us;
-};
-/* Rust allocates the shared recording. Keep every offset in sync with
- * pass_ffi/record.rs while native draw and queue code borrow its fields. */
-_Static_assert(sizeof(struct mfrp_pass) == 33360 && _Alignof(struct mfrp_pass) == 8, "render pass");
-#define PASS_FIELD(field, bytes) _Static_assert(offsetof(struct mfrp_pass, field) == bytes, "mfrp_pass." #field)
-PASS_FIELD(output, 0);
-PASS_FIELD(writes_memory, 32);
-PASS_FIELD(ticket, 40);
-PASS_FIELD(submitted, 48);
-PASS_FIELD(receipt, 616);
-PASS_FIELD(share, 624);
-PASS_FIELD(shared, 632);
-PASS_FIELD(post_sync, 633);
-PASS_FIELD(job, 640);
-PASS_FIELD(pool, 2800);
-PASS_FIELD(arena, 2808);
-PASS_FIELD(narena, 3320);
-PASS_FIELD(arena_used, 3324);
-PASS_FIELD(wraps, 3328);
-PASS_FIELD(width, 3336);
-PASS_FIELD(height, 3340);
-PASS_FIELD(has_depth, 3344);
-PASS_FIELD(has_stencil, 3345);
-PASS_FIELD(zero_bo, 3352);
-PASS_FIELD(zero_off, 3360);
-PASS_FIELD(shadow, 3368);
-PASS_FIELD(nshadow, 26920);
-PASS_FIELD(nshadow_copied, 26924);
-PASS_FIELD(failed, 26928);
-PASS_FIELD(rts, 26936);
-PASS_FIELD(nrt, 27960);
-PASS_FIELD(samples, 27964);
-PASS_FIELD(layers, 27968);
-PASS_FIELD(resolve_surf, 27976);
-PASS_FIELD(zs_on, 28296);
-PASS_FIELD(zs_fmt, 28300);
-PASS_FIELD(zs_clear_depth, 28304);
-PASS_FIELD(zs_clear_stencil, 28308);
-PASS_FIELD(zs, 28312);
-PASS_FIELD(zs_scratch, 28408);
-PASS_FIELD(vis_results, 28424);
-PASS_FIELD(vis_size, 28432);
-PASS_FIELD(vis_add, 28440);
-PASS_FIELD(vis_mode, 28448);
-PASS_FIELD(vis_bo, 28456);
-PASS_FIELD(njobs, 28712);
-PASS_FIELD(draws_done, 28716);
-PASS_FIELD(barriers, 28720);
-PASS_FIELD(prepare_split, 28728);
-PASS_FIELD(prepare_ctx, 28736);
-PASS_FIELD(qc, 28744);
-PASS_FIELD(gpu_us, 33352);
-#undef PASS_FIELD
-
-_Static_assert(sizeof(struct rp_qc_bounds) == 72 && _Alignof(struct rp_qc_bounds) == 8 &&
-               offsetof(struct rp_qc_bounds, vertex) == 0 && offsetof(struct rp_qc_bounds, matrix) == 8 &&
-               offsetof(struct rp_qc_bounds, index) == 16 && offsetof(struct rp_qc_bounds, voff) == 24 &&
-               offsetof(struct rp_qc_bounds, moff) == 28 && offsetof(struct rp_qc_bounds, ioff) == 32 &&
-               offsetof(struct rp_qc_bounds, n) == 36 && offsetof(struct rp_qc_bounds, index_bytes) == 40 &&
-               offsetof(struct rp_qc_bounds, vertex_bytes) == 44 && offsetof(struct rp_qc_bounds, clip) == 48 &&
-               offsetof(struct rp_qc_bounds, strip) == 64, "Rust WindowServer draw records");
-
-_Static_assert(sizeof(struct rp_shadow) == 736 && _Alignof(struct rp_shadow) == 8 &&
-               offsetof(struct rp_shadow, handle) == 0 && offsetof(struct rp_shadow, offset) == 4 &&
-               offsetof(struct rp_shadow, pitch) == 8 && offsetof(struct rp_shadow, width) == 12 &&
-               offsetof(struct rp_shadow, height) == 16 && offsetof(struct rp_shadow, mtl) == 20 &&
-               offsetof(struct rp_shadow, src) == 24 && offsetof(struct rp_shadow, dst) == 64 &&
-               offsetof(struct rp_shadow, levels) == 104 && offsetof(struct rp_shadow, level_offset) == 108 &&
-               offsetof(struct rp_shadow, level_pitch) == 168 && offsetof(struct rp_shadow, mt) == 228 &&
-               offsetof(struct rp_shadow, cache_ent) == 600 && offsetof(struct rp_shadow, needs_copy) == 608 &&
-               offsetof(struct rp_shadow, receipts) == 616 && RP_MAX_SHADOWS == 32 && MFCS_MAX_LEVELS == 15,
-               "Rust render shadow output");
-
-/* job pools (control lists, tile state) reused across passes */
-#define RP_APP_POOLS 4   /* an application's pools can hold the large lists */
-_Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
 
 #ifdef PECTIN_ATTRIBUTE_TEST
 /* Vertex and fragment declarations used by the offline attribute shaders. */
@@ -1200,12 +860,9 @@ _Static_assert(CLOCK_THREAD_CPUTIME_ID == 3 && sizeof(((struct rusage *)0)->ru_u
                "Linux thread clock and microseconds");
 #endif
 
-_Static_assert(ARRAY_SIZE(((struct mfrp_pass *)0)->vis_bo) == 32 && RP_MAX_POOLS == 16,
-               "Rust pass release tables");
 _Static_assert(MF_PART_FAILED == UINT64_MAX && PECTIN_FAULT_NONE == 0 && PECTIN_FAULT_OTHER == 4,
                "Rust render retirement status");
 
-_Static_assert(RP_CHUNK_CAPACITY == 128, "Rust binding snapshot capacity");
 static const struct pectin_pending_ops rp_pending_ops = {
    .queue = &rp_queue,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
@@ -1226,11 +883,9 @@ _Static_assert(MFCS_MAX_TEXTURES == 16 && RP_PARAM_BYTES == 528 && RP_MIP_TABLE 
                "Rust render parameter layout");
 _Static_assert(MFCS_PARAM_UBO == 31 && RP_UBO_VS_TEX == 32 && RP_UBO_FS_TEX == 80 && RP_NUM_UBOS == 96 &&
                RP_ZERO_BYTES == (16u << 10), "Rust stage UBO layout");
-_Static_assert(ARRAY_SIZE(((struct mfrp_pass *)0)->arena) == 64, "Rust upload arena limit");
 _Static_assert(ARRAY_SIZE(((struct mf_draw *)0)->extra_vbs) == 4 &&
                ARRAY_SIZE(((struct mf_draw *)0)->attr_vb) == MFRP_MAX_ATTRS &&
                ARRAY_SIZE(((struct mf_draw *)0)->attr_divisor) == MFRP_MAX_ATTRS &&
                ARRAY_SIZE(((struct mf_draw *)0)->attr_offsets) == MFRP_MAX_ATTRS &&
                ARRAY_SIZE(((struct mf_draw *)0)->attr_type) == MFRP_MAX_ATTRS, "Rust vertex slots");
-_Static_assert(MF_MAX_JOB_BOS == 64 && RP_MAX_SHADOWS == 32, "Rust draw capacity");
-_Static_assert(RP_BOUND_DRAWS == 64 && MF_MAX_DRAW_TEXTURES <= 32, "draw bounds and texture capacity");
+_Static_assert(MF_MAX_JOB_BOS == 64 && MF_MAX_DRAW_TEXTURES <= 32, "draw capacity");

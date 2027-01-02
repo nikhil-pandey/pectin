@@ -6,65 +6,7 @@
 #include "mfv3d.h"
 #include <pthread.h>
 
-/* A variant is compiled once, by whichever thread gets to it first: a
- * background compile thread (variants predicted at pipeline creation) or a
- * draw that needs it. Others wait for it (mfrp_pipeline.cond). */
-enum rp_variant_state {
-   RP_V_QUEUED,      /* waiting for a compile thread; a draw may take it over */
-   RP_V_COMPILING,
-   RP_V_DONE,        /* ok says whether it compiled */
-};
-
-enum rp_xlate {
-   RP_X_DONE = 0,     /* translated (every pipeline made without defer_translation) */
-   RP_X_PENDING,      /* not translated, not queued (made, or its queued job was cancelled) */
-   RP_X_QUEUED,       /* waiting for a compile thread; mfrp_draw may take it over */
-   RP_X_RUNNING,
-   RP_X_FAILED,       /* xlate_err says why */
-};
-
-/* Once published, update under the pipeline lock. Close drops the
- * application claim before removal from the shared pipeline list.
- * Release drops the corresponding reference after unlocking that list. */
-struct pectin_pipeline_refs {
-   uint32_t total, creators;
-   bool destroyed;
-};
-_Static_assert(sizeof(struct pectin_pipeline_refs) == 12 && _Alignof(struct pectin_pipeline_refs) == 4 &&
-               offsetof(struct pectin_pipeline_refs, total) == 0 && offsetof(struct pectin_pipeline_refs, creators) == 4 &&
-               offsetof(struct pectin_pipeline_refs, destroyed) == 8, "pipeline references");
-
-enum { RP_V_MISSING = 3 };
-_Static_assert(RP_X_DONE == 0 && RP_X_PENDING == 1 && RP_X_QUEUED == 2 && RP_X_RUNNING == 3 && RP_X_FAILED == 4,
-               "translation states");
-_Static_assert(RP_V_QUEUED == 0 && RP_V_COMPILING == 1 && RP_V_DONE == 2 && RP_V_MISSING == 3, "variant states");
-
-struct rp_key;
-struct pectin_lifetime_ops;
-struct pectin_pipeline_jobs;
-
-/* What is known of a value that a fragment function reads from a buffer. */
-enum rp_value { RP_ANY, RP_ZERO, RP_ONE_FLOAT, RP_ONE_INT };
-#define RP_MAX_FIELDS 128
-struct rp_field {
-   uint16_t offset;
-   uint8_t buffer, bytes;
-};
-
-struct rp_wanted {
-   uint8_t values[RP_MAX_FIELDS / 4];
-   uint32_t draws;
-};
-
-_Static_assert(MFCS_MAX_BUFFERS == 31 && RP_MAX_FIELDS == 128, "fragment field limits");
-_Static_assert(sizeof(struct rp_field) == 4 && _Alignof(struct rp_field) == 2 &&
-               offsetof(struct rp_field, offset) == 0 && offsetof(struct rp_field, buffer) == 2 &&
-               offsetof(struct rp_field, bytes) == 3, "rp_field");
-_Static_assert(sizeof(struct rp_wanted) == 36 && _Alignof(struct rp_wanted) == 4 &&
-               offsetof(struct rp_wanted, values) == 0 && offsetof(struct rp_wanted, draws) == 32, "rp_wanted");
-
-_Static_assert(MFRP_MAX_CONFIG == 64 && RP_ANY == 0 && RP_ZERO == 1 && RP_ONE_FLOAT == 2 && RP_ONE_INT == 3,
-               "fragment specialization");
+_Static_assert(MFCS_MAX_BUFFERS == 31 && MFRP_MAX_CONFIG == 64, "fragment specialization");
 
 /* Serialized stage sizes precede the two native mf_air_info records.
  * Payload size excludes this header and both records. */
@@ -77,18 +19,7 @@ _Static_assert(sizeof(struct pectin_template_header) == 16 && _Alignof(struct pe
                offsetof(struct pectin_template_header, varying_count) == 8 &&
                offsetof(struct pectin_template_header, reserved) == 12, "template header");
 
-/* The registry owns a read-only Rust allocation. */
-struct pectin_pipeline_key {
-   const uint8_t *b;
-   size_t n, cap;
-};
-_Static_assert(sizeof(struct pectin_pipeline_key) == 24 && _Alignof(struct pectin_pipeline_key) == 8 &&
-               offsetof(struct pectin_pipeline_key, n) == 8 && offsetof(struct pectin_pipeline_key, cap) == 16,
-               "pipeline key allocation");
-
-_Static_assert(sizeof(int) == 4 && _Alignof(int) == 4 &&
-               sizeof(enum rp_variant_state) == 4 && _Alignof(enum rp_variant_state) == 4 &&
-               RP_V_QUEUED == 0 && RP_V_COMPILING == 1 && RP_V_DONE == 2, "pipeline states");
+_Static_assert(sizeof(int) == 4 && _Alignof(int) == 4, "compiler integer width");
 struct pectin_pipeline_jobs {
    pthread_mutex_t *mutex;
    pthread_cond_t *condition;

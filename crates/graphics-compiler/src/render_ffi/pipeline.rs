@@ -1,6 +1,6 @@
 //! The Metal creator allocates each render pipeline at its final address.
-//! Pthreads initializes the mutex and condition variable in place. Keep the
-//! private pipeline layout synchronized with compiler_abi.c and mfcs_render.h.
+//! Pthreads initializes the mutex and condition variable in place. The
+//! native compiler checks the SDK layouts of those two opaque fields.
 
 use super::{Descriptor, OwnedKey, PipelinePrefix, release_key};
 use crate::compiler_ffi::{calloc, free, snprintf, startup};
@@ -247,7 +247,7 @@ impl PipelineStorage {
     /// Hold the retained pipeline's mutex while reading the published state.
     pub(super) unsafe fn translation(p: *const Self) -> Translation {
         // SAFETY: The mutex protects all transitions between the five
-        // checked native integer states, including after a cancelled job.
+        // translation states, including after a cancelled job.
         match unsafe { (*p).xlate } {
             0 => Translation::Done,
             1 => Translation::Pending,
