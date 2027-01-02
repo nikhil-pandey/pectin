@@ -7,7 +7,6 @@
 #[cfg(test)]
 pub(crate) mod parity;
 
-use crate::schedule::{self, Translation, Variant};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr::null_mut;
@@ -52,29 +51,6 @@ unsafe extern "C" fn pectin_compile_pending(queue: &Queue) -> u32 {
         count = count.wrapping_add(1);
     }
     count
-}
-
-/// # Safety
-/// Keep the pipeline locked. The synchronous callback advances the supplied
-/// cursor, returning a valid state or Missing at the end. It must not retain
-/// the cursor or unwind. Supply a disjoint writable status or null.
-// SAFETY: Unique definition matching mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pipeline_status(
-    state: Translation,
-    mut cursor: *const c_void,
-    next: unsafe extern "C" fn(*mut *const c_void) -> Variant,
-    translated: *mut i32,
-) -> u32 {
-    let (status, completed) = schedule::pipeline_status(state, || {
-        // SAFETY: The lock keeps all variants live for this traversal.
-        unsafe { next(&mut cursor) }
-    });
-    if !translated.is_null() {
-        // SAFETY: A non-null pointer designates one writable native int.
-        unsafe { translated.write(status) };
-    }
-    completed
 }
 
 impl Queue {

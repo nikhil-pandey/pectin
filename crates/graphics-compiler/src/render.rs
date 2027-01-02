@@ -1015,6 +1015,26 @@ impl PipelineState {
     }
 
     #[cfg(native_mfcs_test)]
+    pub(crate) fn capture_attribute(&mut self, [slot, format, offset, buffer]: [u32; 4]) {
+        self.has_vertex_desc = 1;
+        self.attr[slot as usize] = VertexAttribute {
+            format: format as u8,
+            buffer: buffer as u8,
+            offset,
+        };
+    }
+
+    #[cfg(native_mfcs_test)]
+    pub(crate) fn capture_layout(&mut self, [slot, stride, function, step_rate]: [u32; 4]) {
+        self.has_vertex_desc = 1;
+        self.layout[slot as usize] = VertexLayout {
+            stride,
+            step_function: function as u8,
+            step_rate,
+        };
+    }
+
+    #[cfg(native_mfcs_test)]
     pub(crate) fn multisample(&mut self, count: u32, coverage: u8) {
         self.sample_count = count;
         self.alpha_to_coverage = coverage;

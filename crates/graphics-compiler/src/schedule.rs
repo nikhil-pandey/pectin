@@ -311,6 +311,7 @@ pub(crate) fn cancel_background<Job>(
     cancelled
 }
 
+#[cfg(native_mfcs_test)]
 pub(crate) fn pipeline_status(state: Translation, mut next: impl FnMut() -> Variant) -> (i32, u32) {
     let mut completed = 0u32;
     loop {

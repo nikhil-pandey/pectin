@@ -19,17 +19,36 @@ pub(crate) struct DrawState {
 }
 
 impl DrawState {
-    pub(crate) fn new(pipeline: Ptr, width: u32, height: u32, primitive: u8, count: u32) -> Self {
+    pub(crate) fn capture() -> Self {
         // SAFETY: The native records contain numbers, nullable pointers and
         // optional storage. Zero disables the unbound slots and all flags.
-        let (mut state, mut draw): (State, Draw) = unsafe { core::mem::zeroed() };
-        state.pipeline = pipeline;
-        state.viewport = [0., 0., width.into(), height.into(), 0., 1.];
+        let (mut state, draw): (State, Draw) = unsafe { core::mem::zeroed() };
         state.depth_compare = 7;
-        draw.primitive = primitive;
-        draw.vertex_count = count;
-        draw.instance_count = 1;
         Self { state, draw }
+    }
+
+    pub(crate) fn new(pipeline: Ptr, width: u32, height: u32, primitive: u8, count: u32) -> Self {
+        let mut result = Self::capture();
+        result.state.pipeline = pipeline;
+        result.state.viewport = [0., 0., width.into(), height.into(), 0., 1.];
+        result.draw.primitive = primitive;
+        result.draw.vertex_count = count;
+        result.draw.instance_count = 1;
+        result
+    }
+
+    /// # Safety
+    /// Retain all selected bindings and the pipeline through this poll.
+    pub(crate) unsafe fn ready(&self, error: &mut [u8; 512]) -> i32 {
+        // SAFETY: Both the pipeline and draw state are borrowed for this
+        // call, and any queued work receives a copy of the computed key.
+        unsafe {
+            crate::render_ffi::variants::capture_ready(
+                self.state.pipeline.cast_mut(),
+                core::ptr::from_ref(&self.state).cast(),
+                error,
+            )
+        }
     }
 
     pub(crate) fn pipeline(&mut self, pipeline: Ptr) {

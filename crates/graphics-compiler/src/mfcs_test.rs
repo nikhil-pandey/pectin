@@ -25,6 +25,7 @@ mod geometry;
 mod kernels;
 mod linked;
 mod mip;
+mod quartz;
 mod render;
 mod textures;
 mod threadgroup;
@@ -170,7 +171,6 @@ impl Section<'_> {
 // points. Only the main thread calls them. They borrow the directory
 // for the invocation and report their combined totals once.
 unsafe extern "C" {
-    fn test_ws_storm(directory: *const c_char);
     fn pectin_mfcs_render_cases(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
 }
 
@@ -211,8 +211,7 @@ fn main(args: &[&CStr]) -> c_int {
 
     // The compile-thread limit must be set before any of the other cases
     // can start workers.
-    // SAFETY: The main thread exclusively owns the initialized fixture.
-    unsafe { test_ws_storm(directory.as_ptr()) };
+    quartz::storm(&mut run, directory);
     kernels::run(&mut run, directory, &air);
     mip::generate(&mut run, directory);
     blit::fill(&mut run);

@@ -213,6 +213,8 @@ COMPARISON_BACKENDS = {
             "src/mfcs_test/kernels/transfer.rs",
             "src/mfcs_test/linked.rs",
             "src/mfcs_test/mip.rs",
+            "src/mfcs_test/quartz.rs",
+            "src/mfcs_test/quartz/storm.rs",
             "src/mfcs_test/render.rs",
             "src/mfcs_test/textures.rs",
             "src/mfcs_test/textures/swizzle.rs",

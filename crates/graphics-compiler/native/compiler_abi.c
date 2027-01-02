@@ -12,7 +12,7 @@
 
 #include <pthread.h>
 #include <pthread/qos.h>
-#ifdef PECTIN_CONFIG_TEST
+#if defined(PECTIN_CONFIG_TEST) || (defined(PECTIN_COMPILER_COMPARISON) && defined(__APPLE__))
 #include <mach/mach.h>
 #endif
 #include <dlfcn.h>
@@ -2511,25 +2511,6 @@ mfrp_cancel_background(void)
    return n;
 }
 
-static uint8_t
-rp_next_variant_state(const void **cursor)
-{
-   const struct rp_variant *v = *cursor;
-   if (!v)
-      return RP_V_MISSING;
-   *cursor = v->next;
-   return v->state;
-}
-
-uint32_t
-mfrp_debug_pipeline_state(struct mfrp_pipeline *p, int *translated)
-{
-   pthread_mutex_lock(&p->lock);
-   const uint32_t n = pectin_pipeline_status(p->xlate, p->variants, rp_next_variant_state, translated);
-   pthread_mutex_unlock(&p->lock);
-   return n;
-}
-
 void
 mfrp_debug_counts(uint64_t *translations, uint64_t *compiles, uint32_t *queued, uint32_t *threads)
 {
@@ -2644,6 +2625,15 @@ static const struct pectin_variant_lookup rp_variant_lookup = {
    .jobs = &rp_pipeline_jobs, .shader = rp_variant_shader, .stages = rp_variant_stages,
    .half_to_float = _mesa_half_to_float, .config = rp_variant_config,
 };
+
+#ifdef PECTIN_COMPILER_COMPARISON
+const struct pectin_variant_lookup *const pectin_mfcs_lookup = &rp_variant_lookup;
+#ifdef __APPLE__
+_Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_info_data_t) == 372 &&
+               _Alignof(task_vm_info_data_t) == 4 && offsetof(task_vm_info_data_t, phys_footprint) == 144 &&
+               offsetof(task_vm_info_data_t, ledger_phys_footprint_peak) == 168, "WindowServer footprint");
+#endif
+#endif
 
 static const struct pectin_lender_ops rp_lenders = {
    .lookup = &rp_variant_lookup, .key = rp_variant_key, .pipeline = rp_lender_pipeline,

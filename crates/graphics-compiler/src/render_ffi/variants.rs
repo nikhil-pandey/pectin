@@ -943,6 +943,41 @@ unsafe extern "C" fn pectin_pipeline_ready(
     error: *mut c_char,
     size: usize,
 ) -> i32 {
+    // SAFETY: Forward the caller's unchanged lookup and draw bindings.
+    unsafe { poll_pipeline(lookup, pipeline, state, error, size) }
+}
+
+#[cfg(native_mfcs_test)]
+/// # Safety
+/// Retain the pipeline and state, including any selected bindings, until
+/// return. No native pipeline or queue locks may be held on entry.
+pub(crate) unsafe fn capture_ready(pipeline: Pipeline, state: State, error: &mut [u8; 512]) -> i32 {
+    // SAFETY: The native variant table is immutable and has process lifetime.
+    unsafe extern "C" {
+        static pectin_mfcs_lookup: &'static Lookup;
+    }
+    // SAFETY: The caller retains all draw data. The error span is disjoint.
+    unsafe {
+        poll_pipeline(
+            pectin_mfcs_lookup,
+            pipeline,
+            state,
+            error.as_mut_ptr().cast(),
+            error.len(),
+        )
+    }
+}
+
+/// # Safety
+/// The lookup table must match the live pipeline and draw records. Supply
+/// a separate writable error buffer with at least one byte.
+unsafe fn poll_pipeline(
+    lookup: &Lookup,
+    pipeline: Pipeline,
+    state: State,
+    error: *mut c_char,
+    size: usize,
+) -> i32 {
     use schedule::PollStep::*;
     // SAFETY: The native entry always requires a writable first byte.
     unsafe { error.write(0) };

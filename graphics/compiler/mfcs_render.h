@@ -84,10 +84,8 @@ _Static_assert(RP_X_DONE == 0 && RP_X_PENDING == 1 && RP_X_QUEUED == 2 && RP_X_R
                "translation states");
 _Static_assert(RP_V_QUEUED == 0 && RP_V_COMPILING == 1 && RP_V_DONE == 2 && RP_V_MISSING == 3, "variant states");
 
-/* Under the queue or pipeline lock, respectively. The variant cursor
- * returns RP_V_MISSING at the end. The status output is optional. */
+/* Hold the queue lock while counting pending jobs. */
 uint32_t pectin_compile_pending(const struct pectin_compile_queue *);
-uint32_t pectin_pipeline_status(uint8_t state, const void *cursor, uint8_t (*next)(const void **), int *translated);
 bool pectin_render_writes_memory(bool vertex_read_only, bool fragment_read_only);
 bool pectin_render_can_join(bool fixed, bool vertex_read_only, bool fragment_read_only,
                             uint32_t vertex, uint32_t fragment);

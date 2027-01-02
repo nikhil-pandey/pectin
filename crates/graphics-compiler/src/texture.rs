@@ -69,6 +69,13 @@ impl Sampler {
         }
     }
 
+    pub(crate) fn capture_3d(fields: [u32; 7], r: u32) -> Self {
+        Self {
+            addr_r: r as u8,
+            ..Self::capture(fields)
+        }
+    }
+
     pub(crate) fn typed(
         [
             min_linear,

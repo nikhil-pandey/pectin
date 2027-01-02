@@ -6,7 +6,9 @@ pub(crate) mod parity;
 
 mod lifetime;
 #[cfg(native_mfcs_test)]
-pub(crate) use lifetime::{capture_close, capture_create};
+pub(crate) use lifetime::{
+    capture_cancel, capture_close, capture_create, capture_status, set_thread_limit,
+};
 mod translation;
 pub(crate) mod variants;
 
@@ -23,7 +25,7 @@ unsafe extern "C" {
     fn atoi(value: *const c_char) -> c_int;
 }
 
-fn integer_setting(name: &CStr) -> Option<i32> {
+pub(crate) fn integer_setting(name: &CStr) -> Option<i32> {
     // SAFETY: Read the terminated value immediately, before any other lookup.
     unsafe {
         let value = getenv(name.as_ptr());
@@ -75,6 +77,16 @@ impl Descriptor {
     pub(crate) fn constant_tables(&mut self, vertex: &Constants, fragment: &Constants) {
         self.vs_constants = vertex;
         self.fs_constants = fragment;
+    }
+
+    #[cfg(native_mfcs_test)]
+    pub(crate) fn selected_constants(&mut self, tables: &[Constants; 2]) {
+        if *tables[0].raw().0 != [0; 2] {
+            self.vs_constants = &tables[0];
+        }
+        if *tables[1].raw().0 != [0; 2] {
+            self.fs_constants = &tables[1];
+        }
     }
 
     #[cfg(native_mfcs_test)]

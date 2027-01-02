@@ -140,7 +140,11 @@ downsampled textures, blurred attachments and luminance sums against the Apple c
 
 `test_mfcs [--hw] [--cache directory] [air-directory]` uses `out/test/mfcs` when the directory is omitted.
 The other modes are `--rg16`, `--ci-replay directory`, `--rp directory` and `--rp-all [directory]`.
-The normal sequence starts with the WindowServer workload before other cases can start compiler threads.
+The [WindowServer workload](src/mfcs_test/quartz/storm.rs) runs before other cases can start compiler
+threads. It loads up to 160 pipeline descriptions, checks shared references and cancellation, then
+requests the missing variants again and checks that polling does not repeat completed work. The two
+creation rounds measure the process footprint through Mach. `MF_TEST_APP_CREATE` selects the separate
+application sequence that requests only the first variant.
 The [AIR kernels](src/mfcs_test/kernels.rs) share a deterministic stream of buffer and texture inputs
 through CoreImage and MPS. Their [CPU reference](src/mfcs_test/kernels/texture.rs) models Apple chroma
 reconstruction and edge handling. The [integral kernels](src/mfcs_test/kernels/integral.rs) compare

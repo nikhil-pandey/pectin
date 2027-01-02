@@ -316,10 +316,6 @@ unsigned mfrp_cancel_background(void);
 /* For tests and logs: AIR translations and variant compiles started so far, background jobs
  * (translations + compiles) waiting in the queue now, and compile threads started. */
 void mfrp_debug_counts(uint64_t *translations, uint64_t *compiles, uint32_t *queued, uint32_t *threads);
-/* For tests: variants of p compiled (done) so far, and whether p is translated (1), not yet
- * (0) or failed to translate (-1). */
-uint32_t mfrp_debug_pipeline_state(struct mfrp_pipeline *p, int *translated);
-
 /* Copy the w x h samples at (x, y) of a width x height Stencil8 image to (load) or from linear
  * rows 'pitch' bytes apart. */
 void mfrp_s8_move(void *image, uint32_t width, uint32_t height, uint32_t x, uint32_t y, uint32_t w, uint32_t h,

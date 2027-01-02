@@ -96,6 +96,10 @@ static THREAD_LIMIT: AtomicU32 = AtomicU32::new(0);
 // SAFETY: Sole process-wide compiler limit setter from mfcs.h.
 #[unsafe(no_mangle)]
 extern "C" fn mfrp_set_compile_threads(limit: u32) {
+    set_thread_limit(limit);
+}
+
+pub(crate) fn set_thread_limit(limit: u32) {
     THREAD_LIMIT.store(limit, Ordering::Relaxed);
 }
 
@@ -705,6 +709,57 @@ unsafe fn close(ops: &Ops, pipeline: Pipeline, shared: bool) {
 // SAFETY: Sole cancellation entry in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cancel_background(ops: &Ops) -> u32 {
+    // SAFETY: Forward the same queue and retained jobs.
+    unsafe { cancel_background(ops) }
+}
+
+#[cfg(native_mfcs_test)]
+/// # Safety
+/// Retain this live pipeline through the complete status query and hold
+/// no pipeline locks on entry.
+pub(crate) unsafe fn capture_status(pipeline: Pipeline) -> (i32, u32) {
+    let mut translation = Translation::Pending;
+    // SAFETY: The creator's reference keeps the native lock alive. Hold
+    // it through the complete list traversal and all variant state reads.
+    unsafe {
+        let jobs = pectin_mfcs_creation(ptr::null_mut()).lifetime.jobs;
+        (jobs.lock_refs)(pipeline, &raw mut translation);
+        let result = {
+            let mut entries = jobs.entries(pipeline);
+            schedule::pipeline_status(translation, || {
+                entries
+                    .next()
+                    .map_or(Variant::Missing, |(entry, _)| jobs.status(entry).0)
+            })
+        };
+        (jobs.unlock_refs)(pipeline);
+        result
+    }
+}
+
+#[cfg(native_mfcs_test)]
+pub(crate) fn capture_cancel() -> u32 {
+    // SAFETY: This process initialized one native queue before starting any
+    // pipelines. The operations including the logger have process lifetime.
+    let ops = unsafe { pectin_mfcs_creation(ptr::null_mut()).lifetime };
+    // SAFETY: The shared queue holds every job and pipeline reference.
+    let dropped = unsafe { cancel_background(ops) };
+    if dropped != 0 {
+        // SAFETY: The native logger takes one unsigned count for %u.
+        unsafe {
+            (ops.jobs.log)(
+                c"mfrp: %u background translations / compiles cancelled".as_ptr(),
+                dropped,
+            )
+        };
+    }
+    dropped
+}
+
+/// # Safety
+/// Use the queue's matching lifetime operations. The linked jobs must
+/// own references until each cancellation has been processed.
+unsafe fn cancel_background(ops: &Ops) -> u32 {
     let jobs = ops.jobs;
     // SAFETY: Detach the queue before inspecting any pipeline. A newly
     // published job belongs to a subsequent pass through the queue.
