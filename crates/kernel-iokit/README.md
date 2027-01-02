@@ -1,0 +1,24 @@
+# Pectin IOKit memory
+
+The kernel links `//crates/kernel-iokit` for [page ranges](../kernel-io-pages/src/lib.rs) and
+[contiguous buffers](src/storage.rs). The [native callbacks](native/dma.hpp) prepare the descriptor,
+obtain a physical segment and access its CPU mapping. Each successful preparation requires one
+completion before release. A failed preparation only drops the descriptor.
+
+The [DMA paths](src/dma.rs) retain the lifetimes from `platform/bcm2712/dma.hpp` at `50c65be9`.
+Both release the old allocation before checking the next request.
+
+* NVMe queues, the SDIO bus, camera capture, HDMI audio and the display cursor use write-combined
+  storage. The 36 MiB limit applies before rounding to 4 KiB. A missing or short physical segment
+  stops allocation before mapping. Rust records the zeroed buffer before the system barrier.
+* NVMe host memory requires a nonzero multiple of 4 KiB. This path requests the CPU mapping even if
+  the segment is short. A valid mapping is zeroed, cleaned and invalidated before the final barrier.
+  Only then does the driver publish its physical address and length for device use.
+
+[Scanout](native/storage.hpp) uses the same callbacks. It retains the 16 KiB rounding, alignment check
+and refusal to replace a live descriptor from `crates/driver-display/src/storage.rs` at `50c65be9`.
+The system barrier precedes publication of the framebuffer address and size.
+
+Build or run `//crates/kernel-iokit:unit` for the [six DMA outcomes](src/dma/tests.rs) and existing
+[scanout cases](src/storage/tests.rs). The [IOKit probe](../../tests/drivers/kpi.cpp) uses the synthetic
+kernel interface on Apple silicon. Live device access and cache visibility await the final Pi pass.

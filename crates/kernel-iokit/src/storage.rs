@@ -5,11 +5,11 @@
 #[cfg(test)]
 mod tests;
 
-const MAX_BYTES: usize = 36 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 36 * 1024 * 1024;
 const PAGE_MASK: usize = 16384 - 1;
 const IN_OUT: u32 = 3;
-const CONTIGUOUS: u32 = 0x10;
-const WRITE_COMBINE: u32 = 0x400;
+pub(crate) const CONTIGUOUS: u32 = 0x10;
+pub(crate) const WRITE_COMBINE: u32 = 0x400;
 
 pub trait Buffers {
     type Descriptor: Copy;
@@ -27,6 +27,25 @@ pub trait Buffers {
     fn barrier(&mut self);
     fn complete(&mut self, descriptor: Self::Descriptor, direction: u32);
     fn release(&mut self, descriptor: Self::Descriptor);
+
+    fn prepared(
+        &mut self,
+        flags: u32,
+        capacity: usize,
+        alignment: usize,
+    ) -> Option<Self::Descriptor> {
+        let buffer = self.allocate(flags | IN_OUT, capacity, alignment)?;
+        if self.prepare(buffer, IN_OUT) != 0 {
+            self.release(buffer);
+            return None;
+        }
+        Some(buffer)
+    }
+
+    fn finish(&mut self, buffer: Self::Descriptor) {
+        self.complete(buffer, IN_OUT);
+        self.release(buffer);
+    }
 }
 
 // The descriptor owns the CPU mapping. A mode change may blank the same
@@ -60,14 +79,9 @@ impl<D: Copy> Storage<D> {
             return false;
         }
         let capacity = (bytes + PAGE_MASK) & !PAGE_MASK;
-        let flags = IN_OUT | CONTIGUOUS | WRITE_COMBINE;
-        let Some(buffer) = buffers.allocate(flags, capacity, alignment) else {
+        let Some(buffer) = buffers.prepared(CONTIGUOUS | WRITE_COMBINE, capacity, alignment) else {
             return false;
         };
-        if buffers.prepare(buffer, IN_OUT) != 0 {
-            buffers.release(buffer);
-            return false;
-        }
 
         // Every prepared descriptor needs complete(), including on failure.
         self.descriptor = Some(buffer);
@@ -91,8 +105,7 @@ impl<D: Copy> Storage<D> {
 
     pub fn release(&mut self, buffers: &mut impl Buffers<Descriptor = D>) {
         if let Some(buffer) = self.descriptor {
-            buffers.complete(buffer, IN_OUT);
-            buffers.release(buffer);
+            buffers.finish(buffer);
             *self = Self::EMPTY;
         }
     }

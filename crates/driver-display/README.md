@@ -65,11 +65,12 @@ The [text console](src/scanout.rs) releases and reacquires XNU's screen when a v
 framebuffer. The first desktop presentation releases it once. The [console case](src/scanout/tests.rs) preserves
 the 240, 320 and 135-column screen changes from `tests/drivers/scanout_host_test.cpp` at `11c64203`.
 
-[Storage](src/storage.rs) allocates the contiguous, write-combining framebuffer and checks its segment and CPU
-mapping. The [native interface](native/storage.hpp) supplies the IOKit calls and store completion barrier.
-The [storage cases](src/storage/tests.rs) preserve the six failure traces, page rounding, release order and
-four in-place mode changes from `tests/drivers/scanout_storage_test.cpp` at `e5c011b2`. The driver checks the
-record's layout and triviality against the actual kernel declarations.
+[Storage](../kernel-iokit/src/storage.rs) allocates the contiguous, write-combining framebuffer and checks its
+segment and CPU mapping. The [native interface](../kernel-iokit/native/storage.hpp) supplies the IOKit calls
+and store completion barrier. The [storage cases](../kernel-iokit/src/storage/tests.rs) preserve the six failure
+traces, page rounding, release order and four in-place mode changes from
+`tests/drivers/scanout_storage_test.cpp` at `e5c011b2`. The driver checks the record's layout and triviality
+against the actual kernel declarations.
 
 ## HDMI transmitter
 

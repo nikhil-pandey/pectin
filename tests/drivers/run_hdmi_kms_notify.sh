@@ -22,5 +22,5 @@ cd "$(dirname "$0")/../.."
 bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
     --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
     --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-sanitize-recover=all --features=asan --features=ubsan \
-    //crates/driver-display:unit \
+    //crates/driver-display:unit //crates/kernel-iokit:unit \
     //tests/drivers:hdmi_kms_notify_rust

@@ -11,8 +11,8 @@ address conversion sets that bit with a bitwise OR. It leaves an address with th
 The [Rust fixtures](src/tests.rs) check the inbound register sequence, bus addresses, big-endian link
 speed cells and arithmetic overflow. The link cases from `tests/drivers/platform_host_test.cpp` at `34b513bf`
 distinguish a single Gen 3 cell from an eight-byte value and a missing property.
-The [native fixture](../../tests/drivers/platform_host_test.cpp) checks board revision, IOKit DMA lifetime,
-locks and polling deadlines.
+The [native fixture](../../tests/drivers/platform_host_test.cpp) checks board revision, DMA record layout,
+locks and polling deadlines. The [IOKit cases](../kernel-iokit/src/dma/tests.rs) check DMA lifetime.
 
 NVMe startup resets each queue pair before translating its physical addresses. For
 [discard and unmap](../driver-nvme/src/trim.rs), the [native driver](../../drivers/storage/nvme/nvme_bcm2712.cpp)

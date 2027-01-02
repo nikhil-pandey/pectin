@@ -94,6 +94,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
+        "//crates/kernel-iokit:unit",
         "//crates/platform-pcie:unit",
         "//tests/drivers:platform_rust",
     ],

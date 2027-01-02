@@ -24,8 +24,8 @@ Run `bazelisk test //crates/platform-rp1:tests` for the [portable firmware cases
 and [PCIe register traces](../platform-pcie/src/tests.rs). The [endpoint checks](src/endpoint/tests.rs)
 exercise bus selection and restoration. The [interrupt workloads](src/msi/tests.rs) cover BAR7 programming,
 busy windows and MSI-X routing across both MIP banks. The [platform fixture](../../tests/drivers/platform_host_test.cpp)
-checks native DMA lifetime, locks and timeouts. The [startup suite](../../tests/drivers/run_bootdev_tests.sh)
-checks RTC charge values from local firmware.
+checks DMA record layout, locks and timeouts. [IOKit](../kernel-iokit/src/dma/tests.rs) checks DMA lifetime.
+The [startup suite](../../tests/drivers/run_bootdev_tests.sh) checks RTC charge values from local firmware.
 The [local header suite](../../tests/drivers/run_header_tests.sh) supplies the same Rust checks with each board's
 firmware and five modified trees. It exercises the [boot console](src/boot/tests.rs) and
 [USB tuning](../platform-firmware/src/usb.rs) with those trees. Private firmware stays outside the Bazel inputs.

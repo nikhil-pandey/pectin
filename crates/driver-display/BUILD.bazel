@@ -39,8 +39,6 @@ DISPLAY_SRCS = [
     "src/scanout/stats.rs",
     "src/scanout_ffi.rs",
     "src/scanout_ffi/frame.rs",
-    "src/storage.rs",
-    "src/storage_ffi.rs",
 ]
 
 rust_static_library(
@@ -60,7 +58,6 @@ rust_test(
         "src/scanout/tests/hdr.rs",
         "src/scanout/tests/planes.rs",
         "src/scanout/tests/stats.rs",
-        "src/storage/tests.rs",
         "src/tests.rs",
         "src/tests/ddc.rs",
         "src/tests/edid.rs",
@@ -87,6 +84,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
+        "//crates/kernel-iokit:unit",
         "//tests/drivers:hdmi_kms_notify_rust",
     ],
 )

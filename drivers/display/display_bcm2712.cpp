@@ -14,7 +14,7 @@
 #include "hvs_plane.hpp"
 #include "board_planes.hpp"
 #include "../../crates/driver-display/native/edid.hpp"
-#include "../../crates/driver-display/native/storage.hpp"
+#include "../../crates/kernel-iokit/native/storage.hpp"
 #include "scanout.hpp"
 #include "hdmi_kms_bcm2712.hpp"
 #include "receiver_gate.hpp"

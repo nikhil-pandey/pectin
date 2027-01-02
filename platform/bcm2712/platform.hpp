@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dma.hpp"
+#include "../../crates/kernel-iokit/native/dma.hpp"
 #include "io_sync.hpp"
 #include "pcie.hpp"
 

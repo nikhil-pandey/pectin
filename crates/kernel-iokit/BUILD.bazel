@@ -1,31 +1,55 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
-    ["native/pages.hpp"],
+    [
+        "native/dma.hpp",
+        "native/pages.hpp",
+    ],
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+IOKIT_SRCS = [
+    "src/dma.rs",
+    "src/ffi.rs",
+    "src/lib.rs",
+    "src/storage.rs",
+    "src/storage_ffi.rs",
+]
+
 rust_static_library(
     name = "kernel-iokit",
-    srcs = [
-        "src/ffi.rs",
-        "src/lib.rs",
-    ],
+    srcs = IOKIT_SRCS,
     crate_name = "pectin_kernel_iokit",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
     deps = ["//crates/kernel-io-pages"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = IOKIT_SRCS + [
+        "src/dma/tests.rs",
+        "src/storage/tests.rs",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    visibility = [
+        "//crates/driver-display:__pkg__",
+        "//crates/platform-rp1:__pkg__",
+    ],
+    deps = ["//crates/kernel-io-pages"],
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":kernel-iokit"],
+    targets = [":kernel-iokit", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":kernel-iokit"],
+    targets = [":kernel-iokit", ":unit"],
 )
 
 test_suite(
@@ -33,6 +57,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:kpi_rust",
     ],
 )
