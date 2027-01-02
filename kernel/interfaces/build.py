@@ -69,8 +69,6 @@ SOURCES = [
     "cam_uvc_bridge.cpp",
     "pwrbtn_bcm2712.cpp",
     "smc_pi5.cpp",
-    "apple_usb.cpp",
-    "apple_usb_dma.cpp",
     "aes_accel.cpp",
 ]
 
@@ -293,6 +291,8 @@ def startup_tables() -> str:
     values = bindings.constants(bindings.PROFILE["tables"])
     if values["kSlotMetaClassAlloc"] != 21 or values["kVtableSlotsOSMetaClass"] != 30:
         raise ValueError("Unexpected startup OSMetaClass layout")
+    if values["kSlotMdGetLength"] != 62 or values["kSlotMdGetPhysicalSegment"] != 43:
+        raise ValueError("Unexpected USB descriptor method slots")
     lines = [". = ALIGN(4);"]
     lengths = {"ean": 5, "pci": 6, "rtc": 9, "nvram": 7, "serial": 16, "header": 4, "header_client": 6}
     for name, fields in STARTUP_TABLES.items():
@@ -789,7 +789,54 @@ MAILBOX_PREPARE_IMPORTS = frozenset({
     "kpi_IOLockFree",
     "kpi_ml_io_map",
 })
+# USB is called by XNU before the Rust startup sequence can run.
+USB_ENTRIES = (
+    {p.hook for p in apple_usb.BRANCH_PATCHES}
+    | {p.wrapper for p in apple_usb.GOT_PATCHES}
+    | {"pectin_apple_usb_msi_frame"}
+)
+
 KERNEL_IMPORTS = {
+    "driver-usb": frozenset({
+        "kpi_AppleUSBHostDMABufferMemoryDescriptor_getPhysicalSegment",
+        "kpi_AppleUSBHostDMABufferMemoryDescriptor_inTaskWithOptions",
+        "kpi_AppleUSBXHCIPCI_start",
+        "kpi_AppleUSBXHCI_interruptOccurred",
+        "kpi_AppleVirtualPlatformPCIEInterruptResolver_setDeviceInterrupts",
+        "kpi_IOBSDRegistryEntryForDeviceTree",
+        "kpi_IOBufferMemoryDescriptor_getBytesNoCopy",
+        "kpi_IODMACommand_OutputHost64",
+        "kpi_IODMACommand_complete",
+        "kpi_IODMACommand_prepare",
+        "kpi_IODMACommand_setSpecification",
+        "kpi_IODelay",
+        "kpi_IOFreeData",
+        "kpi_IOLockAlloc",
+        "kpi_IOLockFree",
+        "kpi_IOLockLock",
+        "kpi_IOLockUnlock",
+        "kpi_IOLog",
+        "kpi_IOMallocData",
+        "kpi_IOMemoryDescriptor_getPhysicalAddress",
+        "kpi_IOMemoryDescriptor_map",
+        "kpi_IOMemoryDescriptor_performOperation",
+        "kpi_IOMemoryDescriptor_withPhysicalAddress",
+        "kpi_IOMemoryMap_getVirtualAddress",
+        "kpi_IORegistryEntry_copyProperty",
+        "kpi_IORegistryEntry_setPropObj",
+        "kpi_IOSetProcessorCacheMode",
+        "kpi_IOSleep",
+        "kpi_OSArray_setObject",
+        "kpi_OSArray_withCapacity",
+        "kpi_OSData_getBytesNoCopy",
+        "kpi_OSData_getLength",
+        "kpi_OSData_withBytes",
+        "kpi_OSMetaClassBase_metaCast",
+        "kpi_OSObject_release",
+        "kpi_kernel_task",
+        "kpi_ml_io_map",
+        "kpi_ml_static_ptovirt",
+    }),
     "driver-storage": frozenset({
         "kpi_IOBSDNameMatching",
         "kpi_IOBSDRegistryEntryForDeviceTree",
@@ -935,7 +982,7 @@ KERNEL_IMPORTS = {
 # their Rust APIs, while native callers can still select their other methods.
 STARTUP_OWNERS = (
     "driver-bluetooth", "driver-ethernet", "driver-gpio", "driver-nvram", "driver-power",
-    "driver-rtc", "driver-sensors", "driver-serial", "driver-storage", "driver-wifi", "kernel-keystore",
+    "driver-rtc", "driver-sensors", "driver-serial", "driver-storage", "driver-usb", "driver-wifi", "kernel-keystore",
     "platform-bcm2712", "platform-mailbox", "platform-rp1",
 )
 
@@ -972,7 +1019,12 @@ def check_startup_owners(
     if direct != expected:
         raise ValueError(f"Unexpected direct startup imports in {archive}: {sorted(direct ^ expected)}")
     for name, defined in definitions.items():
-        roots = startup & defined
+        if name == "driver-usb":
+            if missing := USB_ENTRIES - defined:
+                raise ValueError(f"Missing Apple USB entries: {sorted(missing)}")
+            roots = USB_ENTRIES
+        else:
+            roots = startup & defined
         if not roots:
             raise ValueError(f"No direct Rust startup caller for {name}")
         inspection = build / f"{name.replace('-', '_')}_startup.o"
@@ -1002,7 +1054,7 @@ def build_rust_objects(
     crates = (
         "driver-audio", "driver-camera", "driver-display", "driver-gpu",
         "driver-nvme", "driver-sdhci",
-        "driver-usb", "kernel-iokit", "kernel-runtime",
+        "kernel-iokit", "kernel-runtime",
     )
     # The native Wi-Fi and diagnostic builds use different subsets of the ABI.
     # Keep host-only exports out of both. Never select a compiler helper as a root.
@@ -1012,6 +1064,7 @@ def build_rust_objects(
         if name.startswith("pectin_") or name in REGISTRATION_WRAPPERS
     }
     # The root, process and EAN entries are reached directly from XNU.
+    imports.update(USB_ENTRIES)
     imports.update(target for _, target in NVSTORE_REDIRECTS)
     imports.update({"pectin_find_bsd_root", "pectin_hv_vmm_present_hook"})
     subprocess.run([
@@ -1187,14 +1240,13 @@ def main() -> None:
     native_link = "".join(
         f'INCLUDE "{build / f"wifi_native_{name}_addrs.ld"}"\n' for name in ("boot", "wcl")
     ) if native_wifi else ""
-    usb_hooks = {p.hook for p in apple_usb.BRANCH_PATCHES} | {p.wrapper for p in apple_usb.GOT_PATCHES}
     ld_path.write_text(f"""
 INCLUDE "{build / 'vma2_kpi_addrs.ld'}"
 INCLUDE "{build / 'nvstore_kpi_addrs.ld'}"
 INCLUDE "{build / 'aes_kpi_addrs.ld'}"
 INCLUDE "{build / 'pwrbtn_kpi_addrs.ld'}"
 {native_link}
-EXTERN({" ".join(sorted(usb_hooks))})
+EXTERN({" ".join(sorted(USB_ENTRIES))})
 ENTRY(pectin_find_bsd_root)
 pectin_addon_slot = {ADDON_SLOT_VA:#x};
 SECTIONS {{

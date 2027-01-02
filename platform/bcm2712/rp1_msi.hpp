@@ -2,14 +2,11 @@
 #include "pcie.hpp"
 
 namespace pectin::rp1::msi {
-constexpr unsigned usb0 = 31, usb1 = 36, usbLines = 4;
 // RP1 source of the Ethernet controller, and its vector on /arm-io/rp1-msi.
 constexpr unsigned eth = 6, ethVector = 6;
 // PCIe1's first MIP1 vector. MIP1 hands vectors 8 to 15 to GIC SPIs 255 to 262
 // (msi-ranges base 247 plus brcm,msi-offset 8), and the MSI data is the vector.
 constexpr unsigned nvmeVector = 8, nvmeIntid = 32 + 247 + nvmeVector;
-constexpr unsigned intid(unsigned vector) { return 160 + vector; }
-static_assert(usbLines == 4 && intid(usb0) == 191 && intid(usb1) == 196);
 enum class Trigger { edge, level };
 
 extern "C" bool pectin_rp1_prepare(uint64_t base) noexcept;

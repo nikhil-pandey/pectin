@@ -20,11 +20,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace pectin::xhci::host { struct Tuning; }
-
 namespace pectin::bootdev {
 extern "C" {
-unsigned pectin_boot_usb_interrupts(xhci::host::Tuning (&tuning)[2]) noexcept;
 bool pectin_boot_pcie1_msi() noexcept;
 uint32_t pectin_boot_pcie1_speed() noexcept;
 bool pectin_boot_ethernet_interrupt() noexcept;

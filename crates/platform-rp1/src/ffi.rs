@@ -38,12 +38,6 @@ impl Registers for Callbacks {
     }
 }
 
-// SAFETY: pcie.hpp passes and returns scalar addresses.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_rp1_dma(physical: u64) -> u64 {
-    pcie::dma(physical)
-}
-
 /// # Safety
 /// Supply live synchronous, non-throwing register callbacks for the PCIe
 /// command, miscellaneous control, and inbound BAR2 and BAR4–6 registers.

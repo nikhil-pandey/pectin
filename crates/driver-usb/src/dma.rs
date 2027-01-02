@@ -5,7 +5,6 @@
 
 const PAGE: u64 = 16 * 1024;
 const MAX_DRAM: u64 = 16 << 30;
-const MAPPER_NONE: u32 = 0x800;
 const WRITE_COMBINE_CACHE: u32 = 4;
 
 // The physical aperture is contiguous only within each kernel page.
@@ -27,12 +26,12 @@ pub fn synchronize(
     total: u64,
     mut offset: u64,
     length: u64,
-    mut next: impl FnMut(u64, u32) -> (u64, u64),
+    mut next: impl FnMut(u64) -> (u64, u64),
     mut visit: impl FnMut(u64, u64),
 ) -> bool {
     let mut remaining = length.min(total.saturating_sub(offset));
     while remaining != 0 {
-        let (physical, available) = next(offset, MAPPER_NONE);
+        let (physical, available) = next(offset);
         if physical == 0 || available == 0 {
             return false;
         }

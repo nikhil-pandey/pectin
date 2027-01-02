@@ -132,9 +132,8 @@ pub(super) fn acquire() -> Option<Endpoint> {
     Some(endpoint)
 }
 
-// SAFETY: Apple USB needs only the translated BAR1 or zero on failure.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_rp1_acquire_base() -> u64 {
+/// Apple USB can discover the translated BAR1 before service publication.
+pub fn acquire_base() -> u64 {
     acquire().map_or(0, |endpoint| endpoint.base)
 }
 

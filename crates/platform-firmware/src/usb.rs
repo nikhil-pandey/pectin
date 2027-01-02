@@ -5,7 +5,7 @@ use crate::Properties;
 use core::ffi::CStr;
 
 // RP1 device tree snps,* properties. Absent fields leave the reset values intact.
-#[repr(C)]
+#[derive(Default)]
 pub struct Tuning {
     pub pipe_limit: u8,
     pub tx_burst: u8,

@@ -55,11 +55,17 @@ mask also moved from that header at `d70ea55f`. The Rust port retains Cam396’s
 from [Pectin’s Python builder](platform/device-tree/usb_bridge.py) at `78de17a`. The [Stage 1 bridge](crates/platform-rp1/src/stage1.rs)
 translates `kernel/shim/usb_bridge.cpp` at `1d1bf1e6` and retains the USB window layout and Cam396’s
 [Project Malum attribution](docs/apple-usb.md#source-and-credit). The [Rust DMA range planner](crates/driver-usb/src/dma.rs)
-translates segment clipping, page splitting and allocation rounding from [the USB adapter](drivers/usb/apple_usb_dma.cpp)
+translates segment clipping, page splitting and allocation rounding from [the USB adapter](https://github.com/nikhil-pandey/pectin/blob/0fdb947d10ba7e3ba42275db20cd4b72d81f9c59/drivers/usb/apple_usb_dma.cpp)
 at `0fdb947d` under the same credit and license. The Rust DMA traversal and
 [cache operations](crates/driver-usb/src/cache.rs) continue that adaptation from
 [`96b915a6`](https://github.com/nikhil-pandey/pectin/blob/96b915a67d8af403fa5d9c61bbafd399ac787e1e/drivers/usb/apple_usb_dma.cpp)
 with Cam396’s Project Malum credit and [MIT license](third_party/licenses/cam396.txt).
+
+The [USB controller](crates/driver-usb/src/controller.rs), [cache module](crates/driver-usb/src/cache.rs)
+and [ARM64 entries](crates/driver-usb/src/entries.rs) adapt Pectin’s
+[controller](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb.cpp) and
+[DMA hooks](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb_dma.cpp)
+at `a5fffc73` under the same [Cam396 credit and license](docs/apple-usb.md#source-and-credit).
 
 The [fixed Metal shaders](crates/graphics-metal/src/recipes.rs) and [NIR builder](crates/graphics-metal/src/nir.rs)
 translate the [C++ recipes](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/recipes.hpp) at `fa7c578`. The pipeline layouts and shading

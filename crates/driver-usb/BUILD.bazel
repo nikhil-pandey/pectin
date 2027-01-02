@@ -1,22 +1,31 @@
-load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 USB_SRCS = [
     "src/bridge.rs",
     "src/cache.rs",
+    "src/controller.rs",
     "src/dma.rs",
-    "src/ffi.rs",
+    "src/entries.rs",
     "src/handoff.rs",
     "src/lib.rs",
 ]
 
-rust_static_library(
+rust_library(
     name = "driver-usb",
     srcs = USB_SRCS,
     crate_name = "pectin_driver_usb",
     edition = "2024",
-    deps = ["//crates/platform-firmware"],
-    visibility = ["//tests/drivers:__pkg__"],
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = ["//crates/platform-firmware"] + select({
+        "@platforms//os:none": [
+            "//crates/driver-storage",
+            "//crates/kernel-iokit:registration",
+            "//crates/platform-pcie",
+            "//crates/platform-rp1:startup",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 rust_test(

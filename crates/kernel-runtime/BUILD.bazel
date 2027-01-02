@@ -32,6 +32,7 @@ rust_static_library(
             "//crates/driver-sensors:startup",
             "//crates/driver-serial:startup",
             "//crates/driver-storage",
+            "//crates/driver-usb",
             "//crates/driver-wifi:startup",
             "//crates/kernel-iokit:registration",
             "//crates/kernel-keystore:startup",

@@ -32,6 +32,7 @@ rust_library(
     crate_name = "pectin_driver_storage",
     edition = "2024",
     visibility = [
+        "//crates/driver-usb:__pkg__",
         "//crates/kernel-keystore:__pkg__",
         "//crates/kernel-runtime:__pkg__",
     ],

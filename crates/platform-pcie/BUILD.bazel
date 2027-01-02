@@ -9,6 +9,7 @@ rust_library(
     visibility = [
         "//crates/driver-camera:__pkg__",
         "//crates/driver-nvme:__pkg__",
+        "//crates/driver-usb:__pkg__",
         "//crates/platform-rp1:__pkg__",
     ],
 )

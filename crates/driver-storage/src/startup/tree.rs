@@ -213,10 +213,8 @@ pub(super) fn read(state: &mut State) -> Result<(), &'static CStr> {
     Ok(())
 }
 
-// SAFETY: Apple USB supplies two exclusive tuning records. An early PCI
-// match uses its own firmware copy without consulting startup state.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_boot_usb_interrupts(tuning: &mut [Tuning; 2]) -> u32 {
+/// An early PCI match uses its own firmware copy without consulting startup state.
+pub fn usb_interrupts(tuning: &mut [Tuning; 2]) -> u32 {
     let Ok(copy) = Copy::read() else { return 0 };
     let Some(tree) = copy.tree() else { return 0 };
     rp1::usb_interrupts(&tree, tuning)

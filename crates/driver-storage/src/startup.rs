@@ -23,6 +23,7 @@ use pectin_driver_power::LedConfig;
 use pectin_driver_sensors::FanConfig;
 use pectin_platform_rp1::{BoardSettings, Header};
 pub use root::{publish_boot_uuid, root_matching, root_resolved};
+pub use tree::usb_interrupts;
 
 type Object = *mut c_void;
 

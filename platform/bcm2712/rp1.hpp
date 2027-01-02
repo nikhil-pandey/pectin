@@ -3,7 +3,6 @@
 
 namespace pectin {
 struct IOService;
-extern "C" uint64_t pectin_rp1_acquire_base() noexcept;
 extern "C" uint64_t pectin_rp1_base() noexcept;
 extern "C" IOService *pectin_rp1_provider() noexcept;
 namespace rp1 {

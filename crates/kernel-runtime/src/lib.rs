@@ -7,6 +7,11 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+// XNU enters Apple USB directly. Keep it in this archive so early PCI
+// matching and startup share one RP1 endpoint and interrupt controller.
+#[cfg(target_os = "none")]
+use pectin_driver_usb as _;
+
 #[cfg(target_os = "none")]
 mod addon;
 #[cfg(target_os = "none")]

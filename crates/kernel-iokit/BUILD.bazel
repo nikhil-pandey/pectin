@@ -54,6 +54,7 @@ rust_library(
         "//crates/driver-sensors:__pkg__",
         "//crates/driver-serial:__pkg__",
         "//crates/driver-storage:__pkg__",
+        "//crates/driver-usb:__pkg__",
         "//crates/driver-wifi:__pkg__",
         "//crates/kernel-keystore:__pkg__",
         "//crates/kernel-runtime:__pkg__",

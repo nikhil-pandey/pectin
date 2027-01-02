@@ -7,10 +7,14 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+#[cfg(any(target_os = "none", test))]
 mod bridge;
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_os = "none")]
 mod cache;
-#[cfg(target_arch = "aarch64")]
-mod dma;
-mod ffi;
+#[cfg(target_os = "none")]
+mod controller;
+pub mod dma;
+#[cfg(target_os = "none")]
+mod entries;
+#[cfg(any(target_os = "none", test))]
 mod handoff;

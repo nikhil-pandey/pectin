@@ -26,7 +26,6 @@ template <class IO> Registers registers(IO &io) noexcept {
 }
 
 extern "C" void pectin_rp1_inbound(const Registers *) noexcept;
-extern "C" uint64_t pectin_rp1_dma(uint64_t) noexcept;
 extern "C" bool pectin_rp1_map_message_window(const Registers *, uint64_t mip) noexcept;
 
 } // namespace pectin::rp1

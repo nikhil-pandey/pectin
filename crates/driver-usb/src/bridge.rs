@@ -146,6 +146,7 @@ impl Bridge {
         ((bar - PCI_WINDOW) / BAR_SIZE) as i32
     }
 
+    #[cfg(target_os = "none")]
     pub fn controller_for_space(&self, space: u32) -> i32 {
         let address = decode(space, 0);
         let controller = self.controller(address.dev);
