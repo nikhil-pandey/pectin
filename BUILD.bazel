@@ -64,7 +64,6 @@ exports_files(
 
 exports_files(
     [
-        "drivers/wifi/wifi_board_fdt.hpp",
         "platform/bcm2712/radio_boot_data.hpp",
     ],
     visibility = ["//tests/drivers:__pkg__", "//tests/wifi:__pkg__"],
@@ -76,7 +75,6 @@ exports_files(
         "drivers/wifi/cyw43455_firmware.hpp",
         "drivers/wifi/cyw43455_link.cpp",
         "drivers/wifi/cyw43455_link.hpp",
-        "drivers/wifi/cyw43455_nvram.hpp",
         "drivers/wifi/cyw43455_scan.hpp",
         "drivers/wifi/cyw43455_station.hpp",
         "drivers/wifi/sdio_bcm2712.cpp",

@@ -1,6 +1,13 @@
 #pragma once
 
+#include <stdint.h>
+
 namespace pectin::wifi {
+
+struct FdtValue {
+    const uint8_t *bytes = nullptr;
+    uint32_t size = 0;
+};
 
 extern "C" {
 const uint8_t *pectin_wifi_fdt_property(const uint8_t *, uint32_t, const char *, const char *, uint32_t *) noexcept;

@@ -291,8 +291,8 @@ pub unsafe extern "C" fn pectin_wifi_fdt_property(
 }
 
 /// # Safety
-/// Lend one initialized tree copy read-only and a disjoint, exclusively
-/// writable six-byte address for this call.
+/// Lend an initialized tree copy read-only or pass null. The six-byte output
+/// must be disjoint and exclusively writable for this call.
 // SAFETY: read_wifi_mac owns the copy until it frees it after this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_wifi_board_mac(
@@ -300,13 +300,20 @@ pub unsafe extern "C" fn pectin_wifi_board_mac(
     size: u32,
     out: &mut MaybeUninit<[u8; 6]>,
 ) -> bool {
-    if size as usize > FDT_MAX {
-        return false;
-    }
     let copy = ByteView::new(tree, size as usize);
     // SAFETY: The caller retains the initialized firmware copy.
-    let tree = unsafe { copy.as_slice() };
-    publish(out, tree.and_then(firmware::board_mac))
+    publish(out, unsafe { copied_board_mac(copy) })
+}
+
+/// # Safety
+/// A non-null view must name one initialized, immutable firmware copy.
+pub(crate) unsafe fn copied_board_mac(copy: ByteView) -> Option<[u8; 6]> {
+    if copy.count > FDT_MAX {
+        return None;
+    }
+    // SAFETY: The caller lends the copy for this call. ByteView rejects null
+    // for a nonempty tree without dereferencing the pointer.
+    firmware::board_mac(unsafe { copy.as_slice() }?)
 }
 
 /// # Safety

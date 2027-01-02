@@ -5,6 +5,14 @@ backplane. The [Rust fixtures](src/tests/sdio.rs) check fields, limits and devic
 [native link fixture](../../tests/wifi/test_wifi_sdio_link.cpp) exercises the BCM2712 host against simulated
 registers, including voltage switching, restart and the results returned after a failed discovery.
 
+[Board configuration](src/firmware.rs) reads the Wi-Fi alias and unicast address through the
+[shared tree reader](../platform-firmware/src/fdt.rs), then replaces the NVRAM template address while retaining
+calibration order and duplicate entries. The [board workload](src/tests/board.rs) carries the cases from
+`tests/wifi/test_wifi_sdio.cpp` at `0666e381`. The original readers were `drivers/wifi/wifi_board_fdt.hpp` and
+`drivers/wifi/cyw43455_nvram.hpp`. The public packing cases build with `//crates/driver-wifi:unit`.
+[The local runner](../../tests/wifi.sh) supplies calibration data and each modified Pi device tree directly to
+the compiled workload, keeping private inputs outside Bazel.
+
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
 [Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing
 link down before submission. Only a failed association can retry, at most twice. Once associated, a failure

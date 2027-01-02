@@ -28,6 +28,7 @@ rust_test(
     size = "small",
     srcs = WIFI_SRCS + [
         "src/tests.rs",
+        "src/tests/board.rs",
         "src/tests/sdio.rs",
     ],
     crate_root = "src/lib.rs",

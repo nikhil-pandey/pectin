@@ -22,12 +22,12 @@ if test "${1:-}" != --binary; then
     run_bootdev() {
         /usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w \
             -I "$root/kernel/runtime" -I "$root/platform/bcm2712" -I "$root/drivers/storage" \
-            -I "$root/drivers/usb" -I "$root/drivers/audio" -I "$root/drivers/wifi" \
+            -I "$root/drivers/usb" -I "$root/drivers/audio" \
             -I "$OBJ" "$H/bootdev_host_test.cpp" "$root/drivers/storage/boot_device.cpp" "$@" -o "$W/bdtest"
         sh "$H/run_bootdev_tests.sh" --binary "$W/bdtest" "$DTB"
     }
     crates="$W/bazel-bin/crates"
-    run_bootdev -DPECTIN_RUST_WIFI -I "$root/crates/driver-wifi/native" \
+    run_bootdev \
         "$crates/driver-storage/libpectin_driver_storage.a" "$crates/driver-hevc/libpectin_driver_hevc.a" \
         "$crates/driver-power/libpectin_driver_power.a" "$crates/driver-sdhci/libpectin_driver_sdhci.a" \
         "$crates/driver-sensors/libpectin_driver_sensors.a" \

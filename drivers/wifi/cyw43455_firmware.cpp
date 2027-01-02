@@ -1,5 +1,5 @@
 #include "cyw43455_firmware.hpp"
-#include "cyw43455_nvram.hpp"
+#include "board.hpp"
 #include "cyw43455_link.hpp"
 
 namespace pectin::wifi {
@@ -9,6 +9,9 @@ using sdio::Direction;
 using sdio::TransferMode;
 
 namespace {
+constexpr uint32_t kFirmwareFdtMax = 0x100000u;
+constexpr uint32_t kFirmwareFdtHeader = 40u;
+
 // This diagnostic runs once per boot. Favor code size in the shared RX cave.
 constexpr uint32_t kWindowBytes = 0x8000;
 constexpr uint32_t kBackplaneAddress = 0x8000;

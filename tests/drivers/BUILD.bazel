@@ -468,7 +468,6 @@ cc_binary(
         "//:drivers/audio/hdmi_dma_route.hpp",
         "//:drivers/storage/boot_device.cpp",
         "//:drivers/storage/boot_device.hpp",
-        "//:drivers/wifi/wifi_board_fdt.hpp",
         "//:platform/bcm2712/cooling.hpp",
         "//:platform/bcm2712/firmware_tree.hpp",
         "//:platform/bcm2712/header_config.hpp",
@@ -487,14 +486,11 @@ cc_binary(
         "//crates/platform-rp1:native/registers.hpp",
     ] + _KPI_HEADERS + _SDHCI_FIXTURE,
     copts = _KPI_COPTS + [
-        "-Icrates/driver-wifi/native",
         "-Idrivers/audio",
         "-Idrivers/storage",
         "-Idrivers/usb",
-        "-Idrivers/wifi",
         "-Iplatform/bcm2712",
     ],
-    local_defines = ["PECTIN_RUST_WIFI"],
     target_compatible_with = _APPLE_SILICON,
     deps = [
         "//crates/driver-hevc",

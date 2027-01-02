@@ -49,8 +49,8 @@ _STATION_ADAPTERS = [
     "station_scan.hpp",
 ]
 
-# The local suite supplies private NVRAM and device trees directly to the SDIO
-# executables. Bazel runs the same tests with only the checked-in fixtures.
+# The local suite passes private calibration files and firmware trees to
+# driver-wifi:unit outside Bazel. These probes need only public fixtures.
 [
     cc_test(
         name = suite + "_" + implementation,
@@ -58,7 +58,6 @@ _STATION_ADAPTERS = [
         srcs = ["test_wifi_" + suite + ".cpp"] + sources + (
             ["//crates/driver-wifi:native/" + header for header in adapters] if implementation == "rust" else []
         ),
-        args = ["--public-fixtures"] if suite == "sdio" else [],
         copts = _HOST_COPTS if suite == "link" else _COPTS,
         local_defines = ["PECTIN_RUST_WIFI"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
         visibility = ["//crates/driver-wifi:__pkg__"],
@@ -116,14 +115,9 @@ _STATION_ADAPTERS = [
         (
             "sdio",
             _STATION + [
-                "//:drivers/wifi/cyw43455_nvram.hpp",
-                "//:drivers/wifi/wifi_board_fdt.hpp",
                 "//:drivers/wifi/wifi_io80211_26b131.hpp",
             ],
-            _STATION_ADAPTERS + [
-                "board.hpp",
-                "reports.hpp",
-            ],
+            _STATION_ADAPTERS + ["reports.hpp"],
         ),
     ]
     for implementation in [

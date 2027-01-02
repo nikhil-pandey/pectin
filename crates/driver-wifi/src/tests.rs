@@ -4,6 +4,7 @@ use crate::skywalk::{CATEGORIES, Cursor, SLOTS, select};
 use core::mem::MaybeUninit;
 use pectin_platform_firmware::radio::{copy_bytes, firmware_crc32};
 
+mod board;
 mod sdio;
 
 #[test]

@@ -1,5 +1,4 @@
 #include "cyw43455_control.hpp"
-#include "cyw43455_nvram.hpp"
 #include "cyw43455_scan.hpp"
 #include "cyw43455_station.hpp"
 #include "wifi_boot_firmware.hpp"
@@ -9,10 +8,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <iterator>
-#include <string_view>
-#include <vector>
 
 using namespace pectin::wifi;
 
@@ -479,87 +474,14 @@ void firmware_scan_frames() {
     CHECK(!parse_scan_bss(event.payload, 0x1234, network));
 }
 
-std::vector<uint8_t> read_fixture(const char *path) {
-    std::ifstream input(path, std::ios::binary);
-    CHECK(input.is_open());
-    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-}
-
-void board_mac(const char *dtb) {
-    auto fdt = read_fixture(dtb);
-    uint8_t mac[6]{};
-    const uint8_t expected[]{0x02, 0x50, 0x34, 0x55, 0x00, 0x01};
-    CHECK(wifi_mac_from_fdt(fdt.data(), fdt.size(), mac));
-    CHECK(std::memcmp(mac, expected, sizeof(mac)) == 0);
-    CHECK(!wifi_mac_from_fdt(fdt.data(), fdt.size() - 1, mac));
-    CHECK(!wifi_mac_from_fdt(nullptr, fdt.size(), mac));
-    const auto alias = find_fdt_property(fdt.data(), fdt.size(), "/aliases", "wifi0");
-    CHECK(alias.size > 1);
-    const auto value = find_fdt_property(fdt.data(), fdt.size(),
-                                         reinterpret_cast<const char *>(alias.bytes), "local-mac-address");
-    CHECK(value.size == sizeof(mac));
-    CHECK(!find_fdt_property(fdt.data(), fdt.size(), "/aliasesx", "wifi0").bytes);
-    CHECK(!find_fdt_property(fdt.data(), fdt.size(), "/aliases", "wifi").bytes);
-    fdt[value.bytes - fdt.data()] |= 1;
-    CHECK(!wifi_mac_from_fdt(fdt.data(), fdt.size(), mac));
-    std::memset(fdt.data() + (value.bytes - fdt.data()), 0, value.size);
-    CHECK(!wifi_mac_from_fdt(fdt.data(), fdt.size(), mac));
-    fdt[alias.bytes - fdt.data()] = ':';
-    CHECK(!wifi_mac_from_fdt(fdt.data(), fdt.size(), mac));
-}
-
-void nvram(const char *path) {
-    uint8_t result[kNvramCapacity]{};
-    const uint8_t board[]{0x02, 0x50, 0x34, 0x55, 0x00, 0x01};
-    const uint8_t bad_mac[6]{};
-    auto pack = [&](std::string_view lines, uint32_t cap = kNvramCapacity) {
-        return pack_nvram(result, cap, reinterpret_cast<const uint8_t *>(lines.data()), lines.size(), board);
-    };
-    constexpr std::string_view input = "# heading\r\n\tmacaddr=00:00:00:00:00:00\r\nx=ab#comment\r\nx=cd\r\n";
-    constexpr char expected[] = "macaddr=02:50:34:55:00:01\0x=ab\0x=cd\0";
-    const auto size = pack(input);
-    CHECK(size >= sizeof(expected) + 4 && size % 4 == 0);
-    CHECK(std::memcmp(result, expected, sizeof(expected)) == 0);
-    CHECK(load_le32(result + size - 4) == (~((size - 4) / 4) << 16 | ((size - 4) / 4)));
-    CHECK(!pack(input, size - 1));
-    CHECK(!pack("key=value"));
-    CHECK(!pack("macaddr=x\nmacaddr=y"));
-    CHECK(!pack("macaddr=x\nbad token"));
-    CHECK(!pack_nvram(result, sizeof(result), reinterpret_cast<const uint8_t *>(input.data()), input.size(), bad_mac));
-
-    if (!path) return; // The firmware file stays outside Bazel.
-    const auto tested = read_fixture(path);
-    const auto actual = pack_nvram(result, sizeof(result), tested.data(), tested.size(), board);
-    CHECK(actual > 0 && actual % 4 == 0);
-    bool replacement = false, first_btc = false, second_btc = false;
-    for (unsigned i = 0; i < actual - 4 && result[i];) {
-        const std::string_view pair(reinterpret_cast<const char *>(result + i));
-        CHECK(pair != "macaddr=b8:27:eb:74:f2:6c");
-        if (pair == "macaddr=02:50:34:55:00:01") replacement = true;
-        if (pair.starts_with("btc_mode=")) {
-            if (first_btc) second_btc = true;
-            first_btc = true;
-        }
-        i += pair.size() + 1;
-    }
-    CHECK(replacement && first_btc && second_btc);
-}
-
 }  // namespace
 
-int main(int argc, char **argv) {
+int main() {
     descriptor_and_crc();
     bluetooth_handoff();
     control_headers();
     firmware_scan_frames();
     station_frames();
     bundled_data_and_sae();
-    if (argc == 2 && std::string_view(argv[1]) == "--public-fixtures") {
-        nvram(nullptr);
-        return 0;
-    }
-    CHECK(argc >= 3);
-    nvram(argv[1]);
-    for (int i = 2; i < argc; ++i) board_mac(argv[i]);
-    std::puts("PASS: radio descriptors and CRC32, SDPCM/BCDC and BDC, firmware events and escan, FDT MAC, NVRAM, WPA2 RSN, targeted join, EAPOL and CCMP key framing, SDPCM aggregate bounds and SAE firmware framing");
+    std::puts("PASS: radio descriptors and CRC32, SDPCM/BCDC and BDC, firmware events and escan, WPA2 RSN, targeted join, EAPOL and CCMP key framing, SDPCM aggregate bounds and SAE firmware framing");
 }
