@@ -1,6 +1,6 @@
 //! Board acquisition and cache publication from keystore_identity.cpp at 33de758c.
 
-use core::ffi::c_char;
+use core::ffi::{CStr, c_char};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::sync::atomic::{AtomicBool, Ordering};
 use pectin_platform_mailbox_channel::Channel;
@@ -25,8 +25,8 @@ type Log = unsafe extern "C" fn(*const c_char, *const u64, usize);
 /// registration permits concurrent readers. No provider may reenter during
 /// acquisition. Lend the revision cache exclusively on that first call and
 /// retain the initialized channel and synchronous callbacks for the call.
-// SAFETY: The native board and the disk fixture pass their respective
-// property channels, boot-owned revision and Darwin logging bridge.
+// SAFETY: The native board supplies a property channel, boot-owned
+// revision and the Darwin logging bridge.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_keystore_init(
     channel: &Channel,
@@ -35,22 +35,47 @@ pub unsafe extern "C" fn pectin_keystore_init(
     ethernet: unsafe extern "C" fn(*mut u8) -> bool,
     log: Log,
 ) -> *const BoardKeys {
+    let collect = |input: &mut HardwareInputs| {
+        // SAFETY: Only the first call reaches the boot-owned revision.
+        let revision = unsafe { &mut *revision };
+        board::collect(
+            input,
+            channel,
+            revision,
+            || prepare(),
+            |address| {
+                // SAFETY: The native getter writes at most six bytes synchronously.
+                unsafe { ethernet(address.as_mut_ptr()) }
+            },
+        );
+    };
+    let report = |format: &CStr, args: &[u64]| {
+        let data = if args.is_empty() {
+            core::ptr::null()
+        } else {
+            args.as_ptr()
+        };
+        // SAFETY: The logger consumes the format and argument slice synchronously.
+        unsafe { log(format.as_ptr(), data, args.len()) };
+    };
+    // SAFETY: The native entry requires serialized startup before any readers.
+    unsafe { initialize(collect, report) }
+}
+
+/// # Safety
+/// Serialize initial acquisition without reentry. The first caller publishes
+/// the permanent record before later users can acquire a shared reference.
+pub(crate) unsafe fn initialize(
+    collect: impl FnOnce(&mut HardwareInputs),
+    report: impl FnOnce(&CStr, &[u64]),
+) -> &'static BoardKeys {
     if READY.load(Ordering::Acquire) {
-        return (&raw const KEYS).cast();
+        let keys = &raw const KEYS;
+        // SAFETY: Release publication precedes this read and no later writes occur.
+        return unsafe { (&*keys).assume_init_ref() };
     }
     let mut input = HardwareInputs::default();
-    // SAFETY: The first call precedes all services that read the revision.
-    let revision = unsafe { &mut *revision };
-    board::collect(
-        &mut input,
-        channel,
-        revision,
-        || prepare(),
-        |address| {
-            // SAFETY: The native getter writes at most six bytes synchronously.
-            unsafe { ethernet(address.as_mut_ptr()) }
-        },
-    );
+    collect(&mut input);
     let cache = &raw mut KEYS;
     // SAFETY: Only this serial startup operation initializes the static.
     // It becomes immutable before the first log or return, even on failure.
@@ -70,24 +95,15 @@ pub unsafe extern "C" fn pectin_keystore_init(
             keys.board_rev.into(),
             serial.as_ptr() as u64,
         ];
-        // SAFETY: Two static strings and one revision match the Darwin format.
-        unsafe {
-            log(
-                c"[pectin:keystore] board identity ready (uid=%s rev=0x%08x serial=%s)\n".as_ptr(),
-                args.as_ptr(),
-                args.len(),
-            )
-        };
+        report(
+            c"[pectin:keystore] board identity ready (uid=%s rev=0x%08x serial=%s)\n",
+            &args,
+        );
     } else {
-        // SAFETY: The fixed diagnostic has no variable arguments.
-        unsafe {
-            log(
-                c"[pectin:keystore] board identity unavailable: UID0 disabled, keystore volatile\n"
-                    .as_ptr(),
-                core::ptr::null(),
-                0,
-            )
-        };
+        report(
+            c"[pectin:keystore] board identity unavailable: UID0 disabled, keystore volatile\n",
+            &[],
+        );
     }
     keys
 }

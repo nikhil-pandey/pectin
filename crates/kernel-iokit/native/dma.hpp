@@ -54,6 +54,13 @@ struct UncachedDmaRegion {
         return pectin_iokit_uncached_alloc(this, &kStorageOps, bytes, alignment);
     }
 };
+// Preserve the two constant-expression checks from platform_host_test.cpp.
+// The descriptor is used only for its non-null address, never linked or read.
+namespace detail {
+extern IOBufferMemoryDescriptor dma_record_backing;
+static_assert(!UncachedDmaRegion{}.valid());
+static_assert(UncachedDmaRegion{&dma_record_backing, 0x8000, 1, 8192}.valid());
+} // namespace detail
 static_assert(sizeof(UncachedDmaRegion) == 32 && alignof(UncachedDmaRegion) == 8);
 static_assert(offsetof(UncachedDmaRegion, desc) == 0 && offsetof(UncachedDmaRegion, phys) == 8);
 static_assert(offsetof(UncachedDmaRegion, uncached_va) == 16 && offsetof(UncachedDmaRegion, size_bytes) == 24);

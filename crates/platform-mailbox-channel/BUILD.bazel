@@ -43,6 +43,7 @@ rust_library(
     visibility = [
         "//crates/driver-display:__pkg__",
         "//crates/driver-power:__pkg__",
+        "//crates/kernel-keystore:__pkg__",
         "//crates/platform-mailbox:__pkg__",
     ],
 )

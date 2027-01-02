@@ -106,19 +106,18 @@ cc_binary(
     name = "nvstore_host_rust",
     testonly = True,
     srcs = [
-        "nvstore_host_test.cpp",
-        "//crates/platform-mailbox-channel:native/channel.hpp",
         "//:kernel/runtime/nvstore_ean.cpp",
         "//:nvstore_headers",
         "//crates/kernel-iokit:native/dma.hpp",
         "//crates/kernel-keystore:native/nvstore.hpp",
         "//crates/platform-rp1:native/registers.hpp",
     ] + _KPI_HEADERS,
-    copts = _STORAGE_COPTS,
+    # Keep the production ScopedIoLock constructor and destructor callable.
+    copts = _STORAGE_COPTS + ["-fno-inline"],
     target_compatible_with = _APPLE_SILICON,
     deps = [
         "//crates/kernel-iokit",
-        "//crates/kernel-keystore",
+        "//crates/kernel-keystore:nvstore_host",
     ],
 )
 

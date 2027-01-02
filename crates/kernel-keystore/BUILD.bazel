@@ -33,7 +33,24 @@ rust_static_library(
     crate_name = "pectin_kernel_keystore",
     edition = "2024",
     deps = ["//crates/platform-mailbox-channel"],
+)
+
+rust_static_library(
+    name = "nvstore_host",
+    testonly = True,
+    srcs = KEYSTORE_SRCS + [
+        "src/nvstore_host.rs",
+        "src/nvstore_host/disk.rs",
+        "src/nvstore_host/firmware.rs",
+        "src/nvstore_host/locks.rs",
+        "src/nvstore_host/registry.rs",
+    ],
+    crate_name = "pectin_nvstore_host",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    rustc_flags = ["--cfg=native_nvstore_host"],
     visibility = ["//tests/drivers:__pkg__"],
+    deps = ["//crates/platform-mailbox-channel:for_tests"],
 )
 
 rust_test(
@@ -50,12 +67,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":kernel-keystore", ":unit"],
+    targets = [":kernel-keystore", ":nvstore_host", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":kernel-keystore", ":unit"],
+    targets = [":kernel-keystore", ":nvstore_host", ":unit"],
 )
 
 test_suite(

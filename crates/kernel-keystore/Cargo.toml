@@ -10,3 +10,6 @@ crate-type = ["staticlib"]
 
 [dependencies]
 pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_nvstore_host)'] }

@@ -15,7 +15,7 @@ use crate::journal::{
     RecoveryPlan, SwapPlan, WritePlan,
 };
 
-mod identity;
+pub(crate) mod identity;
 
 // Only the five scalar fields enter the journal. Never dereference the image data here.
 #[repr(C)]

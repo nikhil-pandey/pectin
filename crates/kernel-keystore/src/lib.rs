@@ -15,3 +15,6 @@ mod gpt;
 mod identity;
 mod journal;
 mod sha256;
+
+#[cfg(native_nvstore_host)]
+mod nvstore_host;

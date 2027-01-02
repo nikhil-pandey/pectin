@@ -4,9 +4,9 @@
 
 use crate::erase;
 use crate::identity::HardwareInputs;
-use pectin_platform_mailbox_channel::{Channel, Mailbox, Reply, property};
+use pectin_platform_mailbox_channel::{Mailbox, Reply, property};
 
-fn serial(channel: &Channel) -> u64 {
+fn serial(channel: &impl Mailbox) -> u64 {
     let mut words = [0; 8];
     let read = property::single(&mut words, 0x10004, 0, false, |w| {
         matches!(channel.exchange(w), Reply::Received)
@@ -17,7 +17,7 @@ fn serial(channel: &Channel) -> u64 {
     u64::from(words[5]) | (u64::from(words[6]) << 32)
 }
 
-fn private_otp(channel: &Channel, key: &mut [u8; 32]) -> bool {
+fn private_otp(channel: &impl Mailbox, key: &mut [u8; 32]) -> bool {
     let mut request = [0; 16];
     let mut present = 0;
     if channel.read_private_otp(&mut request)
@@ -39,7 +39,7 @@ fn private_otp(channel: &Channel, key: &mut [u8; 32]) -> bool {
 // Keep the board revision cached for later clock and inventory probes.
 pub fn collect(
     input: &mut HardwareInputs,
-    channel: &Channel,
+    channel: &impl Mailbox,
     revision: &mut u32,
     prepare: impl FnOnce() -> bool,
     ethernet: impl FnOnce(&mut [u8; 6]) -> bool,

@@ -36,6 +36,11 @@ impl<F: FnMut(&mut [u32]) -> bool> Simulated<F> {
 }
 
 impl<F: FnMut(&mut [u32]) -> bool> Mailbox for Simulated<F> {
+    fn read_private_otp(&self, words: &mut [u32; 16]) -> bool {
+        *words = super::PRIVATE_OTP_REQUEST;
+        self.send(words)
+    }
+
     fn exchange(&self, words: &mut [u32]) -> Reply {
         if !(4..=1024).contains(&words.len()) {
             return Reply::Failed;
@@ -48,7 +53,11 @@ impl<F: FnMut(&mut [u32]) -> bool> Mailbox for Simulated<F> {
             dma: Vec::new(),
             message: Cell::new(0),
         };
-        if transport::exchange(&mut device, tag) {
+        let received = transport::exchange(&mut device, tag);
+        if tag == super::PRIVATE_OTP_REQUEST[2] {
+            device.dma.fill(0);
+        }
+        if received {
             Reply::Received
         } else {
             Reply::Failed
