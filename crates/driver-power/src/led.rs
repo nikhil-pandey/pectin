@@ -193,7 +193,7 @@ fn heartbeat(load: u32, scale: i64) -> Heartbeat {
     }
 }
 
-// The native thread supplies a blocking sleep and one sysctl sample for
+// The IOKit thread supplies a blocking sleep and one sysctl sample for
 // each heartbeat period. The fixed timer does not query the system load.
 pub(crate) fn blink(
     program: Program,

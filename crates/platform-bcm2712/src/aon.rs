@@ -1,10 +1,11 @@
 //! Bank 0 of the BCM2712 always-on GPIO controller. The SD rails and ACT
-//! LED share the lock from platform/bcm2712/aon_gpio.cpp. Each native mapping
+//! LED share the lock owned by the SDHCI and LED mappings. Each native mapping
 //! uses MmioRegion's 32-bit volatile accesses and device barriers.
 #![allow(unsafe_code, reason = "Borrowed MMIO and XNU simple lock callbacks")]
 
 use core::ffi::c_void;
 use core::mem::offset_of;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const DATA: u32 = 0x04;
 const DIRECTION: u32 = 0x08;
@@ -27,6 +28,37 @@ const _: () = {
     assert!(offset_of!(Bank, acquire) == 16 && offset_of!(Bank, release) == 24);
     assert!(offset_of!(Bank, read) == 32 && offset_of!(Bank, write) == 40);
 };
+
+/// The power and SDHCI archives borrow one boot-owned record. The SD
+/// path reads the two physical levels only after the release store.
+#[repr(C)]
+pub struct Activity {
+    pub bank: *const Bank,
+    pub mask: u32,
+    pub levels: [u32; 2],
+    pub heartbeat: bool,
+    pub follows_sd: AtomicBool,
+}
+
+const _: () = {
+    assert!(size_of::<Activity>() == 24 && align_of::<Activity>() == 8);
+    assert!(offset_of!(Activity, bank) == 0 && offset_of!(Activity, mask) == 8);
+    assert!(offset_of!(Activity, levels) == 12 && offset_of!(Activity, heartbeat) == 20);
+    assert!(offset_of!(Activity, follows_sd) == 21 && size_of::<AtomicBool>() == 1);
+};
+
+impl Activity {
+    /// # Safety
+    /// A published bank and its lock slot must remain mapped and immutable
+    /// for every SD request, including nested verification reads.
+    pub unsafe fn signal(&self, active: bool) {
+        if self.follows_sd.load(Ordering::Acquire) {
+            // SAFETY: Startup publishes the board mapping only after it is live.
+            let gpio = unsafe { (*self.bank).mapped() };
+            gpio.write_data(self.mask, self.levels[usize::from(active)]);
+        }
+    }
+}
 
 impl Bank {
     /// # Safety

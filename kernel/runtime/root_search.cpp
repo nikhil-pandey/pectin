@@ -16,7 +16,8 @@
 #include "nvme_bcm2712.hpp"
 #include "nvstore_ean.hpp"
 #include "../../crates/driver-power/native/button_policy.hpp"
-#include "act_led.hpp"
+#include "../../crates/driver-power/native/led_policy.hpp"
+#include "aon_gpio.hpp"
 #include "../../crates/driver-rtc/native/rtc_policy.hpp"
 #include "sdhci_bcm2712.hpp"
 #include "smc_pi5.hpp"
@@ -99,7 +100,14 @@ void discover_board() {
     sysinfo::publish();
     nvstore::init();
     // Before the SD driver, which shares the LED's GPIO bank.
-    if (!led::start()) klog("[pectin:led] ACT LED left as the firmware set it\n");
+    const auto &act = bootdev::activity_led();
+    const auto started = led::pectin_led_start(act, &led::hardware, aon_gpio::kPhys, kHostPageSize - 1);
+    if (started == led::Startup::input)
+        klog("[pectin:led] ACT pin %u is not an output, leaving it alone\n", act.pin);
+    if (started == led::Startup::unsupported)
+        klog("[pectin:led] ACT trigger not supported, keeping its default state\n");
+    if (started == led::Startup::failed || started == led::Startup::input)
+        klog("[pectin:led] ACT LED left as the firmware set it\n");
     rtc::register_rtc();
     nvram::register_controller();
     sdhci::register_service();

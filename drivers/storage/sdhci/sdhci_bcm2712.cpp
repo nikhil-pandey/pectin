@@ -21,13 +21,27 @@
 #include "../../../crates/driver-sdhci/native/start.hpp"
 #include "../../../crates/driver-sdhci/native/identity.hpp"
 #include "boot_device.hpp"
-#include "act_led.hpp"
+#include "../../../crates/driver-power/native/led_policy.hpp"
 #include "aon_gpio.hpp"
 #include "nvstore_ean.hpp"
 #include "platform.hpp"
 #include "storage_props.hpp"
 #include "vma2_kpi.hpp"
 #include "vc_mailbox.hpp"
+
+// The two AON windows use one lock, allocated during ACT setup before SD.
+namespace pectin::aon_gpio {
+IOSimpleLock *shared_lock;
+}
+
+namespace pectin::led {
+static MmioRegion region;
+static constexpr auto gpio = aon_gpio::bank(region);
+Hardware hardware{
+    {&gpio, 0, {}, false, false},
+    [](const IoPages *pages, size_t bytes) noexcept { return region.map_pages(*pages, bytes); },
+};
+} // namespace pectin::led
 
 namespace pectin::sdhci {
 
@@ -602,7 +616,7 @@ constexpr RetryOps kRetryOps{
     [](const RetryRequest *request, uint32_t count) noexcept {
         return request->buffer != g_ctl.bounce || count <= g_ctl.capacity.blocks();
     },
-    led::sd_activity,
+    &led::hardware.activity,
 };
 
 /* =========================================================================

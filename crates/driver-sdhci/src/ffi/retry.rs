@@ -9,7 +9,7 @@ use crate::engine::Request;
 use crate::retry::{self, Port, Settings};
 use crate::transfer::Segment;
 use core::ffi::c_void;
-use pectin_platform_bcm2712::aon::Bank;
+use pectin_platform_bcm2712::aon::Activity;
 
 #[repr(C)]
 pub struct Ops<'a> {
@@ -28,7 +28,7 @@ pub struct Ops<'a> {
     finish: unsafe extern "C" fn(bool),
     offline: unsafe extern "C" fn(u32),
     admit: unsafe extern "C" fn(&Buffer, u32) -> bool,
-    activity: unsafe extern "C" fn(bool, &mut u32, &mut u32) -> *const Bank,
+    activity: Option<&'a Activity>,
 }
 
 const _: () = {
@@ -98,15 +98,10 @@ impl Port for Transfer<'_> {
     }
 
     fn activity(&self, active: bool) {
-        let mut mask = 0;
-        let mut bits = 0;
-        // SAFETY: The ACT owner acquires its publication before copying the
-        // level into these distinct words and returning the static LED mapping.
-        let bank = unsafe { (self.card.retry.activity)(active, &mut mask, &mut bits).as_ref() };
-        if let Some(bank) = bank {
-            // SAFETY: The published mapping, lock slot and callbacks remain
-            // live for all SD requests, including nested verification reads.
-            unsafe { bank.mapped() }.write_data(mask, bits);
+        if let Some(activity) = self.card.retry.activity {
+            // SAFETY: Production supplies the boot-owned LED mapping. The
+            // disk fixture has no physical activity indicator.
+            unsafe { activity.signal(active) };
         }
     }
 

@@ -81,6 +81,8 @@ cc_library(
             "//:startup_headers",
             "//crates/driver-display:native/scanout_policy.hpp",
             "//crates/driver-power:native/button_policy.hpp",
+            "//crates/driver-power:native/led_policy.hpp",
+            "//crates/platform-firmware:native/tree.hpp",
             "//crates/driver-rtc:native/rtc_policy.hpp",
             "//crates/kernel-runtime:native/startup_policy.hpp",
             "//drivers/gpu:completion.hpp",

@@ -98,7 +98,14 @@ bool aes::register_service() noexcept { return record("aes"); }
 bool mbox::init() noexcept { return record("mailbox"); }
 void sysinfo::publish() noexcept { record("board"); }
 void nvstore::init() noexcept { record("store"); }
-bool led::start() noexcept { return record("led"); }
+led::Hardware led::hardware{};
+const led::Config &bootdev::activity_led() noexcept {
+    static constexpr led::Config config{};
+    return config;
+}
+led::Startup led::pectin_led_start(led::Config, led::Hardware *, uint64_t, uint64_t) noexcept {
+    return record("led") ? led::Startup::running : led::Startup::failed;
+}
 bool rtc::register_rtc() noexcept { return record("rtc"); }
 bool nvram::register_controller() noexcept { return record("nvram"); }
 bool sdhci::register_service() noexcept { return record("sd"); }

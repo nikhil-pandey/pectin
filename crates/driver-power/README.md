@@ -70,18 +70,19 @@ Live interrupt and HID behavior still need verification on the Pi.
 
 The [ACT policy](src/led.rs) resolves the firmware GPIO, polarity, default state and trigger. For a valid
 configuration the [startup adapter](src/led_ffi.rs) initializes the shared lock and computes the pages for
-the 64-byte window. The [native driver](../../drivers/power/act_led.cpp) maps them. Rust reads the direction
+the 64-byte window. The [SDHCI adapter](../../drivers/storage/sdhci/sdhci_bcm2712.cpp) maps those pages and
+provides separate windows for the two users of the bank. Rust reads the direction
 register and leaves input pins untouched. For an output, Rust samples the data register, applies the
 configured initial state and performs a separate write for the default-on trigger.
 
-Startup publishes both physical levels before enabling SD activity. The native callback acquires that
-publication and gives the [SD driver](../driver-sdhci/src/ffi/retry.rs) the mapping and selected level.
+Startup publishes both physical levels before enabling SD activity. The [SD driver](../driver-sdhci/src/ffi/retry.rs)
+reads the shared Rust activity record with acquire ordering and selects the level directly.
 Each masked write takes the same [GPIO lock](../platform-bcm2712/src/aon.rs) as the card rails. The lock
 is released before any sleep or load query.
 
 A dedicated IOKit thread runs the fixed 500 ms on and off periods or a pair of 70 ms heartbeat pulses.
-The heartbeat reads the one-minute load once per period. The native worker supplies the sysctl and
-blocking sleep. [Boot discovery](../../drivers/storage/boot_device.cpp) and the native startup disk
+The heartbeat reads the one-minute load once per period. The Rust worker calls the XNU sysctl
+and sleep interfaces. [Boot discovery](../../drivers/storage/boot_device.cpp) and the native startup disk
 comparisons use the same [LED interface](native/led_policy.hpp).
 
 The [header runner](../../tests/drivers/run_header_tests.sh) supplies each local BCM2712 firmware tree

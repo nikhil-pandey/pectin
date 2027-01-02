@@ -60,7 +60,6 @@ SOURCES = [
     "hevc_service.cpp",
     "rtc_bcm2712.cpp",
     "nvram_controller.cpp",
-    "act_led.cpp",
     "sdhci_bcm2712.cpp",
     "nvme_bcm2712.cpp",
     "v3d71_hw.cpp",
@@ -317,7 +316,18 @@ GPU_IMPORTS = frozenset({
     "kpi_OSMetaClass_instanceConstructed",
     "kpi_OSObject_release",
 })
-KERNEL_IMPORTS = {"kernel-iokit": IOKIT_IMPORTS, "driver-gpu": GPU_IMPORTS}
+# The ACT worker owns its thread, sleep and heartbeat samples.
+POWER_IMPORTS = frozenset({
+    "kpi_IOCreateThread",
+    "kpi_IOSimpleLockAlloc",
+    "kpi_IOSleep",
+    "kpi_kernel_sysctlbyname",
+})
+KERNEL_IMPORTS = {
+    "kernel-iokit": IOKIT_IMPORTS,
+    "driver-gpu": GPU_IMPORTS,
+    "driver-power": POWER_IMPORTS,
+}
 
 
 def build_rust_objects(root: Path, build: Path, callers: list[Path], *, synthetic: bool) -> list[Path]:

@@ -46,7 +46,7 @@ struct Card {
             [](bool) noexcept {},
             [](unsigned) noexcept {},
             [](const RetryRequest *, uint32_t) noexcept { return true; },
-            [](bool, uint32_t *, uint32_t *) noexcept -> const aon_gpio::Bank * { return nullptr; },
+            nullptr, // No physical ACT LED in the disk fixture.
         };
         return ops;
     }

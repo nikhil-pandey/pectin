@@ -3,7 +3,7 @@
 #include "card.hpp"
 #include "engine.hpp"
 
-namespace pectin::aon_gpio { struct Bank; }
+namespace pectin::aon_gpio { struct Activity; }
 
 namespace pectin::sdhci {
 
@@ -30,7 +30,7 @@ struct RetryOps {
     void (*finish)(bool) noexcept;
     void (*offline)(unsigned) noexcept;
     bool (*admit)(const RetryRequest *, uint32_t) noexcept;
-    const aon_gpio::Bank *(*activity)(bool, uint32_t *mask, uint32_t *bits) noexcept;
+    const aon_gpio::Activity *activity;
 };
 
 static_assert(sizeof(RetrySettings) == 8 && alignof(RetrySettings) == 4);
