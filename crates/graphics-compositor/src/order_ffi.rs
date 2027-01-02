@@ -491,24 +491,6 @@ unsafe extern "C" fn pectin_order_submit(native: &Native, mode: u32) -> bool {
 /// Supply the locked native state and synchronous callbacks per order.h.
 // SAFETY: Unique export matching order.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_order_restore(native: &Native) {
-    order::restore(&mut Driver(native))
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the locked native state and synchronous callbacks per order.h.
-// SAFETY: Unique export matching order.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_order_replay(native: &Native) {
-    order::replay(&mut Driver(native))
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the locked native state and synchronous callbacks per order.h.
-// SAFETY: Unique export matching order.h.
-#[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_order_nowait(native: &Native) -> u64 {
     order::nowait(&mut Driver(native))
 }

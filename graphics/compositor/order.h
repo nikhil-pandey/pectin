@@ -70,8 +70,6 @@ enum { PECTIN_ORDER_REJECT, PECTIN_ORDER_REPLACE, PECTIN_ORDER_BEGIN };
 void pectin_order_switch(const struct pectin_order *, const struct pectin_target_key *dst, struct pectin_batch,
                          uint64_t pixels, const struct pectin_job_view *);
 bool pectin_order_submit(const struct pectin_order *, uint32_t mode);
-void pectin_order_restore(const struct pectin_order *);
-void pectin_order_replay(const struct pectin_order *);
 uint64_t pectin_order_nowait(const struct pectin_order *);
 /* Enter unlocked. A disabled selective flush returns false after releasing
  * the diagnostic lock so mfws_flush can capture its own caller. */

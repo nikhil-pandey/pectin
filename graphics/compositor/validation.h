@@ -87,7 +87,6 @@ _Static_assert(sizeof(struct pectin_quad) == 240 && _Alignof(struct pectin_quad)
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_clear pectin_plan_clear(struct pectin_surface dst, struct pectin_color input);
 struct pectin_quad pectin_full_quad(uint32_t width, uint32_t height, struct pectin_color color, bool copy);
-bool pectin_tile_copy(struct pectin_surface src, struct pectin_surface display, int count);
 
 static inline struct pectin_surface
 display_fields(const struct mfws_surface *s)

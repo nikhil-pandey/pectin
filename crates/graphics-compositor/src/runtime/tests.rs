@@ -7,6 +7,24 @@ use std::sync::Mutex;
 // that inspect backend availability or increment the shared counters.
 pub(crate) static BACKEND: Mutex<()> = Mutex::new(());
 
+pub(crate) fn draw_counts() -> (u64, u64) {
+    let stats = super::statistics();
+    (stats.draws, stats.tris)
+}
+
+pub(crate) fn scanout_state() -> impl Drop {
+    struct Saved(super::Statistics);
+    impl Drop for Saved {
+        fn drop(&mut self) {
+            super::backend_ready(true);
+            super::DRAWS.store(self.0.draws, super::Relaxed);
+            super::TRIANGLES.store(self.0.tris, super::Relaxed);
+            super::FAILURES.store(self.0.failures, super::Relaxed);
+        }
+    }
+    Saved(super::statistics())
+}
+
 pub(crate) fn fused() -> u64 {
     super::statistics().fused_encs
 }

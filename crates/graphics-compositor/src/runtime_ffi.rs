@@ -5,17 +5,12 @@
 )]
 
 use crate::rings::{PAGE, PARAM_CAPACITY, VERTEX_CAPACITY};
-#[cfg(feature = "comparison")]
-use crate::runtime::Statistics;
 #[cfg(not(feature = "comparison"))]
 use crate::runtime::report::Report;
 use crate::runtime::{self, Path, Startup};
-use crate::submission::{Recovery, Slots};
 #[cfg(feature = "comparison")]
-use crate::{
-    runtime::{Failure, Switches},
-    schedule::HeldClear,
-};
+use crate::runtime::{Statistics, Switches};
+use crate::submission::{Recovery, Slots};
 use core::ffi::{CStr, c_char, c_void};
 #[cfg(not(feature = "comparison"))]
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -376,19 +371,6 @@ pub(crate) unsafe fn install_backend(
 
 #[cfg(feature = "comparison")]
 /// # Safety
-/// Exclusively lend the disjoint recovery state and held clear under g_lock.
-// SAFETY: Unique definition matching runtime.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ws_failure(
-    recovery: &mut Recovery,
-    held: &mut HeldClear,
-    now: u64,
-) -> Failure {
-    runtime::failure(recovery, held, now)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
 /// Lend initialized switch storage exclusively under g_lock. The word must
 /// be a separate, nonempty, NUL-terminated switch name. The synchronous reader may write
 /// up to capacity bytes, may not retain the pointer, reenter or unwind.
@@ -413,13 +395,6 @@ unsafe extern "C" fn pectin_ws_off(
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_dead() -> bool {
     runtime::dead()
-}
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique runtime.h definition. All shared flags are atomic.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_ws_backend_ready(ready: bool) {
-    runtime::backend_ready(ready)
 }
 
 #[cfg(feature = "comparison")]

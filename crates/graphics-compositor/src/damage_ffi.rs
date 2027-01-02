@@ -10,6 +10,21 @@ use crate::geometry::{self, Point, Rect};
 #[cfg(test)]
 mod tests;
 
+/// # Safety
+/// If coverage is needed, supply count readable int[4] entries disjoint
+/// from out. A declined request can have a null damage pointer.
+pub(crate) unsafe fn copy_scanout(rects: *const Rect, count: i32, out: &mut [Rect]) -> bool {
+    if count <= 0 || out.len() != count as usize || rects.is_null() || !rects.is_aligned() {
+        return false;
+    }
+    // SAFETY: scanout.h supplies this many initialized int[4] entries
+    // once an operation needs coverage. display.h verifies the layout.
+    // Copy before a callback can modify the job or the client storage.
+    let rects = unsafe { core::slice::from_raw_parts(rects, out.len()) };
+    out.copy_from_slice(rects);
+    true
+}
+
 // SAFETY: Unique by-value export matching damage.h. The caller can reject an
 // unsupported surface before acquiring the lock.
 #[unsafe(no_mangle)]

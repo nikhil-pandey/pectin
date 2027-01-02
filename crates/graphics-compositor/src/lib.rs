@@ -23,6 +23,8 @@ mod damage;
 mod damage_ffi;
 mod display;
 mod display_ffi;
+#[path = "draw_plan_ffi/job.rs"]
+mod draw_job;
 mod draw_plan;
 mod draw_plan_ffi;
 mod drawing;

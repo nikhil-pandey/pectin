@@ -70,8 +70,8 @@ impl Operations<'_> {
                 handle: (*self.twin).handle,
                 draws: (*self.order.open).record.progress.draws,
                 second: *self.second,
-                stored: *self.job.second_store,
-                copy: *self.job.copy,
+                stored: *self.job.active.second_store,
+                copy: *self.job.active.copy,
             }
         }
     }
@@ -105,19 +105,8 @@ impl Request for Call<'_> {
     }
 
     fn damage(&self, out: &mut [Rect]) -> bool {
-        if self.count <= 0
-            || out.len() != self.count as usize
-            || self.rects.is_null()
-            || !self.rects.is_aligned()
-        {
-            return false;
-        }
-        // SAFETY: scanout.h supplies this many initialized int[4] entries
-        // once an operation needs coverage. display.h verifies the layout.
-        // Copy before a callback can modify the job or the client storage.
-        let rects = unsafe { core::slice::from_raw_parts(self.rects, out.len()) };
-        out.copy_from_slice(rects);
-        true
+        // SAFETY: The caller lends the initialized list once coverage is needed.
+        unsafe { crate::damage_ffi::copy_scanout(self.rects, self.count, out) }
     }
 
     fn begin(&self) -> bool {
@@ -149,7 +138,7 @@ impl Request for Call<'_> {
             self.ops.twin.write(display.client.target(true));
             let copy = display.raster(self.ops.twin);
             crate::v3d::copy_scanout(
-                self.ops.job.job,
+                self.ops.job.active.job,
                 &copy,
                 damage.as_ptr().cast(),
                 damage.len() as u32,
@@ -209,7 +198,7 @@ impl Request for Call<'_> {
         // display.h verifies the borrowed damage list's mf_rect layout.
         unsafe {
             crate::v3d::store_scanout(
-                self.ops.job.job,
+                self.ops.job.active.job,
                 damage.as_ptr().cast(),
                 damage.len() as u32,
             )
@@ -229,7 +218,7 @@ impl Request for Call<'_> {
             if reset_twin {
                 self.ops.twin.write_bytes(0, 1);
             }
-            crate::v3d::destroy_job(self.ops.job.job);
+            crate::v3d::destroy_job(self.ops.job.active.job);
         }
     }
 }

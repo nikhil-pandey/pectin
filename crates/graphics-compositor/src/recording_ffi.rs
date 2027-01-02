@@ -14,7 +14,7 @@ use crate::runtime::Failure;
 use crate::storage::Foreign;
 use crate::submission::Recovery;
 #[cfg(feature = "comparison")]
-use crate::{display::Target, recording::Recording, submission::Slots};
+use crate::{display::Target, recording::Recording};
 
 #[cfg(feature = "comparison")]
 /// # Safety
@@ -56,24 +56,6 @@ pub(crate) unsafe fn publish_recording(
     recording::submitted(&mut jobs, sources, synced, target, |address| {
         // SAFETY: Each shared pass keeps its receipt live until this release.
         unsafe { deliver(address, receipt) }
-    });
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Exclusively lend disjoint recordings, slot indices and picture history
-/// under the lock. All pending receipt addresses satisfy mfws_call's contract.
-// SAFETY: Unique definition matching recording.h. MF_PART_FAILED is UINT64_MAX.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_lose_recordings(
-    open: &mut Recording,
-    parked: &mut Recording,
-    slots: &mut Slots,
-    history: &mut [Drawn; 256],
-) {
-    recording::lost(open, parked, slots, history, |receipt| {
-        // SAFETY: Only the owning copy retains the pending receipt.
-        unsafe { deliver(receipt, u64::MAX) }
     });
 }
 

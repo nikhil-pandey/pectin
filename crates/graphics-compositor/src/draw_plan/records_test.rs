@@ -72,21 +72,32 @@ impl Native {
         out
     }
 
+    fn write(&mut self, bindings: &Bindings, raster: Option<&Raster>) {
+        self.0.fill(0);
+        let pointer = self.0.as_mut_ptr().cast::<Record>();
+        // SAFETY: The aligned zeroed prefix holds a valid Record. Write each
+        // field in place to keep native padding initialized for the comparison.
+        unsafe { (*pointer).write(bindings, raster) };
+    }
+
     fn check(
         &mut self,
         bindings: &Bindings,
         raster: Option<&Raster>,
         flags: Option<u32>,
     ) -> &Record {
-        self.0.fill(0);
-        let pointer = self.0.as_mut_ptr().cast::<Record>();
-        // SAFETY: The aligned zeroed prefix holds a valid Record. Write each
-        // field in place to keep native padding initialized for the comparison.
-        unsafe { (*pointer).write(bindings, raster) };
+        self.write(bindings, raster);
+        let pointer = self.0.as_ptr().cast::<Record>();
         assert_eq!(self.0, Self::expected(bindings, flags).0);
         // SAFETY: The initialized prefix remains borrowed from self until the next draw.
         unsafe { &*pointer }
     }
+}
+
+pub(crate) fn scanout_bytes(bindings: &Bindings) -> [u8; 1360] {
+    let mut native = Native([0; 1360]);
+    native.write(bindings, None);
+    native.0
 }
 
 fn expected_hash(

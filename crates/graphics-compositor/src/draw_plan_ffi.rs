@@ -5,7 +5,10 @@
     reason = "Native draw records and opaque mapped byte ranges"
 )]
 
-use crate::draw_plan::{self, Bindings, Pixels, Plan, Record, Room, Sample};
+use crate::draw_job::ActiveJob;
+#[cfg(feature = "comparison")]
+use crate::draw_plan;
+use crate::draw_plan::{Bindings, Pixels, Plan, Record, Room, Sample};
 use crate::stage::Raster;
 use crate::storage::{Handle, StreamBuffers};
 use core::ffi::c_void;
@@ -15,12 +18,7 @@ use core::mem::MaybeUninit;
 // command lists on the original job, including its failure flag.
 #[repr(C)]
 pub(crate) struct DrawJob {
-    pub(crate) job: *mut c_void,
-    buffers: *const Handle,
-    count: *const u32,
-    foreign: *const u32,
-    pub(crate) second_store: *const bool,
-    pub(crate) copy: *const bool,
+    pub(crate) active: ActiveJob,
     #[cfg(feature = "comparison")]
     pub(crate) streams: unsafe extern "C" fn() -> StreamBuffers,
     #[cfg(not(feature = "comparison"))]
@@ -68,7 +66,7 @@ impl DrawJob {
         };
         // SAFETY: The active recording owns both lists. The writer only
         // touches the 2D prefix and retains no reference to the temporary.
-        if unsafe { crate::v3d::encode_draw(self.job, fill) } {
+        if unsafe { crate::v3d::encode_draw(self.active.job, fill) } {
             return true;
         }
         // SAFETY: The failed draw has released the job. Return pending AIR
@@ -83,42 +81,30 @@ impl DrawJob {
     /// stays live and unchanged until the check returns.
     pub(crate) unsafe fn check<T>(
         &self,
-        mut room: Room,
+        room: Room,
         check: impl FnOnce(&Room, &[Handle]) -> T,
     ) -> T {
-        if !room.active {
-            return check(&room, &[]);
-        }
-        // SAFETY: Active draw and scanout jobs own initialized streams and
-        // controls. Both native queries are read-only and synchronous.
+        #[cfg(feature = "comparison")]
+        let has_room = self.has_room;
+        #[cfg(not(feature = "comparison"))]
+        let has_room = crate::v3d::has_room;
+        // SAFETY: The same locked job supplies both the streams and command
+        // lists. Both queries are synchronous and run only for an active job.
         unsafe {
-            room.streams = self.streams();
-            room.count = *self.count;
-            room.foreign = *self.foreign;
-            room.second_store = *self.second_store;
-            room.copy = *self.copy;
-            #[cfg(feature = "comparison")]
-            let has_room = self.has_room;
-            #[cfg(not(feature = "comparison"))]
-            let has_room = crate::v3d::has_room;
-            room.commands_fit = has_room(self.job, draw_plan::BCL_BYTES, draw_plan::INDIRECT_BYTES);
+            self.active.check(
+                room,
+                || self.streams(),
+                |job, bcl, indirect| has_room(job, bcl, indirect),
+                check,
+            )
         }
-        let buffers = if room.count == 0 {
-            &[]
-        } else {
-            // SAFETY: The locked job lends exactly its initialized BO prefix.
-            unsafe { core::slice::from_raw_parts(self.buffers, room.count as usize) }
-        };
-        check(&room, buffers)
     }
 }
 
 const _: () = {
     use core::mem::offset_of;
     assert!(align_of::<DrawJob>() == 8);
-    assert!(offset_of!(DrawJob, job) == 0 && offset_of!(DrawJob, buffers) == 8);
-    assert!(offset_of!(DrawJob, count) == 16 && offset_of!(DrawJob, foreign) == 24);
-    assert!(offset_of!(DrawJob, second_store) == 32 && offset_of!(DrawJob, copy) == 40);
+    assert!(offset_of!(DrawJob, active) == 0);
     assert!(offset_of!(DrawJob, streams) == 48);
     #[cfg(feature = "comparison")]
     assert!(size_of::<DrawJob>() == 64 && offset_of!(DrawJob, has_room) == 56);

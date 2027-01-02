@@ -8,6 +8,9 @@ use crate::storage::Client;
 use crate::validation::Surface;
 
 #[cfg(test)]
+#[path = "../scanout/tests.rs"]
+mod scanout_tests;
+#[cfg(test)]
 #[path = "../display/tests.rs"]
 mod tests;
 

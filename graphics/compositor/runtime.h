@@ -68,8 +68,6 @@ bool pectin_ws_install_backend(const struct pectin_setup *, const struct mf_back
 
 bool pectin_ws_dead(void);
 bool pectin_ws_initialize(const struct pectin_setup *, uint32_t conn);
-void pectin_ws_backend_ready(bool ready);
-struct pectin_ws_failure pectin_ws_failure(struct pectin_recovery *, struct pectin_held_clear *, uint64_t now);
 struct pectin_order;
 struct drawn;
 struct pectin_ws_failure pectin_ws_failed_job(const struct pectin_order *, struct drawn *, struct pectin_recovery *);

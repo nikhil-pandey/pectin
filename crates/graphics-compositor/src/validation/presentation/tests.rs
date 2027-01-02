@@ -2,6 +2,12 @@
 use super::{Color, Quad, quad};
 use crate::validation::tests::surface;
 
+impl Quad {
+    pub(crate) fn bytes(&self) -> [[u32; 10]; 6] {
+        self.0.map(|vertex| vertex.map(f32::to_bits))
+    }
+}
+
 fn check_vertices(quad: Quad, corners: [[f32; 2]; 4], rgba: [f32; 4]) {
     for (vertex, index) in quad.0.into_iter().zip([0, 1, 2, 1, 3, 2]) {
         let [x, y] = corners[index];

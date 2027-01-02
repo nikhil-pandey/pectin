@@ -26,7 +26,12 @@ use descriptor::Source;
     reason = "the renderer consumes display pairing and conversion plans"
 )]
 mod display;
-#[allow(dead_code, reason = "recording uses the portable progress counters")]
+#[path = "draw_plan_ffi/job.rs"]
+mod draw_job;
+#[allow(
+    dead_code,
+    reason = "remaining entry points are used by the native renderer"
+)]
 mod draw_plan;
 #[allow(
     dead_code,
@@ -74,6 +79,7 @@ mod rings;
     reason = "startup and diagnostics require the native backend"
 )]
 mod runtime;
+mod scanout;
 mod schedule;
 #[allow(
     dead_code,

@@ -230,7 +230,11 @@ decisions, and counts the distinct stream buffers needed to fit each job.
 The [draw planner workload](src/draw_plan/tests.rs) checks staging limits, cache misses, queue decisions
 and blur reach. The [record workload](src/draw_plan/records_test.rs) checks every byte of the 1,360-byte
 V3D draw, including the unused 3D tail, then checks picture hashes and stream accounting across 26,112 draws.
-The drawing and scanout comparisons still use the native raster, clear and presentation interfaces.
+The [scanout workload](src/scanout/tests.rs) compares standalone tile copies, in-job copies, conversions
+and detach across 288 sequences. It changes the damage list during submission and encoding, so the check
+covers when each path reads the list. The [job projection](src/draw_plan_ffi/job.rs) supplies the same
+command limits and buffer prefix as the renderer. The drawing comparison still uses the native raster
+and clear interfaces.
 
 The [key workload](src/drawing_ffi/keys_test.rs) projects real [draw descriptors](src/drawing_ffi/descriptor.rs)
 and checks the bit fields, program IDs and block counts against the original key layout. The

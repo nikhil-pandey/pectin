@@ -473,7 +473,7 @@ impl Renderer for Encoder<'_> {
         // vertices and locked scratch rectangles stay live through the call.
         unsafe {
             emitted.coverage.record(
-                self.ops.job.job,
+                self.ops.job.active.job,
                 raster.triangles,
                 plan.opaque,
                 bindings.clip,
@@ -492,7 +492,7 @@ impl Renderer for Encoder<'_> {
         // SAFETY: Only a failed, inactive recording is destroyed. No borrows
         // of this job or its streams remain.
         unsafe {
-            crate::v3d::destroy_job(self.ops.job.job)
+            crate::v3d::destroy_job(self.ops.job.active.job)
         }
     }
 
@@ -611,7 +611,7 @@ pub(crate) unsafe fn submit_clear(
                 render::hardware_clear(
                     &mut jobs,
                     target,
-                    || crate::v3d::replace_clear(ops.render.job.job, color.0),
+                    || crate::v3d::replace_clear(ops.render.job.active.job, color.0),
                     || order.begin(dst.cast(), Some(color.0)),
                 )
             })

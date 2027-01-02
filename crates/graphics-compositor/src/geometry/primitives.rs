@@ -3,6 +3,7 @@
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Rect {
     pub x0: i32,
     pub y0: i32,

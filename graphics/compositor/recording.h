@@ -22,7 +22,6 @@ struct pectin_recording {
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 void pectin_begin_recording(struct pectin_recording *, struct pectin_target_key, uint32_t surface_id, uint64_t generation);
 void pectin_record_write(struct pectin_recording *, uint32_t handle, uint64_t generation);
-void pectin_lose_recordings(struct pectin_recording *, struct pectin_recording *, struct pectin_slots *, struct drawn[256]);
 #endif
 
 _Static_assert(PECTIN_UPLOAD_SNAPSHOTS == 32, "recording.rs upload capacity");
