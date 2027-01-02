@@ -32,7 +32,6 @@ constexpr uint32_t kScheduler = 0xe8, kHorizontalA = 0xec, kHorizontalB = 0xf0, 
 constexpr uint32_t kPacketStatus = 0xcc, kAudioSlotMask = 1u << 4;
 constexpr uint32_t kPacketConfig = 0xc4, kPacketEnable = 1u << 16;
 constexpr uint32_t kDmaCs = 0x00, kDmaCb = 0x04, kDmaDebug = 0x0c;
-constexpr uint32_t kDmaSrc = 0x14, kDmaSrcInfo = 0x18;
 constexpr uint32_t kDmaActive = 1u, kDmaError = 1u << 10, kDmaOutstanding = 1u << 25;
 constexpr uint32_t kDmaReset = 1u << 23, kDmaProtection = 0x300;
 constexpr uint32_t kPhyRef = 0x1c, kPhyPost = 0x28;
@@ -149,101 +148,10 @@ void pectin::kpi_IODelay(uint32_t us) {
 }
 
 namespace {
-// link/tests/ring.rs checks the exact register and packet images and every
-// generated sample. Exercise the actual volatile stores on the mapped buffer.
-void publish_frame(StreamFormat format, unsigned frame, const int32_t *samples) {
-    // Every high-aligned 24-bit input is exact in binary32 at unity.
-    static float mix[kRingFrames * kMaxChannels];
-    alignas(uint32_t) static uint8_t pcm[kMaxDmaBytes];
-    for (unsigned channel = 0; channel < format.channels; ++channel)
-        mix[frame * format.channels + channel] = static_cast<float>(samples[channel]) / 8388608.0f;
-    uint32_t gain = 1u << 16;
-    clip_frames(mix, pcm, frame, 1, pectin_audio_format(format), gain, gain);
-}
-
-void check_mapped_frame(unsigned frame, unsigned channels, const uint8_t (&status)[24],
-                        const int32_t *samples) {
-    constexpr unsigned slots[] = {0, 1, 3, 2, 4, 5, 6, 7};
-    const unsigned index = frame % 192;
-    for (unsigned channel = 0; channel < channels; ++channel) {
-        const unsigned slot = slots[channel];
-        const uint32_t word = platform::ring[frame * channels + slot];
-        assert((word & 15) == (slot ? 4u : index ? 2u : 8u));
-        assert((word >> 4 & 0xffffff) == (uint32_t(samples[channel]) & 0xffffff));
-        assert((word >> 28 & 3) == 0 && (word >> 30 & 1) == (status[index / 8] >> (index % 8) & 1u));
-        assert(__builtin_parity(word >> 4) == 0);
-    }
-}
-
-void check_pcm_ring() {
-    struct Rate { uint32_t hz; uint8_t status; };
-    constexpr Rate rates[] = {
-        {32000, 3}, {44100, 0}, {48000, 2}, {88200, 8}, {96000, 10}, {176400, 12}, {192000, 14}
-    };
-    static_assert(kRingFrames % 192 == 0);
-    constexpr int32_t silence[8]{};
-    for (unsigned port : {0, 1}) for (unsigned chip : {0x53, 0x54}) {
-        prepare_case(port, chip, false);
-        const auto descriptor = platform::ring + 8 * kRingFrames;
-        unsigned char saved[kDescriptorBytes];
-        for (const auto rate : rates) {
-            trial = {};
-            assert(start(rate.hz) && trial.starts == 1);
-            std::memcpy(saved, descriptor, sizeof saved);
-            assert(descriptor[5] == 2 * 4 * kRingFrames);
-            const uint8_t status[24]{4, 0, 0, rate.status, 2};
-            for (unsigned frame = 0; frame < kRingFrames; ++frame)
-                check_mapped_frame(frame, 2, status, silence);
-            for (unsigned i : {0u, 1u, 0xffffu}) {
-                const unsigned frame = (i + kRingFrames - 1) % kRingFrames;
-                const auto left = static_cast<int16_t>(i);
-                const auto right = static_cast<int16_t>(i ^ 0xaaaa);
-                const int32_t samples[2]{left * 256, right * 256};
-                publish_frame({rate.hz, 2, 16}, frame, samples);
-                check_mapped_frame(frame, 2, status, samples);
-            }
-            assert(std::memcmp(saved, descriptor, sizeof saved) == 0);
-            assert(stop() && !g_session.owned && !g_session.dma_stuck && trial.resets == 1);
-            assert(std::memcmp(saved, descriptor, sizeof saved) == 0);
-        }
-    }
-    std::puts("PASS stereo ring, startup silence, seven status codes and descriptor retention");
-}
-
 unsigned g_sink_changes;
 void count_sink_change(void *) noexcept { ++g_sink_changes; }
 
-void check_surround() {
-    constexpr struct { uint8_t bits, status; } sizes[] = {{16, 0x02}, {20, 0x0a}, {24, 0x0b}};
-    constexpr int32_t silence[8]{};
-    for (unsigned port : {0, 1}) for (uint8_t n : {2, 6, 8}) for (const auto size : sizes) {
-        prepare_case(port, 0x54, true);
-        for (uint32_t hz : {48000, 192000}) {
-            trial = {};
-            assert(start(StreamFormat{hz, n, size.bits}));
-            assert(platform::ring[8 * kRingFrames + 5] == kRingFrames * n * 4);
-            const uint8_t status[24]{4, 0, 0, uint8_t(hz == 48000 ? 2 : 14), size.status};
-            for (unsigned frame = 0; frame < kRingFrames; ++frame)
-                check_mapped_frame(frame, n, status, silence);
-            for (unsigned frame : {0u, 1u, kRingFrames - 1}) {
-                int32_t samples[8];
-                for (unsigned channel = 0; channel < n; ++channel)
-                    samples[channel] = (int32_t((frame * 8 + channel) * 2654435761u) >> (32 - size.bits)) *
-                                       (1 << (24 - size.bits));
-                publish_frame({hz, n, size.bits}, frame, samples);
-                check_mapped_frame(frame, n, status, samples);
-            }
-            for (unsigned frame : {0u, 1u, kRingFrames - 1, kRingFrames}) {
-                const uint64_t at = g_buffer.phys + uint64_t{frame} * n * 4;
-                regs[g_dma.base + kDmaSrc] = uint32_t(at);
-                regs[g_dma.base + kDmaSrcInfo] = uint32_t(at >> 32);
-                uint32_t position;
-                assert(dma_frame(position) && position == (frame == kRingFrames ? kRingFrames - 1 : frame));
-            }
-            assert(stop());
-        }
-    }
-
+void check_sink() {
     // A mode with a short blanking, such as 1440p with reduced blanking, has room for fewer packets.
     prepare_case(0, 0x54, true);
     LpcmRates rates;
@@ -265,7 +173,7 @@ void check_surround() {
     reconnect_sink(0, g_boot_edid, g_boot_edid_length);
     assert(g_sink_changes == 1);
     set_sink_callback(nullptr, nullptr);
-    std::puts("PASS stereo, 5.1 and 7.1 at 16, 20 and 24 bits, and modes without room for them");
+    std::puts("PASS short blanking, hotplug and sink change callback");
 }
 
 // A direct run has no shard environment and covers the whole workload.
@@ -300,8 +208,7 @@ int main() {
         assert(!start(48000) && !stop() && !stop_transport());
         assert(regs == untouched && !mock_lock.held);
         lock_available = true;
-        check_pcm_ring();
-        check_surround();
+        check_sink();
     }
     unsigned scenario = 0, cases = 0;
     for (unsigned port : {0, 1}) for (unsigned chip : {0x53, 0x54})

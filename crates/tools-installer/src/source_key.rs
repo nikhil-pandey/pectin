@@ -72,6 +72,7 @@ const TREES: &[&str] = &[
 // Exclude only exact comparison, offline and dormant paths. Remove a path
 // here when it gains a production consumer, including through a header.
 const NON_RUNTIME_SOURCES: &[&str] = &[
+    "crates/driver-audio/src/ffi/mapped.rs",
     "crates/driver-audio/src/format/tests.rs",
     "crates/driver-audio/src/link/tests.rs",
     "crates/driver-audio/src/link/tests/events.rs",

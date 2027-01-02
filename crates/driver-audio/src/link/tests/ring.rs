@@ -3,6 +3,7 @@
 //! Link startup, register and capability cases from hdmi_audio_slot_test.cpp at e0412a09.
 
 use super::{AUDIO, Bank, Case, HPD, Link, LpcmRates, PHYSICAL, Registers, StreamFormat};
+use crate::ffi::mapped;
 use crate::link::dma;
 use crate::transport::RING_FRAMES;
 
@@ -86,18 +87,31 @@ fn check_pcm_ring() {
                 for frame in 0..FRAMES {
                     check_pair(buffer, frame, &status, 0, 0);
                 }
-                for i in 0..=u16::MAX {
+                // Start each writer with silence so a previous store cannot
+                // hide a missing write in the other path.
+                let mut sweep = buffer.clone();
+                let generate = |i: u16| {
                     let frame = (usize::from(i) + FRAMES - 1) % FRAMES;
                     let left = i as i16;
                     let right = (i ^ 0xaaaa) as i16;
                     let samples = [i32::from(left) * 256, i32::from(right) * 256];
-                    case.ring
-                        .write_frame(frame as u32, samples.iter().copied(), |index, word| {
-                            buffer[index] = word
-                        });
+                    (frame, left, right, samples)
+                };
+                for i in [0u16, 1, u16::MAX] {
+                    let (frame, left, right, samples) = generate(i);
+                    mapped::publish(&mut case.ring, buffer, case.format, frame, &samples);
                     check_pair(buffer, frame, &status, left, right);
                 }
                 assert_eq!(&buffer[8 * FRAMES..], saved);
+                for i in 0..=u16::MAX {
+                    let (frame, left, right, samples) = generate(i);
+                    case.ring
+                        .write_frame(frame as u32, samples.iter().copied(), |index, word| {
+                            sweep[index] = word
+                        });
+                    check_pair(&sweep, frame, &status, left, right);
+                }
+                assert_eq!(&sweep[8 * FRAMES..], saved);
                 assert!(case.stop() && !case.session.owned && !case.session.dma_stuck);
                 assert_eq!(case.trial().resets, 1);
                 assert_eq!(&case.buffer[8 * FRAMES..], saved);
@@ -164,19 +178,31 @@ fn check_surround() {
                             check(buffer, frame, channel, 0);
                         }
                     }
-                    for frame in 0..FRAMES {
+                    let generate = |frame: usize| {
                         let mut samples = [0; 8];
                         for (channel, sample) in samples[..count].iter_mut().enumerate() {
                             let value = ((frame * 8 + channel) as u32).wrapping_mul(2_654_435_761);
                             *sample = ((value as i32) >> (32 - bits)) * (1 << (24 - bits));
                         }
+                        samples
+                    };
+                    let mut sweep = buffer.clone();
+                    for frame in [0, 1, FRAMES - 1] {
+                        let samples = generate(frame);
+                        mapped::publish(&mut case.ring, buffer, case.format, frame, &samples);
+                        for (channel, &sample) in samples[..count].iter().enumerate() {
+                            check(buffer, frame, channel, sample);
+                        }
+                    }
+                    for frame in 0..FRAMES {
+                        let samples = generate(frame);
                         case.ring.write_frame(
                             frame as u32,
                             samples.iter().copied(),
-                            |index, word| buffer[index] = word,
+                            |index, word| sweep[index] = word,
                         );
                         for (channel, &sample) in samples[..count].iter().enumerate() {
-                            check(buffer, frame, channel, sample);
+                            check(&sweep, frame, channel, sample);
                         }
                     }
                     case.check_position(channels);

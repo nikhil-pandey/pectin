@@ -7,6 +7,8 @@
 )]
 
 mod link;
+#[cfg(test)]
+pub(crate) mod mapped;
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
@@ -107,35 +109,9 @@ pub unsafe extern "C" fn pectin_audio_clip(
     applied: *mut u32,
     target: u32,
 ) {
-    volume::clip(
-        format,
-        first..first + count,
-        target,
-        // SAFETY: The engine lends its initialized gain for this call.
-        || unsafe { applied.read() },
-        // SAFETY: The mix may be unaligned. Read each channel before its
-        // corresponding store, without creating overlapping references.
-        |index| unsafe { mix.cast::<u32>().add(index).read_unaligned() },
-        // SAFETY: The validated depth determines the PCM stride and the
-        // caller lends this frame for the duration of the operation.
-        |index, value| unsafe {
-            if format.depth == 16 {
-                pcm.cast::<i16>().add(index).write(value as i16);
-            } else {
-                pcm.cast::<i32>().add(index).write(value);
-            }
-        },
-        |frame, gain, samples| {
-            // SAFETY: The engine owns the gain. Publish before the ring stores.
-            unsafe { applied.write(gain) };
-            RING.write_frame(
-                frame,
-                samples.iter().copied(),
-                // SAFETY: The active layout permutes slots within this frame.
-                |index, word| unsafe { base.wrapping_add(index).write_volatile(word) },
-            );
-        },
-    );
+    let output = Output { ring: &RING, base };
+    // SAFETY: The caller lends the checked range and all four buffers.
+    unsafe { output.clip(mix, pcm, first..first + count, format, applied, target) };
 }
 
 /// # Safety
@@ -249,31 +225,82 @@ pub unsafe extern "C" fn pectin_audio_describe(
         request,
         interrupt,
     };
+    let output = Output { ring: &RING, base };
     // SAFETY: The caller retains the exclusive descriptor and ring mapping.
-    unsafe { describe(base, dma) }
+    unsafe { output.describe(dma) }
 }
 
-/// # Safety
-/// Supply the exclusive, aligned mapping of MAX_BYTES plus a 32-byte
-/// descriptor. The caller completes the writes with a system barrier.
-unsafe fn describe(base: *mut u32, dma: Dma) -> bool {
-    RING.describe(
-        dma,
-        |words| {
-            // The descriptor follows the largest ring. Preserve the
-            // native byte copy before publishing any silent subframes.
-            let descriptor = base.cast::<u8>().wrapping_add(transport::MAX_BYTES);
-            for (index, byte) in words.into_iter().flat_map(u32::to_ne_bytes).enumerate() {
-                // SAFETY: The eight words occupy exactly 32 bytes.
-                unsafe { descriptor.wrapping_add(index).write_volatile(byte) };
-            }
-        },
-        |index, word| {
-            // SAFETY: The supported channel layouts occupy at most eight
-            // words per frame, all below the descriptor.
-            unsafe { base.wrapping_add(index).write_volatile(word) };
-        },
-    )
+struct Output<'a> {
+    ring: &'a Ring,
+    base: *mut u32,
+}
+
+impl Output<'_> {
+    /// # Safety
+    /// Lend the mix, PCM and gain as in pectin_audio_clip. The ring must
+    /// match the validated format and cover the full range of frames.
+    unsafe fn clip(
+        &self,
+        mix: *const u8,
+        pcm: *mut u8,
+        frames: core::ops::Range<u32>,
+        format: &AudioFormat,
+        applied: *mut u32,
+        target: u32,
+    ) {
+        volume::clip(
+            format,
+            frames,
+            target,
+            // SAFETY: The engine lends its initialized gain for this call.
+            || unsafe { applied.read() },
+            // SAFETY: The mix may be unaligned. Read each channel before its
+            // corresponding store, without creating overlapping references.
+            |index| unsafe { mix.cast::<u32>().add(index).read_unaligned() },
+            // SAFETY: The validated depth determines the PCM stride and the
+            // caller lends this frame for the duration of the operation.
+            |index, value| unsafe {
+                if format.depth == 16 {
+                    pcm.cast::<i16>().add(index).write(value as i16);
+                } else {
+                    pcm.cast::<i32>().add(index).write(value);
+                }
+            },
+            |frame, gain, samples| {
+                // SAFETY: The engine owns the gain. Publish before the ring stores.
+                unsafe { applied.write(gain) };
+                self.ring.write_frame(
+                    frame,
+                    samples.iter().copied(),
+                    // SAFETY: The active layout permutes slots within this frame.
+                    |index, word| unsafe { self.base.wrapping_add(index).write_volatile(word) },
+                );
+            },
+        );
+    }
+
+    /// # Safety
+    /// Supply the exclusive, aligned mapping of MAX_BYTES plus a 32-byte
+    /// descriptor. The caller completes the writes with a system barrier.
+    unsafe fn describe(&self, dma: Dma) -> bool {
+        self.ring.describe(
+            dma,
+            |words| {
+                // The descriptor follows the largest ring. Preserve the
+                // native byte copy before publishing any silent subframes.
+                let descriptor = self.base.cast::<u8>().wrapping_add(transport::MAX_BYTES);
+                for (index, byte) in words.into_iter().flat_map(u32::to_ne_bytes).enumerate() {
+                    // SAFETY: The eight words occupy exactly 32 bytes.
+                    unsafe { descriptor.wrapping_add(index).write_volatile(byte) };
+                }
+            },
+            |index, word| {
+                // SAFETY: The supported channel layouts occupy at most eight
+                // words per frame, all below the descriptor.
+                unsafe { self.base.wrapping_add(index).write_volatile(word) };
+            },
+        )
+    }
 }
 
 /// # Safety

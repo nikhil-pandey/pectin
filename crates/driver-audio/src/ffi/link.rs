@@ -264,8 +264,12 @@ unsafe extern "C" fn pectin_audio_start(
         },
         |plan| {
             let dma = request.configure(&super::RING, plan);
+            let output = super::Output {
+                ring: &super::RING,
+                base: ring,
+            };
             // SAFETY: The newly acquired stream owns the full pinned mapping.
-            if !unsafe { super::describe(ring, dma) } {
+            if !unsafe { output.describe(dma) } {
                 return false;
             }
             (io.barrier)();

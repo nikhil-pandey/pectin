@@ -47,6 +47,7 @@ rust_test(
     name = "unit",
     size = "medium",
     srcs = SRCS + [
+        "src/ffi/mapped.rs",
         "src/format/tests.rs",
         "src/link/tests.rs",
         "src/link/tests/events.rs",

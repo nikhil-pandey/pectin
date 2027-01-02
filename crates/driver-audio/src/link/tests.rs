@@ -11,6 +11,7 @@ use super::dma::Start;
 use super::packet::Slot;
 use super::session::{Action, Finish, Report, Request, Session};
 use super::{Bank, Link, Playback, Register, Registers, Running};
+use crate::ffi::mapped::describe;
 use crate::format::StreamFormat;
 use crate::loan::Loan;
 use crate::sink::LpcmRates;
@@ -399,7 +400,7 @@ impl Case {
             request: self.route.dreq,
             interrupt: false,
         };
-        assert!(describe(&self.ring, &mut self.buffer, dma));
+        assert!(describe(&mut self.ring, &mut self.buffer, dma));
     }
 
     fn trial(&mut self) -> &mut Trial {
@@ -468,7 +469,7 @@ impl Case {
             },
             |plan| {
                 let dma = request.configure(&self.ring, plan);
-                describe(&self.ring, &mut self.buffer, dma)
+                describe(&mut self.ring, &mut self.buffer, dma)
             },
             &mut Report::default(),
         );
@@ -504,15 +505,6 @@ impl Case {
         self.io.get_mut().locked = false;
         result
     }
-}
-
-fn describe(ring: &Ring, buffer: &mut [u32], dma: Dma) -> bool {
-    let (samples, descriptor) = buffer.split_at_mut(8 * 64 * 192);
-    ring.describe(
-        dma,
-        |words| descriptor.copy_from_slice(&words),
-        |index, word| samples[index] = word,
-    )
 }
 
 fn each_configuration(mut check: impl FnMut(&mut Case)) {

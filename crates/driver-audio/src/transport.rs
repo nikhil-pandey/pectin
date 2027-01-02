@@ -136,6 +136,11 @@ impl Ring {
         }
     }
 
+    #[cfg(test)]
+    pub fn channels(&mut self) -> u8 {
+        *self.channels.get_mut()
+    }
+
     pub fn configure(&self, rate: u8, length: u8, channels: u8) {
         self.rate.store(rate, Ordering::Relaxed);
         self.length.store(length, Ordering::Relaxed);

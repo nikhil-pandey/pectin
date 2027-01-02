@@ -96,9 +96,10 @@ The [ring cases](src/link/tests/ring.rs) translate the PCM16 and surround sweeps
 value and every generated surround frame against independent channel, parity and status expectations.
 The startup and shutdown cases at `e0412a09` also check the descriptor after teardown, the MAI and HDMI
 registers, all nine packet words, the DMA cursor on both sides of the ring boundary, short blanking and
-the monitor's rate and layout restrictions. The native fixture checks the mapped samples at both ring
-ends and the actual sink callback on reconnection. It feeds the existing 24-bit sample words through
-the native clip interface at unity gain. Dividing the signed words by 2²³ is exact in binary32.
+the monitor's rate and layout restrictions. The [mapped cases](src/ffi/mapped.rs) at `7e87ad80` lend
+aligned mock buffers to the driver's descriptor and sample writers. They check startup silence and
+both ends of the ring before the full sample sweep. At unity gain, dividing the signed 24-bit words
+by 2²³ is exact in binary32.
 The [register fixture](src/link/tests.rs) and [packet retries](src/link/tests/packet.rs) translate the
 portable failure cases from `tests/drivers/hdmi_audio_slot_test.cpp` at `2dd95007`. Both ports, both chip
 revisions, both original enable states and all seven rates exercise dropped words, changed clocks,
@@ -108,7 +109,7 @@ startup or restoration. They also interrupt the first, fiftieth and final packet
 The DMA and restoration rows at `b836665d` interrupt descriptor publication, activation, confirmation and
 the first DMA delay. Each event covers a successful reset, a retained descriptor and a busy channel after
 reset. The retry cases change each of the nine words, replace the link owner and exhaust the stop and
-restart polls before one successful return. The native slot fixture keeps startup silence, ring boundaries,
-descriptor retention, pinned-buffer and restart checks at activation, locking and both diagnostic outputs.
+restart polls before one successful return. The native slot fixture keeps the sink callback on reconnection,
+pinned-buffer and restart checks at activation, locking and both diagnostic outputs.
 Check live rate changes and teardown during the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).
