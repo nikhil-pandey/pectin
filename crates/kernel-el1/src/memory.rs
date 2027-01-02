@@ -30,12 +30,19 @@ pub enum Fault {
 
 // SAFETY: el1.py binds the XNU direct-map routine, its RAM bounds and the
 // driver's first data word.
+#[cfg(not(qemu_device_memory))]
 unsafe extern "C" {
     fn xnu_phystokv(physical: u64) -> u64;
     static gphys_base: u64;
     static real_phys_size: u64;
     static mut pectin_kept_sites: *mut u64;
 }
+
+#[cfg(qemu_device_memory)]
+use crate::qemu::device_memory::{
+    GPHYS_BASE as gphys_base, KEPT_SITES as pectin_kept_sites, REAL_PHYS_SIZE as real_phys_size,
+    xnu_phystokv,
+};
 
 // PAR_EL1 is per-CPU scratch state. Keep IRQ and FIQ masked from AT until
 // the read of PAR_EL1, restoring the original mask in the same asm block.

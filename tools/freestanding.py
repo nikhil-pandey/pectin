@@ -20,21 +20,27 @@ def build_host_tool(component: str) -> Path:
     return (ROOT / "build/kernel/host-bazel-bin/crates" / component / component).resolve(strict=True)
 
 
-def build_archive(component: str, *flags: str) -> Path:
+def build_archive(component: str, *flags: str, target: str | None = None) -> Path:
     # The assembly saves general registers only. EL1 and Rosetta reserve x18.
     options = ["-Ctarget-feature=+reserve-x18,+lse", "-Copt-level=s", "-Cpanic=abort",
                "-Crelocation-model=static", *flags]
     (ROOT / "build/kernel").mkdir(parents=True, exist_ok=True)
-    prefix = f"build/kernel/{component}-bazel-"
+    label = f"//crates/{component}"
+    output = component
+    crate = "pectin_" + component.replace("-", "_")
+    if target is not None:
+        label += f":{target}"
+        output += f"-{target}"
+        crate = target
+    prefix = f"build/kernel/{output}-bazel-"
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
         "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", f"--symlink_prefix={prefix}",
         "--platforms=@rules_rs//rs/platforms:aarch64-unknown-none-softfloat",
         *[f"--@rules_rust//rust/settings:extra_rustc_flag={flag}" for flag in options],
-        f"//crates/{component}",
+        label,
     ], cwd=ROOT, check=True)
-    name = "libpectin_" + component.replace("-", "_") + ".a"
-    archive = ROOT / (prefix + "bin") / "crates" / component / name
+    archive = ROOT / (prefix + "bin") / "crates" / component / f"lib{crate}.a"
     return archive.resolve(strict=True)
 
 

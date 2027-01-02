@@ -26,3 +26,16 @@ The [Rosetta hook workload](../rosetta-hook/src/probe.rs) calls the same Rust fl
 register functions through the test-only `//crates/kernel-el1:for_tests` library. The
 [fast path](../../tests/cpu/fast_path.c) and [emulation](../../tests/cpu/emulation.c) workloads still use the
 C arithmetic headers as independent references.
+
+## Freestanding CPU checks
+
+The [CPU runner](../../tests/cpu/run.py) builds `//crates/kernel-el1:qemu_device_memory` for the
+`aarch64-unknown-none-softfloat` target. This test archive compiles the EL1 entry logic with the
+[device memory workload](src/qemu/device_memory.rs) and its own identity-mapped RAM. The production archive
+continues to use XNU's physical address lookup. The [thread stubs](../../tests/cpu/thread_stubs.S) trap if
+any EL1 workload unexpectedly requests processor binding.
+
+The workload preserves [the original checks](https://github.com/nikhil-pandey/pectin/blob/3eb82d8a/tests/cpu/device_memory.c)
+for the absent GICv2 banks, all four LDAPUR and STLUR widths, five device addresses, split accesses at the end of
+RAM and instruction fetch from device memory. The [frame layout](src/qemu.rs) is checked independently of the
+EL1 context. The test images keep their own bytewise memory routines so the compiler runtime cannot use x18.

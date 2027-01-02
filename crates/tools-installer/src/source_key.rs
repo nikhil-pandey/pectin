@@ -187,6 +187,8 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/kernel-el1/src/mac_test/complex_float.rs",
     "crates/kernel-el1/src/mac_test/native.rs",
     "crates/kernel-el1/src/mac_test/x86_float.rs",
+    "crates/kernel-el1/src/qemu.rs",
+    "crates/kernel-el1/src/qemu/device_memory.rs",
     "crates/kernel-el1/src/scalar/tests.rs",
     "crates/kernel-el1/src/tests.rs",
     "crates/kernel-el2/src/firmware/tests.rs",

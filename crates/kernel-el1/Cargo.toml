@@ -13,3 +13,6 @@ pectin-kernel-a76 = { path = "../kernel-a76" }
 
 [dev-dependencies]
 pectin-kernel-a76 = { path = "../kernel-a76" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(qemu_device_memory)'] }

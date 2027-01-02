@@ -1,0 +1,92 @@
+//! Freestanding Cortex-A76 fixtures. Only test archives include this module.
+use core::mem::offset_of;
+
+pub(crate) mod device_memory;
+
+// Independent description of the entire frame from tests/cpu/context.h.
+// The last word pads the assembly save area to the stack alignment.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Frame {
+    flavor: u32,
+    count: u32,
+    x: [u64; 31],
+    sp: u64,
+    pc: u64,
+    cpsr: u32,
+    pad: u32,
+    far: u64,
+    esr: u32,
+    gap: [u8; 12],
+    neon_flavor: u64,
+    neon_gap: u64,
+    v: [[u64; 2]; 32],
+    fpsr: u32,
+    fpcr: u32,
+    end: u64,
+}
+
+const _: () = {
+    assert!(offset_of!(Frame, x) == 8);
+    assert!(offset_of!(Frame, pc) == 0x108);
+    assert!(offset_of!(Frame, cpsr) == 0x110);
+    assert!(offset_of!(Frame, far) == 0x118);
+    assert!(offset_of!(Frame, esr) == 0x120);
+    assert!(offset_of!(Frame, neon_flavor) == 0x130);
+    assert!(offset_of!(Frame, v) == 0x140);
+    assert!(offset_of!(Frame, fpsr) == 0x340);
+    assert!(offset_of!(Frame, fpcr) == 0x344);
+    assert!(size_of::<Frame>() == 0x350 && align_of::<Frame>() == 8);
+};
+
+const HANDLED: i32 = 0;
+const UNHANDLED: i32 = 1;
+
+#[allow(unsafe_code, reason = "freestanding compiler memory intrinsics")]
+mod intrinsics {
+    use core::ffi::c_void;
+    use core::mem::MaybeUninit;
+
+    // Keep the byte loops from the native images. In particular, the generic
+    // soft-float memcpy in compiler_builtins can use the reserved x18.
+    // SAFETY: This is the image's sole strong definition of the memcpy ABI.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn memcpy(to: *mut c_void, from: *const c_void, size: usize) -> *mut c_void {
+        for i in 0..size {
+            // SAFETY: The compiler supplies disjoint ranges of at least size
+            // bytes. Transfer raw bytes, including any uninitialized padding.
+            unsafe {
+                let byte = from.cast::<MaybeUninit<u8>>().add(i).read();
+                to.cast::<MaybeUninit<u8>>().add(i).write_volatile(byte);
+            }
+        }
+        to
+    }
+
+    // SAFETY: This is the image's sole strong definition of the memset ABI.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn memset(to: *mut c_void, value: i32, size: usize) -> *mut c_void {
+        for i in 0..size {
+            // SAFETY: The compiler supplies a writable range of size bytes.
+            unsafe { to.cast::<u8>().add(i).write_volatile(value as u8) }
+        }
+        to
+    }
+}
+
+#[allow(unsafe_code, reason = "virt PL011 console and idle instruction")]
+mod console {
+    pub fn print(text: &str) {
+        for byte in text.bytes() {
+            // SAFETY: virt maps its PL011 data register here for EL1.
+            unsafe { core::ptr::write_volatile(0x0900_0000 as *mut u32, byte.into()) }
+        }
+    }
+
+    pub fn idle() -> ! {
+        loop {
+            // SAFETY: The fixture has no work left. EL1 may wait for events.
+            unsafe { core::arch::asm!("wfe", options(nostack)) }
+        }
+    }
+}

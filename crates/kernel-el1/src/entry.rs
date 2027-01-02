@@ -19,7 +19,15 @@ use crate::{controller, shim};
 // interrupts.S passes x19 and w20 and consumes the returned status in w0.
 #[unsafe(no_mangle)]
 #[cfg_attr(target_os = "none", unsafe(link_section = ".text.entry"))]
-pub unsafe extern "C" fn pectin_arm64e_el1_shim(state: *mut Context, _esr: u32) -> shim::Status {
+pub unsafe extern "C" fn pectin_arm64e_el1_shim(state: *mut Context, esr: u32) -> shim::Status {
+    // SAFETY: Forward the caller's frame and EL1 guarantees unchanged.
+    unsafe { handle(state, esr) }
+}
+
+/// # Safety
+/// Same exception frame and live EL1 bindings as `pectin_arm64e_el1_shim`.
+#[inline(always)]
+pub(crate) unsafe fn handle(state: *mut Context, _esr: u32) -> shim::Status {
     // SAFETY: Check only the fields guaranteed for each flavor before
     // borrowing the full AArch64 EL0 frame, which includes the NEON slots.
     if state.is_null()
@@ -49,6 +57,14 @@ pub unsafe extern "C" fn platform_float(word: u32, operands: &mut Operands, fpcr
 // SAFETY: el1.py redirects initSharedInterface with the original receiver.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gic_configure_shared(this: *const Controller) {
+    // SAFETY: Forward the published receiver with any mapped distributor.
+    unsafe { configure_shared(this) }
+}
+
+/// # Safety
+/// Same published receiver and mappings as `gic_configure_shared`.
+#[inline(always)]
+pub(crate) unsafe fn configure_shared(this: *const Controller) {
     // SAFETY: The caller keeps the receiver and banks live through return.
     let (bank, lines) = unsafe { Controller::shared(this) };
     controller::shared(bank, lines);
@@ -60,6 +76,14 @@ pub unsafe extern "C" fn gic_configure_shared(this: *const Controller) {
 // SAFETY: el1.py redirects initBankedInterface with the original receiver.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gic_configure_banked(this: *const Controller) {
+    // SAFETY: Forward the published receiver with any mapped banks.
+    unsafe { configure_banked(this) }
+}
+
+/// # Safety
+/// Same published receiver and mappings as `gic_configure_banked`.
+#[inline(always)]
+pub(crate) unsafe fn configure_banked(this: *const Controller) {
     // SAFETY: The caller keeps the receiver and banks live through return.
     let (bank, cpu) = unsafe { Controller::banked(this) };
     controller::banked(bank, cpu);

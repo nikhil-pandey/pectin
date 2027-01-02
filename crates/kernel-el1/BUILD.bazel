@@ -41,6 +41,28 @@ rust_static_library(
     }),
 )
 
+# Compile the EL1 handlers and the simulated XNU environment into one image.
+rust_static_library(
+    name = "qemu_device_memory",
+    testonly = True,
+    srcs = EL1_SRCS + [
+        "src/qemu.rs",
+        "src/qemu/device_memory.rs",
+    ],
+    crate_name = "qemu_device_memory",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    rustc_flags = [
+        "--cfg=qemu_device_memory",
+        "-Ccodegen-units=1",
+    ],
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:none",
+    ],
+    deps = ["//crates/kernel-a76"],
+)
+
 # Only the value-level EL1 decisions are needed by the Rosetta workload.
 rust_library(
     name = "for_tests",

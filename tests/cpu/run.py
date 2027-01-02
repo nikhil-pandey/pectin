@@ -53,38 +53,39 @@ def entry(work):
     return run(image, "virt,virtualization=on", b"PASS CPU entry and frame\n", 5)
 
 
-def run_el1(work, name, expected, seconds, *options, sources, flags):
-    """Link the CPU fixture with the production Rust archive and assembly."""
+def run_el1(work, name, expected, seconds, *options, sources, flags, archive):
+    """Link the CPU fixture with EL1 and the production assembly."""
     image = work / f"{name}.elf"
     subprocess.run([*compiler, *flags, "-Wall", "-Wextra", "-ffixed-x18", "-mstrict-align",
                     "-I", translation, "-Wl,-Ttext=0x40080000,--no-warn-rwx-segments",
                     "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
-                    *sources, tests / "thread_stubs.c", archive.result(), "-o", image], check=True)
+                    *sources, tests / "thread_stubs.S", archive.result(), "-o", image], check=True)
     return run(image, "virt", expected, seconds, *options)
 
 
 def fast_path(work):
     # The C headers independently predict the resulting register frames.
     return run_el1(work, "fast_path", b"PASS fast path for undefined instructions\n", 30,
-                   flags=["-O2", "-Werror"],
+                   flags=["-O2", "-Werror"], archive=el1_archive,
                    sources=[tests / "fast_path_entry.S", tests / "fast_path.c",
                             translation / "fast_path.S", translation / "x86_float.S"])
 
 
 def emulation(work):
     return run_el1(work, "emulation", b"PASS unaligned atomics and runs of complex instructions\n", 120, "-smp", "4",
-                   flags=["-Os", "-Werror", "-fno-pic", "-Wl,--wrap=user_swap"],
+                   flags=["-Os", "-Werror", "-fno-pic", "-Wl,--wrap=user_swap"], archive=el1_archive,
                    sources=[tests / "emulation_entry.S", tests / "emulation.c", translation / "x86_float.S",
                             translation / "complex_float.S", translation / "unaligned.S"])
 
 
 def device_memory(work):
     return run_el1(work, "device_memory", b"PASS emulated access to device memory\n", 10,
-                   flags=["-O2", "-Wl,-e,test_entry"],
-                   sources=[tests / "device_memory.c", translation / "x86_float.S", translation / "complex_float.S"])
+                   flags=["-O2", "-Wl,-e,test_entry"], archive=device_archive,
+                   sources=[tests / "device_memory_entry.S", translation / "x86_float.S", translation / "complex_float.S"])
 
 
 with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as pool:
-    archive = pool.submit(build_archive, "kernel-el1")
+    el1_archive = pool.submit(build_archive, "kernel-el1")
+    device_archive = pool.submit(build_archive, "kernel-el1", target="qemu_device_memory")
     for result in pool.map(lambda test: test(Path(directory)), (entry, fast_path, emulation, device_memory)):
         print(result)
