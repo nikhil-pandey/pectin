@@ -8,7 +8,16 @@ enum class Transition : uint32_t { Power = 0x400, Reset = 0 };
 struct TileReserve;
 struct TileOverflow;
 
+// Zero-initialized in the V3D state. Rust owns every atomic access.
+struct MappingChanges {
+    bool pending;
+};
+static_assert(sizeof(MappingChanges) == 1 && alignof(MappingChanges) == 1);
+
 extern "C" {
+void pectin_gpu_publish_mappings(MappingChanges *) noexcept;
+bool pectin_gpu_mappings_idle(const MappingChanges *) noexcept;
+bool pectin_gpu_sync_mappings(MappingChanges *, bool force, bool (*flush)() noexcept) noexcept;
 bool pectin_gpu_transition(uint32_t offset, void *context,
                            void (*write)(void *, uint32_t, uint32_t) noexcept,
                            uint32_t (*read)(void *, uint32_t) noexcept,

@@ -12,7 +12,7 @@ use core::slice;
 use crate::memory::{self, Arena, Bounds, BufferUse, PageRange, PhysicalRun, TOKENS};
 use crate::performance::{self, BusyTime, ClientUsage, Clients, Utilization};
 use crate::queue::{self, Batch, Counters, Exception, History, MAX_BUFFERS, Outcome, Work};
-use crate::recovery::{self, Overflow, Reserve};
+use crate::recovery::{self, MappingChanges, Overflow, Reserve};
 use crate::submission::{
     self, CachePlan, Commands, DisplayMapping, Handles, Job, Mapping, ScreenBuffer, SyncSpan,
 };
@@ -95,6 +95,7 @@ const _: () = {
     assert!(offset_of!(Counters, paired) == 16);
     assert!(size_of::<Outcome>() == 1 && size_of::<queue::Result>() == 2);
     assert!(align_of::<queue::Result>() == 1 && offset_of!(queue::Result, fault) == 1);
+    assert!(size_of::<MappingChanges>() == 1 && align_of::<MappingChanges>() == 1);
     assert!(size_of::<Reserve>() == 12 && align_of::<Reserve>() == 4);
     assert!(offset_of!(Reserve, address) == 4 && offset_of!(Reserve, bytes) == 8);
     assert!(size_of::<Overflow>() == 24 && align_of::<Overflow>() == 4);
@@ -305,6 +306,46 @@ pub unsafe extern "C" fn pectin_gpu_snapshot(
     // SAFETY: completion.hpp lends the entire aligned exception array.
     let exceptions = unsafe { slice::from_raw_parts(entries, capacity as usize) };
     history.snapshot(exceptions, sequence, last_failed)
+}
+
+/// # Safety
+/// The initialized mapping flag must stay live and exclusively use atomic
+/// byte accesses. Publish only after the device-visible table store barrier.
+// SAFETY: publish_page_edits issues dsb sy with the buffer lock held.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpu_publish_mappings(changes: &MappingChanges) {
+    changes.publish();
+}
+
+/// # Safety
+/// Pass the same live atomic flag as for publication.
+// SAFETY: The worker checks the flag before reserving overlapping work.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpu_mappings_idle(changes: &MappingChanges) -> bool {
+    changes.idle()
+}
+
+/// # Safety
+/// Pass the live atomic flag and the synchronous non-throwing MMU flush.
+/// The caller owns the controller exclusively during startup or holds the
+/// hardware lock with the engine idle or stalled for a tile allocation.
+/// The BCM2712 freestanding driver runs on Cortex-A76 with FEAT_LSE.
+// SAFETY: v3d71_hw.cpp retains the hub mapping throughout mmu_flush_all.
+// Its Cortex-A76 build already uses SWPALB to claim the pending byte.
+#[cfg_attr(
+    all(target_arch = "aarch64", target_os = "none"),
+    target_feature(enable = "lse")
+)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpu_sync_mappings(
+    changes: &MappingChanges,
+    force: bool,
+    flush: unsafe extern "C" fn() -> bool,
+) -> bool {
+    changes.synchronize(force, || {
+        // SAFETY: The caller retains the hardware lock or startup ownership.
+        unsafe { flush() }
+    })
 }
 
 /// # Safety

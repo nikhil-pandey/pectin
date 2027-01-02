@@ -4,27 +4,6 @@
 
 namespace pectin::v3d {
 
-// Mapping writers publish under the buffer lock. Only the hardware queue
-// consumes the notification, immediately before submitting a job. Claim
-// before flushing so new mappings published during the wait remain pending.
-struct MappingChanges {
-    bool pending;
-
-    void publish() noexcept {
-        __atomic_store_n(&pending, true, __ATOMIC_RELEASE);
-    }
-    bool idle() const noexcept {
-        return !__atomic_load_n(&pending, __ATOMIC_ACQUIRE);
-    }
-    template<class Flush>
-    bool synchronize(Flush flush, bool force = false) noexcept {
-        if (!__atomic_exchange_n(&pending, false, __ATOMIC_ACQ_REL) && !force) return true;
-        if (flush()) return true;
-        publish();
-        return false;
-    }
-};
-
 // Reset and retry decisions are serialized by hw_lock. Buffer teardown
 // checks blocked() independently under the BO table lock.
 struct Recovery {

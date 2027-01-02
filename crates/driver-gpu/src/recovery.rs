@@ -1,4 +1,36 @@
 //! System management stays accessible during reset. The core and hub do not.
+#![forbid(unsafe_code)]
+
+use core::sync::atomic::{AtomicBool, Ordering};
+
+// Mapping writers publish under the buffer lock. Only the hardware queue
+// consumes the notification, immediately before submission or at a tile stall.
+#[repr(transparent)]
+#[derive(Default)]
+pub struct MappingChanges(AtomicBool);
+
+impl MappingChanges {
+    pub fn publish(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub fn idle(&self) -> bool {
+        !self.0.load(Ordering::Acquire)
+    }
+
+    pub fn synchronize(&self, force: bool, flush: impl FnOnce() -> bool) -> bool {
+        // Claim before flushing so a concurrent publication remains pending.
+        if !self.0.swap(false, Ordering::AcqRel) && !force {
+            return true;
+        }
+        if flush() {
+            return true;
+        }
+        self.publish();
+        false
+    }
+}
+
 pub fn transition(
     offset: u32,
     mut write: impl FnMut(u32, u32),

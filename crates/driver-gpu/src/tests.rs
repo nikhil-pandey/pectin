@@ -9,7 +9,9 @@ use crate::memory::{self, Bounds, BufferUse, PageRange, PhysicalRun, TOKENS, pop
 use crate::queue::{
     Batch, Counters, Exception, History, MAX_BUFFERS, Outcome, Overlap, Work, disjoint, room,
 };
-use crate::recovery::{Overflow, Reserve, State, finish_writes, retry_due, transition};
+use crate::recovery::{
+    MappingChanges, Overflow, Reserve, State, finish_writes, retry_due, transition,
+};
 use crate::submission::Commands;
 
 #[test]
@@ -334,6 +336,28 @@ fn completions() {
 
 #[test]
 fn coherency() {
+    // Publication during a flush must survive the successful return.
+    let changes = MappingChanges::default();
+    let attempts = core::cell::Cell::new(0);
+    let fail = || {
+        attempts.set(attempts.get() + 1);
+        false
+    };
+    assert!(changes.synchronize(false, fail));
+    assert_eq!(attempts.get(), 0);
+    changes.publish();
+    changes.publish();
+    assert!(!changes.synchronize(false, fail) && !changes.idle());
+    assert_eq!(attempts.get(), 1);
+    assert!(changes.synchronize(false, || {
+        changes.publish();
+        true
+    }));
+    assert!(!changes.idle());
+    assert!(changes.synchronize(false, || true) && changes.idle());
+    assert!(!changes.synchronize(true, fail) && !changes.idle());
+    assert_eq!(attempts.get(), 2);
+
     for fail_at in 0..3 {
         let mut calls = 0;
         let clean = finish_writes(|value, busy| {

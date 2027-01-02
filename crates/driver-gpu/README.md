@@ -15,6 +15,12 @@ Rust writes the index under the buffer lock, after registration. Teardown clears
 returning the range to the arena. Containment uses the actual byte count in the native slot, excluding
 the guard and any unused tail. Native code still authorizes every resolved slot.
 
+The [mapping change flag](src/recovery.rs) stays in the driver state. All accesses use Rust byte
+atomics. A writer publishes with release ordering after the page table barrier. The hardware queue
+claims the flag with an acquire-release exchange before a flush. A failed flush republishes the flag,
+and an edit made while the flush runs remains pending. The freestanding exchange uses the existing
+Cortex-A76 LSE instruction. The native driver still owns MMU register access and timeout logging.
+
 For queued jobs that request cache synchronization, the worker snapshots the pinned mappings into its existing
 24-byte span slots under the lock. [Rust](src/submission.rs) compacts the array in submission order and returns
 the skipped operation and byte counts. Only a retained span suppresses a later alias. A skipped mapping still

@@ -630,7 +630,7 @@ bool program_mmu_and_irqs() noexcept {
                             kMmuCtlWrvInt | kMmuCtlCapAbort | kMmuCtlCapInt);
     g.hub.wr32(kMmuIllegalAddr, static_cast<uint32_t>(kV3dScratchPhys >> 12) | kMmuIllegalEnable);
     g.hub.wr32(kMmucControl, kMmucEnable);
-    return g.mappings.synchronize(mmu_flush_all, true);
+    return pectin_gpu_sync_mappings(&g.mappings, true, mmu_flush_all);
 }
 
 bool reset_after_fault_locked() noexcept {
@@ -648,7 +648,7 @@ inline bool hw_usable_locked() noexcept {
 // running binning job can wedge it. Recovery prepares the next submission.
 bool begin_job_locked() noexcept {
     if (!g.online || !hw_usable_locked()) return false;
-    if (g.mappings.synchronize(mmu_flush_all)) return true;
+    if (pectin_gpu_sync_mappings(&g.mappings, false, mmu_flush_all)) return true;
     reset_after_fault_locked();
     return false;
 }
@@ -717,7 +717,7 @@ void free_bo_memory(IOBufferMemoryDescriptor *mem) noexcept {
 
 void publish_page_edits() noexcept {
     __asm__ volatile("dsb sy" ::: "memory");
-    g.mappings.publish();
+    pectin_gpu_publish_mappings(&g.mappings);
 }
 
 // The caller owns the backing until all page entries have been installed.
@@ -1017,7 +1017,7 @@ bool alloc_dyn_oom_for_bcl(BclExecState &st) noexcept {
     const auto oom_va = bo->gpu_va;
     const auto oom_sz = static_cast<uint32_t>(bo->size_bytes);
     kpi_IOLockUnlock(g.lock);
-    if (!g.mappings.synchronize(mmu_flush_all)) return false;
+    if (!pectin_gpu_sync_mappings(&g.mappings, false, mmu_flush_all)) return false;
     g.core0.wr32(kPtbBpoa, oom_va);
     g.core0.wr32(kPtbBpos, oom_sz);
     return true;
@@ -2176,7 +2176,7 @@ void worker_thread(void *) noexcept {
 
                 /* Phase 1: BCL for cur (skipped if already completed during previous job's RCL) */
                 if (cur_has_bcl && cur_bcl.ok && !cur_bcl.done) {
-                    if (!cur_bcl.active) cur_bcl.ok = g.mappings.synchronize(mmu_flush_all);
+                    if (!cur_bcl.active) cur_bcl.ok = pectin_gpu_sync_mappings(&g.mappings, false, mmu_flush_all);
                     if (cur_bcl.ok && !cur_bcl.active) {
                         invalidate_gpu_caches();
                         clear_irq_state(kIntFlDone | kIntOutOMem, kHubIntMmuErr);
@@ -2190,7 +2190,7 @@ void worker_thread(void *) noexcept {
 
                 uint64_t render_us = 0;
                 /* Phase 2: RCL for cur, optionally overlapped with CT0 BCL of the next CL job */
-                if (ok && cur_has_rcl) ok = g.mappings.synchronize(mmu_flush_all);
+                if (ok && cur_has_rcl) ok = pectin_gpu_sync_mappings(&g.mappings, false, mmu_flush_all);
                 if (ok && cur_has_rcl) {
                     if (g.pipe_enabled && !cur_bcl.overflow.regions() &&
                         __atomic_load_n(&q.count_atomic, __ATOMIC_ACQUIRE) > 0u) {
@@ -2200,7 +2200,7 @@ void worker_thread(void *) noexcept {
                             const auto current = queue_work(job);
                             const auto next = queue_work(cand);
                             const auto overlap = pectin_gpu_overlap(&current, &next);
-                            if (overlap != Overlap::None && g.mappings.idle()) {
+                            if (overlap != Overlap::None && pectin_gpu_mappings_idle(&g.mappings)) {
                                 const bool compute = overlap == Overlap::Compute;
                                 const bool bin = overlap == Overlap::Bin;
                                 copy_job(pref, cand);

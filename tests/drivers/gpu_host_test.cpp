@@ -183,31 +183,6 @@ static_assert(larger.owns(4) && !larger.owns(1));
 static_assert(replaced.owns(5) && back.owns(2));
 }
 
-static void coherency() {
-    pectin::v3d::MappingChanges changes{};
-    unsigned attempts = 0;
-    auto fail = [&] { ++attempts; return false; };
-    assert(changes.synchronize(fail) && !attempts);
-    changes.publish();
-    changes.publish();
-    assert(!changes.synchronize(fail) && !changes.idle() && attempts == 1);
-    assert(changes.synchronize([&] { changes.publish(); return true; }));
-    assert(!changes.idle());
-    assert(changes.synchronize([] { return true; }) && changes.idle());
-    assert(!changes.synchronize(fail, true) && attempts == 2 && !changes.idle());
-
-    for (unsigned fail_at = 0; fail_at < 3; ++fail_at) {
-        unsigned calls = 0;
-        bool clean = pectin::v3d::finish_writes([&](uint32_t value, uint32_t busy) {
-            assert(value == (calls ? 5u : 256u));
-            assert(busy == (calls ? 1u : 256u));
-            return calls++ != fail_at;
-        });
-        assert(clean == (fail_at == 2));
-        assert(calls == (fail_at ? 2 : 1));
-    }
-}
-
 static void recovery() {
     using namespace pectin::v3d;
     struct Sms {
@@ -301,7 +276,6 @@ static void converted_sources() {
 
 int main() {
     converted_sources();
-    coherency();
     recovery();
     jobs();
     addresses();
