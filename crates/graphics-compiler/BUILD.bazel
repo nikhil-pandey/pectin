@@ -155,7 +155,10 @@ PIPELINE_SRCS = [
     for name, sources, flags in [
         ("comparison", [], []),
         ("open_passes", ["src/pass_ffi/open_passes.rs"], ["--cfg=native_open_passes"]),
-        ("pipeline_comparison", PIPELINE_SRCS + ["src/pipeline_test/argument_buffer.rs"], ["--cfg=native_pipeline_test"]),
+        ("pipeline_comparison", PIPELINE_SRCS + [
+            "src/pipeline_test/argument_buffer.rs",
+            "src/pipeline_test/clip.rs",
+        ], ["--cfg=native_pipeline_test"]),
     ]
 ]
 

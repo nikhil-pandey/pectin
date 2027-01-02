@@ -66,6 +66,8 @@ pub(crate) enum FixtureInput<'a> {
     Texture(&'a crate::pass::Texture),
     #[cfg(feature = "comparison")]
     Arguments(super::Buffer, &'a [super::Buffer]),
+    #[cfg(feature = "comparison")]
+    Vertices(&'a [u8], u32),
 }
 
 /// # Safety
@@ -103,6 +105,15 @@ pub(crate) unsafe fn fixture_draw(
             state.vs.buffers[0].write(buffer);
             state.used = used.as_ptr();
             state.used_count = used.len() as u32;
+        }
+        #[cfg(feature = "comparison")]
+        FixtureInput::Vertices(bytes, visibility) => {
+            state.vs.buffers[0].write(super::Buffer {
+                bytes: bytes.as_ptr().cast(),
+                bytes_len: bytes.len() as u32,
+                ..super::Buffer::default()
+            });
+            state.visibility = visibility;
         }
     }
     draw.primitive = 3;

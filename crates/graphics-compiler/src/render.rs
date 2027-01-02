@@ -920,6 +920,26 @@ pub(crate) struct PipelineState {
 
 #[cfg(native_pipeline_test)]
 impl PipelineState {
+    #[cfg(feature = "comparison")]
+    pub(crate) fn vertex_fixture(&mut self, stride: u32, formats: [u8; 2], offset: u32) {
+        self.has_vertex_desc = 1;
+        self.layout[0] = VertexLayout {
+            stride,
+            step_function: 1,
+            step_rate: 1,
+        };
+        self.attr[0].format = formats[0];
+        self.attr[1].format = formats[1];
+        self.attr[1].offset = offset;
+    }
+
+    #[cfg(feature = "comparison")]
+    pub(crate) fn clip_target(&mut self, depth_format: u32, samples: u32, blend: bool) {
+        self.depth_format = depth_format;
+        self.sample_count = samples;
+        self.color[0].blend = u8::from(blend);
+    }
+
     pub(crate) fn set_target(&mut self, pixel_format: u32, factors: Option<[u8; 3]>) {
         let [src_rgb, dst_rgb, src_a] = factors.unwrap_or_default();
         self.color[0] = Color {

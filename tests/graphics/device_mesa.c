@@ -1,3 +1,24 @@
+#ifdef PECTIN_INTERVAL_TEST
+/* The patched allocator has two file-local helpers and private graph fields.
+ * Compile the exact sources in this workload only, outside the driver. */
+#include "util/register_allocate.c"
+#include "broadcom/compiler/vir_register_allocate.c"
+
+__typeof__(&ra_test_adjacency_bit) const pectin_test_adjacent = ra_test_adjacency_bit;
+
+bool pectin_test_dense(struct ra_graph *g) { return g->adjacency != NULL; }
+unsigned pectin_test_neighbors(struct ra_graph *g, unsigned node) { return g->nodes[node].adjacency.size; }
+
+void pectin_test_live_edges(struct ra_graph *g, unsigned count, int *start, int *end)
+{
+   struct v3d_device_info device = { .ver = 71 };
+   struct v3d_compile compiler = {
+      .devinfo = &device, .g = g, .num_temps = count,
+      .temp_start = start, .temp_end = end,
+   };
+   add_live_edges(&compiler);
+}
+#else
 /* Keep the pinned Mesa probe, fragment key layout and native job sizing helpers. */
 #include "mfv3d.h"
 #include "common/v3d_device_info.c"
@@ -56,3 +77,4 @@ _Static_assert(CLOCK_MONOTONIC == 1 && sizeof(struct timespec) == 16, "Linux mon
 #define ARRAY_SIZE(values) (sizeof(values) / sizeof((values)[0]))
 #define MIN2(a, b) ((a) < (b) ? (a) : (b))
 #include "common/job_sizing.h"
+#endif

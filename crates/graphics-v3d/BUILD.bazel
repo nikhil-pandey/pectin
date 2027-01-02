@@ -210,6 +210,16 @@ rust_static_library(
     rustc_flags = V3D_FLAGS,
 )
 
+# Linked with Mesa's file-local register allocator helpers by tests/graphics.sh.
+rust_static_library(
+    name = "register_intervals",
+    testonly = True,
+    srcs = ["src/register_intervals.rs"],
+    crate_name = "pectin_graphics_register_intervals",
+    crate_root = "src/register_intervals.rs",
+    edition = "2024",
+)
+
 rust_test(
     name = "offline_unit",
     size = "small",
@@ -301,12 +311,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":pipeline_target", ":prepared_test", ":renderer", ":renderer_comparison"],
+    targets = [":backend", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":pipeline_target", ":prepared_test", ":register_intervals", ":renderer", ":renderer_comparison"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":prepared_test"],
+    targets = [":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":prepared_test", ":register_intervals"],
 )
 
 test_suite(

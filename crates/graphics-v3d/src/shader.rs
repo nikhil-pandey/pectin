@@ -85,6 +85,17 @@ pub struct Inputs {
 }
 
 impl Inputs {
+    #[cfg(feature = "compiler-test")]
+    pub fn expected(slots: &[u8]) -> Self {
+        let mut inputs = Self {
+            valid: true,
+            n: slots.len() as u32,
+            slots: [0; 64],
+        };
+        inputs.slots[..slots.len()].copy_from_slice(slots);
+        inputs
+    }
+
     fn as_slice(&self) -> Option<&[u8]> {
         self.slots.get(..self.n as usize)
     }

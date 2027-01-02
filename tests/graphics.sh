@@ -27,7 +27,8 @@ metal_headers=(
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
         //crates/graphics-metal:device_unit //crates/graphics-metal:fixed_test \
-        //crates/graphics-v3d:prepared_test //crates/tools-gpu-test:reference
+        //crates/graphics-v3d:prepared_test //crates/graphics-v3d:register_intervals \
+        //crates/tools-gpu-test:reference
 )
 air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
 
@@ -174,7 +175,7 @@ for name in clip config bits grid partial_groups argument_buffer targets address
         ./pipeline_test "$name"
         continue
     fi
-    if [[ $name == argument_buffer ]]; then
+    if [[ $name == argument_buffer || $name == clip ]]; then
         ./pipeline_comparison "$name"
         continue
     fi
@@ -248,7 +249,14 @@ xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$roo
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./prepared
 
-for name in register_intervals byte_dot v3d71_cl mfws; do
+# Link Mesa's patched register allocator in this executable only.
+xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -DPECTIN_INTERVAL_TEST \
+    "$root/tests/graphics/device_mesa.c" -o register_intervals \
+    bazel-bin/crates/graphics-v3d/libpectin_graphics_register_intervals.a \
+    libmfv3d_standalone.a libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+./register_intervals
+
+for name in byte_dot v3d71_cl mfws; do
     v3d=(libmfv3d_standalone.a)
     if [[ $name == v3d71_cl ]]; then v3d=("${v3d_comparison[@]}"); fi
     xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_$name.c" -o "$name" \

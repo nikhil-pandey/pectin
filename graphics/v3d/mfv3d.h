@@ -739,7 +739,6 @@ bool mf_pipeline_compile_fs_targets_cb(struct mf_device *dev, struct nir_shader 
                                        const enum mf_format *rt_formats, uint32_t nrt, uint32_t tex_32bit_mask,
                                        const struct mf_fs_ms *ms, mf_fs_inputs_cb inputs_cb, void *cb_ctx,
                                        struct mf_render_pipeline *out, FILE *log);
-bool mf_pipeline_fs_inputs_equal(const struct mf_render_pipeline *fs_only, const struct mf_fs_inputs *in);
 
 /* Per render target state of a draw in a general pass. */
 struct mf_draw_rt {

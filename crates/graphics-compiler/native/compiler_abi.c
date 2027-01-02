@@ -33,6 +33,9 @@
 #include "mfv3d_iokit.h"
 
 #include "broadcom/common/v3d_tiling.h"
+#if defined(PECTIN_PIPELINE_TEST) && defined(PECTIN_COMPILER_COMPARISON)
+#include "broadcom/compiler/v3d_compiler.h"
+#endif
 #include "compiler/nir/nir.h"
 #ifdef PECTIN_COMPILER_COMPARISON
 #include "texel_fetch.h"
@@ -2689,6 +2692,61 @@ pectin_fixture_constant(nir_scalar scalar, double *value)
 
 #ifdef PECTIN_COMPILER_COMPARISON
 _Static_assert(MF_MAX_JOB_BOS == 64, "argument buffer job limit");
+_Static_assert(MF_ATTR_USHORT == 8 && MF_ATTR_UBYTE == 9 && MF_ATTR_UBYTE_SCALED == 10, "vertex formats");
+
+struct pectin_fixture_vertex {
+   const char *name;
+   uint32_t attributes, targets;
+   uint8_t type[2], components[2], write_mask, blend;
+   bool read_only;
+};
+
+struct pectin_fixture_program {
+   const struct mf_render_pipeline *pipeline;
+   uint32_t instructions;
+   bool msaa, fragment, writes_z, writes_z_from_fep, disable_ez;
+};
+
+_Static_assert(sizeof(struct pectin_fixture_vertex) == 24 &&
+               offsetof(struct pectin_fixture_vertex, attributes) == 8 &&
+               offsetof(struct pectin_fixture_vertex, type) == 16 &&
+               offsetof(struct pectin_fixture_vertex, read_only) == 22, "vertex observations");
+_Static_assert(sizeof(struct pectin_fixture_program) == 24 &&
+               offsetof(struct pectin_fixture_program, instructions) == 8 &&
+               offsetof(struct pectin_fixture_program, msaa) == 12 &&
+               offsetof(struct pectin_fixture_program, disable_ez) == 16, "program observations");
+
+struct pectin_fixture_vertex
+pectin_fixture_vertex(const struct mfrp_pipeline *p)
+{
+   return (struct pectin_fixture_vertex){
+      p->name, p->nattrs, p->fs.info.render_target_mask, { p->attr_type[0], p->attr_type[1] },
+      { p->attr_comps[0], p->attr_comps[1] }, p->color[0].write_mask, p->color[0].blend, p->fs.read_only,
+   };
+}
+
+struct pectin_fixture_program
+pectin_fixture_program(const struct rp_variant *v)
+{
+   const struct v3d_fs_prog_data *fs = (const void *)v->rp.fs.prog_data;
+   return (struct pectin_fixture_program){
+      &v->rp, v->rp.fs.qpu_count, v->rp.msaa, fs != NULL,
+      fs && fs->writes_z, fs && fs->writes_z_from_fep, fs && fs->disable_ez,
+   };
+}
+
+uint8_t
+pectin_fixture_clip_slot(unsigned distance, unsigned component)
+{
+   return v3d_slot_from_slot_and_component(VARYING_SLOT_CLIP_DIST0 + distance, component).slot_and_component;
+}
+
+struct mf_job *
+pectin_fixture_job(struct mfrp_pass *ps, struct mf_bo **counter)
+{
+   *counter = ps->vis_bo[0];
+   return &ps->job;
+}
 
 /* Synchronous stages are published before inspection. Deferred translation
  * exposes only the synchronization objects and state protected by the lock. */
@@ -2971,6 +3029,15 @@ static const struct pectin_pass_storage rp_storage_ops = {
    .cache = &rp_cache_ops, .start = rp_release_start, .shadows = rp_pass_shadows,
    .pools = g_rp_pools, .busy = g_rp_pool_busy,
 };
+
+#if defined(PECTIN_PIPELINE_TEST) && defined(PECTIN_COMPILER_COMPARISON)
+const struct pectin_pass_storage *
+pectin_fixture_storage(pthread_mutex_t **lock)
+{
+   *lock = &g_lock;
+   return &rp_storage_ops;
+}
+#endif
 
 static void
 rp_pass_free_locked(struct mfrp_pass *ps)

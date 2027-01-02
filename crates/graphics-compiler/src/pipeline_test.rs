@@ -8,6 +8,8 @@
 mod address_space;
 #[cfg(feature = "comparison")]
 mod argument_buffer;
+#[cfg(feature = "comparison")]
+mod clip;
 mod grid;
 mod nir;
 mod targets;
@@ -29,6 +31,20 @@ type Dimensions = [u32; 3];
 unsafe extern "C" {
     fn mfcs_init_backend(ops: *const c_void, backend: *mut c_void) -> c_int;
     fn pectin_fixture_device() -> *mut c_void;
+}
+
+// SAFETY: The comparison adapter owns the stack-resident variant compiler
+// job. Mutex references come from live native pass and pipeline storage.
+#[cfg(feature = "comparison")]
+unsafe extern "C" {
+    fn rp_get_variant(
+        pipeline: *mut c_void,
+        key: &crate::render::stage::VariantKey,
+        error: *mut u8,
+        capacity: usize,
+    ) -> *mut c_void;
+    fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
+    fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
 }
 
 // SAFETY: mfcs.h borrows the supplied descriptors and arrays through each
@@ -75,24 +91,45 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn open(name: &str) -> Option<Self> {
-        let (ops, backend) = offline_backend();
-        let file = File::open(format!("{name}.bc")).ok()?;
+    fn initialize((ops, backend): (*const c_void, *mut c_void)) -> Option<Self> {
         // SAFETY: Each binary initializes the native globals once. The
         // supplied offline log and matching table have process lifetime.
         if unsafe { mfcs_init_backend(ops, backend) } == 0 {
             return None;
         }
-        let mut bitcode = Vec::new();
-        file.take(1 << 16).read_to_end(&mut bitcode).ok()?;
         // SAFETY: Only the initialized device is used below.
         let device = NonNull::new(unsafe { pectin_fixture_device() })?;
         Some(Self {
             #[cfg(feature = "comparison")]
             backend,
             device,
-            bitcode,
+            bitcode: Vec::new(),
         })
+    }
+
+    fn open(name: &str) -> Option<Self> {
+        let path = format!("{name}.bc");
+        #[cfg(feature = "comparison")]
+        if name == "clip" {
+            let mut bytes = Vec::new();
+            File::open(path)
+                .ok()?
+                .take(16384)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            let backend = offline_backend();
+            if bytes.is_empty() || bytes.len() == 16384 {
+                return None;
+            }
+            let mut fixture = Self::initialize(backend)?;
+            fixture.bitcode = bytes;
+            return Some(fixture);
+        }
+        let backend = offline_backend();
+        let file = File::open(path).ok()?;
+        let mut fixture = Self::initialize(backend)?;
+        file.take(1 << 16).read_to_end(&mut fixture.bitcode).ok()?;
+        Some(fixture)
     }
 
     fn buffer(&self, bytes: u32, name: &CStr) -> (u32, u32, u32) {
@@ -116,6 +153,8 @@ extern "C" fn run() -> c_int {
         "address_space" => address_space::run,
         #[cfg(feature = "comparison")]
         "argument_buffer" => argument_buffer::run,
+        #[cfg(feature = "comparison")]
+        "clip" => clip::run,
         "grid" => grid::run,
         "targets" => targets::run,
         _ => return 1,

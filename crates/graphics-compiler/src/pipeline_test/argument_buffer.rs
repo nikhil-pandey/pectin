@@ -4,7 +4,7 @@
 use super::{
     Descriptor, Fixture, Pass, diagnostic, mfcs_dispatch, mfcs_pipeline_create,
     mfcs_pipeline_destroy, mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create,
-    mfrp_pipeline_destroy, nir,
+    mfrp_pipeline_destroy, nir, pthread_mutex_lock, pthread_mutex_unlock, rp_get_variant,
 };
 use crate::compiler_ffi::{Argument, Bindings};
 use crate::pass_ffi::{Buffer, FixtureInput, fixture_draw};
@@ -24,7 +24,6 @@ type Ptr = *mut c_void;
 unsafe extern "C" {
     fn mfrp_pipeline_arg_resource(pipeline: Ptr, stage: c_int, i: u32, out: &mut Argument)
     -> c_int;
-    fn rp_get_variant(pipeline: Ptr, key: &VariantKey, error: *mut u8, capacity: usize) -> Ptr;
     fn pectin_fixture_stages(
         pipeline: Ptr,
         vs: &mut *const Info,
@@ -39,9 +38,7 @@ unsafe extern "C" {
         state: &mut *const c_int,
         error: &mut *const c_char,
     );
-    fn pthread_mutex_lock(lock: Ptr) -> c_int;
     fn pthread_cond_wait(cond: Ptr, lock: Ptr) -> c_int;
-    fn pthread_mutex_unlock(lock: Ptr) -> c_int;
 }
 
 /// # Safety

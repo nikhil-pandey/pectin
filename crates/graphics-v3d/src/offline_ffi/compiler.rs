@@ -1,8 +1,9 @@
 //! Lifetime of the compiler's offline test device. The caller provides native
 //! mf_device storage. Keep the large command log on the heap.
 use super::{Offline, initialize, mf_offline_ops};
-use crate::abi::{Buffer, Device};
+use crate::abi::{Buffer, Device, SubmitCl};
 use crate::device_ffi;
+use crate::job::render::Job;
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
@@ -55,6 +56,40 @@ pub unsafe fn submitted_buffers(backend: *const c_void, compute: bool) -> Option
     // SAFETY: The live job supplies exactly this many initialized handles.
     let used = unsafe { core::slice::from_raw_parts(handles.cast(), count as usize) };
     Some((used.to_vec(), mask))
+}
+
+/// # Safety
+/// Lend a live offline job whose BCL mapping is initialized and idle.
+pub unsafe fn draw_packets(job: *const c_void) -> Vec<u8> {
+    // SAFETY: The caller holds this recording stationary through the copy.
+    let job = unsafe { &*job.cast::<Job>() };
+    let end = job.bcl.offset();
+    assert!(job.draws_at <= end && end <= job.bcl.size);
+    // SAFETY: The offline allocator zeroes the entire BCL on creation.
+    let bytes = unsafe { core::slice::from_raw_parts(job.bcl.base, end as usize) };
+    bytes[job.draws_at as usize..].to_vec()
+}
+
+/// Finish the command lists without submitting them, then copy the indirect
+/// list containing the tile sublists.
+///
+/// # Safety
+/// Supply a live offline job with all attachments and command mappings
+/// exclusively owned as required by the V3D job finisher.
+pub unsafe fn finish_tile_lists(job: *mut c_void) -> Option<Vec<u8>> {
+    let mut submission = MaybeUninit::<SubmitCl>::uninit();
+    let job = job.cast::<Job>();
+    // SAFETY: The output is independent and this is the only job finish.
+    if !unsafe { crate::job_ffi::finish::end(job, submission.as_mut_ptr()) } {
+        return None;
+    }
+    // SAFETY: The pass still owns its completed command lists.
+    let indirect = unsafe { &(*job).indirect };
+    let end = indirect.offset();
+    assert!(end <= indirect.size);
+    // SAFETY: The offline mapping is initialized, including any packet gaps.
+    let bytes = unsafe { core::slice::from_raw_parts(indirect.base, end as usize) };
+    Some(bytes.to_vec())
 }
 
 pub struct OfflineDevice {

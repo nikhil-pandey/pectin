@@ -12,7 +12,9 @@ AIR module. Their adapter uses `PECTIN_PIPELINE_TEST` to expose the private temp
 Mesa inline accessors while preserving the production compiler and queue paths. Rust checks the grid
 loads and dispatch results, inferred address spaces, vertex amplification and RG11B10Float drawing.
 The [argument buffer fixture](src/pipeline_test/argument_buffer.rs) adds the comparison hooks for native
-variant compilation. It checks the actual offline submission logs and the [AIR reflection tree](../graphics-air/src/reflect/argument_buffer.rs).
+variant compilation. It checks the actual offline submission logs and the
+[AIR reflection tree](../graphics-air/src/reflect/argument_buffer.rs). The [clip fixture](src/pipeline_test/clip.rs)
+compiles paired vertex and fragment stages, examines visibility commands and simulates GPU counter updates.
 
 [Device initialization](src/compiler_ffi.rs) drains old jobs and clears shadows before replacing an explicit
 backend. A borrowed IOKit connection caches the first setup result. Under the compiler lock, Rust opens the

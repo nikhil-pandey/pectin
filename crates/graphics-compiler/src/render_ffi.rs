@@ -315,7 +315,7 @@ pub(crate) struct Descriptor {
     linked: MaybeUninit<[*const c_void; 2]>,
     vs_linked_count: u32,
     fs_linked_count: u32,
-    state: PipelineState,
+    pub(crate) state: PipelineState,
     vs_constants: *const Constants,
     fs_constants: *const Constants,
     fs_config: u8,
@@ -325,6 +325,14 @@ pub(crate) struct Descriptor {
 
 #[cfg(native_pipeline_test)]
 impl Descriptor {
+    #[cfg(feature = "comparison")]
+    pub(crate) fn select_stages(&mut self, vertex: &CStr, fragment: Option<&CStr>) {
+        self.vs_name = vertex.as_ptr();
+        self.fs_name = fragment.map_or(core::ptr::null(), CStr::as_ptr);
+        self.fs_bitcode = fragment.map_or(core::ptr::null(), |_| self.vs_bitcode);
+        self.fs_size = fragment.map_or(0, |_| self.vs_size);
+    }
+
     pub(crate) fn target_fixture(
         module: &[u8],
         vertex: &CStr,
