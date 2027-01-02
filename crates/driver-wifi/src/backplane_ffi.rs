@@ -22,32 +22,6 @@ const _: () = {
     assert!(core::mem::offset_of!(Card, window) == 0 && core::mem::offset_of!(Card, cores) == 4);
 };
 
-// SAFETY: The station worker owns the radio, window and separate output.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_backplane_read(
-    host: &mut Radio,
-    card: &mut Card,
-    address: u32,
-    out: &mut MaybeUninit<u32>,
-) -> bool {
-    let Some(word) = (Backplane { host, card }).read32(address) else {
-        return false;
-    };
-    out.write(word);
-    true
-}
-
-// SAFETY: The worker supplies its initialized radio and matching window.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_backplane_write(
-    host: &mut Radio,
-    card: &mut Card,
-    address: u32,
-    value: u32,
-) -> bool {
-    Backplane { host, card }.write32(address, value).is_some()
-}
-
 // SAFETY: The worker lends the sole radio and window and a disjoint frame.
 // Write sources are initialized including padding. Read buffers can be fresh.
 #[unsafe(no_mangle)]

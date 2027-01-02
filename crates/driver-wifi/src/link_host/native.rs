@@ -25,6 +25,7 @@ struct Handles {
     link: Ptr,
     irq: Ptr,
     selected: *mut StationBss,
+    transport: *mut crate::link_ffi::Transport,
 }
 
 #[repr(C)]
@@ -37,9 +38,10 @@ struct Target {
 }
 
 const _: () = {
-    assert!(size_of::<Handles>() == 32 && align_of::<Handles>() == 8);
+    assert!(size_of::<Handles>() == 40 && align_of::<Handles>() == 8);
     assert!(offset_of!(Handles, owner) == 0 && offset_of!(Handles, link) == 8);
     assert!(offset_of!(Handles, irq) == 16 && offset_of!(Handles, selected) == 24);
+    assert!(offset_of!(Handles, transport) == 32);
     assert!(size_of::<Target>() == 40 && align_of::<Target>() == 8);
     assert!(offset_of!(Target, channels) == 0 && offset_of!(Target, count) == 8);
     assert!(offset_of!(Target, rank) == 16 && offset_of!(Target, report) == 24);
@@ -56,8 +58,6 @@ unsafe extern "C" {
     fn pectin_link_tx_ring(link: Ptr, service: unsafe extern "C" fn(Ptr) -> u8);
     #[cfg(native_wifi_cpp)]
     static pectin_link_header: unsafe extern "C" fn(*mut u8, u16, u8);
-    #[link_name = "_ZN6pectin4wifi11ControlLink5readyEj"]
-    fn ready(link: Ptr, core: u32) -> bool;
     #[link_name = "_ZN6pectin4wifi11ControlLink7serviceEv"]
     fn service(link: Ptr) -> bool;
     #[link_name = "_ZN6pectin4wifi11ControlLink10read_noiseERs"]
@@ -192,7 +192,7 @@ impl Link {
         let handles = unsafe { pectin_link_open() };
         radio::renew();
         // SAFETY: The new link owns its bus and host through destruction.
-        unsafe { ready(handles.link, 0) };
+        unsafe { (*handles.transport).ready(0) };
         let traffic = Box::new(Traffic {
             link: handles.link,
             queued: Cell::new(0),

@@ -100,19 +100,30 @@ extern "C" fn begin_probe(_: *mut c_void) {
     renew();
 }
 
-#[unsafe(export_name = "_ZN6pectin4wifi9Backplane6read32EjRj")]
-extern "C" fn read32(_: *mut c_void, address: u32, out: &mut MaybeUninit<u32>) -> bool {
-    let time = advance(20);
-    with(|radio| {
-        out.write(radio.read32(time, address));
-        time < radio.deadline
-    })
-}
+pub(crate) struct Bus;
 
-#[unsafe(export_name = "_ZN6pectin4wifi9Backplane7write32Ejj")]
-extern "C" fn write32(_: *mut c_void, _: u32, _: u32) -> bool {
-    let time = advance(20);
-    with(|radio| time < radio.deadline)
+impl crate::link::Port for Bus {
+    fn read(&mut self, address: u32) -> Option<u32> {
+        let time = advance(20);
+        with(|radio| {
+            let value = radio.read32(time, address);
+            (time < radio.deadline).then_some(value)
+        })
+    }
+
+    fn write(&mut self, _: u32, _: u32) -> Option<()> {
+        let time = advance(20);
+        with(|radio| (time < radio.deadline).then_some(()))
+    }
+
+    fn now_us(&self) -> u64 {
+        now()
+    }
+    fn sleep_ms(&mut self, ms: u32) {
+        advance(ms.wrapping_mul(1000).into());
+    }
+    fn halted(&self, _: u32) {}
+    fn ready(&self, _: u32, _: u32) {}
 }
 
 #[unsafe(export_name = "_ZN6pectin4wifi9Backplane4fifoENS_4sdio9DirectionEPhj")]

@@ -15,6 +15,11 @@ constructs the controller objects in dependency order, retains the class referen
 state for the [virtual clock and FIFO](src/link_host/radio.rs). The [host bindings](src/link_host/native.rs) call
 the out-of-line driver methods through the Darwin and Linux C++ ABI.
 
+The [SDPCM link](src/link.rs) waits up to one second for version 4, acknowledges mailbox and frame indications,
+and remembers a firmware halt even if an ordinary command sees it first. Its [transport](src/link_ffi.rs) uses
+the Rust backplane directly. The worker pins the host and card through shutdown and releases the command, receive
+and aggregate buffers before the next radio reset. Both hosted profiles substitute the same scripted bus here.
+
 The [kernel adapter](src/sdio_ffi.rs) gives the worker exclusive command state. The interrupt filter
 borrows only the stable controller mapping and can mask DAT1 during a command. The station must stay
 in place from initialization until interrupt teardown. A failed CMD11 forces a power cycle and suppresses

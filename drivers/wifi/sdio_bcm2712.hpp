@@ -2,7 +2,7 @@
 
 #include "vma2_kpi.hpp"
 
-namespace pectin::wifi { class Backplane; }
+namespace pectin::wifi { class Backplane; class ControlLink; }
 
 namespace pectin::sdio {
 
@@ -33,6 +33,7 @@ public:
 private:
     friend class Dat1Interrupt;
     friend class wifi::Backplane;
+    friend class wifi::ControlLink;
     HostStorage state_{};
     IoMapping controller_{};
 };

@@ -39,11 +39,13 @@ struct Handles {
     ControlLink *link;
     sdio::Dat1Interrupt *irq;
     StationBss *selected;
+    LinkTransport *transport;
 };
 
-static_assert(sizeof(Handles) == 32 && alignof(Handles) == 8);
+static_assert(sizeof(Handles) == 40 && alignof(Handles) == 8);
 static_assert(offsetof(Handles, owner) == 0 && offsetof(Handles, link) == 8 &&
               offsetof(Handles, irq) == 16 && offsetof(Handles, selected) == 24);
+static_assert(offsetof(Handles, transport) == 32);
 using Target = ControlLink::JoinTarget;
 static_assert(sizeof(Target) == 40 && alignof(Target) == 8);
 static_assert(offsetof(Target, channels) == 0 && offsetof(Target, channel_count) == 8 &&
@@ -66,7 +68,7 @@ static_assert(kEscanV2Bytes == 80 && kEscanEvent == 69 && kSetSsidEvent == 0 &&
 
 extern "C" Handles pectin_link_open() noexcept {
     auto *session = new Session;
-    return {session, &session->link, &session->irq, &session->selected};
+    return {session, &session->link, &session->irq, &session->selected, &session->link.transport};
 }
 extern "C" void pectin_link_close(Session *session) noexcept { delete session; }
 

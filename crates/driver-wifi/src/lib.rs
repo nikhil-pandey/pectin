@@ -20,6 +20,10 @@ mod control;
 mod dat1_ffi;
 mod ffi;
 mod firmware;
+#[cfg(any(target_os = "none", native_wifi_link))]
+mod link;
+#[cfg(any(target_os = "none", native_wifi_link))]
+mod link_ffi;
 #[cfg(native_wifi_link)]
 mod link_host;
 #[cfg(target_os = "none")]

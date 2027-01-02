@@ -7,8 +7,6 @@ extern "C" {
 bool pectin_wifi_identify(sdio::HostStorage *, CardStorage *, bool) noexcept;
 bool pectin_wifi_start_firmware(sdio::HostStorage *, CardStorage *, const IoMapping *,
                                 const FirmwareDescriptor *, uint8_t *, uint32_t *) noexcept;
-bool pectin_wifi_backplane_read(sdio::HostStorage *, CardStorage *, uint32_t, uint32_t *) noexcept;
-bool pectin_wifi_backplane_write(sdio::HostStorage *, CardStorage *, uint32_t, uint32_t) noexcept;
 bool pectin_wifi_fifo(sdio::HostStorage *, CardStorage *, bool, uint8_t *, uint32_t) noexcept;
 }
 
@@ -19,14 +17,6 @@ bool Backplane::identify(bool keep_alp) noexcept {
 bool Backplane::upload(const MmioRegion &firmware, const FirmwareDescriptor &descriptor,
                        uint8_t (&mac)[6], uint32_t &base) noexcept {
     return pectin_wifi_start_firmware(&host_.state_, &card_, &firmware.mapping(), &descriptor, mac, &base);
-}
-
-bool Backplane::read32(uint32_t address, uint32_t &value) noexcept {
-    return pectin_wifi_backplane_read(&host_.state_, &card_, address, &value);
-}
-
-bool Backplane::write32(uint32_t address, uint32_t value) noexcept {
-    return pectin_wifi_backplane_write(&host_.state_, &card_, address, value);
 }
 
 bool Backplane::fifo(sdio::Direction direction, uint8_t *data, uint32_t size) noexcept {
@@ -92,7 +82,7 @@ namespace {
                  const FirmwareDescriptor &descriptor, ControlLink &control, uint8_t (&mac)[6]) noexcept {
     uint32_t sdio = 0;
     if (!bus.upload(firmware, descriptor, mac, sdio)) return false;
-    if (!control.ready(sdio)) {
+    if (!pectin_wifi_link_ready(&control.transport, sdio)) {
         klog("[pectin:wifi] SDPCM firmware-ready handshake failed\n");
         return false;
     }

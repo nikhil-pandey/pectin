@@ -8,14 +8,41 @@
 namespace pectin::wifi {
 namespace native { struct WclJoinPlan; }
 
+// The worker owns both SDIO records and all three buffers through
+// destruction. A restart reconstructs the link after its backplane.
+struct LinkMailbox {
+    uint32_t core{};
+    bool global_flow{}, drain{}, halted{};
+};
+
+struct LinkTransport {
+    sdio::HostStorage *host;
+    CardStorage *card;
+    uint8_t *tx{}, *rx{}, *glom{};
+    LinkMailbox mailbox{};
+};
+
+static_assert(kControlRxMaximum == 2112 && kControlFrameMax == 2560 && kSdpcmGlomMaximum == 32768);
+static_assert(sizeof(LinkTransport) == 48 && alignof(LinkTransport) == 8);
+static_assert(offsetof(LinkTransport, host) == 0 && offsetof(LinkTransport, card) == 8);
+static_assert(offsetof(LinkTransport, tx) == 16 && offsetof(LinkTransport, rx) == 24);
+static_assert(offsetof(LinkTransport, glom) == 32 && offsetof(LinkTransport, mailbox) == 40);
+static_assert(sizeof(LinkMailbox) == 8 && alignof(LinkMailbox) == 4);
+static_assert(offsetof(LinkMailbox, core) == 0 && offsetof(LinkMailbox, global_flow) == 4);
+static_assert(offsetof(LinkMailbox, drain) == 5 && offsetof(LinkMailbox, halted) == 6);
+
+extern "C" bool pectin_wifi_link_ready(LinkTransport *, uint32_t core) noexcept;
+extern "C" bool pectin_wifi_link_poll(LinkTransport *, uint32_t *signals) noexcept;
+extern "C" void pectin_wifi_link_close(LinkTransport *) noexcept;
+
 class ControlLink {
 public:
-    explicit ControlLink(Backplane &bus) noexcept : bus_(bus) {}
+    explicit ControlLink(Backplane &bus) noexcept : transport{&bus.host_.state_, &bus.card_}, bus_(bus) {}
     ~ControlLink();
     ControlLink(const ControlLink &) = delete;
     ControlLink &operator=(const ControlLink &) = delete;
 
-    bool ready(uint32_t core) noexcept;
+    LinkTransport transport;
     enum class Station : uint8_t { Idle, Joining, Associated, Connected, Roaming, Failed };
     enum class Tx : uint8_t { Sent, Blocked, Failed };
     enum class TxRing : uint8_t { Idle, More, Retry };
@@ -81,7 +108,7 @@ public:
     void log_current_peer() noexcept;
     bool disconnect() noexcept;
     bool service() noexcept;
-    bool has_rx_pending() const noexcept { return drain_; }
+    bool has_rx_pending() const noexcept { return transport.mailbox.drain; }
     Tx send_data(ByteView packet, AccessCategory category = AccessCategory::BestEffort) noexcept;
     // The firmware takes no frame of this category for now.
     bool blocked(AccessCategory category) const noexcept;
@@ -97,7 +124,6 @@ public:
               const EscanTarget *target) noexcept;
 
 private:
-    bool poll(uint32_t &signals, uint32_t &mailbox) noexcept;
     bool receive(SdpcmHeader &header) noexcept;
     bool exchange(uint32_t command, bool set, const char *name, uint8_t *data,
                   uint32_t bytes, bool allow_short, ByteView selector = {}, uint32_t *read_bytes = nullptr) noexcept;
@@ -111,7 +137,6 @@ private:
     bool station_iovar(const char *name, uint32_t value) noexcept;
     bool read_bssid(uint8_t *current) noexcept;
     void station_event(const FirmwareEvent &event) noexcept;
-    uint32_t core_ = 0;
     ReceiveData input_ = nullptr;
     ExternalAuth external_auth_ = nullptr;
     RoamStarted roam_started_ = nullptr;
@@ -138,17 +163,11 @@ private:
     ScanReport scan_report_ = nullptr;
     void *scan_context_ = nullptr;
     uint16_t scan_id_ = 0x1233;
-    bool global_flow_ = false;
     uint8_t priority_flow_ = 0;
-    uint8_t *control_tx_ = nullptr;
-    uint8_t *rx_ = nullptr;
-    uint8_t *glom_rx_ = nullptr;
     uint32_t firmware_status_ = 0;
     uint8_t sequence_ = 0;
     uint8_t credit_ = 4;
     uint16_t request_ = 0;
-    bool drain_ = false;
-    bool halted_ = false;
     bool scan_pending_ = false;
     uint32_t scan_status_ = 0;
     unsigned scan_reports_ = 0;

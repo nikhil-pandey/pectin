@@ -3,7 +3,7 @@
 
 mod firmware;
 mod native;
-mod radio;
+pub(crate) mod radio;
 
 use firmware::{ALL_CHANNELS, Firmware};
 use native::{BACKGROUND, BEST_EFFORT, BLOCKED, Link, SENT, VIDEO, VOICE, header};

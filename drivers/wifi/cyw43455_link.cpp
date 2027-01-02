@@ -7,57 +7,11 @@
 namespace pectin::wifi {
 using sdio::Direction;
 namespace {
-constexpr uint32_t kIntStatus = 0x20;
-constexpr uint32_t kToBackplaneMailbox = 0x40;
-constexpr uint32_t kToHostData = 0x4c;
-constexpr uint32_t kFrameIndication = 1u << 6;
-constexpr uint32_t kMailboxIndication = 1u << 7;
-constexpr uint32_t kHostInterrupts = 0xf0u | (1u << 29);
-constexpr uint32_t kSdpcmVersion = 4;
-
 uint64_t probe_usec() noexcept { return now_usec(); }
 } // namespace
 
-[[gnu::cold, clang::minsize]] bool ControlLink::poll(uint32_t &signals, uint32_t &mailbox) noexcept {
-    mailbox = 0;
-    // The firmware reports a halt once. Any command can read the report, but only service() ends the link.
-    if (halted_) return false;
-    if (!bus_.read32(core_ + kIntStatus, signals)) return false;
-    const uint32_t ack = signals & (kHostInterrupts & ~(1u << 4)); // Flow-control state is read-only.
-    if (ack && !bus_.write32(core_ + kIntStatus, ack)) return false;
-    global_flow_ = (signals & (1u << 4)) != 0;
-    drain_ = drain_ || (signals & kFrameIndication);
-    if ((signals & kMailboxIndication) &&
-        (!bus_.read32(core_ + kToHostData, mailbox) || !bus_.write32(core_ + kToBackplaneMailbox, 2))) return false;
-    if (!(mailbox & 0x10u)) return true;
-    halted_ = true;
-    klog("[pectin:wifi] firmware halted (mailbox=%08x)\n", mailbox);
-    return false;
-}
-
-[[gnu::cold, clang::minsize]] bool ControlLink::ready(uint32_t core) noexcept {
-    core_ = core;
-    rx_ = static_cast<uint8_t *>(kpi_IOMallocData(kControlRxMaximum));
-    control_tx_ = static_cast<uint8_t *>(kpi_IOMallocData(kControlFrameMax));
-    if (!rx_ || !control_tx_) return false;
-    const auto start = probe_usec();
-    do {
-        uint32_t signals = 0, mailbox = 0;
-        if (!poll(signals, mailbox)) return false;
-        if (mailbox & 0x0au) {
-            const unsigned version = (mailbox >> 16) & 0xffu;
-            klog("[pectin:wifi] firmware ready mailbox=%08x SDPCM=%u\n", mailbox, version);
-            return version == kSdpcmVersion;
-        }
-        kpi_IOSleep(1);
-    } while (probe_usec() - start < 1000000);
-    return false;
-}
-
 ControlLink::~ControlLink() {
-    if (rx_) kpi_IOFreeData(rx_, kControlRxMaximum);
-    if (control_tx_) kpi_IOFreeData(control_tx_, kControlFrameMax);
-    if (glom_rx_) kpi_IOFreeData(glom_rx_, kSdpcmGlomMaximum);
+    pectin_wifi_link_close(&transport);
 }
 
 void ControlLink::update_credits(const SdpcmHeader &header) noexcept {
@@ -91,9 +45,9 @@ bool ControlLink::receive_glom(ByteView descriptor) noexcept {
         klog("[pectin:wifi] invalid SDPCM aggregate descriptor (bytes=%zu)\n", descriptor.count);
         return false;
     }
-    if (!glom_rx_) glom_rx_ = static_cast<uint8_t *>(kpi_IOMallocData(kSdpcmGlomMaximum));
-    if (!glom_rx_ || !bus_.fifo(Direction::Read, glom_rx_, sdpcm_round_block(glom.bytes)) ||
-        !validate_sdpcm_glom(glom_rx_, glom, outer)) {
+    if (!transport.glom) transport.glom = static_cast<uint8_t *>(kpi_IOMallocData(kSdpcmGlomMaximum));
+    if (!transport.glom || !bus_.fifo(Direction::Read, transport.glom, sdpcm_round_block(glom.bytes)) ||
+        !validate_sdpcm_glom(transport.glom, glom, outer)) {
         klog("[pectin:wifi] SDPCM aggregate read or validation failed (bytes=%u frames=%u)\n",
              glom.bytes, glom.count);
         return false;
@@ -103,35 +57,35 @@ bool ControlLink::receive_glom(ByteView descriptor) noexcept {
     for (unsigned index = 0; index < glom.count; ++index) {
         const unsigned segment = glom.segments[index] - (index ? 0u : outer.offset);
         SdpcmHeader header{};
-        if (!sdpcm_glom_subframe(glom_rx_, offset, segment, header)) return false;
-        dispatch({glom_rx_ + offset + header.offset, static_cast<size_t>(header.size - header.offset)}, header.channel);
+        if (!sdpcm_glom_subframe(transport.glom, offset, segment, header)) return false;
+        dispatch({transport.glom + offset + header.offset, static_cast<size_t>(header.size - header.offset)}, header.channel);
         offset += segment;
     }
     return true;
 }
 
 [[gnu::cold, clang::minsize]] bool ControlLink::receive(SdpcmHeader &header) noexcept {
-    if (!bus_.fifo(Direction::Read, rx_, kSdpcmFirstRead)) return false;
+    if (!bus_.fifo(Direction::Read, transport.rx, kSdpcmFirstRead)) return false;
     header = {};
-    if (load_le32(rx_) == 0) return true; // Empty FIFO indication.
-    const unsigned limit = (rx_[5] & 15u) == kSdpcmControlChannel ? kControlRxMaximum : kSdpcmRxMaximum;
-    if (!parse_sdpcm_header(rx_, kSdpcmFirstRead, header, limit) || header.channel > kSdpcmGlomChannel ||
+    if (load_le32(transport.rx) == 0) return true; // Empty FIFO indication.
+    const unsigned limit = (transport.rx[5] & 15u) == kSdpcmControlChannel ? kControlRxMaximum : kSdpcmRxMaximum;
+    if (!parse_sdpcm_header(transport.rx, kSdpcmFirstRead, header, limit) || header.channel > kSdpcmGlomChannel ||
         (header.channel == kSdpcmGlomChannel && !header.descriptor)) {
-        klog("[pectin:wifi] invalid SDPCM header (tag=%08x sw=%08x)\n", load_le32(rx_), load_le32(rx_ + 4));
+        klog("[pectin:wifi] invalid SDPCM header (tag=%08x sw=%08x)\n", load_le32(transport.rx), load_le32(transport.rx + 4));
         return false;
     }
     const unsigned tail = sdpcm_remaining(header.size, limit);
-    if (tail && !bus_.fifo(Direction::Read, rx_ + kSdpcmFirstRead, tail)) return false;
+    if (tail && !bus_.fifo(Direction::Read, transport.rx + kSdpcmFirstRead, tail)) return false;
     update_credits(header);
     if (header.channel == kSdpcmGlomChannel)
-        return receive_glom({rx_ + kSdpcmHeader, static_cast<size_t>(header.size - kSdpcmHeader)});
-    dispatch({rx_ + header.offset, static_cast<size_t>(header.size - header.offset)}, header.channel);
+        return receive_glom({transport.rx + kSdpcmHeader, static_cast<size_t>(header.size - kSdpcmHeader)});
+    dispatch({transport.rx + header.offset, static_cast<size_t>(header.size - header.offset)}, header.channel);
     return true;
 }
 
 bool ControlLink::exchange(uint32_t command, bool set, const char *name, uint8_t *data,
                            uint32_t bytes, bool allow_short, ByteView selector, uint32_t *read_bytes) noexcept {
-    auto *frame = control_tx_;
+    auto *frame = transport.tx;
     constexpr uint32_t payload_offset = kSdpcmHeader + kBcdcHeader;
     uint32_t name_bytes = 0;
     if (name) do { ++name_bytes; } while (name[name_bytes - 1]);
@@ -143,18 +97,18 @@ bool ControlLink::exchange(uint32_t command, bool set, const char *name, uint8_t
     bool sent = false;
     const uint16_t request = ++request_;
     do {
-        uint32_t signals = 0, mailbox = 0;
-        if (!poll(signals, mailbox)) return false;
-        if (drain_) {
+        uint32_t signals = 0;
+        if (!pectin_wifi_link_poll(&transport, &signals)) return false;
+        if (transport.mailbox.drain) {
             SdpcmHeader rx{};
             if (!receive(rx)) {
                 klog("[pectin:wifi] invalid SDPCM receive frame (%s)\n", label);
                 return false;
             }
-            drain_ = rx.size != 0;
-            if (drain_ && rx.channel == kSdpcmControlChannel && sent) {
+            transport.mailbox.drain = rx.size != 0;
+            if (transport.mailbox.drain && rx.channel == kSdpcmControlChannel && sent) {
                 const uint32_t available = rx.size - rx.offset;
-                const uint8_t *bcdc = rx_ + rx.offset;
+                const uint8_t *bcdc = transport.rx + rx.offset;
                 if (!match_bcdc(bcdc, available, command, request, firmware_status_) || firmware_status_) {
                     klog("[pectin:wifi] BCDC response rejected (%s cmd=%u id=%u status=%08x)\n",
                          label, command, request, firmware_status_);
@@ -189,7 +143,7 @@ bool ControlLink::exchange(uint32_t command, bool set, const char *name, uint8_t
             ++sequence_;
             sent = true;
         }
-        if (!drain_) kpi_IOSleep(1);
+        if (!transport.mailbox.drain) kpi_IOSleep(1);
     } while (probe_usec() - start < 300000);
     klog("[pectin:wifi] BCDC timeout (%s cmd=%u id=%u sent=%u)\n", label, command, request, sent);
     return false;
@@ -283,7 +237,7 @@ bool ControlLink::scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *conte
     const auto start = probe_usec();
     auto tx = TxRing::Idle;
     while (scan_pending_ && probe_usec() - start < timeout_us) {
-        if (dat1 && !drain_ && tx != TxRing::More) {
+        if (dat1 && !transport.mailbox.drain && tx != TxRing::More) {
             uint64_t wake = uptime + timeout_abs;
             if (tx == TxRing::Retry) {
                 // The firmware has no room. Its next frame can report some, but does not have to come soon.
@@ -296,7 +250,7 @@ bool ControlLink::scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *conte
         }
         if (!service()) return false;
         tx = service_tx_ring_ && station_ == Station::Connected ? service_tx_ring_(input_context_) : TxRing::Idle;
-        if (!drain_ && scan_pending_ && tx != TxRing::More) {
+        if (!transport.mailbox.drain && scan_pending_ && tx != TxRing::More) {
             if (dat1) {
                 if (!dat1->rearm_after_drain()) return false;
             } else {
@@ -899,19 +853,19 @@ void ControlLink::station_event(const FirmwareEvent &event) noexcept {
 }
 
 bool ControlLink::service() noexcept {
-    uint32_t signals = 0, mailbox = 0;
-    if (!poll(signals, mailbox)) return false;
-    for (unsigned n = 0; n < 64 && drain_; ++n) {
+    uint32_t signals = 0;
+    if (!pectin_wifi_link_poll(&transport, &signals)) return false;
+    for (unsigned n = 0; n < 64 && transport.mailbox.drain; ++n) {
         SdpcmHeader header{};
         if (!receive(header)) return false;
-        drain_ = header.size != 0;
+        transport.mailbox.drain = header.size != 0;
     }
     return true;
 }
 
 bool ControlLink::blocked(AccessCategory category) const noexcept {
     const auto credit = static_cast<uint8_t>(credit_ - sequence_);
-    return !credit || credit >= 0x80u || global_flow_ || flow_stopped(priority_flow_, category);
+    return !credit || credit >= 0x80u || transport.mailbox.global_flow || flow_stopped(priority_flow_, category);
 }
 
 ControlLink::Tx ControlLink::send_data(ByteView packet, AccessCategory category) noexcept {
