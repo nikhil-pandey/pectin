@@ -538,6 +538,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/kernel-keystore/src/nvstore_host/firmware.rs",
     "crates/kernel-keystore/src/nvstore_host/locks.rs",
     "crates/kernel-keystore/src/nvstore_host/registry.rs",
+    "crates/kernel-runtime/src/freeze_probe.rs",
     "crates/kernel-runtime/src/startup_host.rs",
     "crates/kernel-runtime/src/startup_host/addon.rs",
     "crates/kernel-runtime/src/startup_host/native.rs",
@@ -563,8 +564,6 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/tools-image-builder/src/tests.rs",
     "graphics/metal/shaders/link.py",
     "kernel/interfaces/gen_pwrbtn_kpi.py",
-    "kernel/runtime/freeze_probe.cpp",
-    "kernel/runtime/freeze_probe.hpp",
 ];
 
 fn walk(out: &mut impl Write, root: &Path, directory: &Path) -> io::Result<()> {

@@ -1,4 +1,5 @@
 load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -105,4 +106,19 @@ test_suite(
         ":unit",
         "//tests/drivers:startup_rust",
     ],
+)
+
+# A standalone diagnostic with no production caller or automatic startup.
+rust_library(
+    name = "freeze_probe",
+    testonly = True,
+    srcs = ["src/freeze_probe.rs"],
+    crate_name = "pectin_freeze_probe",
+    crate_root = "src/freeze_probe.rs",
+    edition = "2024",
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:none",
+    ],
+    deps = ["//crates/kernel-iokit:registration"],
 )
