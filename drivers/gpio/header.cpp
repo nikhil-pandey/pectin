@@ -389,6 +389,10 @@ void publishControllers(Controller &b) {
 }
 } // namespace
 
+extern "C" void pectin_header_serial(uint8_t *uarts, uint8_t flow, IOService *nub, uint32_t *enabled,
+                                     const IoMapping *clocks, const IoMapping *control,
+                                     const IoMapping *pads, const IoMapping *rio) noexcept;
+
 void start() noexcept {
     const auto &plan=bootdev::ports();
     if (!plan.valid || board) return;
@@ -411,7 +415,7 @@ void start() noexcept {
     for (unsigned i=0;i<pinCount;++i) {
         if (pectin_gpio_available(&io,i)) continue;
         if (i<2 && !(c.uarts&bit(1))) continue;
-        if ((uartPins(0,false)&bit(i)) && uartlog::g_uart.physical==uartlog::headerPA) continue;
+        if ((i==14 || i==15) && uartlog::g_uart.physical==uartlog::headerPA) continue;
         c.reserve(bit(i));
     }
     c.resolve();
@@ -433,7 +437,8 @@ void start() noexcept {
         b.irq.route(0,gpioInterrupt,nullptr);
         if (c.i2cHz) b.irq.route(kI2cVector, i2cInterrupt, nullptr);
         if (c.spiHz[0] || c.spiHz[1]) b.irq.route(kSpiVector, spiInterrupt, nullptr);
-        publishSerial();
+        pectin_header_serial(&c.uarts, c.flow, b.irq.nub, &b.irq.enabled, &b.clocks.mapping(),
+                             &pins.control.mapping(), &pins.pads.mapping(), &pins.rio.mapping());
     } else c.uarts=0;
     publishControllers(b);
     publishTargets(b);

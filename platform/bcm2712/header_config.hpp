@@ -3,9 +3,6 @@
 
 namespace pectin::header {
 constexpr uint32_t i2cPins = 3u << 2, spiPins = 31u << 7;
-constexpr unsigned txPin(unsigned i) { return i ? (i-1)*4 : 14; }
-constexpr uint32_t uartPins(unsigned i, bool flow) { return (flow ? 15u : 3u) << txPin(i); }
-constexpr uint32_t uartOffset(unsigned i) { return 0x30000 + 0x4000*i; }
 
 struct Config {
     uint32_t reserved, conflict, busClock, i2cHz, spiHz[2];

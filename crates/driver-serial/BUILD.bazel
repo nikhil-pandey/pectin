@@ -1,21 +1,44 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 SERIAL_SRCS = [
-    "src/ffi.rs",
+    "src/layout.rs",
     "src/lib.rs",
     "src/line.rs",
     "src/port.rs",
     "src/pump.rs",
     "src/queue.rs",
+    "src/service.rs",
+    "src/service/callbacks.rs",
+    "src/service/device.rs",
 ]
+
+SERIAL_DEPS = ["//crates/driver-serial-stream"] + select({
+    "@platforms//os:none": [
+        "//crates/driver-gpio:startup",
+        "//crates/kernel-iokit:registration",
+        "//crates/platform-rp1:startup",
+    ],
+    "//conditions:default": [],
+})
+
+rust_library(
+    name = "startup",
+    srcs = SERIAL_SRCS,
+    crate_name = "pectin_driver_serial",
+    edition = "2024",
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = SERIAL_DEPS,
+)
 
 rust_static_library(
     name = "driver-serial",
     srcs = SERIAL_SRCS,
+    crate_features = ["native"],
     crate_name = "pectin_driver_serial",
     edition = "2024",
-    deps = ["//crates/driver-serial-stream"],
+    deps = SERIAL_DEPS,
 )
 
 rust_test(
@@ -25,17 +48,17 @@ rust_test(
     crate_root = "src/lib.rs",
     edition = "2024",
     visibility = ["//crates/driver-serial-stream:__pkg__"],
-    deps = ["//crates/driver-serial-stream"],
+    deps = SERIAL_DEPS,
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-serial", ":unit"],
+    targets = [":driver-serial", ":startup", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-serial", ":unit"],
+    targets = [":driver-serial", ":startup", ":unit"],
 )
 
 test_suite(

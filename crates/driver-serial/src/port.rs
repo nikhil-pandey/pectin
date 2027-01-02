@@ -1,5 +1,5 @@
 //! Locked PL011 operations from drivers/serial/pl011.cpp at a99b21e.
-//! Each attempt ends before the native caller wakes clients or waits.
+//! Each attempt ends before the IOSerialFamily callback wakes clients or waits.
 #![forbid(unsafe_code)]
 
 use crate::line::{Line, queue_flags};
@@ -38,21 +38,6 @@ pub struct Observation {
 }
 
 #[repr(C)]
-pub struct Reply {
-    pub value: u32,
-    pub supported: bool,
-}
-
-impl From<Option<u32>> for Reply {
-    fn from(value: Option<u32>) -> Self {
-        Self {
-            value: value.unwrap_or_default(),
-            supported: value.is_some(),
-        }
-    }
-}
-
-#[repr(C)]
 pub struct Transfer {
     pub count: u32,
     pub status: Status,
@@ -67,6 +52,21 @@ pub struct Event {
 
 pub fn delay(event: u32, value: u32, sleep: bool) -> Option<u32> {
     (event == event::DELAY && sleep).then(|| value.div_ceil(1000))
+}
+
+/// Both stops clear ACTIVE first. The first stop can coincide with an
+/// inactive IRQ, so the caller handles the flag word separately.
+pub fn reset(io: &impl Registers, tx: &mut Queue, rx: &mut Queue, flow: &mut Flow) {
+    io.write(INTERRUPT_MASK, 0);
+    io.write(CONTROL, 0);
+    io.write(0x44, 0x7ff);
+    io.write(0x2c, 0);
+    tx.clear();
+    rx.clear();
+    flow.awaiting_tx = false;
+    flow.control_pending = false;
+    flow.paused = false;
+    flow.throttled = false;
 }
 
 impl Port<'_> {
@@ -114,16 +114,7 @@ impl Port<'_> {
 
     pub fn stop(&mut self, io: &impl Registers) {
         *self.flags &= state::ACQUIRED;
-        io.write(INTERRUPT_MASK, 0);
-        self.control(io);
-        io.write(0x44, 0x7ff);
-        io.write(0x2c, 0);
-        self.tx.clear();
-        self.rx.clear();
-        self.flow.awaiting_tx = false;
-        self.flow.control_pending = false;
-        self.flow.paused = false;
-        self.flow.throttled = false;
+        reset(io, self.tx, self.rx, self.flow);
     }
 
     pub fn pump(&mut self, io: &impl Registers, tx_interrupt: bool) {
@@ -189,7 +180,16 @@ impl Port<'_> {
         if *self.flags & state::ACQUIRED == 0 {
             return Status::NotOpen;
         }
-        let mut next = *self.line;
+        // A whole Line copy in either direction reaches the freestanding
+        // memcpy, which uses XNU's reserved x18. Stage each scalar and
+        // commit only after the line and transmitter checks succeed.
+        let mut next = Line {
+            rate: self.line.rate,
+            bits: self.line.bits,
+            parity: self.line.parity,
+            stops: self.line.stops,
+            send_break: self.line.send_break,
+        };
         match event {
             event::ACTIVE if value == 0 => {
                 self.stop(io);
@@ -243,7 +243,11 @@ impl Port<'_> {
             if io.read(FLAGS) & BUSY != 0 && !self.line.send_break {
                 return Status::Busy;
             }
-            *self.line = next;
+            self.line.rate = next.rate;
+            self.line.bits = next.bits;
+            self.line.parity = next.parity;
+            self.line.stops = next.stops;
+            self.line.send_break = next.send_break;
             self.program(io);
         }
         self.pump(io, false);

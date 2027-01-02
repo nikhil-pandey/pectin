@@ -108,6 +108,34 @@ unsafe extern "C" {
     static pectin_startup_serial: [u32; 16];
 }
 
+// SAFETY: The native header owns these disjoint fields. It calls once
+// after preparing the mapped RP1 banks and before publishing GPIO clients.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_header_serial(
+    uarts: &mut u8,
+    flow: u8,
+    nub: *mut c_void,
+    enabled: &mut u32,
+    clocks: &Mapping,
+    control: &Mapping,
+    pads: &Mapping,
+    rio: &Mapping,
+) {
+    let mut header = pectin_driver_serial::Header {
+        uarts,
+        flow,
+        nub,
+        enabled,
+        clocks,
+        control,
+        pads,
+        rio,
+    };
+    // SAFETY: header.cpp checked clocks and Bank 0 before MSI setup. Both
+    // serial services use the same verified 26B131 superclass slot table.
+    unsafe { header.publish(&pectin_startup_serial) };
+}
+
 #[repr(C)]
 struct EthernetHooks {
     slots: [u32; 12],

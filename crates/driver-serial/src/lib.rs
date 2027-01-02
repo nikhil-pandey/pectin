@@ -7,11 +7,16 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
-mod ffi;
-mod line;
-mod port;
-mod pump;
-mod queue;
+mod layout;
+pub mod line;
+pub mod port;
+pub mod pump;
+pub mod queue;
+
+#[cfg(target_os = "none")]
+mod service;
+#[cfg(target_os = "none")]
+pub use service::Header;
 
 #[cfg(test)]
 mod tests;

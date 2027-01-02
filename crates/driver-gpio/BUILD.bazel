@@ -21,7 +21,10 @@ rust_library(
     srcs = GPIO_SRCS,
     crate_name = "pectin_driver_gpio",
     edition = "2024",
-    visibility = ["//crates/kernel-runtime:__pkg__"],
+    visibility = [
+        "//crates/driver-serial:__pkg__",
+        "//crates/kernel-runtime:__pkg__",
+    ],
     deps = GPIO_DEPS,
 )
 

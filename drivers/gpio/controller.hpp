@@ -60,10 +60,9 @@ struct Controller {
     MmioRegion wire, ssi, clocks;
     bool i2cIrq, spiIrq;
     Service gpio, i2c, spi;
-    CustomMetaClass clientClass, serialClass, peripheralClass;
-    uint64_t *clientMethods, *serialMethods;
+    CustomMetaClass clientClass, peripheralClass;
+    uint64_t *clientMethods;
     uint32_t clientBytes;
 };
 extern Controller *board;
-void publishSerial();
 } // namespace pectin::header

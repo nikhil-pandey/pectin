@@ -14,5 +14,7 @@ pub mod interrupts;
 mod pins;
 mod requests;
 
+pub use pins::{Pin, Region, Register, Registers};
+
 #[cfg(test)]
 mod tests;

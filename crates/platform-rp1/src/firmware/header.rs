@@ -52,8 +52,13 @@ const UARTS: [Uart; 5] = [
     },
 ];
 
-fn uart_pins(index: usize, flow: bool) -> u32 {
-    let tx = if index == 0 { 14 } else { (index - 1) * 4 };
+/// RP1 UART0 starts at GPIO14. UART1 through UART4 use four-pin groups.
+pub fn uart_pins(index: usize, flow: bool) -> u32 {
+    let tx = match index {
+        0 => 14,
+        1..=4 => (index - 1) * 4,
+        _ => return 0,
+    };
     (if flow { 15 } else { 3 }) << tx
 }
 

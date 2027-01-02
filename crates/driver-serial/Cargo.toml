@@ -6,7 +6,16 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+default = ["native"]
+native = []
 
 [dependencies]
 pectin-driver-serial-stream = { path = "../driver-serial-stream" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+pectin-driver-gpio = { path = "../driver-gpio", default-features = false }
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
+pectin-platform-rp1 = { path = "../platform-rp1", default-features = false }

@@ -71,7 +71,6 @@ SOURCES = [
     "smc_pi5.cpp",
     "boot_device.cpp",
     "header.cpp",
-    "pl011.cpp",
     "nvstore_ean.cpp",
     "apple_usb.cpp",
     "apple_usb_dma.cpp",
@@ -532,6 +531,47 @@ RTC_IMPORTS = IOKIT_IMPORTS | frozenset({
     "kpi_vtable_IORTC",
     "kpi_vtable_OSMetaClass",
 })
+# Header interrupt routing and RP1 UARTs. PL011 shares the registration
+# lock with the other IOKit owners and has no driver logging calls.
+GPIO_IMPORTS = frozenset({
+    "kpi_IOLockAlloc",
+    "kpi_IOLockFree",
+    "kpi_IOLockLock",
+    "kpi_IOLockUnlock",
+    "kpi_IOService_disableInterrupt",
+    "kpi_IOService_enableInterrupt",
+    "kpi_IOService_registerInterrupt",
+    "kpi_IOService_unregisterInterrupt",
+})
+SERIAL_IMPORTS = GPIO_IMPORTS | (IOKIT_IMPORTS - {"kpi_IOLog"}) | frozenset({
+    "kpi_IOFreeData",
+    "kpi_IOMallocData",
+    "kpi_IORS232SerialStreamSync_ctor",
+    "kpi_IORegistryEntry_setName",
+    "kpi_IORegistryEntry_setPropStr",
+    "kpi_IORegistryEntry_setPropU64",
+    "kpi_IOService_attach",
+    "kpi_IOService_init",
+    "kpi_IOService_registerService",
+    "kpi_IOSimpleLockAlloc",
+    "kpi_IOSimpleLockFree",
+    "kpi_IOSimpleLockLock",
+    "kpi_IOSimpleLockUnlock",
+    "kpi_IOSleep",
+    "kpi_OSMetaClass_ctor",
+    "kpi_OSMetaClass_getClassSize",
+    "kpi_OSMetaClass_instanceConstructed",
+    "kpi_assert_wait_deadline",
+    "kpi_clock_get_uptime",
+    "kpi_gMetaClass_IORS232SerialStreamSync",
+    "kpi_ml_io_map",
+    "kpi_ml_set_interrupts_enabled",
+    "kpi_nanoseconds_to_absolutetime",
+    "kpi_thread_block",
+    "kpi_thread_wakeup_prim",
+    "kpi_vtable_IORS232SerialStreamSync",
+    "kpi_vtable_OSMetaClass",
+})
 # CYW43455 cold start, UARTA and IOSerialFamily from bluetooth_cyw43455.cpp.
 BLUETOOTH_IMPORTS = IOKIT_IMPORTS | frozenset({
     "kpi_IOBSDRegistryEntryForDeviceTree",
@@ -667,16 +707,8 @@ KERNEL_IMPORTS = {
     }),
     "driver-bluetooth": BLUETOOTH_IMPORTS,
     "driver-ethernet": ETHERNET_IMPORTS,
-    "driver-gpio": frozenset({
-        "kpi_IOLockAlloc",
-        "kpi_IOLockFree",
-        "kpi_IOLockLock",
-        "kpi_IOLockUnlock",
-        "kpi_IOService_disableInterrupt",
-        "kpi_IOService_enableInterrupt",
-        "kpi_IOService_registerInterrupt",
-        "kpi_IOService_unregisterInterrupt",
-    }),
+    "driver-gpio": GPIO_IMPORTS,
+    "driver-serial": SERIAL_IMPORTS,
     "driver-wifi": WIFI_BOOT_IMPORTS,
     "driver-rtc": RTC_IMPORTS,
     "driver-nvram": NVRAM_IMPORTS,
@@ -703,7 +735,7 @@ KERNEL_IMPORTS = {
 # their Rust APIs, while native callers can still select their other methods.
 STARTUP_OWNERS = (
     "driver-bluetooth", "driver-ethernet", "driver-gpio", "driver-nvram", "driver-power",
-    "driver-rtc", "driver-sensors", "kernel-keystore", "platform-bcm2712", "platform-rp1",
+    "driver-rtc", "driver-sensors", "driver-serial", "kernel-keystore", "platform-bcm2712", "platform-rp1",
 )
 
 
@@ -753,7 +785,7 @@ def build_rust_objects(
     """Link and inspect the Rust entry points used by this driver configuration."""
     crates = (
         "driver-audio", "driver-camera", "driver-display", "driver-gpu", "driver-hevc",
-        "driver-i2c", "driver-nvme", "driver-sdhci", "driver-serial", "driver-spi", "driver-storage",
+        "driver-i2c", "driver-nvme", "driver-sdhci", "driver-spi", "driver-storage",
         "driver-usb", "driver-wifi", "kernel-iokit", "kernel-runtime", "platform-mailbox",
     )
     # The native Wi-Fi and diagnostic builds use different subsets of the ABI.
@@ -926,7 +958,7 @@ def main() -> None:
     # Fit the drivers in the fixed image budget. Header and discovery code
     # use -Oz, the V3D queue and service use -Os, and block I/O keeps -O2.
     compact = {
-        "header.cpp", "pl011.cpp", "boot_device.cpp", "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
+        "header.cpp", "boot_device.cpp", "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
         "vc_mailbox.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
         "pwrbtn_bcm2712.cpp", "smc_pi5.cpp",

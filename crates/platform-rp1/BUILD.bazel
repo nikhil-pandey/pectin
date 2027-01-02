@@ -40,6 +40,7 @@ rust_library(
     edition = "2024",
     visibility = [
         "//crates/driver-gpio:__pkg__",
+        "//crates/driver-serial:__pkg__",
         "//crates/kernel-runtime:__pkg__",
     ],
     deps = RP1_DRIVER_DEPS,

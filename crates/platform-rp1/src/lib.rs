@@ -31,5 +31,6 @@ mod service;
 
 #[cfg(target_os = "none")]
 pub use controller::{acknowledge, route};
+pub use firmware::header::uart_pins;
 #[cfg(target_os = "none")]
 pub use service::{base, initialize, provider};
