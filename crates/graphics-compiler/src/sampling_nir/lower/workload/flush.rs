@@ -1,16 +1,9 @@
 //! Assemble deferred imageblock stores and compare complete lowering on
 //! a private clone, including cleanup and partial failures.
-use super::{Def, Fixture, OfflineDevice, Ptr, pectin_texture_fixture_shader};
+use super::{Fixture, OfflineDevice};
 use crate::coarsen_ffi::passes::workload::Config;
-use crate::sampling_nir::fixture::{MESA_SLICE_FORMATS, pectin_fixture_clone};
+use crate::sampling_nir::fixture::MESA_SLICE_FORMATS;
 use crate::texture::format;
-use core::ptr;
-
-// SAFETY: compiler_abi.c sets the workgroup size before emitting the group ID
-// in the fixture's live compute shader.
-unsafe extern "C" {
-    fn pectin_fixture_imageblock_setup<'a>(builder: Ptr, shared: u32, physical: u32) -> Def<'a>;
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Source {
@@ -44,10 +37,9 @@ struct Probe<'a> {
 impl Probe<'_> {
     fn shader(&self) -> Fixture {
         let region = self.region;
-        let fixture = Fixture::new(c"imageblock", false);
+        let fixture = Fixture::compute(c"imageblock", 4096, region.physical);
         let b = fixture.alu();
-        // SAFETY: Configure the new compute shader before any instructions.
-        let wg = unsafe { pectin_fixture_imageblock_setup(b.nir, 4096, region.physical) };
+        let wg = b.load_workgroup_id();
         let x = b.channel(wg, 0);
         let y = b.channel(wg, 1);
         let dynamic = region.source == DynamicAll;
@@ -85,8 +77,7 @@ impl Probe<'_> {
     fn compare(&self) -> usize {
         let r = self.region;
         let original = self.shader();
-        // SAFETY: Clone the complete shader before either lowering pass.
-        let port = unsafe { pectin_fixture_clone(original.nir) };
+        let port = original.duplicate();
         let config = Config {
             key: self.key,
             physical: r.physical,
@@ -96,8 +87,8 @@ impl Probe<'_> {
         // SAFETY: These are distinct complete compute shaders, each with
         // only the synthetic image stores and private job storage.
         let (before, after) = unsafe {
-            let a = pectin_texture_fixture_shader(original.nir, ptr::null());
-            let b = pectin_texture_fixture_shader(port.nir, ptr::null());
+            let a = original.shader(None);
+            let b = port.shader(None);
             (config.lower(a, false), config.lower(b, true))
         };
         let a = original.serialize(None);

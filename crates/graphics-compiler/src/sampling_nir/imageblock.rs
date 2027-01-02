@@ -92,6 +92,46 @@ impl<'a> Alu<'a> {
         }
     }
 
+    #[cfg(any(native_coarsen_test, native_variant_test))]
+    pub(super) fn local_array(self, count: u32) -> Ptr {
+        // SAFETY: compiler/glsl_types.h declares a borrowed type singleton.
+        unsafe extern "C" {
+            fn glsl_array_type(element: *const c_void, count: u32, stride: u32) -> *const c_void;
+        }
+        // SAFETY: The compute fixture owns the GLSL type table. The array
+        // belongs to the same implementation as its indexing instructions.
+        let array = unsafe {
+            let ty = glsl_array_type((&raw const glsl_type_builtin_uint).cast(), count, 0);
+            nir_local_variable_create(self.implementation(), ty, c"array".as_ptr())
+        };
+        assert!(!array.is_null());
+        array
+    }
+
+    #[cfg(native_variant_test)]
+    pub(crate) fn fixture_load_shared(
+        self,
+        count: u32,
+        bits: u32,
+        address: Def<'a>,
+        base: i32,
+        align_mul: u32,
+        align_offset: u32,
+    ) -> Def<'a> {
+        assert!((1..=4).contains(&count) && matches!(bits, 16 | 32));
+        assert!(align_mul.is_power_of_two() && align_offset < align_mul);
+        let indices = SharedIndices {
+            _reserved: 0,
+            base,
+            access: 0,
+            align_mul,
+            align_offset,
+        };
+        // SAFETY: Retain the probe's raw lane widths, base and alignment.
+        unsafe { pectin_ib_load(self.nir, count, bits, address, indices) }
+            .expect("Mesa returned null for fixture shared load")
+    }
+
     pub(super) fn widen(self, value: Def<'a>, float: bool) -> Def<'a> {
         let convert = if float {
             pectin_ib_f2f32

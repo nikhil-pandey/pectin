@@ -80,53 +80,45 @@ use Context::*;
 use Shape::*;
 
 fn condition(b: Alu<'_>, kind: Condition) -> Pred<'_> {
-    // SAFETY: The compute builder owns these system values. Each scalar
-    // comparison and cast takes 32-bit inputs belonging to this shader.
-    unsafe {
-        let tid = b.local_index();
-        let lid = pectin_fixture_local_id(b.nir);
-        let x = b.channel(lid, 0);
-        let y = b.channel(lid, 1);
-        let z = b.channel(lid, 2);
-        let value = match kind {
-            Index => tid,
-            Reverse => return pectin_fixture_eq(b.nir, b.imm_int(0), tid),
-            NotEqual => return pectin_fixture_ne_zero(b.nir, tid),
-            Invert => return b.inot(pectin_fixture_ne_zero(b.nir, tid)),
-            LocalX => x,
-            LocalY => y,
-            XyOr => b.bit_or(x, y),
-            YxOr => b.bit_or(y, x),
-            XyzOr => b.bit_or(b.bit_or(x, y), z),
-            ZyxOr => b.bit_or(z, b.bit_or(y, x)),
-            Scaled => b.iadd(x, b.imul(y, b.imm_int(64))),
-            ReverseMul => b.iadd(b.imul(b.imm_int(3), y), x),
-            ScaleZero => b.iadd(x, b.imul(y, b.imm_int(0))),
-            Scale65 => b.iadd(x, b.imul(y, b.imm_int(65))),
-            Shift => b.iadd(x, b.ishl_imm(y, 6)),
-            Shift7 => b.iadd(x, b.ishl_imm(y, 7)),
-            XyAnd => return b.iand(b.ieq_imm(x, 0), b.inot(pectin_fixture_ne_zero(b.nir, y))),
-            YxNe => {
-                return b.ior(
-                    pectin_fixture_ne_zero(b.nir, y),
-                    pectin_fixture_ne_zero(b.nir, x),
-                );
-            }
-            SameAxis => return b.iand(b.ieq_imm(x, 0), b.ieq_imm(x, 0)),
-            Swizzle => b.channel(b.vec4(z, x, tid, y), 2),
-            Cast8 => pectin_fixture_u8_to_u32(b.nir, tid),
-            Cast16 => pectin_fixture_i16_to_i32(b.nir, b.bit_or(x, y)),
-            Deep => (0..14).fold(tid, |value, _| b.mov(value)),
-            Nonzero => return b.ieq_imm(tid, 1),
-            Uniform => b.channel(pectin_fixture_group_id(b.nir), 0),
-        };
-        b.ieq_imm(value, 0)
-    }
+    let tid = b.local_index();
+    let lid = b.load_local_invocation_id();
+    let x = b.channel(lid, 0);
+    let y = b.channel(lid, 1);
+    let z = b.channel(lid, 2);
+    let value = match kind {
+        Index => tid,
+        Reverse => return b.ieq(b.imm_int(0), tid),
+        NotEqual => return b.ine_imm(tid, 0),
+        Invert => return b.inot(b.ine_imm(tid, 0)),
+        LocalX => x,
+        LocalY => y,
+        XyOr => b.bit_or(x, y),
+        YxOr => b.bit_or(y, x),
+        XyzOr => b.bit_or(b.bit_or(x, y), z),
+        ZyxOr => b.bit_or(z, b.bit_or(y, x)),
+        Scaled => b.iadd(x, b.imul(y, b.imm_int(64))),
+        ReverseMul => b.iadd(b.imul(b.imm_int(3), y), x),
+        ScaleZero => b.iadd(x, b.imul(y, b.imm_int(0))),
+        Scale65 => b.iadd(x, b.imul(y, b.imm_int(65))),
+        Shift => b.iadd(x, b.ishl_imm(y, 6)),
+        Shift7 => b.iadd(x, b.ishl_imm(y, 7)),
+        XyAnd => return b.iand(b.ieq_imm(x, 0), b.inot(b.ine_imm(y, 0))),
+        YxNe => {
+            return b.ior(b.ine_imm(y, 0), b.ine_imm(x, 0));
+        }
+        SameAxis => return b.iand(b.ieq_imm(x, 0), b.ieq_imm(x, 0)),
+        Swizzle => b.channel(b.vec4(z, x, tid, y), 2),
+        Cast8 => b.widen(b.u2u8(tid), false),
+        Cast16 => b.i2i32(b.i2i16(b.bit_or(x, y))),
+        Deep => (0..14).fold(tid, |value, _| b.mov(value)),
+        Nonzero => return b.ieq_imm(tid, 1),
+        Uniform => b.channel(b.load_workgroup_id(), 0),
+    };
+    b.ieq_imm(value, 0)
 }
 
 fn side_effect<'a>(b: Alu<'a>, value: Def<'a>) {
-    // SAFETY: Both inputs are 32-bit scalars. Offset zero is word aligned.
-    unsafe { pectin_fixture_store_shared(b.nir, value, b.imm_int(0)) }
+    b.store_shared(value, b.imm_int(0), 0, 4, 0, 1);
 }
 
 struct Probe {
@@ -144,31 +136,27 @@ impl Probe {
         } else {
             b.imm_int(2)
         };
-        // SAFETY: All five inputs to the subpass store are emitted in this
-        // shader. The destination and origin are four-component vectors.
-        unsafe {
-            if shape == IndirectInside {
-                slot = b.local_index();
-            }
-            let wg = pectin_fixture_group_id(b.nir);
-            let dst = b.vec4(
-                b.channel(wg, 0),
-                b.channel(wg, 1),
-                b.imm_int(8),
-                b.imm_int(5),
-            );
-            b.imageblock_store(
-                [
-                    slot,
-                    dst,
-                    b.imm_int(4),
-                    b.imm_ivec4(2, 3, 0, 0),
-                    b.imm_int(1),
-                ],
-                self.format,
-                shape == Parallel,
-            );
+        if shape == IndirectInside {
+            slot = b.local_index();
         }
+        let wg = b.load_workgroup_id();
+        let dst = b.vec4(
+            b.channel(wg, 0),
+            b.channel(wg, 1),
+            b.imm_int(8),
+            b.imm_int(5),
+        );
+        b.imageblock_store(
+            [
+                slot,
+                dst,
+                b.imm_int(4),
+                b.imm_ivec4(2, 3, 0, 0),
+                b.imm_int(1),
+            ],
+            self.format,
+            shape == Parallel,
+        );
     }
 
     fn guarded<'a>(&self, b: Alu<'a>, test: Pred<'a>, base: Def<'a>, shape: Shape) {
@@ -182,7 +170,7 @@ impl Probe {
         // The non-escaping alternative always uses the dominating base.
         unsafe {
             if shape == UniformOuter {
-                let group = pectin_fixture_group_id(b.nir);
+                let group = b.load_workgroup_id();
                 nir_push_if(b.nir, b.ieq_imm(b.channel(group, 1), 0));
             }
             if shape == InLoop {
@@ -200,7 +188,7 @@ impl Probe {
                 nir_push_if(b.nir, b.ieq_imm(base, 0));
             }
             if shape == BarrierInside {
-                pectin_fixture_barrier(b.nir);
+                b.shared_barrier(true);
             }
             if shape == LoopInside {
                 nir_push_loop(b.nir);
@@ -224,7 +212,7 @@ impl Probe {
             nir_pop_if(b.nir, guard);
             if let Some(other) = other {
                 let merged = nir_if_phi(b.nir, other, base);
-                pectin_fixture_barrier(b.nir);
+                b.shared_barrier(true);
                 side_effect(b, merged);
             }
             if let Some(out) = out {
@@ -246,22 +234,21 @@ impl Probe {
 
     fn shader(&self, shared: u32) -> Fixture {
         let fixture = Fixture::new(c"hoist", false);
+        fixture.set_shared(shared);
         let b = fixture.alu();
-        // SAFETY: Set the initial size on a fresh compute shader. All
-        // control flow is closed before any trailing operation or return.
+        // SAFETY: Close all control flow before a trailing return.
         unsafe {
-            pectin_fixture_shared(b.nir, shared);
             let test = condition(b, self.kind);
             let base = b.local_index();
             if self.context == PreBarrier {
-                pectin_fixture_barrier(b.nir);
+                b.shared_barrier(true);
             }
             self.guarded(b, test, base, self.shape);
             if self.shape == Repeated {
                 self.guarded(b, test, base, SideEffect);
             }
             match self.context {
-                PostBarrier => pectin_fixture_barrier(b.nir),
+                PostBarrier => b.shared_barrier(true),
                 PostMemory => side_effect(b, b.imm_int(4)),
                 PostReturn => pectin_ib_jump(b.nir, Jump::Return),
                 NextFlush => self.flush(b, Simple, base),
@@ -274,9 +261,7 @@ impl Probe {
 
     fn compare(&self, shared: u32) -> usize {
         let original = self.shader(shared);
-        // SAFETY: No borrows of individual instructions remain. Clone the
-        // entire input before validating or transforming either copy.
-        let port = unsafe { pectin_fixture_clone(original.nir) };
+        let port = original.duplicate();
         // SAFETY: Both owned clones have distinct storage and identical
         // live five-source stores. No handle survives cleanup.
         unsafe {
@@ -297,7 +282,8 @@ impl Probe {
             for fixture in [&original, &port] {
                 let mut predecessors = 0;
                 // SAFETY: This only reads the validated shader's first phi.
-                let live = unsafe { pectin_fixture_merge_sources(fixture.nir, &mut predecessors) };
+                let live =
+                    unsafe { pectin_fixture_merge_sources(fixture.alu().nir, &mut predecessors) };
                 if predecessors != 2 || live != 2 {
                     eprintln!(
                         "invalid imageblock merge kind={kind} shape={shape} context={context}"
@@ -306,13 +292,7 @@ impl Probe {
                 }
             }
         }
-        // SAFETY: Both fixture builders still own their shaders.
-        let (left, right) = unsafe {
-            (
-                pectin_fixture_shared_size(original.nir),
-                pectin_fixture_shared_size(port.nir),
-            )
-        };
+        let (left, right) = (original.shared(), port.shared());
         let a = original.serialize(None);
         let b = port.serialize(None);
         if a != b || left != right {

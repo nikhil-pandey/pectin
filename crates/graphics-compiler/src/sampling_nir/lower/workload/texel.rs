@@ -1,20 +1,11 @@
 //! Compare linked fetches, stores and queries and the direct imageblock store.
 use super::super::{Lower, visit};
 use super::{Alu, Builder, Def, Fixture, OfflineDevice, Ptr, Shape, Texture, shapes};
-use crate::{
-    nir_ffi::Pass,
-    texture::format::{
-        self, Format,
-        reference::{Memory, texel_type},
-    },
+use crate::texture::format::{
+    self, Format,
+    reference::{Memory, texel_type},
 };
-use core::{cell::Cell, ffi::CStr, mem::MaybeUninit, ptr};
-
-// SAFETY: The native fixture retains all builder, shader and cursor storage.
-// Its instruction handles are valid until removal or shader destruction.
-unsafe extern "C" {
-    pub(super) fn pectin_texture_fixture_begin(nir: Ptr, pass: &mut MaybeUninit<Pass<'_>>);
-}
+use core::{cell::Cell, ffi::CStr, ptr};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Operation {
@@ -206,15 +197,11 @@ impl Probe {
             }
         } else {
             let inputs = self.insert(b.alu, lod);
-            let mut pass = MaybeUninit::uninit();
             // SAFETY: The pass borrows the fixture's private stationary cursor
             // and shader storage. Visit only linked instructions. The
             // reference replaces exactly the one we just inserted.
             let changed = unsafe {
-                pectin_texture_fixture_begin(b.nir, &mut pass);
-                let pass = pass.assume_init();
-                let alu = pass.alu;
-                pass.run(|instr| {
+                fixture.run(|alu, instr| {
                     if actual {
                         return visit(&ctx, alu, instr);
                     }

@@ -1,32 +1,7 @@
 //! Workgroup, placement, shared-memory and texture inputs for variant comparison.
-use super::{Counts, Ptr, VariantKey, format};
-use crate::sampling_nir::Def;
-use crate::sampling_nir::fixture::workgroup::{Scenario, pectin_fixture_load_ubo};
+use super::{Counts, VariantKey, format};
+use crate::sampling_nir::fixture::workgroup::Scenario;
 use crate::sampling_nir::fixture::{Fixture, Texture};
-
-// SAFETY: These are inline Mesa operations from compiler_abi.c. The
-// adapter checks operand tags and parameter layout against the headers.
-unsafe extern "C" {
-    fn pectin_variant_store(b: Ptr, value: Def<'_>, index: Def<'_>, address: Def<'_>, mask: u32);
-    fn pectin_variant_read<'a>(
-        b: Ptr,
-        count: u32,
-        bits: u32,
-        address: Def<'a>,
-        base: u32,
-        alignment: u32,
-        offset: u32,
-    ) -> Def<'a>;
-    fn pectin_variant_write(
-        b: Ptr,
-        value: Def<'_>,
-        address: Def<'_>,
-        base: u32,
-        alignment: u32,
-        offset: u32,
-        mask: u32,
-    );
-}
 
 const LOCAL: [u32; 3] = [64, 1, 1];
 
@@ -78,18 +53,9 @@ impl Counts {
             for offset in -68..136 {
                 let fixture = shader();
                 let b = fixture.alu();
-                // SAFETY: The offset intentionally straddles parameter
-                // boundaries. Keep the load live with a matching SSBO store.
-                unsafe {
-                    let v = pectin_fixture_load_ubo(
-                        b.nir,
-                        width,
-                        b.imm_int(31),
-                        b.imm_int(4384 + offset),
-                        1,
-                    );
-                    pectin_variant_store(b.nir, v, b.imm_int(1), b.imm_int(0), (1 << width) - 1);
-                }
+                // Keep the load live across parameter boundaries with a matching store.
+                let v = b.fixture_ubo(width, b.imm_int(31), b.imm_int(4384 + offset), 1);
+                b.fixture_store(v, b.imm_int(1), b.imm_int(0), (1 << width) - 1);
                 let template = fixture.shader(Some(c"before placement"));
                 self.check(template, &mut VariantKey::fixture(LOCAL), width, true);
                 self.offsets += 1;
@@ -105,17 +71,11 @@ impl Counts {
                         for base in [0, 2] {
                             for mask in 1..(1 << count) {
                                 let fixture = shader();
-                                let b = fixture.nir;
-                                // SAFETY: All operands are in the same shader.
-                                // The offset is less than its power-of-two
-                                // alignment and mask selects live components.
-                                unsafe {
-                                    let p = fixture.alu().local_index();
-                                    let v = pectin_variant_read(
-                                        b, count, bits, p, base, alignment, offset,
-                                    );
-                                    pectin_variant_write(b, v, p, base, alignment, offset, mask);
-                                }
+                                let b = fixture.alu();
+                                let p = b.local_index();
+                                let v =
+                                    b.fixture_load_shared(count, bits, p, base, alignment, offset);
+                                b.store_shared(v, p, base, alignment, offset, mask);
                                 let template = fixture.shader(Some(c"before packing"));
                                 self.check(template, &mut VariantKey::fixture(LOCAL), count, false);
                                 self.packed += 1;
@@ -149,10 +109,7 @@ impl Counts {
             tex.source(0, b.imm_ivec2(0, 0));
             tex.source(5, b.imm_int(0));
             let value = tex.insert(4);
-            // SAFETY: Write all four components of this 2D float32 texel.
-            unsafe {
-                pectin_variant_write(b.nir, value, b.imm_int(0), 0, 16, 0, 15);
-            }
+            b.store_shared(value, b.imm_int(0), 0, 16, 0, 15);
             key.raster_reads = raster << 3;
             self.check(fixture.shader(None), &mut key, raster, false);
         }

@@ -189,6 +189,32 @@ inline! {
     fsub_imm(x: f64, y: Def<'a>) -> Def;
 }
 
+#[cfg(any(native_texture_test, native_coarsen_test, native_variant_test))]
+inline! {
+    load_local_invocation_id() -> Def;
+    load_workgroup_id() -> Def;
+    ine_imm(x: Def<'a>, y: u64) -> Pred;
+}
+
+#[cfg(native_texture_test)]
+inline! {
+    ieq(x: Def<'a>, y: Def<'a>) -> Pred;
+    i2i16(x: Def<'a>) -> Def;
+    i2i32(x: Def<'a>) -> Def;
+    u2u8(x: Def<'a>) -> Def;
+}
+
+#[cfg(any(native_coarsen_test, native_variant_test))]
+inline! {
+    load_global_invocation_id(bits: u32) -> Def;
+    load_workgroup_size() -> Def;
+    load_num_workgroups() -> Def;
+    load_subgroup_id() -> Def;
+    load_num_subgroups() -> Def;
+    uge_imm(x: Def<'a>, y: u64) -> Pred;
+    u2u16(x: Def<'a>) -> Def;
+}
+
 macro_rules! convert {
     ($($name:ident),* $(,)?) => {
         impl<'a> Alu<'a> {
@@ -348,6 +374,37 @@ impl<'a> Alu<'a> {
         // offsets below that alignment. Both operands are live in this shader.
         unsafe { pectin_sample_ubo(self, words, 32, index, address, indices) }
             .expect("Mesa returned null for UBO load")
+    }
+
+    #[cfg(any(native_coarsen_test, native_variant_test))]
+    pub(crate) fn fixture_ubo(
+        self,
+        words: u32,
+        index: Def<'a>,
+        address: Def<'a>,
+        align_mul: u32,
+    ) -> Def<'a> {
+        // Placement probes deliberately extend across parameter boundaries.
+        assert!((1..=16).contains(&words) && align_mul.is_power_of_two());
+        let indices = Ubo {
+            align_mul,
+            range: 4 * words,
+            ..Ubo::default()
+        };
+        // SAFETY: Keep the original finite range and full vector width.
+        unsafe { pectin_sample_ubo(self, words, 32, index, address, indices) }
+            .expect("Mesa returned null for fixture UBO load")
+    }
+
+    #[cfg(native_variant_test)]
+    pub(crate) fn fixture_store(self, value: Def<'a>, index: Def<'a>, address: Def<'a>, mask: u32) {
+        let indices = Store {
+            write_mask: mask,
+            align_mul: 4,
+            ..Store::default()
+        };
+        // SAFETY: Store the live UBO value unchanged with the probe's word mask.
+        unsafe { pectin_sample_store(self, value, index, address, indices) };
     }
 
     pub(super) fn ssbo(

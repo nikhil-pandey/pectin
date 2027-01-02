@@ -21,72 +21,17 @@ use core::mem::MaybeUninit;
 
 type Ptr = *mut c_void;
 
-#[repr(C)]
-struct Function {
-    _header: [MaybeUninit<u64>; 6],
-    implementation: Ptr,
-    _flags: [MaybeUninit<u64>; 6],
-}
-
-const _: () = {
-    assert!(size_of::<Function>() == 104 && align_of::<Function>() == 8);
-    assert!(core::mem::offset_of!(Function, implementation) == 48);
-};
-
-// SAFETY: compiler_abi.c verifies the function layout and provides the
-// addresses of the pinned Mesa inline iterators.
-unsafe extern "C" {
-    safe static pectin_sample_inline_foreach_function_with_impl_first:
-        unsafe extern "C" fn(Ptr) -> *mut Function;
-    safe static pectin_sample_inline_foreach_function_with_impl_next:
-        unsafe extern "C" fn(&mut *mut Function) -> Ptr;
-    safe static pectin_sample_inline_start_block: unsafe extern "C" fn(Ptr) -> Ptr;
-    safe static pectin_sample_inline_block_first_instr: unsafe extern "C" fn(Ptr) -> Ptr;
-    safe static pectin_sample_inline_instr_next: unsafe extern "C" fn(Ptr) -> Ptr;
-    fn nir_block_cf_tree_next(block: Ptr) -> Ptr;
-}
-
 /// # Safety
 /// Supply a live materialized shader. Keep all of its functions and
 /// instruction lists unchanged until the synchronous scan returns.
 pub(crate) unsafe fn scan(shader: Ptr, capacity: Option<u32>) -> Usage {
-    let mut function: *mut Function = core::ptr::null_mut();
-    let mut block: Ptr = core::ptr::null_mut();
-    let mut instr: Ptr = core::ptr::null_mut();
-    let instructions = core::iter::from_fn(move || {
-        // SAFETY: These iterators skip declarations and preserve Mesa's
-        // control-flow order. No node is mutated during the read-only scan.
-        unsafe {
-            loop {
-                while !instr.is_null() {
-                    let current = instr;
-                    instr = pectin_sample_inline_instr_next(current);
-                    if instruction::tag(current) == instruction::TEXTURE {
-                        return Some(instruction::Texture::new(current).fields().decode());
-                    }
-                }
-                if !block.is_null() {
-                    block = nir_block_cf_tree_next(block);
-                }
-                if block.is_null() {
-                    let implementation = if function.is_null() {
-                        function = pectin_sample_inline_foreach_function_with_impl_first(shader);
-                        if function.is_null() {
-                            return None;
-                        }
-                        (*function).implementation
-                    } else {
-                        pectin_sample_inline_foreach_function_with_impl_next(&mut function)
-                    };
-                    if implementation.is_null() {
-                        return None;
-                    }
-                    block = pectin_sample_inline_start_block(implementation);
-                }
-                instr = pectin_sample_inline_block_first_instr(block);
-            }
-        }
-    });
+    // SAFETY: The caller retains every function and linked instruction.
+    let instructions = unsafe {
+        crate::nir_ffi::functions(shader)
+            .flat_map(|implementation| crate::nir_ffi::instructions(implementation))
+            .filter(|&instr| instruction::tag(instr) == instruction::TEXTURE)
+            .map(|instr| instruction::Texture::new(instr).fields().decode())
+    };
     tmu::scan(capacity, instructions)
 }
 

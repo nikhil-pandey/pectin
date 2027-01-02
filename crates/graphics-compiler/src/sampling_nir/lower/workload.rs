@@ -1,9 +1,7 @@
 //! Synthetic, pre-optimization memory texture shaders on one offline device.
-//! Mesa owns the shader, its linked instructions and the pass cursor.
+//! Rust owns the builder and the root of each linked Mesa shader.
 use super::{Alu, Builder, Def, Ptr};
-use crate::sampling_nir::fixture::{
-    Fixture, Texture, pectin_fixture_device, pectin_texture_fixture_shader,
-};
+use crate::sampling_nir::fixture::{Fixture, Texture, pectin_fixture_device};
 use core::ffi::{CStr, c_char};
 use pectin_graphics_v3d::compiler::OfflineDevice;
 

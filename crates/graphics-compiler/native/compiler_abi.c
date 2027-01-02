@@ -470,6 +470,31 @@ SAMPLE_INLINE(foreach_function_with_impl_next);
 SAMPLE_INLINE(start_block);
 SAMPLE_INLINE(block_first_instr);
 SAMPLE_INLINE(instr_next);
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
+SAMPLE_INLINE(validate_shader);
+SAMPLE_INLINE(load_local_invocation_id);
+SAMPLE_INLINE(load_workgroup_id);
+SAMPLE_INLINE(ine_imm);
+#endif
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST)
+SAMPLE_INLINE(builder_create);
+SAMPLE_INLINE(shader_get_entrypoint);
+#endif
+#ifdef PECTIN_TEXTURE_TEST
+SAMPLE_INLINE(ieq);
+SAMPLE_INLINE(i2i16);
+SAMPLE_INLINE(i2i32);
+#endif
+#if defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
+SAMPLE_INLINE(load_global_invocation_id);
+SAMPLE_INLINE(load_workgroup_size);
+SAMPLE_INLINE(load_num_workgroups);
+SAMPLE_INLINE(load_subgroup_id);
+SAMPLE_INLINE(load_num_subgroups);
+SAMPLE_INLINE(load_array_var);
+SAMPLE_INLINE(store_array_var);
+SAMPLE_INLINE(uge_imm);
+#endif
 #undef SAMPLE_INLINE
 
 typedef struct _nir_load_tlb_color_brcm_indices sample_tile;
@@ -597,64 +622,17 @@ const uint32_t pectin_texture_image_store = nir_intrinsic_image_store;
 #include "nir_pass.h"
 
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-/* Keep Mesa's inline builders, shader ownership and cursor storage here.
- * The Rust workload supplies the operands and compares serialized graphs. */
-struct pectin_texture_fixture {
-   nir_builder builder;
-   struct pectin_nir_cursor cursor;
-};
-
+_Static_assert(sizeof(nir_shader) >= 384 && _Alignof(nir_shader) == 8 &&
+               offsetof(nir_shader, info.shared_size) == 364 && sizeof(((nir_shader *)0)->info.shared_size) == 4 &&
+               offsetof(nir_shader, info.workgroup_size) == 376 && sizeof(((nir_shader *)0)->info.workgroup_size) == 6,
+               "fixture compute metadata");
+_Static_assert(sizeof(nir_metadata) == 4 && nir_metadata_none == 0, "fixture progress");
 _Static_assert(GLSL_SAMPLER_DIM_MS == 8 && nir_type_float16 == 144 && nir_texop_texture_samples == 12,
                "TMU probe fields");
-
-nir_builder *
-pectin_texture_fixture_create(const char *name, bool fragment)
-{
-   struct pectin_texture_fixture *fixture = calloc(1, sizeof(*fixture));
-   if (!fixture)
-      abort();
-   fixture->builder = nir_builder_init_simple_shader(fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_COMPUTE,
-                                                      mf_nir_options(&g_dev), "%s", name);
-   return &fixture->builder;
-}
-
-nir_shader *
-pectin_texture_fixture_shader(nir_builder *b, const char *label)
-{
-   if (label)
-      nir_validate_shader(b->shader, label);
-   return b->shader;
-}
-
-void
-pectin_texture_fixture_destroy(nir_builder *b)
-{
-   ralloc_free(b->shader);
-   free(b);
-}
 
 #ifdef PECTIN_TEXTURE_TEST
 __typeof__(&nir_undef) const pectin_fixture_undef = nir_undef;
 #endif
-
-/* These probes call nir_shader_instructions_pass directly, outside the
- * NIR_PASS debug envelope. Unsupported inputs are part of TMU dispatch. */
-static bool
-texture_fixture_finish(struct pectin_nir_cursor *cursor)
-{
-   return cursor->progress;
-}
-
-void
-pectin_texture_fixture_begin(nir_builder *b, struct pectin_nir_pass *pass)
-{
-   struct pectin_texture_fixture *fixture = (struct pectin_texture_fixture *)b;
-   static const struct pectin_nir_ops ops = {
-      .next = pectin_nir_next, .finish = texture_fixture_finish,
-   };
-   fixture->cursor = (struct pectin_nir_cursor){.shader = b->shader, .preserved = nir_metadata_none};
-   *pass = (struct pectin_nir_pass){&fixture->cursor, &ops, &fixture->cursor.builder, NULL};
-}
 #endif
 
 /* ---- Parallel workgroup imageblock slice flush ----------------------------
@@ -689,22 +667,22 @@ emit_wg_shared_barrier(nir_builder *b)
 #include "mfcs_hoist.h"
 
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-/* Mesa inline builders and shader fields used by the offline compute probes. */
-nir_def *pectin_fixture_local_id(nir_builder *b) { return nir_load_local_invocation_id(b); }
-nir_def *pectin_fixture_group_id(nir_builder *b) { return nir_load_workgroup_id(b); }
-void pectin_fixture_barrier(nir_builder *b) { emit_wg_shared_barrier(b); }
-void pectin_fixture_shared(nir_builder *b, uint32_t size) { b->shader->info.shared_size = size; }
-uint32_t pectin_fixture_shared_size(nir_builder *b) { return b->shader->info.shared_size; }
-nir_def *pectin_fixture_eq(nir_builder *b, nir_def *x, nir_def *y) { return nir_ieq(b, x, y); }
-nir_def *pectin_fixture_ne_zero(nir_builder *b, nir_def *x) { return nir_ine_imm(b, x, 0); }
-nir_def *pectin_fixture_u8_to_u32(nir_builder *b, nir_def *x) { return nir_u2u32(b, nir_u2u8(b, x)); }
-nir_def *pectin_fixture_i16_to_i32(nir_builder *b, nir_def *x) { return nir_i2i32(b, nir_i2i16(b, x)); }
-
-void
-pectin_fixture_store_shared(nir_builder *b, nir_def *value, nir_def *address)
-{
-   nir_store_shared(b, value, address, .align_mul = 4, .write_mask = 1);
-}
+/* Generated Mesa operands for the independent compute probes. */
+typedef struct _nir_barrier_indices fixture_barrier;
+typedef struct _nir_store_shared_indices fixture_store;
+_Static_assert(sizeof(fixture_barrier) == 20 && _Alignof(fixture_barrier) == 4 &&
+               offsetof(fixture_barrier, _) == 0 && offsetof(fixture_barrier, execution_scope) == 4 &&
+               offsetof(fixture_barrier, memory_scope) == 8 && offsetof(fixture_barrier, memory_semantics) == 12 &&
+               offsetof(fixture_barrier, memory_modes) == 16, "workgroup barrier");
+_Static_assert(SCOPE_NONE == 0 && SCOPE_WORKGROUP == 4 && NIR_MEMORY_ACQ_REL == 3 &&
+               nir_var_mem_shared == (1u << 24), "shared-memory scope and semantics");
+_Static_assert(sizeof(fixture_store) == 24 && _Alignof(fixture_store) == 4 &&
+               offsetof(fixture_store, _) == 0 && offsetof(fixture_store, base) == 4 &&
+               offsetof(fixture_store, access) == 8 && offsetof(fixture_store, write_mask) == 12 &&
+               offsetof(fixture_store, align_mul) == 16 && offsetof(fixture_store, align_offset) == 20,
+               "shared-memory store");
+__typeof__(&_nir_build_barrier) const pectin_fixture_barrier = _nir_build_barrier;
+__typeof__(&_nir_build_store_shared) const pectin_fixture_store_shared = _nir_build_store_shared;
 #endif
 
 #ifdef PECTIN_TEXTURE_TEST
@@ -830,17 +808,6 @@ pectin_fixture_job_free(void *job)
 #endif
 
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-nir_builder *
-pectin_fixture_clone(nir_builder *source)
-{
-   struct pectin_texture_fixture *fixture = calloc(1, sizeof(*fixture));
-   if (!fixture)
-      abort();
-   nir_shader *s = nir_shader_clone(NULL, source->shader);
-   fixture->builder = nir_builder_create(nir_shader_get_entrypoint(s));
-   return &fixture->builder;
-}
-
 /* Independent Mesa names for the sixteen AIR tags and the unsupported format. */
 const uint32_t pectin_fixture_slice_formats[] = {
    PIPE_FORMAT_R16_UINT, PIPE_FORMAT_R16G16_UINT, PIPE_FORMAT_R16G16B16_UINT, PIPE_FORMAT_R16G16B16A16_UINT,
@@ -850,21 +817,6 @@ const uint32_t pectin_fixture_slice_formats[] = {
    PIPE_FORMAT_R8G8B8A8_UNORM,
 };
 _Static_assert(sizeof(pectin_fixture_slice_formats) == 17 * sizeof(uint32_t), "imageblock fixture formats");
-
-void
-pectin_fixture_setup(nir_builder *b, unsigned shared, unsigned physical)
-{
-   b->shader->info.shared_size = shared;
-   b->shader->info.workgroup_size[0] = physical;
-   b->shader->info.workgroup_size[1] = b->shader->info.workgroup_size[2] = 1;
-}
-
-nir_def *
-pectin_fixture_imageblock_setup(nir_builder *b, unsigned shared, unsigned physical)
-{
-   pectin_fixture_setup(b, shared, physical);
-   return nir_load_workgroup_id(b);
-}
 
 void
 pectin_fixture_flush(void *job, const uint8_t *formats, unsigned width, unsigned base, unsigned pixel_bytes,
@@ -1038,51 +990,6 @@ pectin_fixture_workgroup(void)
 {
    return &wg_ops;
 }
-
-nir_def *
-pectin_fixture_load_ubo(nir_builder *b, unsigned width, nir_def *index, nir_def *address, unsigned alignment)
-{
-   return nir_load_ubo(b, width, 32, index, address, .align_mul = alignment, .range_base = 0, .range = 4 * width);
-}
-
-nir_def *pectin_fixture_global_id(nir_builder *b, unsigned bits) { return nir_load_global_invocation_id(b, bits); }
-nir_def *pectin_fixture_group_size(nir_builder *b) { return nir_load_workgroup_size(b); }
-nir_def *pectin_fixture_group_count(nir_builder *b) { return nir_load_num_workgroups(b); }
-nir_def *pectin_fixture_subgroup_id(nir_builder *b) { return nir_load_subgroup_id(b); }
-nir_def *pectin_fixture_subgroup_count(nir_builder *b) { return nir_load_num_subgroups(b); }
-nir_def *pectin_fixture_half(nir_builder *b, nir_def *x) { return nir_u2u16(b, x); }
-nir_def *pectin_fixture_uge_imm(nir_builder *b, nir_def *x, uint64_t y) { return nir_uge_imm(b, x, y); }
-
-void
-pectin_fixture_store_vector(nir_builder *b, nir_def *value, nir_def *address, unsigned alignment)
-{
-   nir_store_shared(b, value, address, .align_mul = alignment, .write_mask = nir_component_mask(value->num_components));
-}
-
-nir_variable *
-pectin_fixture_array(nir_builder *b, unsigned count)
-{
-   return nir_local_variable_create(b->impl, glsl_array_type(glsl_uint_type(), count, 0), "array");
-}
-
-void
-pectin_fixture_array_store(nir_builder *b, nir_variable *var, nir_def *index, nir_def *value)
-{
-   nir_store_array_var(b, var, index, value, 1);
-}
-
-nir_def *
-pectin_fixture_array_load(nir_builder *b, nir_variable *var, nir_def *index)
-{
-   return nir_load_array_var(b, var, index);
-}
-
-void
-pectin_fixture_memory_barrier(nir_builder *b)
-{
-   nir_barrier(b, .execution_scope = SCOPE_NONE, .memory_scope = SCOPE_WORKGROUP,
-               .memory_semantics = NIR_MEMORY_ACQ_REL, .memory_modes = nir_var_mem_shared);
-}
 #endif
 
 #ifdef PECTIN_COARSEN_TEST
@@ -1199,25 +1106,6 @@ pectin_variant_head(const struct mfcs_pipeline *p, uint32_t *count)
 _Static_assert(CS_PARAM_TG == 4384 && PIPE_FORMAT_R16G16_FLOAT == 54 && nir_type_float32 == 160,
                "threadgroup offsets and imageblock format");
 
-void
-pectin_variant_store(nir_builder *b, nir_def *value, nir_def *index, nir_def *address, unsigned mask)
-{
-   nir_store_ssbo(b, value, index, address, .align_mul = 4, .write_mask = mask);
-}
-
-nir_def *
-pectin_variant_read(nir_builder *b, unsigned count, unsigned bits, nir_def *address,
-                    unsigned base, unsigned alignment, unsigned offset)
-{
-   return nir_load_shared(b, count, bits, address, .base = base, .align_mul = alignment, .align_offset = offset);
-}
-
-void
-pectin_variant_write(nir_builder *b, nir_def *value, nir_def *address, unsigned base,
-                     unsigned alignment, unsigned offset, unsigned mask)
-{
-   nir_store_shared(b, value, address, .base = base, .align_mul = alignment, .align_offset = offset, .write_mask = mask);
-}
 #endif
 
 struct cs_shadow_ref {

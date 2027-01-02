@@ -2,7 +2,7 @@
 //! before V3D optimization. Based on test_coarsen_nir.c at 0a16c0d1.
 use super::{analysis::reference::Scan, passes::Ops};
 use crate::sampling_nir::fixture::{
-    pectin_fixture_clone, pectin_fixture_device,
+    pectin_fixture_device,
     workgroup::{Scenario, control},
 };
 use core::ffi::c_void;
@@ -19,8 +19,7 @@ unsafe extern "C" {
 
 fn compare(scenario: Scenario, variant: u32, size: [u32; 3]) -> usize {
     let original = scenario.shader(variant);
-    // SAFETY: Clone the complete template before either transformation.
-    let port = unsafe { pectin_fixture_clone(original.nir) };
+    let port = original.duplicate();
     let a = original.shader(None);
     let b = port.shader(None);
     {

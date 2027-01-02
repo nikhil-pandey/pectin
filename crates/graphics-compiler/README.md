@@ -56,7 +56,10 @@ units, fetch masks, loop divergence, diagnostics and cache hits for all 4,015
 It also checks 65,536 format masks. Its [reference cache](src/compiler_ffi/cache/reference.rs) follows
 the [original lookup and pass order](https://github.com/nikhil-pandey/pectin/blob/7f3d61e7/tests/graphics/variant_reference.inc).
 The [instruction visitors](src/coarsen_ffi/instructions/reference.rs) derive partial IDs, buffer placement and
-shared-memory packing from raw Mesa operands. Both paths use the same native builder and shader serializer.
+shared-memory packing from raw Mesa operands. The [Rust fixture](src/sampling_nir/fixture.rs) owns each
+Mesa shader and its builder, creates independent clones and serializes them before releasing their roots.
+The texture probes visit instructions directly and report progress for each function. They preserve
+the original successor before each rewrite, even when the visitor removes an instruction or splits a block.
 
 The [dispatch workload](src/compiler/parity.rs) runs in `:compiler_test`. It compares creation, variant lifetime,
 preparation and completion traces, resource binding and threadgroup storage with the

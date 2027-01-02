@@ -1,9 +1,6 @@
 //! Linked TMU selection, emitted instructions and cache masks on unmodified shaders.
 use super::super::{Lower, visit};
-use super::{
-    Alu, Builder, Def, Fixture, OfflineDevice, Ptr, Texture, pectin_texture_fixture_shader,
-    texel::pectin_texture_fixture_begin,
-};
+use super::{Alu, Builder, Def, Fixture, OfflineDevice, Ptr, Texture};
 use crate::sampling_nir::instruction;
 use crate::texture::{
     INLINE, Key, SLOTS, access, format,
@@ -13,7 +10,7 @@ use crate::texture::{
     },
 };
 use crate::tmu_ffi;
-use core::{cell::Cell, ffi::CStr, mem::MaybeUninit, ptr};
+use core::{cell::Cell, ffi::CStr, ptr};
 
 struct Input<'a> {
     probe: Probe,
@@ -233,7 +230,7 @@ fn build(probes: &[Probe], actual: bool) -> (Vec<u8>, State) {
         // SAFETY: Both read-only scans finish before lowering can change
         // the shader. No cursor outlives its borrowed instruction stream.
         unsafe {
-            let shader = pectin_texture_fixture_shader(fixture.nir, ptr::null());
+            let shader = fixture.shader(None);
             let resources = tmu_ffi::scan(shader, None);
             let units = tmu_ffi::scan(shader, Some(p.capacity));
             workload::combine(resources, units)
@@ -269,18 +266,14 @@ fn build(probes: &[Probe], actual: bool) -> (Vec<u8>, State) {
         size: state.error.len(),
         failed: Cell::new(false),
     };
-    let mut pass = MaybeUninit::uninit();
     // SAFETY: The pass consumes the private fixture cursor exactly once.
     // The reference visits only matching original inputs. Production uses
     // the disjoint unit and diagnostic arrays in state through completion.
     state.progress = unsafe {
-        pectin_texture_fixture_begin(fixture.nir, &mut pass);
-        let pass = pass.assume_init();
-        let alu = pass.alu;
         if actual {
-            pass.run(|instr| visit(&ctx, alu, instr))
+            fixture.run(|alu, instr| visit(&ctx, alu, instr))
         } else {
-            pass.run(|instr| {
+            fixture.run(|alu, instr| {
                 let Some(input) = inputs.iter().find(|input| input.instr == instr) else {
                     return false;
                 };

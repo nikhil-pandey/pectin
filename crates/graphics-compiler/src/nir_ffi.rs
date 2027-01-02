@@ -16,6 +16,82 @@ use core::ptr::NonNull;
 
 type Ptr = *mut c_void;
 
+#[repr(C)]
+struct Function {
+    _header: [MaybeUninit<u64>; 6],
+    implementation: Ptr,
+    _flags: [MaybeUninit<u64>; 6],
+}
+
+const _: () = {
+    assert!(size_of::<Function>() == 104 && align_of::<Function>() == 8);
+    assert!(offset_of!(Function, implementation) == 48);
+};
+
+// SAFETY: compiler_abi.c verifies the function layout and provides the
+// addresses of the pinned Mesa inline iterators.
+unsafe extern "C" {
+    safe static pectin_sample_inline_foreach_function_with_impl_first:
+        unsafe extern "C" fn(Ptr) -> *mut Function;
+    safe static pectin_sample_inline_foreach_function_with_impl_next:
+        unsafe extern "C" fn(&mut *mut Function) -> Ptr;
+    safe static pectin_sample_inline_start_block: unsafe extern "C" fn(Ptr) -> Ptr;
+    safe static pectin_sample_inline_block_first_instr: unsafe extern "C" fn(Ptr) -> Ptr;
+    safe static pectin_sample_inline_instr_next: unsafe extern "C" fn(Ptr) -> Ptr;
+    fn nir_block_cf_tree_next(block: Ptr) -> Ptr;
+}
+
+/// # Safety
+/// Retain the shader and all of its functions until the iterator is
+/// dropped. Keep their links and implementations stable.
+pub(crate) unsafe fn functions(shader: Ptr) -> impl Iterator<Item = Ptr> + Clone {
+    let mut function: *mut Function = core::ptr::null_mut();
+    let mut first = true;
+    core::iter::from_fn(move || {
+        // SAFETY: Mesa skips declarations and returns each implementation
+        // in list order. Its next operation requires a live previous entry.
+        unsafe {
+            if first {
+                first = false;
+                function = pectin_sample_inline_foreach_function_with_impl_first(shader);
+                return (!function.is_null()).then(|| (*function).implementation);
+            }
+            if function.is_null() {
+                return None;
+            }
+            NonNull::new(pectin_sample_inline_foreach_function_with_impl_next(
+                &mut function,
+            ))
+            .map(NonNull::as_ptr)
+        }
+    })
+}
+
+/// # Safety
+/// Keep the implementation alive. A visitor may remove the current
+/// instruction or split its block but must preserve the saved successors.
+pub(crate) unsafe fn instructions(implementation: Ptr) -> impl Iterator<Item = Ptr> + Clone {
+    // SAFETY: A materialized function always has a start block.
+    let mut block = unsafe { pectin_sample_inline_start_block(implementation) };
+    let mut instr: Ptr = core::ptr::null_mut();
+    core::iter::from_fn(move || {
+        // SAFETY: Save the next block before entering this one and the
+        // next instruction before yielding. Empty blocks are skipped.
+        unsafe {
+            while instr.is_null() {
+                if block.is_null() {
+                    return None;
+                }
+                instr = pectin_sample_inline_block_first_instr(block);
+                block = nir_block_cf_tree_next(block);
+            }
+            let current = instr;
+            instr = pectin_sample_inline_instr_next(current);
+            Some(current)
+        }
+    })
+}
+
 #[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
