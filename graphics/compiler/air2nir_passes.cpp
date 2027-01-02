@@ -58,6 +58,46 @@
 #include "llvm/Transforms/Scalar/SimplifyCFG.h"
 #include "llvm/Transforms/Utils/LowerSwitch.h"
 
+/* Check the stable LLVM-C discriminants used by llvm/ir.rs against the
+ * specific LLVM linked into each slice of the driver. */
+static_assert(sizeof(LLVMTypeKind) == 4 && LLVMVoidTypeKind == 0 &&
+               LLVMHalfTypeKind == 1 && LLVMFloatTypeKind == 2 &&
+               LLVMDoubleTypeKind == 3 && LLVMX86_FP80TypeKind == 4 && LLVMFP128TypeKind == 5 &&
+               LLVMPPC_FP128TypeKind == 6 && LLVMIntegerTypeKind == 8 && LLVMStructTypeKind == 10 &&
+               LLVMArrayTypeKind == 11 && LLVMPointerTypeKind == 12 && LLVMVectorTypeKind == 13 &&
+               LLVMScalableVectorTypeKind == 17 && LLVMBFloatTypeKind == 18,
+               "LLVM type kinds");
+static_assert(sizeof(LLVMOpcode) == 4 && LLVMRet == 1 && LLVMSwitch == 3 && LLVMUnreachable == 7 &&
+               LLVMUncondBr == 70 && LLVMCondBr == 71 &&
+               LLVMAdd == 8 && LLVMFAdd == 9 && LLVMSub == 10 && LLVMFSub == 11 && LLVMMul == 12 &&
+               LLVMFMul == 13 && LLVMUDiv == 14 && LLVMSDiv == 15 && LLVMFDiv == 16 && LLVMURem == 17 &&
+               LLVMSRem == 18 && LLVMFRem == 19 && LLVMShl == 20 && LLVMLShr == 21 && LLVMAShr == 22 &&
+               LLVMAnd == 23 && LLVMOr == 24 && LLVMXor == 25 && LLVMAlloca == 26 &&
+               LLVMLoad == 27 && LLVMStore == 28 &&
+               LLVMGetElementPtr == 29 && LLVMTrunc == 30 && LLVMZExt == 31 && LLVMSExt == 32 &&
+               LLVMFPToUI == 33 && LLVMFPToSI == 34 && LLVMUIToFP == 35 && LLVMSIToFP == 36 &&
+               LLVMFPTrunc == 37 && LLVMFPExt == 38 && LLVMBitCast == 41 && LLVMICmp == 42 && LLVMFCmp == 43 &&
+               LLVMPHI == 44 && LLVMCall == 45 && LLVMSelect == 46 && LLVMExtractElement == 50 &&
+               LLVMInsertElement == 51 && LLVMShuffleVector == 52 && LLVMExtractValue == 53 &&
+               LLVMInsertValue == 54 && LLVMAddrSpaceCast == 60 && LLVMFNeg == 66 && LLVMFreeze == 68,
+               "LLVM instruction opcodes");
+static_assert(sizeof(LLVMFastMathFlags) == 4 && LLVMFastMathNoNaNs == 2 && LLVMFastMathNoInfs == 4,
+               "LLVM fast math flags");
+static_assert(sizeof(LLVMLinkage) == 4 && LLVMExternalLinkage == 0 && LLVMLinkOnceODRLinkage == 3 &&
+               LLVMWeakODRLinkage == 6 && LLVMInternalLinkage == 8 && LLVMPrivateLinkage == 9,
+               "LLVM global linkage");
+
+/* LLVM predicates cross as unsigned integers. Keep the numbers in air2nir.rs
+ * in sync with the LLVM-C ABI, including on the driver's LLVM version. */
+static_assert(LLVMIntEQ == 32 && LLVMIntNE == 33 && LLVMIntUGT == 34 && LLVMIntUGE == 35 &&
+               LLVMIntULT == 36 && LLVMIntULE == 37 && LLVMIntSGT == 38 && LLVMIntSGE == 39 &&
+               LLVMIntSLT == 40 && LLVMIntSLE == 41, "LLVM integer predicates");
+static_assert(LLVMRealPredicateFalse == 0 && LLVMRealOEQ == 1 && LLVMRealOGT == 2 && LLVMRealOGE == 3 &&
+               LLVMRealOLT == 4 && LLVMRealOLE == 5 && LLVMRealONE == 6 && LLVMRealORD == 7 &&
+               LLVMRealUNO == 8 && LLVMRealUEQ == 9 && LLVMRealUGT == 10 && LLVMRealUGE == 11 &&
+               LLVMRealULT == 12 && LLVMRealULE == 13 && LLVMRealUNE == 14 && LLVMRealPredicateTrue == 15,
+               "LLVM real predicates");
+
 using namespace llvm;
 
 /* Metal compiles with fast math, and AIR carries it as LLVM's "fast" flags (ninf and nnan

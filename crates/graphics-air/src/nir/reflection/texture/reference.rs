@@ -30,7 +30,7 @@ impl Dimension {
             suffix
         };
         use Dim::*;
-        // AIR texture IDs are checked in air_entry_abi.c against air2nir.h.
+        // AIR texture IDs are checked in air_math_abi.c against air2nir.h.
         let (id, dim, array, depth, base) = match tag {
             b"texture_2d" => (0, D2, false, false, 2),
             b"texture_1d" => (1, D1, false, false, 1),

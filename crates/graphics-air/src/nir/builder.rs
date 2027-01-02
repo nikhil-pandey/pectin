@@ -107,6 +107,16 @@ impl<'a> Builder<'a> {
         self.0.cast()
     }
 
+    pub(super) fn shader_ptr(self) -> Ptr {
+        // SAFETY: The borrowed builder remains bound to its live shader.
+        unsafe { (*self.state()).shader.cast() }
+    }
+
+    pub(super) fn implementation(self) -> Ptr {
+        // SAFETY: The current shader owns this implementation during emission.
+        unsafe { (*self.state()).implementation.cast() }
+    }
+
     pub(crate) fn preserve(self, nan: bool, inf: bool) {
         // SAFETY: Only the requested two bits of this live builder change.
         unsafe {
@@ -147,7 +157,7 @@ impl<'a> Builder<'a> {
         let saved = unsafe {
             let saved = (*self.state()).cursor;
             (*self.state()).cursor = match after {
-                Some(def) => pectin_air_inline_after_instr(nir_def_instr_noninline(def.0)),
+                Some(def) => pectin_air_inline_after_instr(def.instruction()),
                 None => pectin_air_inline_before_impl((*self.state()).implementation),
             };
             saved
@@ -211,6 +221,11 @@ impl<'a> Builder<'a> {
 }
 
 impl Def<'_> {
+    pub(super) fn instruction(self) -> Ptr {
+        // SAFETY: Mesa owns this definition and its enclosing instruction.
+        unsafe { nir_def_instr_noninline(self.0) }
+    }
+
     pub(crate) fn block(self) -> Ptr {
         // SAFETY: The containing instruction belongs to this live shader.
         unsafe { pectin_air_inline_def_block(self.0) }

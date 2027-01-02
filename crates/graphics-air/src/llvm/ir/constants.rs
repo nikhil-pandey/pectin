@@ -29,11 +29,11 @@ unsafe extern "C" {
     fn LLVMPrintTypeToString(ty: Handle) -> *mut c_char;
     fn LLVMPrintValueToString(value: Handle) -> *mut c_char;
     fn LLVMDisposeMessage(message: *mut c_char);
-    safe fn pectin_air_half_bits(value: f32) -> u16;
+    safe static pectin_air_inline_half: extern "C" fn(f32) -> u16;
 }
 
 pub(crate) fn half_bits(value: f32) -> u16 {
-    pectin_air_half_bits(value)
+    pectin_air_inline_half(value)
 }
 
 pub(crate) struct Members<'m> {
@@ -267,7 +267,7 @@ impl<'m> Constant<'m> {
 
     pub(crate) fn data(self) -> Option<Data<'m>> {
         let value = self.value;
-        // SAFETY: air_entry_abi.c verifies the LLVM type discriminants. Only
+        // SAFETY: air2nir_passes.cpp verifies the LLVM type discriminants. Only
         // ask for a type's width, members or element type in its own arm.
         unsafe {
             if value.aggregate_zero()

@@ -5,7 +5,7 @@ use super::{
 };
 
 // SAFETY: llvm-c/Core.h and llvm-c/Target.h use opaque borrowed handles,
-// unsigned struct indices and 64-bit sizes. air_entry_abi.c checks the type IDs.
+// unsigned struct indices and 64-bit sizes. air2nir_passes.cpp checks the type IDs.
 unsafe extern "C" {
     fn LLVMGetGEPSourceElementType(gep: Handle) -> Handle;
     fn LLVMCountStructElementTypes(ty: Handle) -> u32;

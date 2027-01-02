@@ -131,6 +131,20 @@ macro_rules! inline {
     };
 }
 
+#[cfg(not(test))]
+inline! {
+    imm_vec2(x: f32, y: f32) -> Def;
+    load_sample_id() -> Def;
+    load_sample_mask_in() -> Def;
+    load_front_face(bits: u32) -> Def where assert_eq!(bits, 1);
+    load_vertex_id() -> Def;
+    load_instance_id() -> Def;
+    load_base_instance() -> Def;
+    load_base_vertex() -> Def;
+    interp_deref_at_offset(width: u32, bits: u32, deref: Def<'a>, offset: Def<'a>) -> Def
+        where assert!((1..=4).contains(&width) && bits == 32);
+}
+
 inline! {
     imm_false() -> Pred;
     imm_vec3(x: f32, y: f32, z: f32) -> Def;

@@ -15,7 +15,7 @@ use std::vec::Vec;
 
 mod abi;
 
-// Mesa stages, checked in air_entry_abi.c.
+// Mesa stages, checked in air_math_abi.c.
 const VERTEX: i32 = 0;
 const COMPUTE: i32 = 5;
 

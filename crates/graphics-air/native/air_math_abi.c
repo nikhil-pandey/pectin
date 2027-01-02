@@ -1,9 +1,82 @@
-/* Mesa's inline builders, generated opcodes and private fields for nir/math.rs and nir/air2nir.rs. */
+/* Mesa's inline builders, generated opcodes and packed shader fields for AIR. */
+#include "air2nir.h"
+#include "util/half_float.h"
 #include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_builtin_builder.h"
 #include "air_imageblock.h"
 #include "compiler/nir/nir_format_convert.h"
 #include "util/hash_table.h"
+
+_Static_assert(MESA_SHADER_VERTEX == 0 && MESA_SHADER_FRAGMENT == 4 && MESA_SHADER_COMPUTE == 5,
+               "AIR stages in llvm/ir/entry.rs");
+_Static_assert(MF_AIR_INLINE_SAMPLER_BASE == 16 && MF_AIR_MAX_INLINE_SAMPLERS == 8,
+               "AIR inline samplers");
+_Static_assert(MF_AIR_MAX_VARYINGS == 32 && sizeof(struct mf_air_varyings) == 4100 &&
+               _Alignof(struct mf_air_varyings) == 4 && offsetof(struct mf_air_varyings, names) == 4,
+               "Rust AIR varying slots");
+_Static_assert(sizeof(struct mf_air_info) == 704 && _Alignof(struct mf_air_info) == 8 &&
+               offsetof(struct mf_air_info, stage) == 0 && offsetof(struct mf_air_info, vertex_input_mask) == 4 &&
+               offsetof(struct mf_air_info, vertex_input_components) == 8 && offsetof(struct mf_air_info, buffer_mask) == 24 &&
+               offsetof(struct mf_air_info, buffer_size) == 28 && offsetof(struct mf_air_info, texture_mask) == 152 &&
+               offsetof(struct mf_air_info, sampler_mask) == 156 && offsetof(struct mf_air_info, render_target_mask) == 160 &&
+               offsetof(struct mf_air_info, inline_sampler_count) == 164 && offsetof(struct mf_air_info, inline_sampler_bits) == 168 &&
+               offsetof(struct mf_air_info, instructions) == 232 && offsetof(struct mf_air_info, blocks) == 236 &&
+               offsetof(struct mf_air_info, phis) == 240 && offsetof(struct mf_air_info, function_constants) == 248 &&
+               offsetof(struct mf_air_info, fb_fetch_mask) == 264 && offsetof(struct mf_air_info, texture_dim) == 268 &&
+               offsetof(struct mf_air_info, imageblock_pixel_bytes) == 284 && offsetof(struct mf_air_info, imageblock_shared_base) == 288 &&
+               offsetof(struct mf_air_info, imageblock_min_w) == 292 && offsetof(struct mf_air_info, imageblock_min_h) == 296 &&
+               offsetof(struct mf_air_info, tile_rt_mask) == 300 && offsetof(struct mf_air_info, tg_buffer_mask) == 304 &&
+               offsetof(struct mf_air_info, tg_buffer_size) == 308 && offsetof(struct mf_air_info, writes_layer) == 432 &&
+               offsetof(struct mf_air_info, reads_layer) == 433 && offsetof(struct mf_air_info, writes_stencil) == 434 &&
+               offsetof(struct mf_air_info, writes_point_size) == 435 && offsetof(struct mf_air_info, reads_point_coord) == 436 &&
+               offsetof(struct mf_air_info, reads_addresses) == 437 && offsetof(struct mf_air_info, writes_addresses) == 438 &&
+               offsetof(struct mf_air_info, arg_resources) == 440 && offsetof(struct mf_air_info, arg_resource_count) == 696,
+               "AIR shader info");
+_Static_assert(MF_AIR_TG_PARAM_OFF == 4384 && MF_AIR_IB_PARAM_UBO == 31 && MF_AIR_IB_PARAM_OFF == 272 &&
+               MF_AIR_MAX_TG_BUFFERS == 31 && MF_AIR_CL_ARGUMENTS == 3,
+               "AIR interface parameters");
+/* Dimension IDs in crates/graphics-air/src/air2nir/texture.rs, also
+ * recorded in mf_air_info.texture_dim for the driver. */
+_Static_assert(MF_AIR_TEX_2D == 0 && MF_AIR_TEX_1D == 1 && MF_AIR_TEX_1D_ARRAY == 2 &&
+               MF_AIR_TEX_CUBE == 3 && MF_AIR_TEX_2D_ARRAY == 4 && MF_AIR_TEX_3D == 5 &&
+               MF_AIR_TEX_CUBE_ARRAY == 6 && MF_AIR_TEX_2D_DEPTH == 7 && MF_AIR_TEX_2D_ARRAY_DEPTH == 8 &&
+               MF_AIR_TEX_CUBE_DEPTH == 9 && MF_AIR_TEX_2D_MS == 10 && MF_AIR_TEX_2D_MS_DEPTH == 11 &&
+               MF_AIR_TEX_CUBE_ARRAY_DEPTH == 12, "AIR texture dimension IDs");
+_Static_assert(MF_AIR_TILE_MAX_RTS == 8 && MF_AIR_TILE_RT_SLOT(0) == 15 && MF_AIR_TILE_RT_SLOT(7) == 8,
+               "AIR tile texture slots");
+_Static_assert(MF_AIR_CL_RANGE == 0 && MF_AIR_CL_IMAGES == 2 &&
+               MF_AIR_IB_PARAM_UBO == 31 && MF_AIR_GRID_PARAM_OFF == 0, "AIR buffers in opencl.rs and compute.rs");
+/* A texture or sampler in an argument buffer gets a slot of its own. */
+_Static_assert(MF_AIR_MAX_ARG_RESOURCES == 32 &&
+               sizeof(struct mf_air_arg_resource) == 8 && _Alignof(struct mf_air_arg_resource) == 4 &&
+               offsetof(struct mf_air_arg_resource, offset) == 0 && offsetof(struct mf_air_arg_resource, buffer) == 4 &&
+               offsetof(struct mf_air_arg_resource, slot) == 5 && offsetof(struct mf_air_arg_resource, sampler) == 6,
+               "AIR argument resource layout");
+_Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16 &&
+               sizeof(struct mf_air_constants) == 2064 && _Alignof(struct mf_air_constants) == 8 &&
+               offsetof(struct mf_air_constants, value) == 16, "Metal function constant values");
+_Static_assert(sizeof(struct mf_air_linked_function) == 24 && _Alignof(struct mf_air_linked_function) == 8 &&
+               offsetof(struct mf_air_linked_function, bitcode) == 8 &&
+               offsetof(struct mf_air_linked_function, size) == 16, "linked functions in llvm/translate.rs");
+
+/* Slot numbers and interpolation modes in air2nir/interface/bindings.rs. */
+_Static_assert(VERT_ATTRIB_GENERIC0 == 15 && VARYING_SLOT_POS == 0 && VARYING_SLOT_PSIZ == 12 &&
+               VARYING_SLOT_CLIP_DIST0 == 17 && VARYING_SLOT_LAYER == 22 && VARYING_SLOT_PNTC == 25 &&
+               VARYING_SLOT_VAR0 == 32, "AIR vertex and varying slots");
+_Static_assert(FRAG_RESULT_DEPTH == 0 && FRAG_RESULT_STENCIL == 1 && FRAG_RESULT_SAMPLE_MASK == 3 &&
+               FRAG_RESULT_DATA0 == 4, "AIR fragment outputs");
+_Static_assert(INTERP_MODE_NONE == 0 && INTERP_MODE_SMOOTH == 1 && INTERP_MODE_FLAT == 2 &&
+               INTERP_MODE_NOPERSPECTIVE == 3, "AIR interpolation modes");
+
+_Static_assert(sizeof(nir_variable_mode) == 4 && nir_var_shader_in == 4 && nir_var_shader_out == 8 &&
+               sizeof(enum glsl_base_type) == 4, "AIR shader variable types");
+_Static_assert(sizeof(nir_load_const_instr) == 56 && _Alignof(nir_load_const_instr) == 8 &&
+               offsetof(nir_load_const_instr, instr) == 0 && offsetof(nir_load_const_instr, def) == 32 &&
+               offsetof(nir_load_const_instr, value) == 56 && sizeof(nir_const_value) == 8 &&
+               offsetof(nir_const_value, u32) == 0 && sizeof(((nir_const_value *)0)->u32) == 4,
+               "AIR imageblock constant");
+_Static_assert(_Alignof(nir_deref_instr) == 8 && offsetof(nir_deref_instr, def) == 32,
+               "AIR input dereference");
 
 /* Mesa returns a builder by value. AIR owns its stack storage and cache. */
 _Static_assert(sizeof(mesa_shader_stage) == 4 && sizeof(nir_builder) == 40 &&
@@ -51,6 +124,19 @@ ALU(vec4);
 #undef ALU
 
 #define BUILDER(name) __typeof__(&nir_##name) const pectin_air_inline_##name = nir_##name
+BUILDER(validate_shader);
+BUILDER(build_deref_var);
+BUILDER(build_deref_array_imm);
+BUILDER(store_deref);
+BUILDER(imm_vec2);
+BUILDER(interp_deref_at_offset);
+BUILDER(load_sample_id);
+BUILDER(load_sample_mask_in);
+BUILDER(load_front_face);
+BUILDER(load_vertex_id);
+BUILDER(load_instance_id);
+BUILDER(load_base_instance);
+BUILDER(load_base_vertex);
 BUILDER(before_impl);
 BUILDER(after_instr);
 BUILDER(start_block);
@@ -72,6 +158,54 @@ BUILDER(channel);
 BUILDER(ubitfield_extract_imm);
 BUILDER(ibitfield_extract_imm);
 #undef BUILDER
+
+__typeof__(&glsl_vector_type) const pectin_air_vector_type = glsl_vector_type;
+__typeof__(&_mesa_float_to_half) const pectin_air_inline_half = _mesa_float_to_half;
+
+/* The generated load carries designated indices. The remaining setters
+ * operate on bitfields in Mesa's shader and variable records. */
+nir_def *
+pectin_air_fetch_channel(nir_builder *b, nir_def *location, uint32_t component)
+{
+   return nir_load_tlb_color_brcm(b, 1, 32, location, .base = 0, .component = component);
+}
+
+void
+pectin_air_sample_shading(nir_builder *b, bool enabled)
+{
+   b->shader->info.fs.uses_sample_shading = enabled;
+}
+
+void
+pectin_air_shared_layout(nir_builder *b)
+{
+   b->shader->info.shared_memory_explicit_layout = true;
+}
+
+void
+pectin_air_input_fields(nir_variable *var, uint32_t location, uint32_t interpolation,
+                        bool centroid, bool sample)
+{
+   var->data.location = location;
+   if (interpolation != INTERP_MODE_NONE)
+      var->data.interpolation = interpolation;
+   var->data.centroid = centroid;
+   var->data.sample = sample;
+}
+
+void
+pectin_air_output_fields(nir_builder *b, nir_variable *var, uint32_t location,
+                         bool second_source, uint32_t clip_width, bool depth)
+{
+   var->data.location = location;
+   var->data.index = second_source;
+   if (clip_width) {
+      var->data.compact = true;
+      b->shader->info.clip_distance_array_size = clip_width;
+   }
+   if (depth)
+      b->shader->info.fs.depth_layout = FRAG_DEPTH_LAYOUT_ANY;
+}
 
 /* Expose a resolved scalar's constant or iadd sources to nir/offset.rs.
  * Mesa owns move chasing, ALU opcodes and component swizzles. */

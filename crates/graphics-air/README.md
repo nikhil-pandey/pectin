@@ -4,7 +4,7 @@
 native LLVM, Mesa and pipeline adapters in `libair2nir.a`. It links the [LLVM zstd stubs](src/zstd_stubs.rs)
 once with AIR. The [Rust stub workload](src/zstd_stubs/tests.rs) checks all eight operations with both
 null and non-null inputs, including the wraparound and error ranges. Rebuild the Rust renderer,
-[entry adapter](native/air_entry_abi.c) and [math adapter](native/air_math_abi.c) together after changing
+[Mesa adapter](native/air_math_abi.c) and [LLVM passes](../../graphics/compiler/air2nir_passes.cpp) after changing
 a shared record or callback signature. An old object can link successfully even when it uses the wrong argument
 layout. The [Rust NIR primitives](src/nir/primitives.rs) use the build's generated arithmetic opcodes and
 inline helpers. Their component and bit range checks remain active when Mesa assertions are disabled.
@@ -79,7 +79,9 @@ of [pectin-gpu-test](../tools-gpu-test/README.md).
    old handles. [Specialization](src/llvm/ir/specialize.rs) and [interface binding](src/air2nir/interface.rs)
    use the types and metadata of the current module. [Binding records](src/air2nir/interface/bindings.rs)
    select GLSL types, shader slots, interpolation, system values and the second color source. The
-   [Mesa adapter](native/air_entry_abi.c) checks those numbers and creates the variables. Keep Mesa's default
+   [Mesa adapter](native/air_math_abi.c) checks those numbers against the build headers. The
+   [Rust interface](src/nir/interface.rs) creates shader variables and uses Mesa's generated dereference
+   helpers for interpolation, clip distances and private array stores. Keep Mesa's default
    interpolation for vertex attributes and point coordinates. Fetch all four tile-buffer channels before taking
    the requested prefix. Publish completed bindings and [shader metadata](src/nir/interface.rs) even when a
    later argument fails.

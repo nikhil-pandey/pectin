@@ -19,7 +19,7 @@ use crate::llvm::{
     ir::{Instruction, constants::Global, gep, opcode},
 };
 use crate::storage::{Diagnostic, Storage};
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_void};
 use core::marker::PhantomData;
 use core::mem::offset_of;
 use core::ptr::{NonNull, null_mut};
@@ -72,22 +72,6 @@ const _: () = {
     assert!(offset_of!(Raw, candidates) == 240 && offset_of!(Raw, which) == 248);
 };
 
-// SAFETY: The air_entry_abi.c adapters use the same shader and module throughout
-// each lookup. Only the translator owns the cache, and Mesa owns the shader.
-unsafe extern "C" {
-    fn pectin_air_phi_local<'a>(
-        b: Builder<'a>,
-        width: u32,
-        kind: LocalType,
-        name: *const c_char,
-    ) -> Local<'a>;
-    fn pectin_air_base_constant<'a>(b: Builder<'a>) -> Def<'a>;
-    fn pectin_air_set_base(value: Def<'_>, base: u32);
-    fn pectin_air_private_array(b: Builder<'_>, words: u32, name: *const c_char)
-    -> PrivateVariable;
-    fn pectin_air_store_constant(b: Builder<'_>, var: PrivateVariable, index: u32, word: u32);
-}
-
 impl<'a> Values<'a> {
     /// # Safety
     /// Borrow the exclusive builder and its value cache together with the
@@ -130,12 +114,7 @@ impl<'a> Values<'a> {
         kind: LocalType,
         name: &'static CStr,
     ) -> Option<Local<'a>> {
-        if !(1..=16).contains(&width) {
-            return None;
-        }
-        // SAFETY: The type is a checked GLSL discriminant. Mesa rejects
-        // unsupported vector widths before creating a shader-owned local.
-        unsafe { pectin_air_phi_local(self.b, width, kind, name.as_ptr()) }.optional()
+        self.b.phi_local(width, kind, name)
     }
 
     pub(crate) fn cached(&self, v: Value<'a>) -> Option<Entry<'a>> {
@@ -267,8 +246,7 @@ impl<'a> Values<'a> {
     }
 
     pub(crate) fn imageblock_base(&mut self) {
-        // SAFETY: This shader owns the new constant until lowering.
-        self.base = Some(unsafe { pectin_air_base_constant(self.b) });
+        self.base = Some(self.b.base_constant());
     }
 
     pub(crate) fn imageblock_size(&mut self, size: Def<'a>) {
@@ -279,7 +257,7 @@ impl<'a> Values<'a> {
         if let Some(base) = self.base {
             // SAFETY: Only the base creator above supplies this scalar
             // constant. Patching precedes passes that replace definitions.
-            unsafe { pectin_air_set_base(base, offset) };
+            unsafe { base.set_base(offset) };
         }
     }
 
@@ -289,10 +267,7 @@ impl<'a> Values<'a> {
     }
 
     pub(crate) fn allocate_private(&mut self, v: Value<'a>, words: u32) {
-        assert!((1..=4096).contains(&words));
-        // SAFETY: The implementation owns this nonempty, bounded uint array
-        // until translation and all its private accesses are complete.
-        let private = unsafe { pectin_air_private_array(self.b, words, c"priv".as_ptr()) };
+        let private = PrivateVariable::from_local(self.b.private_array(words, c"priv"));
         let kind = crate::air2nir::pointer::PRIVATE;
         let entry = self.create(v, kind);
         self.edit(entry).private = private;
@@ -362,17 +337,16 @@ impl<'a> Values<'a> {
         let private = table.map_or(PrivateVariable::default(), |bytes| {
             assert!((4..=16384).contains(&bytes.len()) && bytes.len().is_multiple_of(4));
             let (words, _) = bytes.as_chunks::<4>();
-            // SAFETY: A nonempty, bounded uint array in this implementation.
-            let var =
-                unsafe { pectin_air_private_array(self.b, words.len() as u32, c"ctab".as_ptr()) };
+            let var = self.b.private_array(words.len() as u32, c"ctab");
             for (index, &word) in words.iter().enumerate() {
                 // SAFETY: The shader owns the local and the index is below
                 // its length. The scalar has the same bytes as a C memcpy.
                 unsafe {
-                    pectin_air_store_constant(self.b, var, index as u32, u32::from_ne_bytes(word))
+                    self.b
+                        .store_constant(var, index as u32, u32::from_ne_bytes(word))
                 };
             }
-            var
+            PrivateVariable::from_local(var)
         });
         let offset = offset.map(|n| self.b.imm_int(n as i32));
         let entry = self.create(v, kind);

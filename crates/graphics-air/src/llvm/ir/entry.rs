@@ -17,8 +17,11 @@ unsafe extern "C" {
     fn LLVMCreateTargetData(layout: *const c_char) -> Handle;
     fn LLVMDisposeTargetData(layout: Handle);
     fn pectin_air_sample_shading(b: Builder<'_>, enabled: bool);
-    fn pectin_air_validate(shader: Handle);
-    fn pectin_air_print(shader: Handle);
+    safe static pectin_air_inline_validate_shader: unsafe extern "C" fn(Handle, *const c_char);
+    fn nir_print_shader(shader: Handle, stream: Handle);
+    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
+    #[cfg_attr(not(target_os = "macos"), link_name = "stderr")]
+    static mut STDERR: Handle;
     fn ralloc_free(shader: Handle);
     fn getenv(name: *const c_char) -> *mut c_char;
 }
@@ -75,7 +78,7 @@ impl Entry<'_> {
                 ralloc_free(shader);
                 null_mut()
             } else {
-                pectin_air_validate(shader);
+                pectin_air_inline_validate_shader(shader, c"air2nir".as_ptr());
                 shader
             };
             drop(cache);
@@ -145,7 +148,7 @@ impl<'a> Entry<'a> {
             // presence matters. Logging reads the shader before cleanup.
             unsafe {
                 if !getenv(c"MFCS_LOG_INT64".as_ptr()).is_null() {
-                    pectin_air_print(shader);
+                    nir_print_shader(shader, STDERR);
                 }
             }
             values

@@ -4,7 +4,7 @@
 use super::{Shader, Varyings};
 use crate::nir::texture::Op;
 
-// MF_AIR_CL_* in air2nir.h, checked against the native header by air_entry_abi.c.
+// MF_AIR_CL_* in air2nir.h, checked against the native header by air_math_abi.c.
 const RANGE: u64 = 0;
 const IMAGES: u64 = 2;
 const ARGUMENTS: u64 = 3;

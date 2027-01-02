@@ -132,44 +132,72 @@ pub(crate) enum Interpolation {
     Linear = 3,
 }
 
-builders! {
-    "pectin_air_";
-    center_input(var: Local<'a>, width: u32) -> Def if (1..=4).contains(&width);
-    fetch_channel(location: u32, component: u32) -> Def if location < 8 && component < 4;
-    sample_id() -> Def;
-    sample_mask() -> Def;
-    front_face() -> Def;
-    vertex_id() -> Def;
-    instance_id() -> Def;
-    base_instance() -> Def;
-    base_vertex() -> Def;
+type Ptr = *mut c_void;
+type Type = *const c_void;
+const INPUT: u32 = 4;
+const OUTPUT: u32 = 8;
+
+// Mesa 26.3.2 src/compiler/nir/nir.h. Copyright © 2014 Connor Abbott.
+// SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+// A definition follows the instruction header in dereferences and constants.
+#[repr(C)]
+struct Instruction {
+    _header: [core::mem::MaybeUninit<u64>; 4],
+    def: [core::mem::MaybeUninit<u64>; 3],
 }
 
-// SAFETY: air_entry_abi.c consumes these fields synchronously. Mesa copies
-// the optional name from the immutable LLVM module into the current shader.
+#[repr(C)]
+struct ScalarConstant {
+    instruction: Instruction,
+    word: u32,
+    _padding: core::mem::MaybeUninit<u32>,
+}
+
+const _: () = {
+    assert!(size_of::<Instruction>() == 56 && align_of::<Instruction>() == 8);
+    assert!(offset_of!(Instruction, def) == 32);
+    assert!(size_of::<ScalarConstant>() == 64 && align_of::<ScalarConstant>() == 8);
+    assert!(offset_of!(ScalarConstant, instruction) == 0 && offset_of!(ScalarConstant, word) == 56);
+};
+
+// SAFETY: air_math_abi.c checks layouts and exposes generated builders and
+// packed fields. The shader owns its variables and copies the optional names.
+// Read the addresses of Mesa's immutable type singletons without copying them.
 unsafe extern "C" {
-    fn pectin_air_input_variable<'a>(
-        b: Builder<'a>,
+    static glsl_type_builtin_uint: u8;
+    static glsl_type_builtin_float: u8;
+    safe static pectin_air_vector_type: unsafe extern "C" fn(LocalType, u32) -> Type;
+    fn glsl_array_type(element: Type, length: u32, stride: u32) -> Type;
+    fn nir_variable_create<'a>(shader: Ptr, mode: u32, ty: Type, name: *const c_char) -> Local<'a>;
+    fn nir_local_variable_create<'a>(
+        implementation: Ptr,
+        ty: Type,
         name: *const c_char,
-        kind: LocalType,
-        width: u32,
+    ) -> Local<'a>;
+    fn nir_load_const_instr_create(shader: Ptr, width: u32, bits: u32) -> *mut ScalarConstant;
+    fn nir_builder_instr_insert(builder: Builder<'_>, instruction: Ptr);
+    safe static pectin_air_inline_build_deref_var:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Local<'a>) -> *mut Instruction;
+    safe static pectin_air_inline_build_deref_array_imm:
+        unsafe extern "C" fn(Builder<'_>, *mut Instruction, i64) -> Ptr;
+    safe static pectin_air_inline_store_deref:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Ptr, Def<'a>, u32);
+    fn pectin_air_input_fields(
+        var: Local<'_>,
         location: u32,
         interpolation: Interpolation,
         centroid: bool,
         sample: bool,
-    ) -> Local<'a>;
-    fn pectin_air_create_output<'a>(
+    );
+    fn pectin_air_output_fields<'a>(
         b: Builder<'a>,
-        name: *const c_char,
-        kind: LocalType,
-        width: u32,
+        var: Local<'a>,
         location: u32,
         second_source: bool,
-        clip: bool,
+        clip_width: u32,
         depth: bool,
-    ) -> Local<'a>;
-    fn pectin_air_clip_array<'a>(b: Builder<'a>, var: Local<'a>) -> *mut c_void;
-    fn pectin_air_store_clip<'a>(b: Builder<'a>, array: *mut c_void, value: Def<'a>, index: u32);
+    );
+    fn pectin_air_fetch_channel<'a>(b: Builder<'a>, location: Def<'a>, component: u32) -> Def<'a>;
     fn pectin_air_shared_layout(b: Builder<'_>);
 }
 
@@ -191,16 +219,15 @@ impl<'a> Builder<'a> {
         // SAFETY: Checked GLSL types and vector width, and a borrowed name
         // that remains readable until Mesa copies it.
         let var = unsafe {
-            pectin_air_input_variable(
-                self,
+            let ty = pectin_air_vector_type(kind, width);
+            let var = nir_variable_create(
+                self.shader_ptr(),
+                INPUT,
+                ty,
                 name.map_or(null(), CStr::as_ptr),
-                kind,
-                width,
-                location,
-                interpolation,
-                centroid,
-                sample,
-            )
+            );
+            pectin_air_input_fields(var, location, interpolation, centroid, sample);
+            var
         };
         assert!(!var.as_ptr().is_null());
         var
@@ -223,16 +250,26 @@ impl<'a> Builder<'a> {
         // SAFETY: Only the clip array can have more than four elements.
         // The shader owns the result until the last return store.
         let var = unsafe {
-            pectin_air_create_output(
-                self,
+            let ty = if clip {
+                glsl_array_type((&raw const glsl_type_builtin_float).cast(), width, 0)
+            } else {
+                pectin_air_vector_type(kind, width)
+            };
+            let var = nir_variable_create(
+                self.shader_ptr(),
+                OUTPUT,
+                ty,
                 name.map_or(null(), CStr::as_ptr),
-                kind,
-                width,
+            );
+            pectin_air_output_fields(
+                self,
+                var,
                 location,
                 second_source,
-                clip,
+                if clip { width } else { 0 },
                 depth,
-            )
+            );
+            var
         };
         assert!(!var.as_ptr().is_null());
         var
@@ -241,16 +278,94 @@ impl<'a> Builder<'a> {
     pub(crate) fn store_clip(self, var: Local<'a>, value: Def<'a>, count: u32) {
         assert!((1..=8).contains(&count));
         // SAFETY: Mesa owns the array dereference throughout the stores.
-        let array = unsafe { pectin_air_clip_array(self, var) };
+        let array = unsafe { pectin_air_inline_build_deref_var(self, var) };
         // The declared length excludes any padding lanes in the SSA value.
         for index in 0..count {
             // SAFETY: Each index is in the compact output's declared array.
-            unsafe { pectin_air_store_clip(self, array, value, index) };
+            unsafe {
+                let element = pectin_air_inline_build_deref_array_imm(self, array, index.into());
+                pectin_air_inline_store_deref(self, element, self.channel(value, index), 1);
+            }
+        }
+    }
+
+    pub(crate) fn center_input(self, var: Local<'a>, width: u32) -> Def<'a> {
+        assert!((1..=4).contains(&width));
+        // SAFETY: Mesa keeps this dereference and its embedded definition
+        // live through interpolation. The offset follows it in shader order.
+        let def = unsafe {
+            let deref = pectin_air_inline_build_deref_var(self, var);
+            Def((&raw mut (*deref).def).cast(), self.1)
+        };
+        self.interp_deref_at_offset(width, 32, def, self.imm_vec2(0.0, 0.0))
+    }
+
+    pub(crate) fn fetch_channel(self, location: u32, component: u32) -> Def<'a> {
+        assert!(location < 8 && component < 4);
+        // SAFETY: The color target and its component are both in range.
+        let value =
+            unsafe { pectin_air_fetch_channel(self, self.imm_int(location as i32), component) };
+        assert!(!value.0.is_null());
+        value
+    }
+
+    pub(super) fn phi_local(self, width: u32, kind: LocalType, name: &CStr) -> Option<Local<'a>> {
+        if !(1..=16).contains(&width) {
+            return None;
+        }
+        // SAFETY: The checked type must exist before creating a shader-owned local.
+        unsafe {
+            let ty = pectin_air_vector_type(kind, width);
+            if ty.is_null() {
+                return None;
+            }
+            nir_local_variable_create(self.implementation(), ty, name.as_ptr()).optional()
+        }
+    }
+
+    pub(super) fn private_array(self, words: u32, name: &CStr) -> Local<'a> {
+        assert!((1..=4096).contains(&words));
+        // SAFETY: This implementation owns a nonempty, bounded uint array.
+        unsafe {
+            let ty = glsl_array_type((&raw const glsl_type_builtin_uint).cast(), words, 4);
+            nir_local_variable_create(self.implementation(), ty, name.as_ptr())
+        }
+    }
+
+    /// # Safety
+    /// Supply a private array and an index below its length.
+    pub(super) unsafe fn store_constant(self, var: Local<'a>, index: u32, word: u32) {
+        // SAFETY: Both dereferences belong to this shader. Emit a new
+        // variable dereference before each array index as in the C translator.
+        unsafe {
+            let array = pectin_air_inline_build_deref_var(self, var);
+            let element = pectin_air_inline_build_deref_array_imm(self, array, index.into());
+            pectin_air_inline_store_deref(self, element, self.imm_int(word as i32), 1);
+        }
+    }
+
+    pub(super) fn base_constant(self) -> Def<'a> {
+        // SAFETY: Mesa allocates one eight-byte value following the header.
+        // This distinct constant is patched after tile allocation.
+        unsafe {
+            let constant = nir_load_const_instr_create(self.shader_ptr(), 1, 32);
+            (*constant).word = 0;
+            nir_builder_instr_insert(self, constant.cast());
+            Def((&raw mut (*constant).instruction.def).cast(), self.1)
         }
     }
 
     pub(crate) fn shared_layout(self) {
         // SAFETY: The current builder owns this shader's layout flags.
         unsafe { pectin_air_shared_layout(self) };
+    }
+}
+
+impl Def<'_> {
+    /// # Safety
+    /// Use only the result of base_constant before the first lowering pass.
+    pub(super) unsafe fn set_base(self, offset: u32) {
+        // SAFETY: The shader owns the original, unmodified scalar instruction.
+        unsafe { (*self.instruction().cast::<ScalarConstant>()).word = offset };
     }
 }

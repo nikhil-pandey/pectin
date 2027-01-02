@@ -181,7 +181,7 @@ impl<'a> Emitter<'a, '_> {
         for &block in self.blocks {
             let term = block.terminator();
             // SAFETY: Each ordered block already has a Mesa block. Emission
-            // updates only the native context, never LLVM's instruction list.
+            // updates the NIR graph while LLVM's instruction list stays immutable.
             unsafe {
                 self.values.b.begin_block(self.values.cache.target(block.0));
                 let mut inst = super::LLVMGetFirstInstruction(block.0);

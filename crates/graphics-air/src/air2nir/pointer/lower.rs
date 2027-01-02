@@ -5,7 +5,7 @@ use crate::air2nir::icmp;
 use crate::nir::{Builder, Def, Local, Pred};
 use core::ffi::CStr;
 
-// LLVMIntPredicate values checked in air_entry_abi.c.
+// LLVMIntPredicate values checked in air2nir_passes.cpp.
 const EQ: u32 = 32;
 const NE: u32 = 33;
 const MISSING_VALUE: &CStr = c"internal: null result";

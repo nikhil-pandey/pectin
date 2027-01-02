@@ -226,7 +226,7 @@ fn unordered<'a>(b: Builder<'a>, x: Def<'a>, y: Def<'a>) -> Pred<'a> {
     )
 }
 
-// Predicate numbers are checked against llvm-c/Core.h in air_entry_abi.c.
+// Predicate numbers are checked against llvm-c/Core.h in air2nir_passes.cpp.
 // Exact comparisons prevent select from turning into a NaN-dropping min/max.
 pub(crate) fn fcmp<'a>(b: Builder<'a>, predicate: u32, x: Def<'a>, y: Def<'a>) -> Option<Pred<'a>> {
     b.exact(|| {

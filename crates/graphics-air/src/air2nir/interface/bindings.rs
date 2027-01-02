@@ -18,7 +18,7 @@ use crate::nir::{
 const THREADGROUP_OFFSET: u32 = 4384;
 const IMAGEBLOCK_OFFSET: i32 = 272;
 
-// shader_enums.h, checked in air_entry_abi.c for each target.
+// shader_enums.h, checked in air_math_abi.c for each target.
 const VERTEX_GENERIC: u32 = 15;
 const POSITION: u32 = 0;
 const POINT_SIZE: u32 = 12;
@@ -222,14 +222,14 @@ impl<'a> Values<'a> {
                 self.info().reads_point_coord = true;
                 b.vector(&[b.channel(pc, 0), b.fsub_imm(1.0, b.channel(pc, 1))])
             }
-            InstanceId => b.iadd(b.instance_id(), b.base_instance()),
+            InstanceId => b.iadd(b.load_instance_id(), b.load_base_instance()),
             Undef => b.input_undef(plan.components, plan.bits),
-            SampleId => b.sample_id(),
-            SampleMask => b.sample_mask(),
-            FrontFace => b.front_face(),
-            VertexId => b.vertex_id(),
-            BaseInstance => b.base_instance(),
-            BaseVertex => b.base_vertex(),
+            SampleId => b.load_sample_id(),
+            SampleMask => b.load_sample_mask_in(),
+            FrontFace => b.load_front_face(1),
+            VertexId => b.load_vertex_id(),
+            BaseInstance => b.load_base_instance(),
+            BaseVertex => b.load_base_vertex(),
         };
         Some(value)
     }

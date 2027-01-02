@@ -162,7 +162,7 @@ read -ra llvm_libs < "$out/llvm-static.libs"
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
     -DPECTIN_AIR_MODULE_TEST "$root/crates/graphics-air/native/air_math_abi.c" -o module_test \
     bazel-bin/crates/graphics-air/libpectin_graphics_air_module_test.a \
-    "$out"/obj/{air_entry_abi,air2nir_passes,mfv3d_shader_abi}.o \
+    "$out"/obj/{air2nir_passes,mfv3d_shader_abi}.o \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 # The Apple checker consumes a separately captured directory. Keep its
 # local LLVM link here so building it never requests a GPU or a capture.
@@ -210,7 +210,7 @@ done
 xcrun clang $CFLAGS -I"$llvm_inc" -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
     -DPECTIN_AIR_SURVEY_TEST "$root/crates/graphics-v3d/native/fixture_abi.c" -o test_air2nir \
     bazel-bin/crates/graphics-air/libpectin_graphics_air_survey_test.a \
-    "$out"/obj/{air_entry_abi,air_math_abi,air2nir_passes}.o "${v3d_native[@]}" \
+    "$out"/obj/{air_math_abi,air2nir_passes}.o "${v3d_native[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" \
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ln -sf test_air2nir air2nir_fc

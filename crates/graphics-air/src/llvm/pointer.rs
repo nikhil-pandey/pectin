@@ -8,6 +8,12 @@ use crate::nir::values::Values;
 #[repr(transparent)]
 pub(crate) struct PrivateVariable(Handle);
 
+impl PrivateVariable {
+    pub(crate) fn from_local(local: crate::nir::Local<'_>) -> Self {
+        Self(local.as_ptr())
+    }
+}
+
 #[cfg(native_lower_test)]
 impl PrivateVariable {
     // The lowering fixture compares identities only. No memory access uses these slots.
