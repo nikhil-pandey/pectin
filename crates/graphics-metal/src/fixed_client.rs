@@ -2,7 +2,7 @@
 //! graphics/metal/renderer/{resources,compute}.h at 5c3e0bb2.
 //! Copyright (c) 2026 cam396. Retains Cam396's Project Malum credit.
 //! See third_party/licenses/cam396.txt.
-use super::{Buffer, Info, Inputs, Renderer, Stream};
+use super::{Buffer, Info, Inputs, Renderer};
 use crate::fixed_compute::Dispatch;
 use crate::fixed_draw::Uniform;
 use crate::fixed_draw_ffi::{Bindings, Range};
@@ -311,11 +311,7 @@ pub(super) unsafe fn compute(
         single_segment: shader.single_segment,
         saxpy,
     };
-    let stream = Stream {
-        size: ctx.indirect.size,
-        base: ctx.indirect.address,
-        used: ctx.pass.indirect_bytes,
-    };
+    let stream = ctx.indirect_stream();
     let bindings = Bindings {
         table: pectin_fixed_uniforms,
         entries: pectin_fixed_entries,

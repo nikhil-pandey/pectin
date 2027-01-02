@@ -9,25 +9,13 @@
 use super::Commands;
 use crate::fixed_pass::{Target, Window};
 use core::mem::offset_of;
-use core::ptr::null_mut;
 
 // The same Mesa header supplies every initial value, including sub-IDs,
 // and the packer that consumes the record. native/fixed_pass.h checks
 // each field, the native record size and the encoded packet length.
 macro_rules! packet {
     ($record:ident, $mesa:ident, $length:literal, $bytes:literal $(, $field:ident : $ty:ty => $offset:literal)* $(,)?) => {
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        struct $record {
-            opcode: u32,
-            $($field: $ty,)*
-        }
-
-        const _: () = {
-            assert!(size_of::<$record>() == $bytes && align_of::<$record>() == 4);
-            assert!(offset_of!($record, opcode) == 0);
-            $(assert!(offset_of!($record, $field) == $offset);)*
-        };
+        record!($record, $mesa, $bytes, opcode: u32 => 0 $(, $field: $ty => $offset)*);
 
         impl $record {
             fn header() -> Self {
@@ -43,16 +31,10 @@ macro_rules! packet {
             /// # Safety
             /// The current cursor must admit this complete packet.
             unsafe fn write(self, stream: &mut Commands) {
-                // SAFETY: The packer has the checked Mesa signature. The
-                // freestanding relocation macro ignores the first argument.
-                unsafe extern "C" {
-                    #[link_name = concat!("pectin_pack_", stringify!($mesa))]
-                    safe static PACK: unsafe extern "C" fn(*mut core::ffi::c_void, *mut u8, &$record);
-                }
                 // SAFETY: The caller owns the next packet in the mapped
                 // command stream. Mesa retains neither pointer.
                 unsafe {
-                    PACK(null_mut(), stream.cursor, &self);
+                    self.pack(stream.cursor);
                     stream.cursor = stream.cursor.add($length);
                 }
             }

@@ -45,14 +45,10 @@ _Static_assert(V3D_INTERNAL_TYPE_DEPTH_32F == 0 && EARLY_Z_DIRECTION_LT_LE == 0 
                V3D_INTERNAL_BPP_32 == 0 && V3D_RENDER_TARGET_TYPE_CLAMP_8 == 8, "Fixed target");
 
 #define PACKET(name, length, bytes) \
-   _Static_assert(V3D71_##name##_length == length && sizeof(struct V3D71_##name) == bytes && \
-                  _Alignof(struct V3D71_##name) == 4 && offsetof(struct V3D71_##name, opcode) == 0 && \
-                  sizeof(((struct V3D71_##name *)0)->opcode) == 4, #name); \
-   const struct V3D71_##name pectin_header_##name = { V3D71_##name##_header }; \
-   void (*const pectin_pack_##name)(void *, uint8_t *, const struct V3D71_##name *) = V3D71_##name##_pack
-#define MEMBER(name, field, byte, width) \
-   _Static_assert(offsetof(struct V3D71_##name, field) == byte && \
-                  sizeof(((struct V3D71_##name *)0)->field) == width, #name "." #field)
+   PECTIN_PACKER(name, length, bytes); \
+   PECTIN_MEMBER(name, opcode, 0, 4); \
+   const struct V3D71_##name pectin_header_##name = { V3D71_##name##_header }
+#define MEMBER PECTIN_MEMBER
 
 PACKET(CLIP_WINDOW, 9, 20);
 MEMBER(CLIP_WINDOW, clip_window_height_in_pixels, 4, 4);

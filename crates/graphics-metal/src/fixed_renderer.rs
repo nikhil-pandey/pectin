@@ -129,12 +129,56 @@ layout!(
 layout!(Inputs, 24, 8, storage = 8);
 layout!(Info, 136, 8, version = 28, revision = 32, counters = 104);
 
+// Match the records emitted by Mesa 26.3.2 src/broadcom/cle/gen_pack_header.py.
+// graphics/metal/renderer/packets.h checks the packer signature and layout.
+macro_rules! record {
+    ($record:ident, $mesa:ident, $bytes:literal, $($field:ident : $ty:ty => $offset:literal),+ $(,)?) => {
+        #[repr(C)]
+        #[derive(Clone, Copy, Default)]
+        struct $record {
+            $($field: $ty,)+
+        }
+
+        const _: () = {
+            assert!(size_of::<$record>() == $bytes && align_of::<$record>() == 4);
+            $(assert!(offset_of!($record, $field) == $offset);)+
+        };
+
+        impl $record {
+            /// # Safety
+            /// The caller must reserve the entire encoded record at output.
+            unsafe fn pack(self, output: *mut u8) {
+                // SAFETY: The packer has the checked Mesa signature. The
+                // freestanding relocation macro ignores the first argument.
+                unsafe extern "C" {
+                    #[link_name = concat!("pectin_pack_", stringify!($mesa))]
+                    safe static PACK: unsafe extern "C" fn(*mut core::ffi::c_void, *mut u8, &$record);
+                }
+                // SAFETY: The caller owns the output. Mesa retains neither pointer.
+                unsafe { PACK(core::ptr::null_mut(), output, &self) };
+            }
+        }
+    };
+}
+
+impl Renderer {
+    fn indirect_stream(&self) -> Stream {
+        Stream {
+            size: self.indirect.size,
+            base: self.indirect.address,
+            used: self.pass.indirect_bytes,
+        }
+    }
+}
+
 #[path = "fixed_client.rs"]
 mod client;
 #[path = "fixed_packets.rs"]
 mod packets;
 #[path = "fixed_pass_ffi.rs"]
 mod pass;
+#[path = "fixed_texture_ffi.rs"]
+mod texture;
 
 #[cfg(any(feature = "fixed-test", feature = "fixed-scene"))]
 #[path = "fixed_test.rs"]

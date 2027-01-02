@@ -53,7 +53,6 @@ mod fixed_geometry;
 mod fixed_geometry_ffi;
 mod fixed_pass;
 mod fixed_texture;
-mod fixed_texture_ffi;
 mod fragment;
 mod heap;
 mod heap_ffi;

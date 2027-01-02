@@ -8,10 +8,7 @@ use crate::transfer::TfuJob;
 use pectin_graphics_layout::{PAGE_BYTES, align, blocks};
 
 #[repr(C)]
-#[cfg_attr(
-    any(feature = "fixed-test", feature = "fixed-scene"),
-    derive(Clone, Copy)
-)]
+#[derive(Clone, Copy)]
 pub(crate) struct Texture {
     pub width: u32,
     pub height: u32,
@@ -26,7 +23,6 @@ pub(crate) struct Surface {
     pub bytes: u32,
 }
 
-#[repr(C)]
 pub(crate) struct Sampler {
     pub record: Allocation,
     pub used: u32,
@@ -98,8 +94,8 @@ impl Texture {
         }
     }
 
-    // V3D 7.1 raster input and UIF output. The C adapter checks the Mesa
-    // fields and the native caller supplies the source pitch in words.
+    // V3D 7.1 raster input and UIF output. The source pitch is in words.
+    // native/fixed_texture.h checks the field positions against Mesa.
     pub fn transfer(self, source: u32, destination: u32, pitch: u32) -> TfuJob {
         let format = if self.xor_rows { 7 } else { 6 };
         TfuJob {

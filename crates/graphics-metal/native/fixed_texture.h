@@ -1,14 +1,20 @@
 #pragma once
+#include "../../../graphics/metal/renderer/context.h"
+#include "../../../graphics/metal/renderer/packets.h"
 
-// Included by renderer/texture.h after the fixed texture and Mesa declarations.
-// The indirect mapping, Mesa packers and IOKit connection stay native.
+#include <broadcom/common/v3d_tfu.h>
+
+// Geometry shared by allocation, texture formatting and sampling of RGBA8.
+// A UIF block contains four 4x4 utiles. A column spans four blocks.
 typedef struct {
-    PectinFixedAllocation record;
-    uint32_t used, filter;
-    float max_lod;
-    uint8_t wrap;
-    bool nearest, mip_nearest, anisotropy;
-} PectinFixedSampler;
+    uint32_t width, height, last_level;
+    uint32_t rows;
+    bool xor_rows;
+} PectinTexture;
+
+typedef struct {
+    uint32_t base, bytes;
+} PectinSurface;
 
 _Static_assert(sizeof(PectinTexture) == 20 && _Alignof(PectinTexture) == 4 &&
                offsetof(PectinTexture, width) == 0 && offsetof(PectinTexture, height) == 4 &&
@@ -17,12 +23,6 @@ _Static_assert(sizeof(PectinTexture) == 20 && _Alignof(PectinTexture) == 4 &&
 _Static_assert(sizeof(PectinSurface) == 8 && _Alignof(PectinSurface) == 4 &&
                offsetof(PectinSurface, base) == 0 && offsetof(PectinSurface, bytes) == 4,
                "Fixed RGBA8 surface");
-_Static_assert(sizeof(PectinFixedSampler) == 28 && _Alignof(PectinFixedSampler) == 4 &&
-               offsetof(PectinFixedSampler, record) == 0 && offsetof(PectinFixedSampler, used) == 12 &&
-               offsetof(PectinFixedSampler, filter) == 16 && offsetof(PectinFixedSampler, max_lod) == 20 &&
-               offsetof(PectinFixedSampler, wrap) == 24 && offsetof(PectinFixedSampler, nearest) == 25 &&
-               offsetof(PectinFixedSampler, mip_nearest) == 26 && offsetof(PectinFixedSampler, anisotropy) == 27,
-               "Fixed sampler parameters");
 _Static_assert(V3D71_TFU_ICFG_FORMAT_RASTER == 0 && V3D71_TFU_ICFG_IFORMAT_SHIFT == 23 &&
                TEXTURE_DATA_FORMAT_RGBA8 == 4 && V3D71_TFU_ICFG_OTYPE_SHIFT == 16 &&
                V3D71_TFU_IOC_FORMAT_UIF_NO_XOR == 6 && V3D71_TFU_IOC_FORMAT_UIF_XOR == 7 &&
@@ -32,55 +32,68 @@ _Static_assert(V3D_WRAP_MODE_REPEAT == 0 && V3D_WRAP_MODE_CLAMP == 1 &&
                V3D71_TEXTURE_SHADER_STATE_length <= 32 && V3D71_SAMPLER_STATE_length <= 32,
                "Fixed sampler records");
 
-PectinTexture pectin_metal_fixed_texture(uint32_t width, uint32_t height, uint32_t level);
-uint32_t pectin_metal_fixed_mip_count(uint32_t width, uint32_t height);
-PectinSurface pectin_metal_fixed_surface(PectinTexture);
-PectinTfuJob pectin_metal_fixed_transfer(PectinTexture, uint32_t source, uint32_t destination, uint32_t pitch);
-PectinFixedSampler pectin_metal_fixed_sampler(PectinFixedStream, PectinTexture, bool linear, bool clamp);
+_Static_assert(SWIZZLE_RED == 2 && SWIZZLE_GREEN == 3 && SWIZZLE_BLUE == 4 && SWIZZLE_ALPHA == 5,
+               "Fixed identity swizzle");
+_Static_assert(PECTIN_SUBMIT_TFU == 4, "Fixed TFU selector");
+_Static_assert(sizeof(PectinTfuJob) == 48 && _Alignof(PectinTfuJob) == 4 &&
+               offsetof(PectinTfuJob, icfg) == 0 && offsetof(PectinTfuJob, iia) == 4 &&
+               offsetof(PectinTfuJob, iis) == 8 && offsetof(PectinTfuJob, ica) == 12 &&
+               offsetof(PectinTfuJob, iua) == 16 && offsetof(PectinTfuJob, ioa) == 20 &&
+               offsetof(PectinTfuJob, ios) == 24 && offsetof(PectinTfuJob, ioc) == 28 &&
+               offsetof(PectinTfuJob, coef) == 32, "Metal TFU request");
 
-static inline PectinTexture pectin_texture(uint32_t width, uint32_t height, uint32_t level) {
-    return pectin_metal_fixed_texture(width, height, level);
-}
+PectinTexture pectin_texture(uint32_t width, uint32_t height, uint32_t level);
+uint32_t pectin_mip_count(uint32_t width, uint32_t height);
+PectinSurface pectin_surface(PectinTexture);
+bool pectin_upload_texture(mach_port_t, PectinTexture, uint32_t source, uint32_t destination, uint32_t pitch);
+bool pectin_sampler(PectinRenderer *, PectinTexture, uint32_t source, bool bgra, bool linear, bool clamp,
+                    uint32_t *image, uint32_t *filter);
 
-static inline uint32_t pectin_mip_count(uint32_t width, uint32_t height) {
-    return pectin_metal_fixed_mip_count(width, height);
-}
-
-static inline PectinSurface pectin_surface(PectinTexture t) {
-    return pectin_metal_fixed_surface(t);
-}
-
-static inline PectinTfuJob pectin_transfer(PectinTexture t, uint32_t source,
-                                          uint32_t destination, uint32_t pitch) {
-    return pectin_metal_fixed_transfer(t, source, destination, pitch);
-}
-
-static inline bool pectin_sampler(PectinRenderer *ctx, PectinTexture t, uint32_t source,
-                                   bool bgra, bool linear, bool clamp, uint32_t *image, uint32_t *filter) {
-    if (!ctx || !source || !t.width || !t.height) return false;
-    const PectinFixedSampler plan = pectin_metal_fixed_sampler(pectin_fixed_stream(ctx), t, linear, clamp);
-    // Retain alignment padding even when the two records do not fit.
-    ctx->pass.indirect_bytes = plan.used;
-    if (!plan.record.valid || !ctx->indirect.cpu) return false;
-    uint8_t *pair = ctx->indirect.cpu + plan.record.start;
-
-    const struct V3D71_TEXTURE_SHADER_STATE texture = {
-        .texture_type = TEXTURE_DATA_FORMAT_RGBA8, .texture_base_pointer = source,
-        .image_width = t.width, .image_height = t.height, .image_depth = 1,
-        .extended = true, .max_level = t.last_level,
-        .level_0_is_strictly_uif = true, .level_0_xor_enable = t.xor_rows,
-        .r_b_swap = bgra, .swizzle_a = SWIZZLE_ALPHA,
-        .swizzle_r = SWIZZLE_RED, .swizzle_g = SWIZZLE_GREEN, .swizzle_b = SWIZZLE_BLUE,
-    };
-    const struct V3D71_SAMPLER_STATE sampler = {
-        .wrap_r = V3D_WRAP_MODE_CLAMP, .wrap_s = plan.wrap, .wrap_t = plan.wrap,
-        .mag_filter_nearest = plan.nearest, .min_filter_nearest = plan.nearest,
-        .mip_filter_nearest = plan.mip_nearest, .max_level_of_detail = plan.max_lod,
-        .anisotropy_enable = plan.anisotropy, .maximum_anisotropy = 3,
-    };
-    V3D71_TEXTURE_SHADER_STATE_pack(NULL, pair, &texture);
-    V3D71_SAMPLER_STATE_pack(NULL, pair + 32, &sampler);
-    *image = plan.record.address;
-    *filter = plan.filter;
-    return true;
-}
+PECTIN_PACKER(TEXTURE_SHADER_STATE, 24, 96);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, pad, 0, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, texture_base_pointer_cr, 4, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, texture_base_pointer_cb, 8, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, chroma_offset_y, 12, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, chroma_offset_x, 16, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, uif_xor_disable, 20, 1);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, level_0_is_strictly_uif, 21, 1);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, level_0_xor_enable, 22, 1);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, level_0_ub_pad, 24, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, base_level, 28, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, max_level, 32, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, swizzle_a, 36, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, swizzle_b, 40, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, swizzle_g, 44, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, swizzle_r, 48, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, extended, 52, 1);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, texture_type, 56, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, image_depth, 60, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, image_height, 64, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, image_width, 68, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, array_stride_64_byte_aligned, 72, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, r_b_swap, 76, 1);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, texture_base_pointer, 80, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, reverse, 84, 1);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, transfer_func, 88, 4);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, flip_texture_y_axis, 92, 1);
+PECTIN_MEMBER(TEXTURE_SHADER_STATE, flip_texture_x_axis, 93, 1);
+PECTIN_PACKER(SAMPLER_STATE, 24, 64);
+PECTIN_MEMBER(SAMPLER_STATE, border_color_word_3, 0, 4);
+PECTIN_MEMBER(SAMPLER_STATE, border_color_word_2, 4, 4);
+PECTIN_MEMBER(SAMPLER_STATE, border_color_word_1, 8, 4);
+PECTIN_MEMBER(SAMPLER_STATE, border_color_word_0, 12, 4);
+PECTIN_MEMBER(SAMPLER_STATE, maximum_anisotropy, 16, 4);
+PECTIN_MEMBER(SAMPLER_STATE, border_color_mode, 20, 4);
+PECTIN_MEMBER(SAMPLER_STATE, wrap_i_border, 24, 1);
+PECTIN_MEMBER(SAMPLER_STATE, wrap_r, 28, 4);
+PECTIN_MEMBER(SAMPLER_STATE, wrap_t, 32, 4);
+PECTIN_MEMBER(SAMPLER_STATE, wrap_s, 36, 4);
+PECTIN_MEMBER(SAMPLER_STATE, fixed_bias, 40, 4);
+PECTIN_MEMBER(SAMPLER_STATE, max_level_of_detail, 44, 4);
+PECTIN_MEMBER(SAMPLER_STATE, min_level_of_detail, 48, 4);
+PECTIN_MEMBER(SAMPLER_STATE, srgb_disable, 52, 1);
+PECTIN_MEMBER(SAMPLER_STATE, depth_compare_function, 56, 4);
+PECTIN_MEMBER(SAMPLER_STATE, anisotropy_enable, 60, 1);
+PECTIN_MEMBER(SAMPLER_STATE, mip_filter_nearest, 61, 1);
+PECTIN_MEMBER(SAMPLER_STATE, min_filter_nearest, 62, 1);
+PECTIN_MEMBER(SAMPLER_STATE, mag_filter_nearest, 63, 1);

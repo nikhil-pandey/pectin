@@ -221,7 +221,7 @@ fn textures() {
     // SAFETY: The aligned data mapping covers both advertised sizes.
     // The addresses are separate outputs, disjoint from the command stream.
     let sample = |ctx: &mut Renderer, image: &mut u32, filter: &mut u32| unsafe {
-        pectin_test_sampler(ctx, texture, 0x456000, true, true, false, image, filter)
+        texture::sampler(ctx, texture, 0x456000, true, true, false, (image, filter))
     };
     ctx.indirect.size = 95;
     assert!(!sample(&mut ctx, &mut image, &mut filter));

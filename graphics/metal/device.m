@@ -109,7 +109,7 @@ extern void *IOSurfaceCopyValue(void *buffer, void *key);
 extern uint32_t IOSurfaceGetPixelFormat(void *buffer);
 
 #include "desktop_gpu.h"
-#include "renderer/texture.h"
+#include "../../crates/graphics-metal/native/fixed_texture.h"
 #include "renderer/display.h"
 #include "../../crates/graphics-metal/native/texture_choice.h"
 #include "../../crates/graphics-metal/native/layer.h"

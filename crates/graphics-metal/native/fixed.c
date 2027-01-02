@@ -8,7 +8,7 @@
 
 #include "desktop_gpu.h"
 #include "encoder/mesh.h"
-#include "renderer/texture.h"
+#include "fixed_texture.h"
 #include "../../../graphics/compiler/bc67.h"
 #include "../../../graphics/compiler/pvrtc.h"
 
@@ -52,7 +52,7 @@ extern __typeof__(IOConnectUnmapMemory64) pectin_test_display_release;
 #else
 #include "renderer/geometry.h"
 #include "fixed_pass.h"
-#include "renderer/texture.h"
+#include "fixed_texture.h"
 _Static_assert(PECTIN_GPU_INFO == 0 && PECTIN_SYNC_BUFFER == 7 && PECTIN_SUBMIT_TFU == 4, "scene methods");
 _Static_assert(PECTIN_QUAD_BGRA == 1 && PECTIN_QUAD_HALF == 2 && PECTIN_QUAD_XR == 3 && PECTIN_QUAD_MASK == 4,
                "scene pipeline indices");
@@ -112,7 +112,6 @@ _Static_assert(PECTIN_QUAD_SOLID == 0 && PECTIN_QUAD_SAMPLER == 5 && PECTIN_MESH
 
 #define ENTRY(name) __typeof__(&pectin_##name) const pectin_test_##name = pectin_##name
 ENTRY(draw);
-ENTRY(sampler);
 ENTRY(draw_quad);
 #ifdef PECTIN_FIXED_TEST
 ENTRY(shader_state);

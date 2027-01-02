@@ -19,7 +19,6 @@ const QUAD_SAMPLER: i32 = 5;
 const MESH_LIT: i32 = 6;
 const MESH_SAMPLER: i32 = 8;
 const GPU_INFO: u32 = 0;
-const SUBMIT_TFU: u32 = 4;
 const SYNC_BUFFER: u32 = 7;
 
 // SAFETY: Darwin IOKitLib.h and mach_init.h. The scalar and struct methods
@@ -173,28 +172,22 @@ impl<'a> Scene<'a> {
         let handle = u64::from(self.raster.handle);
         // SAFETY: Synchronize the source using a single scalar and no output.
         unsafe { client::action(port, SYNC_BUFFER, handle) };
-        if port == 0 || self.raster.address == 0 || self.tiled.address == 0 {
-            return false;
-        }
         let layout = texture();
-        let job = layout.transfer(self.raster.address, self.tiled.address, WIDTH);
-        let mut elapsed = 0;
         // SAFETY: Both GPU buffers are retained. The TFU borrows its fixed
         // request and returns one scalar. The sampler writes two disjoint slots.
         unsafe {
-            if !client::submit(port, SUBMIT_TFU, &job, &mut elapsed) {
+            if !texture::upload(port, layout, self.raster.address, self.tiled.address, WIDTH) {
                 return false;
             }
             let [address, state, _] = &mut inputs.storage;
-            pectin_test_sampler(
+            texture::sampler(
                 &mut self.gpu,
                 layout,
                 self.tiled.address,
                 true,
                 true,
                 true,
-                address,
-                state,
+                (address, state),
             )
         }
     }

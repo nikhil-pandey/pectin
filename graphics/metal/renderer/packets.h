@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -22,6 +23,16 @@
 #undef __gen_address_offset
 #undef __gen_address_type
 #undef __gen_user_data
+
+// Link the generated inline encoders with their original signature and
+// check each Rust record against this exact version of the V3D header.
+#define PECTIN_PACKER(name, length, bytes) \
+   _Static_assert(V3D71_##name##_length == length && sizeof(struct V3D71_##name) == bytes && \
+                  _Alignof(struct V3D71_##name) == 4, #name); \
+   void (*const pectin_pack_##name)(void *, uint8_t *, const struct V3D71_##name *) = V3D71_##name##_pack
+#define PECTIN_MEMBER(name, field, byte, width) \
+   _Static_assert(offsetof(struct V3D71_##name, field) == byte && \
+                  sizeof(((struct V3D71_##name *)0)->field) == width, #name "." #field)
 
 #define PECTIN_PACKET(stream, packet, ...) do {                              \
     const struct V3D71_##packet value = { V3D71_##packet##_header, __VA_ARGS__ }; \

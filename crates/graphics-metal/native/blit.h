@@ -70,12 +70,6 @@ _Static_assert(sizeof(PectinMetalGpuMemory) == 24 && _Alignof(PectinMetalGpuMemo
                offsetof(PectinMetalGpuMemory, handle) == 0 && offsetof(PectinMetalGpuMemory, address) == 4 &&
                offsetof(PectinMetalGpuMemory, offset) == 8 && offsetof(PectinMetalGpuMemory, pitch) == 16,
                "Metal GPU memory");
-_Static_assert(sizeof(PectinTfuJob) == 48 && _Alignof(PectinTfuJob) == 4 &&
-               offsetof(PectinTfuJob, icfg) == 0 && offsetof(PectinTfuJob, iia) == 4 &&
-               offsetof(PectinTfuJob, iis) == 8 && offsetof(PectinTfuJob, ica) == 12 &&
-               offsetof(PectinTfuJob, iua) == 16 && offsetof(PectinTfuJob, ioa) == 20 &&
-               offsetof(PectinTfuJob, ios) == 24 && offsetof(PectinTfuJob, ioc) == 28 &&
-               offsetof(PectinTfuJob, coef) == 32, "Metal TFU request");
 _Static_assert(sizeof(PectinMetalByteRange) == 16 && _Alignof(PectinMetalByteRange) == 8 &&
                offsetof(PectinMetalByteRange, offset) == 0 && offsetof(PectinMetalByteRange, length) == 8,
                "Metal byte range");
