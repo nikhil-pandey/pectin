@@ -8,6 +8,9 @@ publish.workspace = true
 [lib]
 crate-type = ["staticlib"]
 
-[dependencies]
+[dev-dependencies]
+pectin-platform-firmware = { path = "../platform-firmware" }
+
+[target.'cfg(target_os = "none")'.dependencies]
 pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-platform-firmware = { path = "../platform-firmware" }

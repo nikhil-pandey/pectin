@@ -16,10 +16,13 @@ rust_static_library(
     srcs = WIFI_SRCS,
     crate_name = "pectin_driver_wifi",
     edition = "2024",
-    deps = [
-        "//crates/kernel-iokit:registration",
-        "//crates/platform-firmware",
-    ],
+    deps = select({
+        "@platforms//os:none": [
+            "//crates/kernel-iokit:registration",
+            "//crates/platform-firmware",
+        ],
+        "//conditions:default": [],
+    }),
     visibility = [
         "//tests/drivers:__pkg__",
         "//tests/wifi:__pkg__",
@@ -39,10 +42,7 @@ rust_test(
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = [
-        "//crates/kernel-iokit:registration",
-        "//crates/platform-firmware",
-    ],
+    deps = ["//crates/platform-firmware"],
 )
 
 rust_clippy_test(

@@ -20,7 +20,7 @@ unsafe extern "C" {
     fn kpi_IOLockLock(lock: Object);
     fn kpi_IOLockUnlock(lock: Object);
     fn kpi_OSObject_retain(object: Object);
-    fn kpi_OSObject_release(object: Object);
+    fn kpi_OSObject_release(object: *const c_void);
     fn kpi_OSNumber_withNumber(value: u64, bits: u32) -> Object;
     fn kpi_OSString_withCString(value: *const c_char) -> Object;
     fn kpi_OSDictionary_withCapacity(capacity: u32) -> Object;
