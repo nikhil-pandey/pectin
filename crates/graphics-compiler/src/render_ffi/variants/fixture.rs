@@ -2,7 +2,7 @@
 //! on the calling thread's stack through worker joins. compiler_abi.c
 //! verifies the size and alignment of each opaque frame.
 
-use super::{Context, Entry, Ops, Pipeline, Request, VariantKey};
+use super::{Context, Entry, Frame, Ops, Pipeline, Request, VariantKey, lifetime};
 use core::mem::MaybeUninit;
 use core::ptr;
 
@@ -11,22 +11,8 @@ mod config;
 #[cfg(native_config_test)]
 pub(crate) use config::*;
 
-#[repr(C, align(8))]
-struct Frame<const N: usize>([MaybeUninit<u8>; N]);
-
-const _: () = {
-    assert!(size_of::<Frame<1776>>() == 1776 && align_of::<Frame<1776>>() == 8);
-};
-
-// SAFETY: The compiler publishes its actual immutable static operation
-// table with the layout from graphics/compiler/mfcs_render.h.
-unsafe extern "C" {
-    fn pectin_fixture_variants() -> *const Ops;
-}
-
 fn ops() -> &'static Ops {
-    // SAFETY: Neither the table nor its native lenders can be replaced.
-    unsafe { &*pectin_fixture_variants() }
+    lifetime::creation().variants
 }
 
 /// # Safety

@@ -23,7 +23,7 @@ use crate::schedule::{self, Action, Request, Translation, Variant, compile};
 use crate::specialization::{Fields, Wanted};
 use crate::texture::{INLINE, SLOTS, Sampler};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
-use core::ffi::{c_char, c_void};
+use core::ffi::{c_char, c_int, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
 
@@ -125,6 +125,14 @@ type Pipeline = *mut c_void;
 type State = *const c_void;
 type Entry = *mut c_void;
 type Scratch = *mut c_void;
+
+// compiler_abi.c checks each opaque stack frame against Mesa and the SDK.
+#[repr(C, align(8))]
+struct Frame<const N: usize>([MaybeUninit<u8>; N]);
+
+const _: () = {
+    assert!(size_of::<Frame<1776>>() == 1776 && align_of::<Frame<1776>>() == 8);
+};
 
 #[repr(C)]
 struct Shader {
@@ -253,7 +261,7 @@ pub(crate) struct Ops {
     vertex: unsafe extern "C" fn(Scratch) -> lender::VertexTarget,
     stats: unsafe extern "C" fn(*const c_void) -> lender::Stats,
     wait: unsafe extern "C" fn(Pipeline, Entry) -> Translation,
-    templates: &'static translation::Ops,
+    pub(super) templates: &'static translation::Ops,
     fragments: &'static fragment::Ops,
     attributes: &'static attributes::Ops,
     open: crate::nir_ffi::Open,
@@ -813,16 +821,12 @@ impl Draw {
 }
 
 /// # Safety
-/// The caller retains the pipeline, operation table and exclusive compile
-/// scratch throughout translation and the following stage mask lookup.
-// SAFETY: Unique render texture query in mfcs_render.h.
+/// Retain the pipeline throughout translation and the stage mask lookup.
+// SAFETY: Unique Metal render texture query declared in mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pipeline_unsampled(
-    ops: &Ops,
-    pipeline: Pipeline,
-    fragment: bool,
-    job: Scratch,
-) -> u32 {
+unsafe extern "C" fn mfrp_pipeline_unsampled_textures(pipeline: Pipeline, stage: c_int) -> u32 {
+    let ops = lifetime::creation().variants;
+    let mut job = MaybeUninit::<Frame<1776>>::uninit();
     let mut error = [0; 256];
     let context = Context {
         lookup: ops.lenders.lookup,
@@ -830,12 +834,20 @@ unsafe extern "C" fn pectin_pipeline_unsampled(
         error: error.as_mut_ptr(),
         size: error.len(),
     };
-    if !context.ensure(ops, job) {
+    if !context.ensure(ops, job.as_mut_ptr().cast()) {
         return 0;
     }
-    // SAFETY: Completion publishes both stage masks before releasing waiters.
-    let shader = unsafe { (context.lookup.shader)(pipeline) };
-    crate::render::draw::unsampled(fragment, shader.vs_tex, shader.fs_tex, shader.tmu_tex)
+    let p = pipeline.cast::<PipelineStorage>();
+    // SAFETY: Completion publishes both immutable stage masks before
+    // releasing waiters. The Metal caller retains their owning pipeline.
+    unsafe {
+        crate::render::draw::unsampled(
+            stage != 0,
+            (*p).prefix.vs.tex_mask,
+            (*p).prefix.fs.tex_mask,
+            (*p).prefix.fs.tmu_tex_mask,
+        )
+    }
 }
 
 /// # Safety
@@ -858,41 +870,25 @@ pub(crate) unsafe fn ensure(
 }
 
 /// # Safety
-/// Supply process-lifetime operation tables and the unique native scratch
-/// frame belonging to this thread. The queue lock covers the job list and
-/// idle count. Wait releases and reacquires that same lock without unwinding.
-// SAFETY: Sole detached worker loop declared in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pipeline_worker(
-    ops: &Ops,
-    lifetime: &lifetime::Ops,
-    job: Scratch,
-    idle: *mut u32,
-    wait: unsafe extern "C" fn(),
-) -> ! {
-    let jobs = lifetime.jobs;
+/// Enter as a detached compiler thread after publishing the immutable
+/// native operation tables. All compile callbacks must finish or join
+/// before reusing the private stack frame for another queued job.
+pub(super) unsafe extern "C" fn worker(_: *mut c_void) -> *mut c_void {
+    let creation = lifetime::creation();
+    let mut job = MaybeUninit::<Frame<1776>>::uninit();
     loop {
-        // SAFETY: Hold the queue lock for each pop. No reference into
-        // the queue or idle count survives the condition-variable wait.
-        let (pipeline, entry) = unsafe {
-            (jobs.lock)();
-            let node = loop {
-                let node = (*jobs.queue).pop();
-                if !node.is_null() {
-                    break node;
-                }
-                *idle = (*idle).wrapping_add(1);
-                wait();
-                *idle = (*idle).wrapping_sub(1);
-            };
-            (jobs.unlock)(false);
-            let inputs = ((*node).pipeline, (*node).variant);
-            (jobs.free)(node);
-            inputs
+        let (pipeline, entry) = creation.lifetime.jobs.queue().receive();
+        // SAFETY: Pop transferred the pipeline reference and queued
+        // variant to this thread. The queue mutex has been released.
+        unsafe {
+            work(
+                creation.variants,
+                creation.lifetime,
+                pipeline,
+                entry,
+                job.as_mut_ptr().cast(),
+            )
         };
-        // SAFETY: Pop transferred the pipeline reference and any queued
-        // variant to this thread. Joins finish before scratch is reused.
-        unsafe { work(ops, lifetime, pipeline, entry, job) };
     }
 }
 

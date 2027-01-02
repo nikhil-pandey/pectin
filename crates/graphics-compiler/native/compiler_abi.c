@@ -1231,6 +1231,8 @@ struct rp_compile_job {
    struct rp_fragment fragment;
    nir_builder attributes;
 };
+_Static_assert(sizeof(struct rp_compile_job) == 1776 && _Alignof(struct rp_compile_job) == 8,
+               "render variant compilation frame");
 
 static struct pectin_fragment_target
 rp_fragment_target(void *storage, bool layered)
@@ -1483,75 +1485,12 @@ rp_wait_runner(struct mfrp_pipeline *p, const struct rp_variant *v)
 
 static pthread_mutex_t g_rpq_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_rpq_cond = PTHREAD_COND_INITIALIZER;
-static struct pectin_compile_queue g_rpq;
-static unsigned g_rpq_threads, g_rpq_idle;
-
 static int
 rp_active_cpus(void)
 {
    int ncpu = 0;
    size_t len = sizeof(ncpu);
    return sysctlbyname("hw.activecpu", &ncpu, &len, NULL, 0) == 0 ? ncpu : 0;
-}
-
-static void
-rp_wait_job(void)
-{
-   pthread_cond_wait(&g_rpq_cond, &g_rpq_lock);
-}
-
-static void *
-rp_compile_worker(void *arg)
-{
-   (void)arg;
-   struct rp_compile_job work;
-   pectin_pipeline_worker(&rp_variant_ops, &rp_lifetime_ops, &work, &g_rpq_idle, rp_wait_job);
-}
-
-static bool
-rp_start_compile_worker(void)
-{
-   pthread_t t;
-   return rp_thread_start(&t, rp_compile_worker, NULL, true);
-}
-
-static uint32_t
-rp_lock_jobs(void)
-{
-   pthread_mutex_lock(&g_rpq_lock);
-   return g_rpq_idle;
-}
-
-static void
-rp_unlock_jobs(bool signal)
-{
-   if (signal)
-      pthread_cond_signal(&g_rpq_cond);
-   pthread_mutex_unlock(&g_rpq_lock);
-}
-
-static struct rp_job *
-rp_allocate_job(struct mfrp_pipeline *p)
-{
-   struct rp_job *job = calloc(1, sizeof(*job));
-   if (job)
-      job->p = p;
-   return job;
-}
-
-static void
-rp_free_job(struct rp_job *job)
-{
-   free(job);
-}
-
-/* ---- deferred translation ------------------------------------------------ */
-
-uint32_t
-mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
-{
-   struct rp_compile_job work;
-   return pectin_pipeline_unsampled(&rp_variant_ops, p, stage != 0, &work);
 }
 
 struct pectin_template_ops {
@@ -1587,7 +1526,7 @@ static const struct pectin_template_ops rp_template_ops = {
 };
 
 const struct pectin_creation_ops pectin_render_creation = {
-   .lifetime = &rp_lifetime_ops, .templates = &rp_template_ops,
+   .lifetime = &rp_lifetime_ops, .variants = &rp_variant_ops,
 };
 
 _Static_assert(sizeof(((struct mfrp_pipeline *)0)->xlate_err) == 256, "pipeline error capacity");
@@ -1600,10 +1539,9 @@ rp_variant_fields(struct rp_variant *v)
 }
 
 static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
-   .queue = &g_rpq, .threads = &g_rpq_threads, .lock = rp_lock_jobs, .unlock = rp_unlock_jobs,
-   .active = rp_active_cpus, .start = rp_start_compile_worker,
-   .allocate = rp_allocate_job, .allocate_variant = rp_allocate_variant,
-   .log = logf_, .free = rp_free_job,
+   .mutex = &g_rpq_lock, .condition = &g_rpq_cond,
+   .active = rp_active_cpus, .start = rp_thread_start,
+   .allocate_variant = rp_allocate_variant, .log = logf_,
    .variant = rp_variant_fields,
 };
 
@@ -2006,15 +1944,6 @@ pectin_fixture_clone_vertex(const struct mfrp_pipeline *pipeline)
 #ifdef PECTIN_COMPILER_COMPARISON
 _Static_assert(MF_MAX_JOB_BOS == 64, "argument buffer job limit");
 _Static_assert(MF_ATTR_USHORT == 8 && MF_ATTR_UBYTE == 9 && MF_ATTR_UBYTE_SCALED == 10, "vertex formats");
-_Static_assert(sizeof(struct rp_compile_job) == 1776 && _Alignof(struct rp_compile_job) == 8,
-               "offline variant compilation frame");
-
-const struct pectin_variant_ops *
-pectin_fixture_variants(void)
-{
-   return &rp_variant_ops;
-}
-
 #ifdef PECTIN_CONFIG_TEST
 _Static_assert(RP_LARGE_FUNCTION == 0, "configuration fixture specializes every size");
 _Static_assert(offsetof(struct mfrp_draw_state, fs_config_size) == 9660 &&
@@ -2023,13 +1952,6 @@ _Static_assert(offsetof(struct mfrp_draw_state, fs_config_size) == 9660 &&
 _Static_assert(THREAD_EXTENDED_INFO == 5 && THREAD_EXTENDED_INFO_COUNT == 28 &&
                sizeof(thread_extended_info_data_t) == 112 &&
                offsetof(thread_extended_info_data_t, pth_curpri) == 36, "compiler priority");
-
-bool
-pectin_fixture_start(void *(*worker)(void *), void *arg)
-{
-   pthread_t thread;
-   return rp_thread_start(&thread, worker, arg, true);
-}
 
 nir_shader **
 pectin_fixture_fragment(struct rp_fragment *ctx, const struct mfrp_pipeline *p, const struct rp_key *key,

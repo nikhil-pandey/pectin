@@ -15,7 +15,6 @@ use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 // SAFETY: The adapter checks mach/thread_info.h's count, current-priority
 // offset and flavor. The pthread callback is entered by the native thread.
 unsafe extern "C" {
-    fn pectin_fixture_start(worker: unsafe extern "C" fn(Ptr) -> Ptr, data: Ptr) -> bool;
     fn pthread_self() -> Ptr;
     fn pthread_mach_thread_np(thread: Ptr) -> u32;
     fn thread_info(thread: u32, flavor: c_int, info: *mut c_int, count: &mut u32) -> c_int;
@@ -87,7 +86,7 @@ pub(super) unsafe fn check(pipeline: Ptr, owner: &Configuration, error: &mut [u8
     };
     // SAFETY: The record is stationary through the acquire below. The
     // worker changes only atomic fields and protected native state.
-    if !unsafe { pectin_fixture_start(translate, ptr::from_ref(&slow).cast_mut().cast()) } {
+    if !unsafe { crate::render_ffi::detach(translate, ptr::from_ref(&slow).cast_mut().cast()) } {
         return false;
     }
     // SAFETY: Wait on the pipeline's condition under its own mutex. Each

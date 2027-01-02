@@ -257,6 +257,11 @@ and variant jobs. A matching deferred pipeline gains a creator under the registr
 own names and constant tables. The compiler publishes it before queuing translation. Each accepted job takes a
 reference under the pipeline lock and releases that lock before publication to the worker queue.
 
+The [compile queue](src/schedule_ffi.rs) holds the list, thread count and idle count under one pthread mutex.
+Rust signals the condition while holding the mutex, including after a failed worker start. A worker releases
+the mutex before freeing its job or locking a pipeline. The native thread setup still selects the 8 MiB
+stack and utility priority for detached work. Each worker owns one checked compile frame across jobs.
+
 Cancellation detaches the queue before inspecting the jobs. A draw may already have taken over compilation.
 Each detached job still drops its reference. The last creator unlinks the pipeline before dropping its own
 reference. When the final reference goes away, the compiler drains pending GPU work if the pipeline has variants,

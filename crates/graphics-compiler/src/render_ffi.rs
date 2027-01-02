@@ -5,6 +5,8 @@
 pub(crate) mod parity;
 
 mod lifetime;
+#[cfg(native_config_test)]
+pub(crate) use lifetime::detach;
 #[cfg(native_mfcs_test)]
 pub(crate) use lifetime::{cancel_queued, capture_status, debug_counts, set_thread_limit};
 #[cfg(any(native_pipeline_test, native_mfcs_test))]

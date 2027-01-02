@@ -4,14 +4,14 @@
 
 use super::{
     Descriptor, deferred_names, pipeline::PipelineStorage, release_key, share_deferred, share_key,
-    translation,
+    translation, variants,
 };
 use crate::compiler_ffi::{free, startup};
 use crate::pass_ffi::pending::Pending;
 use crate::render::stage::VariantKey;
 use crate::render::templates::Create;
 use crate::schedule::{self, Action, ReferenceEvent, References, Translation, Variant};
-use crate::schedule_ffi::{Job, Queue};
+use crate::schedule_ffi::{Job, Locked};
 use core::ffi::{c_char, c_int, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
@@ -81,18 +81,16 @@ pub(crate) fn set_thread_limit(limit: u32) {
     THREAD_LIMIT.store(limit, Ordering::Relaxed);
 }
 
+type Thread = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+
 #[repr(C)]
 pub(super) struct Jobs {
-    pub(super) queue: *mut Queue,
-    threads: *mut u32,
-    pub(super) lock: unsafe extern "C" fn() -> u32,
-    pub(super) unlock: unsafe extern "C" fn(bool),
+    mutex: *mut c_void,
+    condition: *mut c_void,
     active: unsafe extern "C" fn() -> i32,
-    start: unsafe extern "C" fn() -> bool,
-    allocate: unsafe extern "C" fn(Pipeline) -> *mut Job,
+    start: unsafe extern "C" fn(*mut usize, Thread, *mut c_void, bool) -> bool,
     allocate_variant: unsafe extern "C" fn(*const c_void, Variant) -> Entry,
     pub(super) log: unsafe extern "C" fn(*const c_char, ...),
-    pub(super) free: unsafe extern "C" fn(*mut Job),
     pub(super) variant: unsafe extern "C" fn(Entry) -> VariantFields,
 }
 
@@ -105,19 +103,17 @@ pub(super) struct Ops {
 }
 
 #[repr(C)]
-struct Creation {
-    lifetime: &'static Ops,
-    templates: &'static translation::Ops,
+pub(super) struct Creation {
+    pub(super) lifetime: &'static Ops,
+    pub(super) variants: &'static variants::Ops,
 }
 
 const _: () = {
-    assert!(size_of::<Jobs>() == 88 && align_of::<Jobs>() == 8);
-    assert!(offset_of!(Jobs, queue) == 0 && offset_of!(Jobs, threads) == 8);
-    assert!(offset_of!(Jobs, lock) == 16 && offset_of!(Jobs, unlock) == 24);
-    assert!(offset_of!(Jobs, active) == 32);
-    assert!(offset_of!(Jobs, start) == 40 && offset_of!(Jobs, allocate) == 48);
-    assert!(offset_of!(Jobs, allocate_variant) == 56 && offset_of!(Jobs, log) == 64);
-    assert!(offset_of!(Jobs, free) == 72 && offset_of!(Jobs, variant) == 80);
+    assert!(size_of::<Jobs>() == 56 && align_of::<Jobs>() == 8);
+    assert!(offset_of!(Jobs, mutex) == 0 && offset_of!(Jobs, condition) == 8);
+    assert!(offset_of!(Jobs, active) == 16 && offset_of!(Jobs, start) == 24);
+    assert!(offset_of!(Jobs, allocate_variant) == 32 && offset_of!(Jobs, log) == 40);
+    assert!(offset_of!(Jobs, variant) == 48);
     assert!(size_of::<Retired>() == 24 && align_of::<Retired>() == 8);
     assert!(offset_of!(Retired, next) == 0 && offset_of!(Retired, device) == 8);
     assert!(offset_of!(Retired, pipeline) == 16);
@@ -125,7 +121,7 @@ const _: () = {
     assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, registry_lock) == 8);
     assert!(offset_of!(Ops, registry) == 16 && offset_of!(Ops, retire) == 24);
     assert!(size_of::<Creation>() == 16 && align_of::<Creation>() == 8);
-    assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, templates) == 8);
+    assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, variants) == 8);
 };
 
 impl Ops {
@@ -292,7 +288,7 @@ impl Jobs {
     pub(super) unsafe fn enqueue(&self, pipeline: Pipeline, key: *const c_void) {
         use schedule::QueueStep::*;
         // SAFETY: Allocation happens before acquiring the pipeline lock.
-        let job = unsafe { (self.allocate)(pipeline) };
+        let job = unsafe { Job::allocate(pipeline) };
         if job.is_null() {
             return;
         }
@@ -336,50 +332,67 @@ impl Jobs {
                     }
                 }
                 // SAFETY: A rejected node was never published or retained.
-                Discard => unsafe { (self.free)(job) },
+                Discard => unsafe { free(job.cast()) },
             }
             true
         });
     }
+
+    pub(super) fn queue(&self) -> Locked {
+        // SAFETY: The compiler installs one immutable lock/condition pair
+        // for all background jobs. No caller already owns this mutex.
+        unsafe { Locked::acquire(self.mutex, self.condition) }
+    }
+
     pub(super) fn no_workers(&self) -> bool {
-        // SAFETY: Recheck after publication under the queue lock. Native
-        // code keeps both counters and the table live for the whole process.
-        unsafe {
-            (self.lock)();
-            let none = *self.threads == 0;
-            (self.unlock)(false);
-            none
-        }
+        self.queue().threads() == 0
     }
 
     /// # Safety
-    /// Transfer a fresh retained node. Lock protects the initialized queue
-    /// and both worker counts. New workers must acquire it before popping.
-    unsafe fn publish(&self, job: *mut Job) -> bool {
-        // SAFETY: The queue lock is held until the signal below.
-        let idle = unsafe { (self.lock)() };
-        // SAFETY: The detached job and all queue nodes are disjoint.
-        unsafe { (*self.queue).push(job) };
-        let none = schedule::assign_worker(
-            // SAFETY: The callbacks never access the locked thread count.
-            unsafe { &mut *self.threads },
-            idle,
-            || {
-                // Only a queue with no idle worker needs a fresh limit.
-                let setting = super::integer_setting(c"MFRP_COMPILE_THREADS").unwrap_or(0);
-                let configured = THREAD_LIMIT.load(Ordering::Relaxed);
-                schedule::thread_limit(setting, configured, || {
-                    // SAFETY: The native CPU query borrows no queue state.
-                    unsafe { (self.active)() }
-                })
-            },
-            // SAFETY: The new thread must wait for the queue lock.
-            || unsafe { (self.start)() },
-        );
-        // SAFETY: Signal under the lock even if the start attempt failed.
-        unsafe { (self.unlock)(true) };
-        none
+    /// The worker must accept the argument and retain any required
+    /// storage until its last access on the detached utility thread.
+    unsafe fn detach(&self, worker: Thread, argument: *mut c_void) -> bool {
+        let mut thread = MaybeUninit::uninit();
+        // SAFETY: The native pthread setup writes the thread ID only
+        // on success. A detached thread needs no later join.
+        unsafe { (self.start)(thread.as_mut_ptr(), worker, argument, true) }
     }
+
+    /// # Safety
+    /// Transfer a fresh retained node. The queue mutex protects both
+    /// counts and the list while assigning a worker and signalling it.
+    unsafe fn publish(&self, job: *mut Job) -> bool {
+        let assign = |threads: &mut u32, idle| {
+            schedule::assign_worker(
+                threads,
+                idle,
+                || {
+                    // Only a queue with no idle worker needs a fresh limit.
+                    let setting = super::integer_setting(c"MFRP_COMPILE_THREADS").unwrap_or(0);
+                    let configured = THREAD_LIMIT.load(Ordering::Relaxed);
+                    schedule::thread_limit(setting, configured, || {
+                        // SAFETY: The native CPU query borrows no queue state.
+                        unsafe { (self.active)() }
+                    })
+                },
+                || {
+                    // SAFETY: The new worker uses only static state and must
+                    // acquire the queue mutex before popping its first job.
+                    unsafe { self.detach(variants::worker, ptr::null_mut()) }
+                },
+            )
+        };
+        // SAFETY: The initialized job and all linked nodes are disjoint.
+        unsafe { self.queue().publish(job, assign) }
+    }
+}
+
+#[cfg(native_config_test)]
+/// # Safety
+/// Retain the configuration fixture's data until its worker signals exit.
+pub(crate) unsafe fn detach(worker: Thread, data: *mut c_void) -> bool {
+    // SAFETY: The fixture uses the same utility thread setup as production.
+    unsafe { creation().lifetime.jobs.detach(worker, data) }
 }
 
 impl Creation {
@@ -465,7 +478,7 @@ unsafe extern "C" {
     static pectin_render_creation: Creation;
 }
 
-fn creation() -> &'static Creation {
+pub(super) fn creation() -> &'static Creation {
     // SAFETY: The static table and its lifetime operations are immutable.
     unsafe { &pectin_render_creation }
 }
@@ -500,15 +513,11 @@ pub(crate) unsafe fn debug_counts(
             compiles.write(COMPILES.load(Ordering::Relaxed));
         }
         if !queued.is_null() {
-            (jobs.lock)();
-            let n = crate::schedule_ffi::pending(&*jobs.queue);
-            (jobs.unlock)(false);
+            let n = jobs.queue().pending();
             queued.write(n);
         }
         if !threads.is_null() {
-            (jobs.lock)();
-            threads.write(*jobs.threads);
-            (jobs.unlock)(false);
+            threads.write(jobs.queue().threads());
         }
     }
 }
@@ -674,14 +683,14 @@ pub(crate) unsafe fn create_render_pipeline(
                     // Count once, immediately before starting the synchronous work.
                     return unsafe {
                         count_translation();
-                        source.translate(ops.templates)
+                        source.translate(ops.variants.templates)
                     };
                 }
                 Create::Destroy => {
                     // SAFETY: The failed pipeline and terminated error remain live
                     // through logging. Teardown then consumes this unpublished owner.
                     unsafe {
-                        ops.templates.refused(fresh, error);
+                        ops.variants.templates.refused(fresh, error);
                         ops.lifetime.destroy(fresh);
                     }
                 }
@@ -790,14 +799,8 @@ pub(crate) fn cancel_queued() -> u32 {
 /// own references until each cancellation has been processed.
 unsafe fn cancel_background(ops: &Ops) -> u32 {
     let jobs = ops.jobs;
-    // SAFETY: Detach the queue before inspecting any pipeline. A newly
-    // published job belongs to a subsequent pass through the queue.
-    let head = unsafe {
-        (jobs.lock)();
-        let head = (*jobs.queue).drain();
-        (jobs.unlock)(false);
-        head
-    };
+    // Release the queue mutex before locking the first detached pipeline.
+    let head = jobs.queue().drain();
     schedule::cancel_background(
         NonNull::new(head),
         |job| {
@@ -833,7 +836,7 @@ unsafe fn cancel_background(ops: &Ops) -> u32 {
                 }
                 PipelineStorage::unlock(pipeline);
                 ops.release(pipeline);
-                (jobs.free)(job);
+                free(job.cast());
                 NonNull::new(next)
             }
         },
