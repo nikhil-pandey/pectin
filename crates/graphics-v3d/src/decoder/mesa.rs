@@ -1,6 +1,5 @@
-//! Borrowed Mesa packet, QPU and CLIF interfaces. Only the generated
-//! unpackers and native union projections need the C adapter.
-use super::{Buffer, Device, SubmitCl};
+//! Borrowed Mesa packet, QPU and CLIF interfaces.
+use super::{Buffer, Device, SubmitCl, unpack};
 use crate::abi::DeviceInfo;
 use crate::qpu;
 use core::ffi::{CStr, c_char, c_void};
@@ -52,12 +51,6 @@ unsafe extern "C" {
     fn clif_dump_destroy(clif: Handle);
     #[cfg(any(native_command_list, native_capture, feature = "diagnostic"))]
     fn clif_dump(clif: Handle, submit: *const Submission);
-    fn pectin_decoder_packet(data: *const u8, opcode: u8, words: &mut [u32; 4]);
-    fn pectin_decoder_geometry(data: *const u8, words: &mut [u32; 8]);
-    fn pectin_decoder_shaders(data: *const u8, words: &mut [u32; 6]);
-    fn pectin_decoder_attribute(data: *const u8) -> u32;
-    fn pectin_decoder_sampler(data: *const u8, words: &mut [u32; 4]);
-    fn pectin_decoder_texture(data: *const u8, words: &mut [u32; 4]);
 }
 
 // SAFETY: stdio.h and stdlib.h. FILE pointers and variadic arguments use
@@ -247,11 +240,9 @@ impl Packet<'_> {
     }
 
     pub fn words(&self) -> [u32; 4] {
-        let mut words = [0; 4];
         // SAFETY: Mesa identified the opcode and the entire spec length
         // lies inside this packet's live mapping.
-        unsafe { pectin_decoder_packet(self.data, self.opcode, &mut words) };
-        words
+        unsafe { unpack::packet(self.data, self.opcode) }
     }
 
     pub fn addresses(&self, mut unknown: impl FnMut(&str, &str)) {
@@ -338,50 +329,40 @@ impl Context<'_> {
 
     pub fn rendering_config(&self, at: u32) -> Option<[u32; 4]> {
         let data = self.mapped(at, 9)?;
-        let mut words = [0; 4];
         // SAFETY: The original comparison always reads RCL's first nine
         // bytes as a common configuration, even after a wrong-opcode report.
-        unsafe { pectin_decoder_packet(data, 121, &mut words) };
-        Some(words)
+        Some(unsafe { unpack::packet(data, 121) })
     }
 
     pub fn shaders(&self, at: u32, bytes: u32) -> Option<[u32; 6]> {
         let data = self.mapped(at, bytes.max(32))?;
-        let mut words = [0; 6];
         // SAFETY: The header and selected attribute records fit in the mapping.
-        unsafe { pectin_decoder_shaders(data, &mut words) };
-        Some(words)
+        Some(unsafe { unpack::shaders(data) })
     }
 
     pub fn attribute(&self, at: u32) -> u32 {
         let data = self.mapped(at, 16).expect("checked attribute range");
         // SAFETY: A complete attribute is 16 bytes.
-        unsafe { pectin_decoder_attribute(data) }
+        unsafe { unpack::attribute(data) }
     }
 
     pub fn geometry(&self, at: u32) -> Option<[u32; 8]> {
         let data = self.mapped(at, 36)?;
-        let mut words = [0; 8];
         // SAFETY: The geometry header, common parameters and both modes
         // occupy 16 + 4 + 2 * 8 consecutive bytes.
-        unsafe { pectin_decoder_geometry(data, &mut words) };
-        Some(words)
+        Some(unsafe { unpack::geometry(data) })
     }
 
     pub fn sampler(&self, at: u32) -> Option<[u32; 4]> {
         let data = self.mapped(at, 24)?;
-        let mut words = [0; 4];
         // SAFETY: The complete generated sampler state is mapped.
-        unsafe { pectin_decoder_sampler(data, &mut words) };
-        Some(words)
+        Some(unsafe { unpack::sampler(data) })
     }
 
     pub fn texture(&self, at: u32) -> Option<[u32; 4]> {
         let data = self.mapped(at, 24)?;
-        let mut words = [0; 4];
         // SAFETY: The complete generated texture state is mapped.
-        unsafe { pectin_decoder_texture(data, &mut words) };
-        Some(words)
+        Some(unsafe { unpack::texture(data) })
     }
 
     pub fn instruction(&self, word: u64) -> Option<qpu::Instruction> {

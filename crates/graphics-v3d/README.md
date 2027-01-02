@@ -225,8 +225,10 @@ It checks [packet order and buffer residency](src/decoder/lists.rs) and walks
 [QPU instructions, uniforms and texture state](src/decoder/shader.rs) independently of the encoder.
 The [Mesa interface](src/decoder/mesa.rs) registers the job buffers and writes CLIF using the seven
 initialized command and tile fields. The [native adapter](native/decoder_abi.c) checks the external
-layouts and exposes Mesa's generated packet unpackers. The decoder and byte-dot workload share
-the QPU interface with the reporter and apply their own checks to each instruction.
+layouts and exposes Mesa's generated packet unpackers. [Rust](src/decoder/unpack.rs) selects the packet
+and reads the checked fields from each unpacked record, preserving the bits of the depth limits and
+sampler LODs. The decoder and byte-dot workload share the QPU interface with the reporter and apply
+their own checks to each instruction.
 The offline TFU records the submission. Mesa tiles
 the pixels before any draw reads them, as in the C workload at `80058580`.
 

@@ -9,7 +9,6 @@
 #include "broadcom/common/v3d_tiling.h"
 #include "util/box.h"
 #include <stddef.h>
-#include <string.h>
 
 #define __gen_user_data void
 #define __gen_address_type uint32_t
@@ -84,144 +83,79 @@ _Static_assert(V3D_QPU_WADDR_TMUA == 12 && V3D_QPU_WADDR_TMUAU == 13 && V3D_QPU_
                V3D_QPU_WADDR_TMUSCM == 40 && V3D_QPU_WADDR_TMUSF == 41 && V3D_QPU_WADDR_TMUSLOD == 42,
                "TMU writes");
 
-#define UNPACK(type, v) struct V3D71_##type v; V3D71_##type##_unpack(p, &v)
+/* The decoder calls the generated unpackers directly. Check each
+ * selected field in their native output, including the two byte flags. */
+#define UNPACK(alias, packet) \
+   _Static_assert(sizeof(struct V3D71_##packet) <= 96 && _Alignof(struct V3D71_##packet) == 4, #packet); \
+   __typeof__(&V3D71_##packet##_unpack) const pectin_unpack_##alias = V3D71_##packet##_unpack
+#define FIELD(packet, field, offset, bytes) \
+   _Static_assert(offsetof(struct V3D71_##packet, field) == offset && \
+                  sizeof(((struct V3D71_##packet *)0)->field) == bytes, #packet "." #field)
 
-/* Use Mesa's generated records and preserve every float bit in the return words. */
-void
-pectin_decoder_packet(const uint8_t *p, uint8_t opcode, uint32_t words[4])
-{
-   switch (opcode) {
-   case V3D71_GL_SHADER_STATE_opcode: {
-      UNPACK(GL_SHADER_STATE, v);
-      words[0] = v.address;
-      words[1] = v.number_of_attribute_arrays;
-      break;
-   }
-   case V3D71_GL_SHADER_STATE_INCLUDING_GS_opcode: {
-      UNPACK(GL_SHADER_STATE_INCLUDING_GS, v);
-      words[0] = v.address;
-      words[1] = v.number_of_attribute_arrays;
-      break;
-   }
-   case V3D71_START_ADDRESS_OF_GENERIC_TILE_LIST_opcode: {
-      UNPACK(START_ADDRESS_OF_GENERIC_TILE_LIST, v);
-      words[0] = v.start;
-      words[1] = v.end;
-      break;
-   }
-   case V3D71_CFG_BITS_opcode: {
-      UNPACK(CFG_BITS, v);
-      words[0] = v.depth_bounds_test_enable;
-      break;
-   }
-   case V3D71_DEPTH_BOUNDS_TEST_LIMITS_opcode: {
-      UNPACK(DEPTH_BOUNDS_TEST_LIMITS, v);
-      memcpy(&words[0], &v.lower_test_limit, 4);
-      memcpy(&words[1], &v.upper_test_limit, 4);
-      break;
-   }
-   case V3D71_BRANCH_TO_SUB_LIST_opcode: {
-      UNPACK(BRANCH_TO_SUB_LIST, v);
-      words[0] = v.address;
-      break;
-   }
-   case V3D71_NUMBER_OF_LAYERS_opcode: {
-      UNPACK(NUMBER_OF_LAYERS, v);
-      words[0] = v.number_of_layers;
-      break;
-   }
-   case V3D71_TILE_BINNING_MODE_CFG_opcode: {
-      UNPACK(TILE_BINNING_MODE_CFG, v);
-      words[0] = v.width_in_pixels;
-      words[1] = v.height_in_pixels;
-      words[2] = v.log2_tile_width;
-      words[3] = v.log2_tile_height;
-      break;
-   }
-   case V3D71_TILE_RENDERING_MODE_CFG_COMMON_opcode: {
-      UNPACK(TILE_RENDERING_MODE_CFG_COMMON, v);
-      words[0] = v.image_width_pixels;
-      words[1] = v.image_height_pixels;
-      words[2] = v.log2_tile_width;
-      words[3] = v.log2_tile_height;
-      break;
-   }
-   case V3D71_MULTICORE_RENDERING_SUPERTILE_CFG_opcode: {
-      UNPACK(MULTICORE_RENDERING_SUPERTILE_CFG, v);
-      words[0] = v.total_frame_width_in_supertiles;
-      words[1] = v.total_frame_height_in_supertiles;
-      break;
-   }
-   case V3D71_LOAD_TILE_BUFFER_GENERAL_opcode: {
-      UNPACK(LOAD_TILE_BUFFER_GENERAL, v);
-      words[0] = v.address;
-      break;
-   }
-   case V3D71_STORE_TILE_BUFFER_GENERAL_opcode: {
-      UNPACK(STORE_TILE_BUFFER_GENERAL, v);
-      words[0] = v.address;
-      words[1] = v.buffer_to_store;
-      break;
-   }
-   }
-}
-
-void
-pectin_decoder_shaders(const uint8_t *p, uint32_t words[6])
-{
-   UNPACK(GL_SHADER_STATE_RECORD, v);
-   words[0] = v.coordinate_shader_code_address;
-   words[1] = v.coordinate_shader_uniforms_address;
-   words[2] = v.vertex_shader_code_address;
-   words[3] = v.vertex_shader_uniforms_address;
-   words[4] = v.fragment_shader_code_address;
-   words[5] = v.fragment_shader_uniforms_address;
-}
-
-uint32_t
-pectin_decoder_attribute(const uint8_t *p)
-{
-   UNPACK(GL_SHADER_STATE_ATTRIBUTE_RECORD, v);
-   return v.address;
-}
-
-void
-pectin_decoder_geometry(const uint8_t *p, uint32_t words[8])
-{
-   UNPACK(GEOMETRY_SHADER_STATE_RECORD, v);
-   words[0] = v.geometry_bin_mode_shader_code_address;
-   words[1] = v.geometry_bin_mode_shader_uniforms_address;
-   words[2] = v.geometry_render_mode_shader_code_address;
-   words[3] = v.geometry_render_mode_shader_uniforms_address;
-   p += V3D71_GEOMETRY_SHADER_STATE_RECORD_length;
-   UNPACK(TESSELLATION_GEOMETRY_COMMON_PARAMS, c);
-   words[4] = c.geometry_shader_output_format;
-   words[5] = c.geometry_shader_instances;
-   p += V3D71_TESSELLATION_GEOMETRY_COMMON_PARAMS_length;
-   UNPACK(TESSELLATION_GEOMETRY_SHADER_PARAMS, bin);
-   words[6] = bin.gs_output_segment_size_in_sectors;
-   p += V3D71_TESSELLATION_GEOMETRY_SHADER_PARAMS_length;
-   UNPACK(TESSELLATION_GEOMETRY_SHADER_PARAMS, render);
-   words[7] = render.gs_output_segment_size_in_sectors;
-}
-
-void
-pectin_decoder_sampler(const uint8_t *p, uint32_t words[4])
-{
-   UNPACK(SAMPLER_STATE, v);
-   memcpy(&words[0], &v.min_level_of_detail, 4);
-   memcpy(&words[1], &v.max_level_of_detail, 4);
-   words[2] = v.anisotropy_enable;
-   words[3] = v.maximum_anisotropy;
-}
-
-void
-pectin_decoder_texture(const uint8_t *p, uint32_t words[4])
-{
-   UNPACK(TEXTURE_SHADER_STATE, v);
-   words[0] = v.texture_type;
-   words[1] = v.image_width;
-   words[2] = v.image_height;
-   words[3] = v.texture_base_pointer;
-}
+UNPACK(shader, GL_SHADER_STATE);
+FIELD(GL_SHADER_STATE, address, 4, 4);
+FIELD(GL_SHADER_STATE, number_of_attribute_arrays, 8, 4);
+UNPACK(shader_gs, GL_SHADER_STATE_INCLUDING_GS);
+FIELD(GL_SHADER_STATE_INCLUDING_GS, address, 4, 4);
+FIELD(GL_SHADER_STATE_INCLUDING_GS, number_of_attribute_arrays, 8, 4);
+UNPACK(tiles, START_ADDRESS_OF_GENERIC_TILE_LIST);
+FIELD(START_ADDRESS_OF_GENERIC_TILE_LIST, start, 4, 4);
+FIELD(START_ADDRESS_OF_GENERIC_TILE_LIST, end, 8, 4);
+UNPACK(config, CFG_BITS);
+FIELD(CFG_BITS, depth_bounds_test_enable, 28, 1);
+UNPACK(depth, DEPTH_BOUNDS_TEST_LIMITS);
+FIELD(DEPTH_BOUNDS_TEST_LIMITS, lower_test_limit, 4, 4);
+FIELD(DEPTH_BOUNDS_TEST_LIMITS, upper_test_limit, 8, 4);
+UNPACK(branch, BRANCH_TO_SUB_LIST);
+FIELD(BRANCH_TO_SUB_LIST, address, 4, 4);
+UNPACK(layers, NUMBER_OF_LAYERS);
+FIELD(NUMBER_OF_LAYERS, number_of_layers, 4, 4);
+UNPACK(binning, TILE_BINNING_MODE_CFG);
+FIELD(TILE_BINNING_MODE_CFG, height_in_pixels, 4, 4);
+FIELD(TILE_BINNING_MODE_CFG, width_in_pixels, 8, 4);
+FIELD(TILE_BINNING_MODE_CFG, log2_tile_height, 12, 4);
+FIELD(TILE_BINNING_MODE_CFG, log2_tile_width, 16, 4);
+UNPACK(rendering, TILE_RENDERING_MODE_CFG_COMMON);
+FIELD(TILE_RENDERING_MODE_CFG_COMMON, log2_tile_height, 8, 4);
+FIELD(TILE_RENDERING_MODE_CFG_COMMON, log2_tile_width, 12, 4);
+FIELD(TILE_RENDERING_MODE_CFG_COMMON, image_height_pixels, 36, 4);
+FIELD(TILE_RENDERING_MODE_CFG_COMMON, image_width_pixels, 40, 4);
+UNPACK(supertile, MULTICORE_RENDERING_SUPERTILE_CFG);
+FIELD(MULTICORE_RENDERING_SUPERTILE_CFG, total_frame_height_in_supertiles, 20, 4);
+FIELD(MULTICORE_RENDERING_SUPERTILE_CFG, total_frame_width_in_supertiles, 24, 4);
+UNPACK(load, LOAD_TILE_BUFFER_GENERAL);
+FIELD(LOAD_TILE_BUFFER_GENERAL, address, 4, 4);
+UNPACK(store, STORE_TILE_BUFFER_GENERAL);
+FIELD(STORE_TILE_BUFFER_GENERAL, address, 4, 4);
+FIELD(STORE_TILE_BUFFER_GENERAL, buffer_to_store, 40, 4);
+UNPACK(stages, GL_SHADER_STATE_RECORD);
+FIELD(GL_SHADER_STATE_RECORD, fragment_shader_code_address, 56, 4);
+FIELD(GL_SHADER_STATE_RECORD, fragment_shader_uniforms_address, 64, 4);
+FIELD(GL_SHADER_STATE_RECORD, vertex_shader_code_address, 68, 4);
+FIELD(GL_SHADER_STATE_RECORD, vertex_shader_uniforms_address, 76, 4);
+FIELD(GL_SHADER_STATE_RECORD, coordinate_shader_code_address, 80, 4);
+FIELD(GL_SHADER_STATE_RECORD, coordinate_shader_uniforms_address, 88, 4);
+UNPACK(attribute, GL_SHADER_STATE_ATTRIBUTE_RECORD);
+FIELD(GL_SHADER_STATE_ATTRIBUTE_RECORD, address, 0, 4);
+UNPACK(geometry, GEOMETRY_SHADER_STATE_RECORD);
+FIELD(GEOMETRY_SHADER_STATE_RECORD, geometry_bin_mode_shader_code_address, 0, 4);
+FIELD(GEOMETRY_SHADER_STATE_RECORD, geometry_bin_mode_shader_uniforms_address, 8, 4);
+FIELD(GEOMETRY_SHADER_STATE_RECORD, geometry_render_mode_shader_code_address, 12, 4);
+FIELD(GEOMETRY_SHADER_STATE_RECORD, geometry_render_mode_shader_uniforms_address, 20, 4);
+UNPACK(common, TESSELLATION_GEOMETRY_COMMON_PARAMS);
+FIELD(TESSELLATION_GEOMETRY_COMMON_PARAMS, geometry_shader_output_format, 20, 4);
+FIELD(TESSELLATION_GEOMETRY_COMMON_PARAMS, geometry_shader_instances, 24, 4);
+UNPACK(params, TESSELLATION_GEOMETRY_SHADER_PARAMS);
+FIELD(TESSELLATION_GEOMETRY_SHADER_PARAMS, gs_output_segment_size_in_sectors, 24, 4);
+UNPACK(sampler, SAMPLER_STATE);
+FIELD(SAMPLER_STATE, maximum_anisotropy, 16, 4);
+FIELD(SAMPLER_STATE, max_level_of_detail, 44, 4);
+FIELD(SAMPLER_STATE, min_level_of_detail, 48, 4);
+FIELD(SAMPLER_STATE, anisotropy_enable, 60, 1);
+UNPACK(texture, TEXTURE_SHADER_STATE);
+FIELD(TEXTURE_SHADER_STATE, texture_type, 56, 4);
+FIELD(TEXTURE_SHADER_STATE, image_height, 64, 4);
+FIELD(TEXTURE_SHADER_STATE, image_width, 68, 4);
+FIELD(TEXTURE_SHADER_STATE, texture_base_pointer, 80, 4);
+#undef FIELD
 #undef UNPACK

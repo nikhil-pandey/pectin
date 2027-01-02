@@ -18,6 +18,7 @@ macro_rules! error {
 mod lists;
 mod mesa;
 mod shader;
+mod unpack;
 
 #[cfg(native_capture)]
 pub(crate) use mesa::dump_record;

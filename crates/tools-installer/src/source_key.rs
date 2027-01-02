@@ -443,6 +443,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/graphics-v3d/src/decoder/lists.rs",
     "crates/graphics-v3d/src/decoder/mesa.rs",
     "crates/graphics-v3d/src/decoder/shader.rs",
+    "crates/graphics-v3d/src/decoder/unpack.rs",
     "crates/graphics-v3d/src/device_test.rs",
     "crates/graphics-v3d/src/device_test/commands.rs",
     "crates/graphics-v3d/src/device_test/compiler.rs",

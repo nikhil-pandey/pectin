@@ -176,6 +176,7 @@ DECODER_SRCS = [
     "src/decoder/lists.rs",
     "src/decoder/mesa.rs",
     "src/decoder/shader.rs",
+    "src/decoder/unpack.rs",
 ]
 
 # The renderer embeds one backend into the hosted Metal compiler. The
