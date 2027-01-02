@@ -7,8 +7,6 @@
 #include "vma2_kpi.hpp"
 #include "io_sync.hpp"
 #include "hdmi_kms_bcm2712.hpp"
-#include "output_signal.hpp"
-#include "board_clock.hpp"
 #include "bcm2712_resources.hpp"
 #include "core_positions.hpp"
 // Preserve the native EDID, DDC and monitor layout checks from hotplug_host_test.cpp.
@@ -42,8 +40,8 @@ std::set<uint64_t> mapped;
 std::map<uint64_t, uint32_t> registers;
 
 using Checks = hdmi_kms::ModeWaits;
-constexpr auto avi = hdmi_kms::calc::AviLocation::mask;
-using HdrPacket = hdmi_kms::calc::HdrLocation;
+constexpr auto avi = packet::Slot<2, 2>::mask;
+using HdrPacket = packet::Slot<7, 7>;
 
 // The native fixture observes the outputs of the Rust builders. Keep the
 // register addresses and expected images independent of those calls.
@@ -273,42 +271,6 @@ bool mbox::scdc_region(uint32_t output, const IoPages *pages, void *region) noex
     return true;
 }
 
-#ifdef PECTIN_KMS_FORCE_REJECTION
-// Force one late validation failure at a time without bypassing the calculator.
-namespace pectin::hdmi_kms::calc {
-enum class Failure { avi, plan, profile };
-static Failure failure;
-static bool injected;
-}
-namespace pectin::transmit_values {
-static Plan test_plan(uint32_t hz) noexcept {
-    using namespace hdmi_kms::calc;
-    if (failure == Failure::profile) {
-        injected = true;
-        auto invalid = make_plan(hz);
-        invalid.profile = 3;
-        return invalid;
-    }
-    assert(failure == Failure::plan);
-    injected = true;
-    return {};
-}
-}
-namespace pectin::board_signal {
-static bool test_avi(uint16_t width, uint16_t height, uint8_t vic, bool hdr, avi_image::Image &frame) noexcept {
-    using namespace hdmi_kms::calc;
-    if (failure != Failure::avi) return metadata(width, height, vic, hdr, frame);
-    injected = true;
-    return false;
-}
-}
-#define metadata test_avi
-#define make_plan test_plan
-#include "hdmi_kms_bcm2712.cpp"
-#undef make_plan
-#undef metadata
-#endif
-
 namespace {
 constexpr mbox::EdidTiming mode{
     .width = 1920, .height = 1080, .refresh_mhz = 60000,
@@ -353,7 +315,6 @@ void request(bool accept, mbox::EdidTiming t = mode, bool notify = true,
     }
 }
 
-#ifndef PECTIN_KMS_FORCE_REJECTION
 void check_waits(bool hdmi, unsigned faults, unsigned last, unsigned fifo,
                  uint32_t hz = mode.pclk_hz) {
     auto t = mode;
@@ -444,7 +405,6 @@ void wait_matrix() {
     std::printf("PASS chip=%u port=%u 128 wait combinations, 8192 FIFO histories, "
                 "%u all-low FIFO starts unconfirmed\n", chip, port, low);
 }
-#endif
 }
 
 int main(int argc, char **argv) {
@@ -460,15 +420,6 @@ int main(int argc, char **argv) {
     chip = std::atoi(argv[1]);
     port = std::atoi(argv[2]);
     assert(port < 2);
-#ifdef PECTIN_KMS_FORCE_REJECTION
-    using namespace hdmi_kms::calc;
-    for (auto fault : {Failure::avi, Failure::plan, Failure::profile}) {
-        failure = fault;
-        injected = false;
-        request(false);
-        assert(injected);
-    }
-#else
     const auto &h = port ? banks::hdmi1 : banks::hdmi0;
     const auto &valve = port ? banks::pixelvalve1 : banks::pixelvalve0;
     const banks::Interval regions[] = {banks::hvs, banks::hd, banks::dvp_controller,
@@ -695,5 +646,4 @@ int main(int argc, char **argv) {
     request(true, high);
     assert(trace.scdc);
     wait_matrix();
-#endif
 }

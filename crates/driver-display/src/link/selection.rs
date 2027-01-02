@@ -61,6 +61,7 @@ const _: () = {
 // The shared HVS is initialized once for both ports. A partial setup stays
 // blocked for the lifetime of the device. No failed programming rolls back.
 #[repr(transparent)]
+#[derive(Default)]
 pub struct Setup(u8);
 
 impl Setup {

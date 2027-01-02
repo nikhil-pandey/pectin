@@ -145,6 +145,10 @@ pub fn disable(bus: &impl Bus) {
     }
 }
 
+pub fn has_profile(profile: u32) -> bool {
+    (profile as usize) < LANES.len()
+}
+
 pub fn program(bus: &impl Bus, plan: &Plan) -> bool {
     let Some(lane) = LANES.get(plan.profile as usize) else {
         return false;

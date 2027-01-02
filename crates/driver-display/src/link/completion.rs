@@ -53,6 +53,7 @@ pub struct Start<'a> {
     pub link_hz: u32,
 }
 
+#[derive(Default)]
 #[repr(C)]
 pub struct ModeSetResult {
     pub ok: bool,
@@ -65,6 +66,7 @@ pub struct ModeSetResult {
     pub hvs_primary: [u32; 8],
 }
 
+#[derive(Default)]
 #[repr(C)]
 pub struct Waits {
     pub checked: u8,

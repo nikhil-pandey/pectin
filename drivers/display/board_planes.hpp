@@ -21,10 +21,4 @@ constexpr bool fits(uint32_t index) noexcept {
 // Rust checks each channel against these aperture and priority limits.
 static_assert(bcm2712_resources::hvs.size == 0x1a000);
 static_assert(list_base_bytes % 4 == 0 && list_base_bytes + 4 * capacity <= bcm2712_resources::hvs.size);
-
-[[nodiscard]] inline bool compose(bool later, uint32_t port, uint32_t width, uint32_t height,
-    uint64_t base, uint32_t stride, uint32_t context, bool ten_bits, Image& image) noexcept {
-    const display_link::PlaneRequest input{base, width, height, stride, context, port, later, ten_bits};
-    return pectin_display_plane(&input, &image);
-}
 } // namespace pectin::scanout_image

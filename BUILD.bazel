@@ -15,7 +15,6 @@ exports_files(
 exports_files(
     [
         "drivers/display/hdmi_kms_bcm2712.cpp",
-        "drivers/display/hdmi_kms_entrypoints.inc",
         "drivers/storage/boot_device.cpp",
         "drivers/storage/boot_device.hpp",
         "kernel/interfaces/26B131.json",

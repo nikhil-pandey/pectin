@@ -80,7 +80,7 @@ against the actual kernel declarations.
 and three lane profiles come from `phy_sequence.hpp` and `output_signal.hpp` at `852edf0a`.
 
 The [native adapter](native/link_policy.hpp) lends the plan, raster, AVI frame, mode result and region callbacks
-for one locked call. Startup clears the gates at offsets `0x04` and `0x00`, in that order, before programming
+for a locked transaction. Startup clears the gates at offsets `0x04` and `0x00`, in that order, before programming
 the PHY and rate manager. Rust checks the register windows, calibration span, repeated
 destinations and 17,003 µs delay budget at compile time. The
 [mode setter](../../drivers/display/hdmi_kms_bcm2712.cpp) checks both ports' aperture sizes.
@@ -90,6 +90,13 @@ destinations and 17,003 µs delay budget at compile time. The
 and seven per-port windows in order. Each successful map must expose a valid region. Failed requests keep
 previous mappings available for a retry. The adapter supplies the board's addresses and uses the shared
 [16 KiB page calculation](../kernel-io-pages/src/lib.rs) before the native mapping call.
+
+[Mode preparation](src/link/prepare.rs) follows `drivers/display/board_mode.hpp`, `board_timing.hpp`,
+`board_clock.hpp`, `output_signal.hpp`, `board_planes.hpp`, `display_session.hpp` and
+`hdmi_kms_entrypoints.inc` at `521ceb41`. Rust clears the reports before admission, snapshots the timing
+after mapping and stages all images before reserving clocks. The native session retains the snapshot
+across notification. Register images are written field by field to keep the freestanding build free of
+bulk copies that use XNU's reserved x18.
 
 At offset `0x190` the adapter checks that the mapping is still valid. Failure ends the sequence with the earlier
 writes intact. On success Rust clears bit zero, waits 3 µs, then sets the bit using the same register snapshot.
@@ -147,6 +154,8 @@ order, rejected plans and lock ownership. It preserves the ten failed mappings, 
 8,192 FIFO histories and 176 all-low FIFO cases per supported chip and port. The expected HDR, AVI and
 HVS words come from the C++ builders at `5466c56a`.
 
-The [runner](../../tests/drivers/run_hdmi_kms_notify.sh) builds both the ordinary mode setter and the three
-forced rejections. Execution remains pending. Defer live modesets, hot-plug and paired-output checks on the
+The [forced rejections](src/tests/kms/rejection.rs) preserve the missing AVI, empty plan and invalid profile
+cases from `hdmi_kms_notify_test.cpp` at `521ceb41` on both chips and ports. The
+[runner](../../tests/drivers/run_hdmi_kms_notify.sh) includes these Rust cases and the native mode setter.
+Execution remains pending. Defer live modesets, hot-plug and paired-output checks on the
 8 GB Pi 5 to the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

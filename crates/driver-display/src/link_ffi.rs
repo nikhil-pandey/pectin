@@ -7,14 +7,12 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::ddc;
 use crate::link::apertures::Mapper;
-use crate::link::clocks::{self, Peer};
 use crate::link::completion::{self, ModeSetResult, Waits};
 use crate::link::drive::{Engine, Output, Port, Target, Values};
+use crate::link::prepare::{self, Draft, Session};
 use crate::link::selection::Setup;
 use crate::link::sink::State;
-use crate::link::{
-    self, AviImage, Axis, Channel, Plan, Plane, PlaneRequest, Raster, Rates, Request, Storage,
-};
+use crate::link::{self, AviImage, Channel, Plan, Plane, Raster, Rates};
 use crate::link::{phy, pipeline};
 use crate::modes::Timing;
 use pectin_kernel_io_pages::IoPages;
@@ -34,6 +32,13 @@ pub struct Apertures {
     valid: unsafe extern "C" fn(*const c_void) -> bool,
     map: unsafe extern "C" fn(*mut c_void, &IoPages, u32) -> bool,
     chip_id: unsafe extern "C" fn() -> u32,
+    enabled: extern "C" fn() -> bool,
+}
+
+impl Session for Apertures {
+    fn enabled(&self) -> bool {
+        (self.enabled)()
+    }
 }
 
 impl Mapper for Apertures {
@@ -100,10 +105,13 @@ const _: () = {
             && offset_of!(Window, base) == 8
             && offset_of!(Window, bytes) == 16
     );
-    assert!(size_of::<Apertures>() == 432 && align_of::<Apertures>() == 8);
+    assert!(size_of::<Apertures>() == 440 && align_of::<Apertures>() == 8);
     assert!(offset_of!(Apertures, shared) == 0 && offset_of!(Apertures, ports) == 72);
     assert!(offset_of!(Apertures, valid) == 408 && offset_of!(Apertures, map) == 416);
-    assert!(offset_of!(Apertures, chip_id) == 424);
+    assert!(offset_of!(Apertures, chip_id) == 424 && offset_of!(Apertures, enabled) == 432);
+    assert!(size_of::<Draft>() == 32 && align_of::<Draft>() == 8);
+    assert!(offset_of!(Draft, timing) == 0 && offset_of!(Draft, target) == 8);
+    assert!(offset_of!(Draft, values) == 16 && offset_of!(Draft, result) == 24);
     assert!(offset_of!(Engine, ready) == 18);
     assert!(size_of::<Phy>() == 176 && align_of::<Phy>() == 8);
     assert!(offset_of!(Phy, phy) == 0 && offset_of!(Phy, rate) == 8);
@@ -153,15 +161,6 @@ const _: () = {
     assert!(offset_of!(Values, slot) == 164 && offset_of!(Values, high) == 168);
     assert!(size_of::<State>() == 3 && align_of::<State>() == 1);
     assert!(offset_of!(State, clear) == 1 && offset_of!(State, completed) == 2);
-    assert!(size_of::<Axis>() == 8 && align_of::<Axis>() == 2);
-    assert!(
-        offset_of!(Axis, blanking) == 2
-            && offset_of!(Axis, front) == 4
-            && offset_of!(Axis, sync) == 6
-    );
-    assert!(size_of::<Request>() == 24 && align_of::<Request>() == 4);
-    assert!(offset_of!(Request, v) == 8 && offset_of!(Request, hpositive) == 16);
-    assert!(offset_of!(Request, vpositive) == 17 && offset_of!(Request, hz) == 20);
     assert!(size_of::<Raster>() == 36 && align_of::<Raster>() == 4);
     assert!(offset_of!(Raster, y2alt) == 16 && offset_of!(Raster, counts) == 20);
     assert!(size_of::<AviImage>() == 36 && align_of::<AviImage>() == 4);
@@ -175,28 +174,11 @@ const _: () = {
     );
     assert!(size_of::<Channel>() == 24 && align_of::<Channel>() == 4);
     assert!(offset_of!(Channel, head) == 8 && offset_of!(Channel, active) == 20);
-    assert!(size_of::<PlaneRequest>() == 32 && align_of::<PlaneRequest>() == 8);
-    assert!(offset_of!(PlaneRequest, width) == 8 && offset_of!(PlaneRequest, height) == 12);
-    assert!(offset_of!(PlaneRequest, stride) == 16 && offset_of!(PlaneRequest, context) == 20);
-    assert!(
-        offset_of!(PlaneRequest, port) == 24
-            && offset_of!(PlaneRequest, later) == 28
-            && offset_of!(PlaneRequest, ten_bits) == 29
-    );
     assert!(
         size_of::<Plane>() == 44 && align_of::<Plane>() == 4 && offset_of!(Plane, control) == 40
     );
-    assert!(size_of::<Storage>() == 24 && align_of::<Storage>() == 8);
-    assert!(
-        offset_of!(Storage, stride) == 8
-            && offset_of!(Storage, slot) == 12
-            && offset_of!(Storage, height) == 16
-    );
     assert!(size_of::<Rates>() == 12 && align_of::<Rates>() == 4);
     assert!(offset_of!(Rates, second) == 4 && offset_of!(Rates, third) == 8);
-    assert!(size_of::<Peer>() == 1 && align_of::<Peer>() == 1);
-    assert!(Peer::Untracked as u8 == 0 && Peer::Native as u8 == 1);
-    assert!(Peer::Firmware as u8 == 2 && Peer::Paired as u8 == 3);
 };
 
 impl phy::Bus for Phy {
@@ -392,6 +374,9 @@ pub unsafe extern "C" fn pectin_display_acquire(
     io: &Apertures,
     port: Option<&u32>,
 ) -> bool {
+    if !io.enabled() {
+        return false;
+    }
     match port {
         None => engine.supported(io),
         Some(&port) => engine.request(io, port),
@@ -427,60 +412,10 @@ pub unsafe extern "C" fn pectin_display_drive(
     engine.drive(primary, mailbox, plan, first, second)
 }
 
-// SAFETY: output_signal.hpp supplies the frequency by value and compares the high-rate code.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_classify(hz: u64) -> u32 {
-    link::classify(hz) as u32
-}
-
 // SAFETY: receiver_gate.hpp supplies a decoded clock and SCDC flag by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_permits(hz: u32, limit_millions: u32, scdc: bool) -> bool {
     link::permits(hz, limit_millions, scdc)
-}
-
-/// # Safety
-/// Supply exclusive writable storage for a single Plan until return.
-// SAFETY: board_clock.hpp lends a stack result. An empty plan has a zero divider.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_make_plan(hz: u32, out: &mut MaybeUninit<Plan>) {
-    out.write(link::make_plan(hz).unwrap_or_default());
-}
-
-/// # Safety
-/// Supply an initialized immutable request and disjoint exclusive writable
-/// storage for the image. Both must stay live until return.
-// SAFETY: board_timing.hpp passes separate records. The base is a numeric device address.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_raster(
-    request: &Request,
-    address: u64,
-    stride: u32,
-    out: &mut MaybeUninit<Raster>,
-) -> bool {
-    let Some(image) = link::raster(request, address, stride) else {
-        return false;
-    };
-    out.write(image);
-    true
-}
-
-/// # Safety
-/// Supply exclusive storage for nine aligned words for this call.
-// SAFETY: output_signal.hpp passes a complete AVI image as a single output.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_avi(
-    width: u16,
-    height: u16,
-    vic: u8,
-    hdr: bool,
-    out: &mut MaybeUninit<AviImage>,
-) -> bool {
-    let Some(image) = link::metadata(width, height, vic, hdr) else {
-        return false;
-    };
-    out.write(image);
-    true
 }
 
 /// # Safety
@@ -496,44 +431,21 @@ pub unsafe extern "C" fn pectin_display_channel(
 }
 
 /// # Safety
-/// Supply a live, initialized request and exclusive writable storage for a
-/// separate plane image for this call.
-// SAFETY: board_planes.hpp lends its request and caller-owned output synchronously.
+/// Lend the exclusive engine under the HDMI lock, or null on lock failure.
+/// Supply the live register and mailbox interfaces. Each draft borrows only
+/// its input timing. Its initialized target and images, and its writable result must
+/// be exclusively writable, disjoint and live until return. No callback
+/// may retain these records, unwind or reenter the mode setter.
+// SAFETY: The native session holds one guard through preparation, optional
+// notification and the subsequent drive. A zero first rate rejects the mode.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_plane(
-    input: &PlaneRequest,
-    out: &mut MaybeUninit<Plane>,
-) -> bool {
-    let Some(image) = link::plane(input) else {
-        return false;
-    };
-    out.write(image);
-    true
-}
-
-// SAFETY: display_session.hpp supplies numeric addresses and sizes by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_storage_fits(input: Storage) -> bool {
-    input.fits()
-}
-
-// SAFETY: These by-value address ranges are never dereferenced.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_separate(a: Storage, b: Storage) -> bool {
-    link::separate(a, b)
-}
-
-/// # Safety
-/// Supply the board's live synchronous property channel with the HDMI lock
-/// held and the mailbox lock free. Callbacks must not reenter or unwind.
-// SAFETY: display_session.hpp borrows the static board channel. A zero
-// first rate denotes rejection and cannot be a prepared M2MC request.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_prepare_clocks(
+pub unsafe extern "C" fn pectin_display_prepare(
+    engine: Option<&mut Engine>,
+    io: &Apertures,
     mailbox: &Mailbox,
-    target: u32,
-    peer: Peer,
-    peer_hz: u32,
+    primary: u32,
+    first: &mut Draft<'_>,
+    second: Option<&mut Draft<'_>>,
 ) -> Rates {
-    clocks::prepare(mailbox, target, peer, peer_hz).unwrap_or_default()
+    prepare::prepare(engine, io, mailbox, primary, first, second).unwrap_or_default()
 }

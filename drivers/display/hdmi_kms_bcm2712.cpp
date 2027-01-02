@@ -5,12 +5,10 @@
 #include "hdmi_access.hpp"
 #include "io_sync.hpp"
 #include "bcm2712_resources.hpp"
-#include "board_mode.hpp"
+#include "core_positions.hpp"
 #include "bus_contract.hpp"
 #include "hvs_plane.hpp"
 #include "hdmi_clock_bcm2712.hpp"
-#include "output_signal.hpp"
-#include "receiver_gate.hpp"
 #include "../../crates/driver-display/native/link_policy.hpp"
 
 namespace pectin::hdmi_kms::native {
@@ -50,6 +48,10 @@ static constexpr display_link::Apertures apertures{
         return static_cast<MmioRegion *>(region)->map_pages(*pages, bytes);
     },
     []() noexcept { return hvs.rd32(0); },
+    []() noexcept {
+        uint32_t value = 0;
+        return !kpi_PE_parse_boot_argn("pi5_kms", &value, sizeof(value)) || value != 0;
+    },
 };
 
 static_assert(device::hdmi0.reset_selector == 1 && device::hdmi1.reset_selector == 2);
@@ -71,8 +73,10 @@ static_assert([] {
 static_assert(hdmi_phy::reference == 0x2036 && hdmi_phy::post == 9);
 static_assert(device::hd.size == 0x100 && device::hdmi0.packet.size == 0x200 &&
               device::hdmi1.packet.size == 0x200 && device::hdmi0.hdmi.size == device::hdmi1.hdmi.size);
-static_assert(calc::AviLocation::mask == 4 && calc::AviLocation::byte_offset == 2 * 36);
-static_assert(calc::HdrLocation::mask == 128 && calc::HdrLocation::byte_offset == 7 * 36);
+static_assert(mbox::kClkM2mc == 13 && mbox::kClkPixelBvb == 14 && mbox::kClkDisp == 16);
+static_assert(display::hvs::context == 0xc0c0c0c0u);
+static_assert(packet::Slot<2, 2>::mask == 4 && packet::Slot<2, 2>::byte_offset == 2 * 36);
+static_assert(packet::Slot<7, 7>::mask == 128 && packet::Slot<7, 7>::byte_offset == 7 * 36);
 static_assert(sizeof(ModeWaits) == 2 && alignof(ModeWaits) == 1);
 static_assert(offsetof(ModeWaits, checked) == 0 && offsetof(ModeWaits, expired) == 1);
 static_assert(ModeWaits::valve_stop == 1 && ModeWaits::scheduler == 2 &&
@@ -89,7 +93,7 @@ static_assert(offsetof(BootTarget, timing) == 0 && offsetof(BootTarget, address)
 static_assert(offsetof(BootTarget, stride) == 40 && offsetof(BootTarget, slot) == 44);
 static_assert(offsetof(BootTarget, hdmi) == 48 && offsetof(BootTarget, scdc) == 49);
 static_assert(mbox::kEdidFlagHPos == 4 && mbox::kEdidFlagVPos == 8);
-using board_mode::Values;
+using display_link::Values;
 static_assert(sizeof(Values) == 176 && alignof(Values) == 8);
 static_assert(offsetof(Values, image) == 0 && offsetof(Values, frame) == 36);
 static_assert(offsetof(Values, plan) == 72 && offsetof(Values, plane) == 120);
@@ -134,5 +138,79 @@ static display_link::Phy port_io(uint32_t port, MmioRegion& ddc) noexcept {
 
 } // namespace pectin::hdmi_kms::native
 
-// Keep both ports under a single lock and one shared clock reservation.
-#include "display_session.hpp"
+namespace pectin::hdmi_kms {
+
+void retain_firmware_clocks() noexcept {
+    // Serialized boot, before exposing either port to modesetting.
+    native::engine.ports[0].firmware = native::engine.ports[1].firmware = true;
+}
+
+void receiver_detached(uint32_t port) noexcept {
+    hdmi_access::Guard lock;
+    if (lock && port < 2) native::engine.ports[port].sink = {};
+}
+
+bool is_supported() noexcept {
+    hdmi_access::Guard lock;
+    return lock && pectin_display_acquire(&native::engine, &native::apertures, nullptr);
+}
+
+bool disable_port(uint32_t port, bool *began) noexcept {
+    using namespace native;
+    hdmi_access::Guard lock;
+    const bool admitted = lock && pectin_display_acquire(&engine, &apertures, &port);
+    if (began) *began = admitted;
+    if (!admitted || port >= 2 || !engine.ready[port]) return false;
+    MmioRegion ddc{};
+    const auto io = port_io(port, ddc);
+    return pectin_display_stop(&engine, &io, port);
+}
+
+bool set_mode(uint32_t port, const mbox::EdidTiming &timing, uint64_t address,
+              uint32_t stride, uint32_t slot, bool hdmi, bool scdc, ModeSetResult &out,
+              void (*before_program)() noexcept) noexcept {
+    using namespace native;
+    hdmi_access::Guard lock;
+    const auto* mailbox = mbox::board_channel();
+    BootTarget target{{}, address, stride, slot, hdmi, scdc};
+    Values values{};
+    display_link::Draft draft{&timing, &target, &values, &out};
+    const auto plan = pectin_display_prepare(lock ? &engine : nullptr, &apertures,
+                                             mailbox, port, &draft, nullptr);
+    if (!plan.first) return false;
+
+    // Rust has released the caller's timing. Notification may reuse it and
+    // performs the audio and framebuffer calls before the first shutdown.
+    if (before_program) before_program();
+    MmioRegion ddc{};
+    const bool ready = port < 2 && engine.ready[port];
+    const auto io = ready ? port_io(port, ddc) : display_link::Phy{};
+    display_link::Output output{ready ? &io : nullptr, &target, &values, &out};
+    return pectin_display_drive(&engine, port, mailbox, plan, &output, nullptr);
+}
+
+bool set_boot_pair(uint32_t primary, const BootTarget (&targets)[2],
+                   ModeSetResult (&results)[2]) noexcept {
+    using namespace native;
+    hdmi_access::Guard lock;
+    const auto* mailbox = mbox::board_channel();
+    BootTarget stable[2]{};
+    Values values[2]{};
+    display_link::Draft drafts[2]{};
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto& t = targets[i];
+        stable[i] = {{}, t.address, t.stride, t.slot, t.hdmi, t.scdc};
+        drafts[i] = {&t.timing, &stable[i], &values[i], &results[i]};
+    }
+    const auto plan = pectin_display_prepare(lock ? &engine : nullptr, &apertures,
+                                             mailbox, primary, &drafts[0], &drafts[1]);
+    if (!plan.first) return false;
+    MmioRegion ddc[2]{};
+    const auto first_io = port_io(primary, ddc[0]);
+    const auto second_io = port_io(primary ^ 1u, ddc[1]);
+    display_link::Output first{&first_io, &stable[0], &values[0], &results[0]};
+    display_link::Output second{&second_io, &stable[1], &values[1], &results[1]};
+    return pectin_display_drive(&engine, primary, mailbox, plan, &first, &second);
+}
+
+} // namespace pectin::hdmi_kms

@@ -8,13 +8,12 @@ check_modes() {
             for bank in -1 0 1 2 3 4 5 6 7 8 9; do
                 "$1" "$chip" "$port" "$bank"
             done
-            "$2" "$chip" "$port" -1
         done
     done
     echo "PASS HDMI callback rejection, ordering and lock ownership on C0/D0 and both ports"
 }
 if test "${1:-}" = --binaries; then
-    check_modes "$2" "$3"
+    check_modes "$2"
     exit 0
 fi
 

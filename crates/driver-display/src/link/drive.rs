@@ -14,6 +14,7 @@ use crate::modes::Timing;
 use pectin_platform_mailbox_channel::Mailbox;
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Target {
     pub timing: Timing,
     pub address: u64,
@@ -35,6 +36,7 @@ impl Target {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Values {
     pub image: Raster,
     pub frame: AviImage,
@@ -45,6 +47,7 @@ pub struct Values {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Port {
     pub rate: u32,
     pub sink: sink::State,
@@ -52,6 +55,7 @@ pub struct Port {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Engine {
     pub ports: [Port; 2],
     pub setup: Setup,

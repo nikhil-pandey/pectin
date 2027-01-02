@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! BCM2712 modesetting calculations for both HDMI ports. The native driver stages
-//! the images together before changing any registers or shared clocks.
+//! BCM2712 modesetting for both HDMI ports. Stage all images before
+//! changing any registers or shared clocks.
 
 pub mod apertures;
 pub mod clocks;
@@ -8,6 +8,7 @@ pub mod completion;
 pub mod drive;
 pub mod phy;
 pub mod pipeline;
+pub mod prepare;
 pub mod selection;
 pub mod sink;
 
@@ -60,7 +61,7 @@ pub struct Plan {
 
 // Keep the fixed-size builders in the caller's code generation unit. Copying
 // a returned image via the compiler's memcpy can clobber XNU's reserved x18.
-#[inline]
+#[inline(always)]
 pub fn make_plan(hz: u32) -> Option<Plan> {
     const REFERENCE: u64 = 54_000_000;
     const SCALE: u64 = 1 << 22;
@@ -156,6 +157,7 @@ pub struct Request {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Raster {
     pub x1: u32,
     pub x2: u32,
@@ -165,7 +167,7 @@ pub struct Raster {
     pub counts: [u32; 4],
 }
 
-#[inline]
+#[inline(always)]
 pub fn raster(request: &Request, address: u64, stride: u32) -> Option<Raster> {
     let h = request.h;
     let v = request.v;
@@ -341,6 +343,7 @@ const HIGH_MASK: u32 = 0xff;
 const _: () = assert!((prefetch(false, 0) | prefetch(false, 1)) & HIGH_MASK == 0);
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Plane {
     pub words: [u32; PLANE_WORDS],
     pub control: u32,
@@ -358,7 +361,7 @@ pub struct PlaneRequest {
     pub ten_bits: bool,
 }
 
-#[inline]
+#[inline(always)]
 pub fn plane(input: &PlaneRequest) -> Option<Plane> {
     if input.port > 1 || !(1..=32768).contains(&input.width) || !(1..=65536).contains(&input.height)
     {
