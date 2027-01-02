@@ -121,7 +121,6 @@ unsafe extern "C" {
     pub(super) safe static pectin_air_inline_component_mask: unsafe extern "C" fn(u32) -> u16;
     safe static pectin_air_inline_store_var:
         for<'a> unsafe extern "C" fn(Builder<'a>, Local<'a>, Def<'a>, u32);
-    fn pectin_nir_atomic_ssa(b: Builder<'_>);
     fn nir_push_if<'a>(b: Builder<'a>, cond: Pred<'a>) -> *mut c_void;
     fn nir_pop_if(b: Builder<'_>, node: *mut c_void);
     fn nir_push_loop(b: Builder<'_>) -> *mut c_void;
@@ -215,7 +214,7 @@ impl<'a> Builder<'a> {
             } else {
                 self.break_if(done);
                 nir_pop_loop(self, null_mut());
-                pectin_nir_atomic_ssa(self);
+                super::passes::pectin_air_optimize(self.shader_ptr(), super::passes::Pass::Ssa);
             }
         }
     }

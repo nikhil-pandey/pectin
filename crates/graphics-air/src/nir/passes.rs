@@ -54,7 +54,7 @@ unsafe extern "C" {
     safe static pectin_air_inline_before_instr: unsafe extern "C" fn(*mut Header) -> Cursor;
     safe static pectin_air_inline_builder_at: unsafe extern "C" fn(Cursor) -> State;
     safe static pectin_air_inline_def_replace: unsafe extern "C" fn(Def<'_>, Def<'_>);
-    fn pectin_air_optimize(shader: Raw, pass: Pass) -> bool;
+    pub(super) fn pectin_air_optimize(shader: Raw, pass: Pass) -> bool;
 }
 
 #[repr(u8)]

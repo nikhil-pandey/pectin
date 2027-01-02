@@ -98,20 +98,15 @@ impl<'a> Calls<'a> {
 
 // SAFETY: Each Mesa adapter acts synchronously on the current shader.
 unsafe extern "C" {
-    fn pectin_nir_demote(b: Builder<'_>);
-    fn pectin_nir_workgroup_fence(b: Builder<'_>);
+    safe static pectin_air_inline_demote:
+        unsafe extern "C" fn(Builder<'_>) -> *mut core::ffi::c_void;
     fn pectin_nir_writes_memory(b: Builder<'_>);
 }
 
 impl Builder<'_> {
     pub(crate) fn demote(self) {
         // SAFETY: The insertion cursor belongs to this builder.
-        unsafe { pectin_nir_demote(self) };
-    }
-
-    pub(crate) fn workgroup_fence(self) {
-        // SAFETY: This orders shared memory and SSBOs at the current cursor.
-        unsafe { pectin_nir_workgroup_fence(self) };
+        unsafe { pectin_air_inline_demote(self) };
     }
 
     pub(crate) fn writes_memory(self) {

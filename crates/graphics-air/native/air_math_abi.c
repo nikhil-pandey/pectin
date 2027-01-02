@@ -328,6 +328,12 @@ BUILDER(ior_imm);
 BUILDER(ishr_imm);
 BUILDER(load_deref);
 BUILDER(load_global_invocation_id);
+BUILDER(elect);
+BUILDER(vote_any);
+BUILDER(vote_all);
+BUILDER(ballot);
+BUILDER(demote);
+BUILDER(after_instr_and_phis);
 BUILDER(load_local_invocation_id);
 BUILDER(load_local_invocation_index);
 BUILDER(load_num_subgroups);
@@ -411,9 +417,6 @@ pectin_air_output_fields(nir_builder *b, nir_variable *var, uint32_t location,
 _Static_assert(sizeof(nir_scalar) == 16 && _Alignof(nir_scalar) == 8 &&
                offsetof(nir_scalar, def) == 0 && offsetof(nir_scalar, comp) == 8, "Mesa scalar layout");
 
-typedef nir_def *value;
-#define OP(name) value pectin_nir_math_##name
-
 /* LocalType in nir/math.rs is shared by arithmetic, phi and interface variables. */
 _Static_assert(GLSL_TYPE_UINT == 0 && GLSL_TYPE_INT == 1 && GLSL_TYPE_FLOAT == 2 && GLSL_TYPE_FLOAT16 == 3 &&
                GLSL_TYPE_UINT8 == 8 && GLSL_TYPE_UINT16 == 10 && GLSL_TYPE_UINT64 == 12 && GLSL_TYPE_BOOL == 14,
@@ -473,57 +476,7 @@ _Static_assert(GLSL_SAMPLER_DIM_SUBPASS == 9 &&
                PIPE_FORMAT_R16G16B16_FLOAT == 55 && PIPE_FORMAT_R16G16B16A16_FLOAT == 56,
                "AIR image formats");
 
-/* Generated Mesa builders for nir/simd.rs. Keep the table in Reduction order. */
-static const nir_op reduction_ops[] = {
-   nir_op_fadd, nir_op_iadd, nir_op_fmul, nir_op_imul, nir_op_fmin, nir_op_imin, nir_op_umin,
-   nir_op_fmax, nir_op_imax, nir_op_umax, nir_op_iand, nir_op_ior, nir_op_ixor,
-};
-OP(reduce)(nir_builder *b, value x, uint32_t op, uint32_t cluster)
-{
-   return nir_reduce(b, x, .reduction_op = reduction_ops[op], .cluster_size = cluster);
-}
-OP(inclusive_scan)(nir_builder *b, value x, uint32_t op)
-{
-   return nir_inclusive_scan(b, x, .reduction_op = reduction_ops[op]);
-}
-OP(exclusive_scan)(nir_builder *b, value x, uint32_t op)
-{
-   return nir_exclusive_scan(b, x, .reduction_op = reduction_ops[op]);
-}
-OP(combine)(nir_builder *b, uint32_t op, value left, value right)
-{
-   return nir_build_alu2(b, reduction_ops[op], left, right);
-}
-OP(elect)(nir_builder *b) { return nir_elect(b, 1); }
-OP(vote_any)(nir_builder *b, value x) { return nir_vote_any(b, 1, x); }
-OP(vote_all)(nir_builder *b, value x) { return nir_vote_all(b, 1, x); }
-OP(ballot)(nir_builder *b, value x) { return nir_ballot(b, 1, 32, x); }
-
-void pectin_nir_demote(nir_builder *b) { nir_demote(b); }
 void pectin_nir_writes_memory(nir_builder *b) { b->shader->info.writes_memory = true; }
-void pectin_nir_workgroup_fence(nir_builder *b)
-{
-   nir_barrier(b, .execution_scope = SCOPE_NONE, .memory_scope = SCOPE_WORKGROUP,
-               .memory_semantics = NIR_MEMORY_ACQ_REL,
-               .memory_modes = nir_var_mem_shared | nir_var_mem_ssbo);
-}
-
-void pectin_nir_barrier(nir_builder *b, bool workgroup, bool ssbo)
-{
-   nir_barrier(b, .execution_scope = workgroup ? SCOPE_WORKGROUP : SCOPE_NONE,
-               .memory_scope = workgroup ? SCOPE_WORKGROUP : SCOPE_SUBGROUP,
-               .memory_semantics = NIR_MEMORY_ACQ_REL,
-               .memory_modes = nir_var_mem_shared | (ssbo ? nir_var_mem_ssbo : 0));
-}
-bool pectin_nir_in_entry(nir_builder *b, value x) { return nir_def_instr(x)->block == nir_start_block(b->impl); }
-
-_Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8, "opaque cursor storage");
-void pectin_nir_after_def(nir_builder *b, value x, nir_cursor *saved)
-{
-   *saved = b->cursor;
-   b->cursor = nir_after_instr_and_phis(nir_def_instr(x));
-}
-void pectin_nir_restore_cursor(nir_builder *b, const nir_cursor *saved) { b->cursor = *saved; }
 
 /* Pass numbers match Pass in nir/passes.rs. */
 bool
@@ -563,7 +516,7 @@ pectin_air_optimize(nir_shader *s, uint8_t pass)
 }
 
 /* The generated builders take their indices by value. Keep argument
- * order, masks and alignment decisions in nir/memory.rs. */
+ * order, masks and alignment decisions in Rust. */
 #define AIR_INTRINSIC(name) __typeof__(&_nir_build_##name) const pectin_air_build_##name = _nir_build_##name
 #define AIR_RECORD(name, bytes) \
    (sizeof(struct _nir_##name##_indices) == (bytes) && _Alignof(struct _nir_##name##_indices) == 4 && \
@@ -594,43 +547,48 @@ AIR_INTRINSIC(store_ssbo);
 AIR_INTRINSIC(store_shared);
 AIR_INTRINSIC(store_global_2x32);
 #undef AIR_ALIGNED
+/* Subgroup operations and memory barriers in nir/simd.rs. */
+_Static_assert(AIR_RECORD(reduce, 12) && AIR_FIELD(reduce, reduction_op, 4) &&
+               AIR_FIELD(reduce, cluster_size, 8) &&
+               AIR_RECORD(inclusive_scan, 8) && AIR_FIELD(inclusive_scan, reduction_op, 4) &&
+               AIR_RECORD(exclusive_scan, 8) && AIR_FIELD(exclusive_scan, reduction_op, 4),
+               "AIR subgroup operations");
+_Static_assert(SCOPE_NONE == 0 && SCOPE_SUBGROUP == 2 && SCOPE_WORKGROUP == 4 &&
+               sizeof(mesa_scope) == 4 && sizeof(nir_memory_semantics) == 4 &&
+               NIR_MEMORY_ACQ_REL == 3 && nir_var_mem_shared == (1 << 24) && nir_var_mem_ssbo == (1 << 9) &&
+               AIR_RECORD(barrier, 20) && AIR_FIELD(barrier, execution_scope, 4) &&
+               AIR_FIELD(barrier, memory_scope, 8) && AIR_FIELD(barrier, memory_semantics, 12) &&
+               AIR_FIELD(barrier, memory_modes, 16), "AIR barrier indices");
+AIR_INTRINSIC(reduce);
+AIR_INTRINSIC(inclusive_scan);
+AIR_INTRINSIC(exclusive_scan);
+AIR_INTRINSIC(barrier);
+
+/* Atomic and compare-exchange builders have matching index records. */
+_Static_assert(sizeof(nir_atomic_op) == 4 && nir_atomic_op_iadd == 0 && nir_atomic_op_imin == 2 &&
+               nir_atomic_op_umin == 3 && nir_atomic_op_imax == 4 && nir_atomic_op_umax == 5 &&
+               nir_atomic_op_iand == 6 && nir_atomic_op_ior == 7 && nir_atomic_op_ixor == 8 &&
+               nir_atomic_op_xchg == 9 && nir_atomic_op_cmpxchg == 13, "AIR atomic operations");
+#define AIR_SHARED(name) (AIR_RECORD(name, 16) && AIR_FIELD(name, access, 4) && \
+                          AIR_FIELD(name, base, 8) && AIR_FIELD(name, atomic_op, 12))
+#define AIR_GLOBAL(name) (AIR_RECORD(name, 12) && AIR_FIELD(name, access, 4) && AIR_FIELD(name, atomic_op, 8))
+#define AIR_SSBO(name) (AIR_RECORD(name, 16) && AIR_FIELD(name, access, 4) && \
+                        AIR_FIELD(name, atomic_op, 8) && AIR_FIELD(name, offset_shift, 12))
+_Static_assert(AIR_SHARED(shared_atomic) && AIR_SHARED(shared_atomic_swap) &&
+               AIR_GLOBAL(global_atomic_2x32) && AIR_GLOBAL(global_atomic_swap_2x32) &&
+               AIR_SSBO(ssbo_atomic) && AIR_SSBO(ssbo_atomic_swap), "AIR atomic indices");
+AIR_INTRINSIC(shared_atomic);
+AIR_INTRINSIC(shared_atomic_swap);
+AIR_INTRINSIC(global_atomic_2x32);
+AIR_INTRINSIC(global_atomic_swap_2x32);
+AIR_INTRINSIC(ssbo_atomic);
+AIR_INTRINSIC(ssbo_atomic_swap);
+#undef AIR_SHARED
+#undef AIR_GLOBAL
+#undef AIR_SSBO
 #undef AIR_FIELD
 #undef AIR_RECORD
 #undef AIR_INTRINSIC
-
-/* Generated Mesa builders used by nir/atomic.rs. */
-_Static_assert(nir_atomic_op_iadd == 0 && nir_atomic_op_imin == 2 && nir_atomic_op_umin == 3 &&
-               nir_atomic_op_imax == 4 && nir_atomic_op_umax == 5 && nir_atomic_op_iand == 6 &&
-               nir_atomic_op_ior == 7 && nir_atomic_op_ixor == 8 && nir_atomic_op_xchg == 9, "AIR atomic operations");
-
-OP(atomic_shared)(nir_builder *b, value off, value v, uint32_t op)
-{
-   return nir_shared_atomic(b, 32, off, v, .atomic_op = op);
-}
-OP(atomic_global)(nir_builder *b, value addr, value v, uint32_t op)
-{
-   return nir_global_atomic_2x32(b, 32, addr, v, .atomic_op = op);
-}
-OP(atomic_ssbo)(nir_builder *b, value slot, value off, value v, uint32_t op)
-{
-   return nir_ssbo_atomic(b, 32, slot, off, v, .atomic_op = op);
-}
-OP(swap_shared)(nir_builder *b, value off, value expected, value desired)
-{
-   return nir_shared_atomic_swap(b, 32, off, expected, desired, .atomic_op = nir_atomic_op_cmpxchg);
-}
-OP(swap_global)(nir_builder *b, value addr, value expected, value desired)
-{
-   return nir_global_atomic_swap_2x32(b, 32, addr, expected, desired, .atomic_op = nir_atomic_op_cmpxchg);
-}
-OP(swap_ssbo)(nir_builder *b, value slot, value off, value expected, value desired)
-{
-   return nir_ssbo_atomic_swap(b, 32, slot, off, expected, desired, .atomic_op = nir_atomic_op_cmpxchg);
-}
-void pectin_nir_atomic_ssa(nir_builder *b)
-{
-   NIR_PASS(_, b->shader, nir_lower_vars_to_ssa);
-}
 
 #ifdef PECTIN_AIR_NIR_TEST
 #include "nir_options.h"

@@ -1,14 +1,17 @@
 //! Subgroup builders and the tile publication cache used during call emission.
+//! Mesa 26.3.2 src/compiler/nir/nir_builder_opcodes_h.py, © 2015 Broadcom.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 
-use super::{Builder, Def, Pred};
+use super::{
+    Builder, Def, Pred,
+    builder::{Cursor, ShaderPrefix, pectin_air_inline_start_block},
+    primitives::nir_build_alu2,
+};
 use crate::llvm::{graph::Cache, ir::flow::Block};
 use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of, size_of};
+use core::mem::{offset_of, size_of};
 
-// Indices into reduction_ops in air_math_abi.c, independent of Mesa's
-// generated opcode numbering.
 #[derive(Clone, Copy)]
-#[repr(u32)]
 pub(crate) enum Reduction {
     Fadd,
     Iadd,
@@ -39,17 +42,47 @@ inline! {
     replicate(x: Def<'a>, width: u32) -> Def where assert!(x.components() == 1 && matches!(width, 1..=5 | 8 | 16));
 }
 
-builders! {
-    "pectin_nir_math_";
-    elect() -> Pred;
-    vote_any(x: Def<'a>) -> Pred;
-    vote_all(x: Def<'a>) -> Pred;
-    ballot(x: Def<'a>) -> Def;
-    reduce(x: Def<'a>, op: Reduction, cluster: u32) -> Def;
-    inclusive_scan(x: Def<'a>, op: Reduction) -> Def;
-    exclusive_scan(x: Def<'a>, op: Reduction) -> Def;
-    combine(op: Reduction, left: Def<'a>, right: Def<'a>) -> Def;
+impl Reduction {
+    fn opcode(self) -> u32 {
+        // SAFETY: Each ID comes from the same generated Mesa opcode table
+        // used by the corresponding scalar operation in this build.
+        unsafe extern "C" {
+            safe static pectin_air_op_fadd: u32;
+            safe static pectin_air_op_iadd: u32;
+            safe static pectin_air_op_fmul: u32;
+            safe static pectin_air_op_imul: u32;
+            safe static pectin_air_op_fmin: u32;
+            safe static pectin_air_op_imin: u32;
+            safe static pectin_air_op_umin: u32;
+            safe static pectin_air_op_fmax: u32;
+            safe static pectin_air_op_imax: u32;
+            safe static pectin_air_op_umax: u32;
+            safe static pectin_air_op_iand: u32;
+            safe static pectin_air_op_ior: u32;
+            safe static pectin_air_op_ixor: u32;
+        }
+        match self {
+            Self::Fadd => pectin_air_op_fadd,
+            Self::Iadd => pectin_air_op_iadd,
+            Self::Fmul => pectin_air_op_fmul,
+            Self::Imul => pectin_air_op_imul,
+            Self::Fmin => pectin_air_op_fmin,
+            Self::Imin => pectin_air_op_imin,
+            Self::Umin => pectin_air_op_umin,
+            Self::Fmax => pectin_air_op_fmax,
+            Self::Imax => pectin_air_op_imax,
+            Self::Umax => pectin_air_op_umax,
+            Self::And => pectin_air_op_iand,
+            Self::Or => pectin_air_op_ior,
+            Self::Xor => pectin_air_op_ixor,
+        }
+    }
 }
+
+indices!(Scan, 8, reduction_op: u32 => 4);
+indices!(Reduce, 12, reduction_op: u32 => 4, cluster_size: u32 => 8);
+indices!(BarrierIndices, 20, execution_scope: u32 => 4, memory_scope: u32 => 8,
+    memory_semantics: u32 => 12, memory_modes: u32 => 16);
 
 pub(crate) enum Barrier {
     Subgroup,
@@ -57,56 +90,144 @@ pub(crate) enum Barrier {
     Shared,
 }
 
-// The C adapter checks the size and alignment against nir_cursor. Only
-// Mesa reads this storage, including its opaque instruction or block union.
-type Cursor = MaybeUninit<[u64; 2]>;
+const NONE: u32 = 0;
+const SUBGROUP: u32 = 2;
+const WORKGROUP: u32 = 4;
+const ACQUIRE_RELEASE: u32 = 3;
+const SHARED: u32 = 1 << 24;
+const SSBO: u32 = 1 << 9;
 
-// SAFETY: The inline Mesa adapters in air_math_abi.c borrow only this
-// shader and the caller's cursor storage. None retains a Rust pointer.
+// SAFETY: air_math_abi.c checks the by-value indices and publishes the
+// pinned inline addresses. Each call operates on one live shader.
 unsafe extern "C" {
-    fn pectin_nir_barrier(b: Builder<'_>, workgroup: bool, ssbo: bool);
-    fn pectin_nir_in_entry<'a>(b: Builder<'a>, x: Def<'a>) -> bool;
-    fn pectin_nir_after_def<'a>(b: Builder<'a>, x: Def<'a>, saved: *mut Cursor);
-    fn pectin_nir_restore_cursor(b: Builder<'_>, saved: *const Cursor);
+    safe static pectin_air_build_barrier:
+        unsafe extern "C" fn(Builder<'_>, BarrierIndices) -> *mut c_void;
+    safe static pectin_air_inline_after_instr_and_phis: unsafe extern "C" fn(*mut c_void) -> Cursor;
+    safe static pectin_air_build_reduce:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Def<'a>, Reduce) -> Def<'a>;
+    safe static pectin_air_build_inclusive_scan:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Def<'a>, Scan) -> Def<'a>;
+    safe static pectin_air_build_exclusive_scan:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Def<'a>, Scan) -> Def<'a>;
+}
+
+inline! {
+    elect_bit => elect(bits: u32) -> Pred where assert_eq!(bits, 1);
+    any_bit => vote_any(bits: u32, value: Def<'a>) -> Pred where assert_eq!(bits, 1);
+    all_bits => vote_all(bits: u32, value: Def<'a>) -> Pred where assert_eq!(bits, 1);
+    ballot_word => ballot(width: u32, bits: u32, value: Def<'a>) -> Def where assert_eq!((width, bits), (1, 32));
 }
 
 impl<'a> Builder<'a> {
+    pub(crate) fn elect(self) -> Pred<'a> {
+        self.elect_bit(1)
+    }
+
+    pub(crate) fn vote_any(self, value: Def<'a>) -> Pred<'a> {
+        self.any_bit(1, value)
+    }
+
+    pub(crate) fn vote_all(self, value: Def<'a>) -> Pred<'a> {
+        self.all_bits(1, value)
+    }
+
+    pub(crate) fn ballot(self, value: Def<'a>) -> Def<'a> {
+        self.ballot_word(1, 32, value)
+    }
+
+    pub(crate) fn reduce(self, x: Def<'a>, op: Reduction, cluster: u32) -> Def<'a> {
+        let indices = Reduce {
+            reduction_op: op.opcode(),
+            cluster_size: cluster,
+            ..Reduce::default()
+        };
+        // SAFETY: Mesa copies the operation and cluster width into this shader.
+        let result = unsafe { pectin_air_build_reduce(self, x, indices) };
+        assert!(!result.0.is_null());
+        result
+    }
+
+    pub(crate) fn inclusive_scan(self, x: Def<'a>, op: Reduction) -> Def<'a> {
+        let indices = Scan {
+            reduction_op: op.opcode(),
+            ..Scan::default()
+        };
+        // SAFETY: This source belongs to the builder's live shader.
+        let result = unsafe { pectin_air_build_inclusive_scan(self, x, indices) };
+        assert!(!result.0.is_null());
+        result
+    }
+
+    pub(crate) fn exclusive_scan(self, x: Def<'a>, op: Reduction) -> Def<'a> {
+        let indices = Scan {
+            reduction_op: op.opcode(),
+            ..Scan::default()
+        };
+        // SAFETY: This source belongs to the builder's live shader.
+        let result = unsafe { pectin_air_build_exclusive_scan(self, x, indices) };
+        assert!(!result.0.is_null());
+        result
+    }
+
+    pub(crate) fn combine(self, op: Reduction, left: Def<'a>, right: Def<'a>) -> Def<'a> {
+        // SAFETY: All reduction operations are binary, and both operands
+        // belong to this builder.
+        let result = unsafe { nir_build_alu2(self.0, op.opcode(), left.0, right.0) };
+        assert!(!result.is_null());
+        Def(result, self.1)
+    }
+
+    fn emit_barrier(self, execution_scope: u32, memory_scope: u32, memory_modes: u32) {
+        let indices = BarrierIndices {
+            execution_scope,
+            memory_scope,
+            memory_semantics: ACQUIRE_RELEASE,
+            memory_modes,
+            ..BarrierIndices::default()
+        };
+        // SAFETY: All four configurations use checked Mesa scopes and modes.
+        unsafe { pectin_air_build_barrier(self, indices) };
+    }
+
     pub(crate) fn barrier(self, scope: Barrier) {
-        // SAFETY: The builder is live. All three barriers order shared
-        // memory, and the explicit AIR barriers also order device buffers.
-        unsafe {
-            pectin_nir_barrier(
-                self,
-                !matches!(scope, Barrier::Subgroup),
-                !matches!(scope, Barrier::Shared),
-            )
+        match scope {
+            Barrier::Subgroup => self.emit_barrier(NONE, SUBGROUP, SHARED | SSBO),
+            Barrier::Workgroup => self.emit_barrier(WORKGROUP, WORKGROUP, SHARED | SSBO),
+            Barrier::Shared => self.emit_barrier(WORKGROUP, WORKGROUP, SHARED),
         }
+    }
+
+    pub(crate) fn workgroup_fence(self) {
+        self.emit_barrier(NONE, WORKGROUP, SHARED | SSBO);
     }
 
     pub(crate) fn shared_size(self) -> u32 {
         // SAFETY: The builder owns the shader's mutable info record.
-        unsafe { (*self.shader_ptr().cast::<super::builder::ShaderPrefix>()).shared_size }
+        unsafe { (*self.shader_ptr().cast::<ShaderPrefix>()).shared_size }
     }
 
     pub(crate) fn set_shared_size(self, size: u32) {
         // SAFETY: As above. This sets only a byte count, not a host allocation.
-        unsafe { (*self.shader_ptr().cast::<super::builder::ShaderPrefix>()).shared_size = size }
+        unsafe { (*self.shader_ptr().cast::<ShaderPrefix>()).shared_size = size }
     }
 
     pub(crate) fn in_entry(self, value: Def<'a>) -> bool {
         // SAFETY: The definition belongs to this live function.
-        unsafe { pectin_nir_in_entry(self, value) }
+        unsafe { value.block() == pectin_air_inline_start_block((*self.state()).implementation) }
     }
 
     pub(crate) fn after_def(self, value: Def<'a>, emit: impl FnOnce()) {
-        let mut saved = Cursor::uninit();
-        // SAFETY: The value belongs to this shader. Mesa initializes the
-        // aligned cursor storage before switching to the definition's block.
-        unsafe { pectin_nir_after_def(self, value, &mut saved) };
+        // SAFETY: The value belongs to this shader. Keep any leading
+        // phi instructions together when choosing the insertion position.
+        let saved = unsafe {
+            let saved = (*self.state()).cursor;
+            (*self.state()).cursor = pectin_air_inline_after_instr_and_phis(value.instruction());
+            saved
+        };
         emit();
-        // SAFETY: Emission only inserts instructions. The saved position
-        // still belongs to this function and the cursor is unchanged.
-        unsafe { pectin_nir_restore_cursor(self, &saved) };
+        // SAFETY: Emission only inserts instructions. The saved cursor is
+        // still valid in the same function.
+        unsafe { (*self.state()).cursor = saved };
     }
 }
 
