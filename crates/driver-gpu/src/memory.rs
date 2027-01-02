@@ -200,6 +200,16 @@ pub struct Bounds {
     pub used: bool,
 }
 
+// Every reservation starts on a 64 KiB group boundary. Record a one-based
+// slot in each group, or zero on retirement before the arena reuses it.
+pub fn index_pages(entries: &mut [u16; TOKENS], range: PageRange, slot: Option<u16>) {
+    let first = (range.first / GROUP) as usize;
+    let end = (range.end / GROUP) as usize;
+    if let Some(groups) = entries.get_mut(first..end) {
+        groups.fill(slot.map_or(0, |slot| slot.wrapping_add(1)));
+    }
+}
+
 // The index names one candidate. Its reservation can outlast the useful byte
 // range. A contained span still needs a separate ownership check.
 pub fn resolve(

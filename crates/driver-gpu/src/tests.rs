@@ -159,6 +159,7 @@ fn addresses() {
     assert!(!valid([a, a + 1, b, b + 1, 0, 0, 0]));
     assert!(!valid([a, a - 1, 0, 0, 0, 0, 0]));
     assert!(!valid([a, a, a, a, 0, 0, 0]));
+    allocation::address_reuse(&mut entries);
 }
 
 #[test]

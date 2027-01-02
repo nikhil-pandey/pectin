@@ -6,6 +6,12 @@
 namespace pectin::v3d {
 
 constexpr uint64_t kGpuPageBytes = 4096;
+constexpr uint32_t kGpuPageGroup = 16;
+constexpr uint64_t kGpuIndexStride = kGpuPageGroup * kGpuPageBytes;
+constexpr uint64_t kGpuIndexExtent = uint64_t{1} << 32;
+using BufferIndex = uint16_t[kGpuIndexExtent / kGpuIndexStride];
+static_assert(kGpuIndexExtent % kGpuIndexStride == 0 && kGpuIndexStride == 65536);
+static_assert(sizeof(BufferIndex) == 128 * 1024);
 
 struct PageRange {
     uint32_t first, end;
@@ -64,6 +70,18 @@ struct BufferTable {
     const void *buffers;
     BufferBounds (*bounds)(const void *, uint16_t slot) noexcept;
     uint32_t slots;
+
+    // Keep the live BO layout native. Only the active slot's bounds cross
+    // the interface, and authorization still follows the containment check.
+    template<uint32_t Slots, class Buffer>
+    static BufferTable from(const BufferIndex &index, const Buffer *buffers) noexcept {
+        static_assert(Slots && Slots <= UINT16_MAX);
+        return {index, buffers, [](const void *data, uint16_t slot) noexcept -> BufferBounds {
+            const auto &buffer = static_cast<const Buffer *>(data)[slot];
+            if (!buffer.used) return {};
+            return {buffer.size_bytes, buffer.gpu_va, true};
+        }, Slots};
+    }
 };
 
 // Borrow only the active job payload. The queue's union and private BO layout
@@ -118,6 +136,8 @@ bool pectin_gpu_populate(PageRange, uint64_t length, void *context,
                          PhysicalRun (*next)(void *, uint64_t) noexcept,
                          volatile uint32_t *table, uint64_t scratch) noexcept;
 void pectin_gpu_clear_pages(volatile uint32_t *table, uint32_t first, uint32_t count) noexcept;
+// A nonnegative slot assigns a reservation. Retire it with -1 before give.
+void pectin_gpu_index_pages(BufferIndex *index, PageRange range, int32_t slot) noexcept;
 bool pectin_gpu_endpoints(const BufferTable *, const Endpoints *, uintptr_t owner,
                           bool (*authorize)(uintptr_t, uint16_t, bool, uint32_t *) noexcept,
                           uint32_t *handles, uint32_t *count) noexcept;
@@ -133,11 +153,11 @@ bool pectin_gpu_release(UseState *) noexcept;
 // snapshot so the statistics reader can still sample the native counters.
 template<uint32_t Entries, uint32_t Capacity>
 struct PageArena {
-    static constexpr uint32_t group = 16;
+    static constexpr uint32_t group = kGpuPageGroup;
     static constexpr uint32_t base = 0x01000000u >> 12;
     static constexpr uint32_t limit = Entries - group;
     static constexpr uint32_t storage_bytes = sizeof(PageRange) * Capacity;
-    static_assert(Entries > base + group && Capacity);
+    static_assert(Entries > base + group && Capacity && base % group == 0);
 
     PageRange *holes;
     uint32_t used, frontier, lost;

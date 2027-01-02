@@ -75,6 +75,7 @@ const _: () = {
     assert!(size_of::<Utilization>() == 3 && align_of::<Utilization>() == 1);
     assert!(offset_of!(Utilization, device) == 0 && offset_of!(Utilization, renderer) == 1);
     assert!(offset_of!(Utilization, tiler) == 2);
+    assert!(size_of::<[u16; TOKENS]>() == 128 * 1024);
     assert!(size_of::<BufferTable>() == 32 && align_of::<BufferTable>() == 8);
     assert!(offset_of!(BufferTable, buffers) == 8 && offset_of!(BufferTable, bounds) == 16);
     assert!(offset_of!(BufferTable, slots) == 24);
@@ -203,6 +204,20 @@ unsafe extern "C" fn pectin_gpu_clear_pages(table: *mut u32, first: u32, count: 
         // SAFETY: clear walks only the caller's installed range in reverse.
         unsafe { write_page(table, page, value) }
     });
+}
+
+/// # Safety
+/// Under the buffer lock, lend the initialized index exclusively with the
+/// range from the arena and a valid buffer slot or -1 for retirement.
+// SAFETY: The native owner zeroes the full index before any allocation and
+// serializes all updates with lookup. The largest slot is below u16::MAX.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpu_index_pages(
+    entries: &mut [u16; TOKENS],
+    range: PageRange,
+    slot: i32,
+) {
+    memory::index_pages(entries, range, u16::try_from(slot).ok());
 }
 
 impl BufferTable<'_> {

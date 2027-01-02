@@ -1,7 +1,7 @@
 #include "recovery.hpp"
 #include "submission.hpp"
 #include "conversion.hpp"
-#include "address_index.hpp"
+#include "../../crates/driver-gpu/native/memory.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -18,7 +18,7 @@ static_assert(offsetof(PectinCsdJob, cfg) == 0 && offsetof(PectinCsdJob, cfg7) =
 static void addresses() {
     using namespace pectin::v3d;
     using Arena = PageArena<1u << 20, 512>;
-    static AddressIndex<Arena, 8192> index{};
+    static BufferIndex index{};
     static_assert(sizeof(index) == 128 * 1024);
     struct Allocation { bool used; uint32_t gpu_va, size_bytes, owner; };
     static Allocation buffers[8192]{};
@@ -27,7 +27,7 @@ static void addresses() {
     arena.reset(holes);
     const auto first = arena.take(19), last = arena.take(16);
     const uint32_t a = first.first << 12, b = last.first << 12;
-    const auto table = index.table(buffers);
+    const auto table = BufferTable::from<8192>(index, buffers);
     // Use a single bin span to observe the actual slot delivered to the
     // production authorization callback as the native index changes.
     auto find = [&](uint32_t va, uint32_t bytes) -> Allocation * {
@@ -45,8 +45,8 @@ static void addresses() {
     assert(!find(a, 1));
     buffers[0] = {true, a, 73729, 1};
     buffers[8191] = {true, b, 65536, 2};
-    index.assign(first, 0);
-    index.assign(last, 8191);
+    pectin_gpu_index_pages(&index, first, 0);
+    pectin_gpu_index_pages(&index, last, 8191);
     assert(find(a, 73729) == buffers && find(a + 65535, 2) == buffers);
     assert(find(a + 73728, 1) == buffers && !find(a + 73728, 2));
     assert(!find(a + 73729, 1) && !find(b - 1, 1));
@@ -69,54 +69,20 @@ static void addresses() {
     assert(!valid({a, a - 1, 0, 0, 0, 0, 0}));
     assert(!valid({a, a, a, a, 0, 0, 0}));
 
-    index.retire(first);
+    pectin_gpu_index_pages(&index, first, -1);
     arena.give(first);
     assert(!find(a, 1) && !find(a + 65536, 1) && find(b, 1));
     const auto reused = arena.take(1);
     assert(reused.first == first.first);
     buffers[42] = {true, a, 100, 2};
-    index.assign(reused, 42);
+    pectin_gpu_index_pages(&index, reused, 42);
     assert(!owns(a, 1) && find(a, 100) == buffers + 42 && !find(a, 101));
     assert(!find(a + 65536, 1));
     buffers[42].used = false;
     assert(!find(a, 1));
 
-    // Exercise independent slot and address reuse. Check the right boundary
-    // of every new span and both ends of each released reservation.
-    index.retire(reused);
-    index.retire(last);
-    arena.reset(holes);
-    PageRange live[91]{};
-    uint32_t seed = 82265;
-    auto next = [&] {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        return seed;
-    };
-    for (unsigned step = 0; step < 24000; ++step) {
-        const auto i = next() % 91;
-        auto &r = live[i];
-        if (r.first) {
-            index.retire(r);
-            assert(!find(r.first * 4096, 1) && !find(r.end * 4096 - 1, 1));
-            arena.give(r);
-            r = {};
-        } else {
-            const uint32_t size = 1 + next() % (3 * 65536);
-            r = arena.take((size + 4095) / 4096);
-            assert(r.first && !find(r.first * 4096, 1));
-            const auto base = r.first * 4096;
-            buffers[i] = {true, base, size, 1};
-            index.assign(r, i);
-            assert(find(base, size) == buffers + i && !find(base, size + 1));
-        }
-        for (unsigned j = 0; j < 91; ++j) {
-            if (!live[j].first) continue;
-            const auto end = buffers[j].gpu_va + buffers[j].size_bytes;
-            assert(find(end - 1, 1) == buffers + j && !find(end - 1, 2));
-        }
-    }
+    pectin_gpu_index_pages(&index, reused, -1);
+    pectin_gpu_index_pages(&index, last, -1);
 }
 
 static void jobs() {

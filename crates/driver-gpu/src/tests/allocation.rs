@@ -1,9 +1,10 @@
 //! Page arena and submission cases from tests/drivers/gpu_host_test.cpp at ed9a47f7.
 #![forbid(unsafe_code)]
 
-use crate::memory::{Arena, PageRange};
+use crate::memory::{Arena, Bounds, PageRange, TOKENS, index_pages, resolve};
 use crate::submission::{
-    DisplayMapping, Mapping, ScreenBuffer, completion, conversion, mapping, submit_valid,
+    Commands, DisplayMapping, Job, Mapping, ScreenBuffer, completion, conversion, mapping,
+    submit_valid,
 };
 
 const BASE: u32 = 4096;
@@ -87,6 +88,109 @@ fn pages() {
     assert!(small.used == 512 && small.lost != 0);
     let enough = churn::<8192>();
     assert!(enough.used == 600 && enough.lost == 0);
+}
+
+// Independent slot and address reuse from gpu_host_test.cpp at 58379719.
+// As in the native callback probe, submit one bin span and observe the slot
+// selected after both endpoint and allocation bounds checks.
+pub(super) fn address_reuse(entries: &mut [u16; TOKENS]) {
+    const SLOTS: usize = 8192;
+    let mut buffers = [None; SLOTS];
+    let find = |entries: &[u16; TOKENS], buffers: &[Option<(u32, u32)>; SLOTS], va, bytes| {
+        let span = Commands {
+            bin: va,
+            bin_end: va + bytes,
+            render: 0,
+            render_end: 0,
+            tiles: 0,
+            bytes: 0,
+            state: 0,
+        };
+        let bounds = |slot: u16| {
+            let buffer = buffers[usize::from(slot)];
+            let (base, size) = buffer.unwrap_or_default();
+            Bounds {
+                base,
+                size: size.into(),
+                used: buffer.is_some(),
+            }
+        };
+        let mut selected = None;
+        let found = Job::Commands(&span).validate(
+            |address, length, _| {
+                let slot = resolve(entries, SLOTS as u32, address.into(), length.into(), bounds)?;
+                selected = Some(usize::from(slot));
+                Some(0)
+            },
+            None,
+        );
+        if found { selected } else { None }
+    };
+
+    // Start with the same two populated reservations as the span cases.
+    let mut arena = Pages::<512>::new();
+    let first = arena.take(19);
+    let last = arena.take(16);
+    let a = first.first * 4096;
+    let b = last.first * 4096;
+    buffers[0] = Some((a, 73729));
+    buffers[8191] = Some((b, 65536));
+    index_pages(entries, first, None);
+    arena.give(first);
+    assert_eq!(find(entries, &buffers, a, 1), None);
+    assert_eq!(find(entries, &buffers, a + 65536, 1), None);
+    assert_eq!(find(entries, &buffers, b, 1), Some(8191));
+    let reused = arena.take(1);
+    assert_eq!(reused.first, first.first);
+    buffers[42] = Some((a, 100));
+    index_pages(entries, reused, Some(42));
+    assert_eq!(find(entries, &buffers, a, 100), Some(42));
+    assert_eq!(find(entries, &buffers, a, 101), None);
+    assert_eq!(find(entries, &buffers, a + 65536, 1), None);
+    buffers[42] = None;
+    assert_eq!(find(entries, &buffers, a, 1), None);
+    index_pages(entries, reused, None);
+    index_pages(entries, last, None);
+    arena = Pages::new();
+
+    let mut live = [PageRange::default(); 91];
+    let mut seed = 82265u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    for _ in 0..24_000 {
+        let i = (next() % 91) as usize;
+        let range = &mut live[i];
+        if range.first != 0 {
+            index_pages(entries, *range, None);
+            assert_eq!(find(entries, &buffers, range.first * 4096, 1), None);
+            assert_eq!(find(entries, &buffers, range.end * 4096 - 1, 1), None);
+            arena.give(*range);
+            *range = PageRange::default();
+        } else {
+            let size = 1 + next() % (3 * 65536);
+            *range = arena.take(size.div_ceil(4096));
+            assert_ne!(range.first, 0);
+            let base = range.first * 4096;
+            assert_eq!(find(entries, &buffers, base, 1), None);
+            buffers[i] = Some((base, size));
+            index_pages(entries, *range, Some(i as u16));
+            assert_eq!(find(entries, &buffers, base, size), Some(i));
+            assert_eq!(find(entries, &buffers, base, size + 1), None);
+        }
+        for (j, range) in live.iter().enumerate() {
+            if range.first == 0 {
+                continue;
+            }
+            let (base, size) = buffers[j].unwrap();
+            let end = base + size;
+            assert_eq!(find(entries, &buffers, end - 1, 1), Some(j));
+            assert_eq!(find(entries, &buffers, end - 1, 2), None);
+        }
+    }
 }
 
 #[test]

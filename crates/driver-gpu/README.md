@@ -10,6 +10,11 @@ Teardown clears the guard and then the data pages in the same reverse order. Eac
 [volatile 32-bit store](src/ffi.rs). The driver publishes the edits behind a full system barrier before
 making the buffer available or recycling its reservation.
 
+The 128 KiB address index stores the one-based buffer slot for every 64 KiB group in a reservation.
+Rust writes the index under the buffer lock, after registration. Teardown clears the entries before
+returning the range to the arena. Containment uses the actual byte count in the native slot, excluding
+the guard and any unused tail. Native code still authorizes every resolved slot.
+
 For queued jobs that request cache synchronization, the worker snapshots the pinned mappings into its existing
 24-byte span slots under the lock. [Rust](src/submission.rs) compacts the array in submission order and returns
 the skipped operation and byte counts. Only a retained span suppresses a later alias. A skipped mapping still
@@ -54,6 +59,7 @@ read during the final Pi pass. This port retains both lock scopes and keeps live
 
 The [Rust host workloads](src/tests.rs) cover memory, job validation, queue pairing and recovery.
 [Allocation and submission](src/tests/allocation.rs) exercise fragmented arenas, mapping and input checks.
+The address reuse case retains the 24,000 operations over 91 slots from `gpu_host_test.cpp` at `58379719`.
 [Diagnostics](src/tests/diagnostics.rs) build the copy and compute requests and check timing, data patterns
 and QPU instructions. The production driver does not run these diagnostics.
 

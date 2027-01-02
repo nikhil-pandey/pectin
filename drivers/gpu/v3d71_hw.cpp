@@ -3,7 +3,7 @@
 #include "v3d71_hw.hpp"
 #include "../../crates/driver-gpu/native/submission.hpp"
 #include "conversion.hpp"
-#include "address_index.hpp"
+#include "../../crates/driver-gpu/native/memory.hpp"
 #include "recovery.hpp"
 #include "platform.hpp"
 #include "vc_mailbox.hpp"
@@ -154,8 +154,7 @@ enum BoKind : uint8_t {
 };
 
 using BufferPages = PageArena<kV3dPtEntries, kMaxFreeSpans>;
-using BufferIndex = AddressIndex<BufferPages, kMaxBos>;
-static_assert(BufferIndex::extent == kV3dPtEntries * kGpuPageBytes);
+static_assert(kGpuIndexExtent == kV3dPtEntries * kGpuPageBytes);
 
 struct BoEntry {
     bool used;
@@ -751,7 +750,7 @@ BoEntry *install_buffer_locked(BoKind kind, size_t bytes, Runs runs) noexcept {
     entry.va_alloc_pages = range.count();
     entry.size_bytes = bytes;
     register_bo_slot_locked(slot, entry.handle);
-    g.addresses->assign(range, slot);
+    pectin_gpu_index_pages(g.addresses, range, slot);
     return &entry;
 }
 
@@ -852,7 +851,7 @@ bool destroy_bo_locked(uint32_t handle) noexcept {
     pectin_gpu_clear_pages(g.pt, start_page, bo->num_pages_4k + 1);
     publish_page_edits();
     const PageRange reservation{start_page, start_page + bo->va_alloc_pages};
-    g.addresses->retire(reservation);
+    pectin_gpu_index_pages(g.addresses, reservation, -1);
     g.pages.give(reservation);
 
     if (bo->kind == kBoKindAlloc) {
@@ -1733,7 +1732,7 @@ bool owner_can_reference_bo_locked(const BoEntry &bo, uintptr_t owner, bool allo
 // the client's access policy before using the handle or submitting work.
 bool validate_job_locked(const Endpoints &job, uintptr_t owner,
                          uint32_t *handles = nullptr, uint32_t *count = nullptr) noexcept {
-    const auto table = g.addresses->table(g.bos);
+    const auto table = BufferTable::from<kMaxBos>(*g.addresses, g.bos);
     return pectin_gpu_endpoints(&table, &job, owner,
         [](uintptr_t owner, uint16_t slot, bool display, uint32_t *handle) noexcept {
             const auto &bo = g.bos[slot];
