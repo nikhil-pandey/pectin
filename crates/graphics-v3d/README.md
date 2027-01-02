@@ -77,8 +77,8 @@ It checks 1,838 encodings, including two draws for each of 512 combinations, bot
 inline and extended uniforms, command buffer limits, missing bindings and incompatible pipelines.
 The [binning](src/device_test/draw_binning.rs) and [indirect](src/device_test/draw_records.rs) references
 use Mesa's packers. The workload compares both complete mappings, including partially written lists and
-untouched bytes, plus preflight counts, buffer order, bounds and counter state. The production
-[stage metadata reader](native/mfv3d_job_abi.c) still reads the vertex, fragment and geometry records.
+untouched bytes, plus preflight counts, buffer order, bounds and counter state. The workload supplies
+independent Mesa records to the production [stage metadata reader](src/job_ffi/draw.rs).
 
 ## Image layout and texture transfers
 
@@ -144,15 +144,16 @@ counts and positions only. It leaves generated code, shader identity and cache c
 
 The [Rust records](src/abi.rs) follow Mesa 26.3.2 `src/broadcom/common/v3d_device_info.h` and
 `src/broadcom/compiler/v3d_compiler.h`. The [device](native/mfv3d_device_abi.c) and
-[job](native/mfv3d_job_abi.c) adapters check the 36-byte device record, 24-byte uniform list,
-56-byte program prefix and 72-byte compute record against those headers. Rust checks the same offsets
-and sizes. Unused ranges remain opaque. Every input slot and uniform array stays with its owner.
+[job](native/mfv3d_job_abi.c) adapters check the 36-byte device record, 24-byte uniform list and
+56-byte program prefix. The full vertex, geometry, fragment and compute records occupy 344, 152, 168
+and 72 bytes respectively. Both languages check sizes, alignments and field offsets. Unused ranges
+remain opaque. Every input slot and uniform array stays with its owner.
 
 Device initialization still accepts V3D 7.1 only. Draw index records start at revision 10. Compute
 dispatch uses exact batch counts from revision 6 and the count minus one on earlier revisions.
 Tile setup reads the CLE prefetch distance in bytes. Render and compute spill sizing use the QPU count
 in the same device. The restored shader cache reconstructs both uniform pointers before any draw reads
-them. Mesa retains the private vertex, fragment and geometry layouts.
+them. Rust borrows the active program records for draw encoding, input prediction and shader reporting.
 
 The [XR clear conversion](src/job_ffi/finish.rs) preserves the rounding in
 [the native implementation](native/mfv3d_job_abi.c) at `fb070438`. ARM64 uses one fused multiply-add

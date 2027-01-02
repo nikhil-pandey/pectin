@@ -17,7 +17,7 @@ use super::pack::Commands;
 use super::render::Job;
 use super::texture::{Offsets, TextureBinding};
 use super::uniform::*;
-use crate::abi::{Buffer, MAX_JOB_BOS};
+use crate::abi::{Buffer, FragmentData, GeometryData, MAX_JOB_BOS, VertexData};
 use crate::shader::RenderPipeline;
 use core::mem::{align_of, offset_of, size_of};
 
@@ -202,46 +202,13 @@ impl Draw {
     }
 }
 
-#[repr(C)]
-struct VertexInfo {
-    vpm_input_size: u32,
-    vpm_output_size: u32,
-    vattr_sizes: [u8; 16],
-    uses_vid: bool,
-    uses_iid: bool,
-    uses_biid: bool,
-    writes_psiz: bool,
-}
-
-#[repr(C)]
-struct FragmentInfo {
-    flat: [u32; 3],
-    noperspective: [u32; 3],
-    centroid: [u32; 3],
-    num_inputs: u8,
-    writes_z: bool,
-    disable_ez: bool,
-    uses_center_w: bool,
-    uses_pid: bool,
-    wait_first: bool,
-    implicit_varyings: bool,
-}
-
-#[repr(C)]
-struct GeometryInfo {
-    uses_pid: bool,
-    writes_psiz: bool,
-    num_invocations: u8,
-}
-
-#[repr(C)]
-pub(crate) struct DrawInfo {
-    granularity: f32,
-    cs: VertexInfo,
-    vs: VertexInfo,
-    fs: FragmentInfo,
-    gs_bin: GeometryInfo,
-    gs: GeometryInfo,
+// The draw retains each attached Mesa program until encoding finishes.
+pub(crate) struct DrawInfo<'a> {
+    pub granularity: f32,
+    pub cs: &'a VertexData,
+    pub vs: &'a VertexData,
+    pub fs: &'a FragmentData,
+    pub geometry: Option<(&'a GeometryData, &'a GeometryData)>,
 }
 
 const _: () = {
@@ -264,8 +231,6 @@ const _: () = {
     assert!(offset_of!(Draw, rt) == 1280 && offset_of!(Draw, ubos) == 1288);
     assert!(offset_of!(Draw, ubo_count) == 1304 && offset_of!(Draw, blend_color) == 1312);
     assert!(offset_of!(Draw, used) == 1328 && offset_of!(Draw, counter_bo) == 1344);
-    assert!(size_of::<DrawInfo>() == 112 && align_of::<DrawInfo>() == 4);
-    assert!(offset_of!(DrawInfo, fs) == 60 && offset_of!(DrawInfo, gs_bin) == 104);
 };
 
 #[derive(Default, Copy, Clone)]
@@ -457,7 +422,7 @@ impl Inputs<'_> {
 
 pub(crate) struct Encoder<'a> {
     pub inputs: &'a Inputs<'a>,
-    pub info: &'a DrawInfo,
+    pub info: &'a DrawInfo<'a>,
     pub targets: Option<&'a [Target]>,
     pub indirect_base: u32,
     pub draw_index: bool,
@@ -545,14 +510,13 @@ impl Encoder<'_> {
         bcl: &mut Commands<'_>,
     ) -> Result<(), Error> {
         let input = self.inputs;
-        let p = input.pipeline;
         let info = self.info;
         // One bit describes both layouts. Only the last geometry stage
         // determines whether point size is in the shaded vertex data.
-        let (bin, render) = if p.has_gs {
-            (info.gs_bin.writes_psiz, info.gs.writes_psiz)
+        let (bin, render) = if let Some((bin, render)) = info.geometry {
+            (bin.writes_psiz != 0, render.writes_psiz != 0)
         } else {
-            (info.cs.writes_psiz, info.vs.writes_psiz)
+            (info.cs.writes_psiz != 0, info.vs.writes_psiz != 0)
         };
         if bin != render {
             job.failed = true;
@@ -574,16 +538,16 @@ impl Encoder<'_> {
         let fs = stream(input.fs)?;
         let vs = stream(input.vs)?;
         let cs = stream(input.cs)?;
-        let geometry = if p.has_gs {
+        let geometry = if let Some((_, gs)) = info.geometry {
             let render = stream(input.gs)?;
             let bin = stream(input.gs_bin)?;
-            Some([bin, render])
+            Some(([bin, render], gs.num_invocations))
         } else {
             None
         };
         let record = self.indirect_base.wrapping_add(indirect.align_state());
-        if let Some(streams) = geometry {
-            self.geometry(indirect, buffers, streams);
+        if let Some((streams, instances)) = geometry {
+            self.geometry(indirect, buffers, streams, instances);
         }
         self.shader(indirect, buffers, [fs, vs, cs], render);
         self.attributes(indirect, buffers);

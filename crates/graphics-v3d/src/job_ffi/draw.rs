@@ -11,13 +11,8 @@ use crate::shader::{RenderPipeline, Shader};
 use core::ffi::{c_char, c_int, c_void};
 use core::slice;
 
-// SAFETY: mfv3d_job_abi.c exposes the stage-specific fields from Mesa
-// 26.3.2. The device and all attached stages stay live throughout the draw.
+// SAFETY: stdio.h declares fprintf for the calling platform's FILE type.
 unsafe extern "C" {
-    fn pectin_v3d_draw_info(
-        info: *const crate::abi::DeviceInfo,
-        pipeline: *const RenderPipeline,
-    ) -> DrawInfo;
     fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
 }
 
@@ -321,11 +316,22 @@ pub(crate) unsafe fn encode(job: &mut Job, draw: &Draw) -> bool {
         // SAFETY: A non-null rt array has one entry per checked render target.
         unsafe { array(draw.rt, job.nrt) }.ok()
     };
-    // SAFETY: Mesa owns each program and the live device record. Read only
-    // the fields belonging to active stages and immutable device state.
+    // SAFETY: Device initialization supplies the clipper granularity. The
+    // pipeline retains one immutable Mesa allocation of the matching type
+    // for each active stage until the encoder returns.
     let (info, draw_index, indirect_base) = unsafe {
         (
-            pectin_v3d_draw_info((*job.dev).devinfo, p),
+            DrawInfo {
+                granularity: (*(*job.dev).devinfo).clipper_xy_granularity.assume_init(),
+                cs: &*p.cs.prog_data.cast(),
+                vs: &*p.vs.prog_data.cast(),
+                fs: &*p.fs.prog_data.cast(),
+                geometry: if p.has_gs {
+                    Some((&*p.gs_bin.prog_data.cast(), &*p.gs.prog_data.cast()))
+                } else {
+                    None
+                },
+            },
             (*job.dev).has_draw_index_record,
             (*job.indirect.bo).offset,
         )

@@ -1,32 +1,27 @@
 //! V3D compiler diagnostics and disassembly from mfv3d_shader_abi.c at
-//! 1d9bf3dc. Mesa retains the packed instruction and stage-specific layouts.
+//! 1d9bf3dc. Read the checked program records before upload transfers ownership.
 use super::{Compiler, Log, Program, Stage, fprintf};
 #[cfg(any(feature = "diagnostic", native_command_list))]
 use super::{Shader, Uniforms, ralloc_free};
-use crate::abi::DeviceInfo;
+use crate::abi::{DeviceInfo, FragmentData, ProgramData};
 use crate::qpu;
 use core::ffi::{c_char, c_void};
-use core::mem::{offset_of, size_of};
 
-#[derive(Default)]
-#[repr(C)]
 struct Fields {
     threads: u32,
     spill_size: u32,
     uniforms: u32,
     wait_first: u32,
-    statistics: u32,
     strategy: u32,
     spills: u32,
     fills: u32,
 }
 
-const _: () = assert!(size_of::<Fields>() == 32 && offset_of!(Fields, statistics) == 16);
-
-// SAFETY: mfv3d_shader_abi.c checks the output layouts. Mesa's qpu_disasm.h
-// returns an ralloc string. Darwin stdio.h maps stdout to __stdoutp.
+// SAFETY: mfv3d_shader_abi.c exposes the native compile-time diagnostic
+// setting. Mesa's qpu_disasm.h returns an ralloc string. Darwin stdio.h
+// maps stdout to __stdoutp.
 unsafe extern "C" {
-    fn pectin_shader_fields(data: *const c_void, fragment: bool, fields: *mut Fields);
+    safe static pectin_shader_statistics: bool;
     #[cfg(any(feature = "diagnostic", native_command_list))]
     fn v3d_qpu_disasm(info: *const c_void, word: u64) -> *const c_char;
     fn printf(format: *const c_char, ...) -> i32;
@@ -56,15 +51,23 @@ pub(super) struct Report<'a> {
 impl<'a> Report<'a> {
     pub(super) fn new(compiler: &'a Compiler<'_>, program: &Program) -> Self {
         let stage = program.stage;
-        let mut fields = Fields::default();
-        // SAFETY: The compiler built or restored this program for the selected
-        // stage. Only the fragment program has the scoreboard flag.
-        unsafe {
-            pectin_shader_fields(
-                program.data.0.as_ptr(),
-                matches!(stage, Stage::Fragment),
-                &mut fields,
-            )
+        let data = program.data.0;
+        // SAFETY: The compiler built or restored this complete stage-sized
+        // program. Only fragment programs include the scoreboard flag.
+        let fields = unsafe {
+            let base = data.cast::<ProgramData>().as_ref();
+            Fields {
+                threads: u32::from(base.threads),
+                spill_size: base.spill_size,
+                uniforms: base.uniforms.count,
+                wait_first: u32::from(
+                    matches!(stage, Stage::Fragment)
+                        && data.cast::<FragmentData>().as_ref().wait_first != 0,
+                ),
+                strategy: u32::from(base.compile_strategy_idx),
+                spills: base.tmu_spills,
+                fills: base.tmu_fills,
+            }
         };
         Self {
             // SAFETY: The compiler keeps the immutable device info alive for this report.
@@ -101,7 +104,7 @@ impl<'a> Report<'a> {
                 hash,
             );
         }
-        if fields.statistics == 0 {
+        if !pectin_shader_statistics {
             return;
         }
         let (mut dots, mut modes, mut ballots, mut mul24) = (0u32, 0u32, 0u32, 0u32);

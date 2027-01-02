@@ -170,22 +170,6 @@ _Static_assert(offsetof(struct v3d_prog_data, uniforms) == 0 &&
                offsetof(struct v3d_uniform_list, data) == 8 &&
                offsetof(struct v3d_uniform_list, count) == 16, "uniform layout");
 
-uint32_t
-pectin_v3d_inputs(const struct v3d_prog_data *pd, int stage, uint8_t slots[64])
-{
-   if (stage == MESA_SHADER_FRAGMENT) {
-      const struct v3d_fs_prog_data *fs = (const void *)pd;
-      memcpy(slots, fs->input_slots, sizeof(fs->input_slots));
-      return fs->num_inputs;
-   }
-   const struct v3d_gs_prog_data *gs = (const void *)pd;
-   memcpy(slots, gs->input_slots, sizeof(gs->input_slots));
-   return gs->num_inputs;
-}
-
-bool pectin_v3d_uses_pid(const struct v3d_fs_prog_data *pd) { return pd->uses_pid; }
-bool pectin_v3d_sample_rate(const struct v3d_fs_prog_data *pd) { return pd->force_per_sample_msaa; }
-
 /* Only dyld supplies this image. Its load commands remain mapped for
  * the lifetime of the caller. The Linux fixture supplies the same prefix. */
 _Static_assert(LC_UUID == 0x1b && sizeof(struct load_command) == 8 &&
@@ -341,27 +325,13 @@ pectin_shader_sync_free(struct pectin_shader_sync *s)
    free(s);
 }
 
-/* Only Mesa knows the stage-specific fields and the packed QPU unions.
- * See shader/mesa/report.rs for the matching records. */
-struct pectin_shader_fields {
-   uint32_t threads, spill_size, uniforms, wait_first;
-   uint32_t statistics, strategy, spills, fills;
-};
-_Static_assert(sizeof(struct pectin_shader_fields) == 32 &&
-               offsetof(struct pectin_shader_fields, statistics) == 16, "shader fields");
-
-void
-pectin_shader_fields(const struct v3d_prog_data *pd, bool fragment, struct pectin_shader_fields *out)
-{
-   *out = (struct pectin_shader_fields){
-      .threads = pd->threads, .spill_size = pd->spill_size, .uniforms = pd->uniforms.count,
-      .wait_first = fragment && ((const struct v3d_fs_prog_data *)pd)->lock_scoreboard_on_first_thrsw,
+/* QSTATS follows the selected native build, independently of which
+ * Rust workload or Metal slice requests the shader log. */
 #if PECTIN_GRAPHICS_DIAGNOSTICS
-      .statistics = 1, .strategy = pd->compile_strategy_idx,
-      .spills = pd->tmu_spills, .fills = pd->tmu_fills,
+const bool pectin_shader_statistics = true;
+#else
+const bool pectin_shader_statistics = false;
 #endif
-   };
-}
 
 /* src/qpu.rs calls Mesa's unpacker directly. Keep the union tag and bitfields
  * in C so no caller needs to assume a bitfield allocation order. */

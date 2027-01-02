@@ -139,12 +139,59 @@ pub(crate) struct UniformList {
 pub(crate) struct ProgramData {
     pub uniforms: UniformList,
     pub spill_size: u32,
-    _counters: [core::mem::MaybeUninit<u8>; 17],
+    pub tmu_spills: u32,
+    pub tmu_fills: u32,
+    _counters: [core::mem::MaybeUninit<u8>; 8],
+    pub compile_strategy_idx: u8,
     pub threads: u8,
     pub single_seg: u8,
     _dirty: core::mem::MaybeUninit<u8>,
     pub has_control_barrier: u8,
     _addresses: core::mem::MaybeUninit<u8>,
+}
+
+#[repr(C)]
+pub(crate) struct VertexData {
+    pub base: ProgramData,
+    pub uses_iid: u8,
+    pub uses_biid: u8,
+    pub uses_vid: u8,
+    pub vattr_sizes: [u8; 16],
+    pub vpm_input_size: u32,
+    pub vpm_output_size: u32,
+    _segments: [core::mem::MaybeUninit<u8>; 2],
+    pub writes_psiz: u8,
+    _locations: [core::mem::MaybeUninit<u8>; 257],
+}
+
+#[repr(C)]
+pub(crate) struct GeometryData {
+    pub base: ProgramData,
+    pub uses_pid: u8,
+    _sizes: [core::mem::MaybeUninit<u8>; 16],
+    pub num_inputs: u8,
+    pub input_slots: [u8; 64],
+    _output: [core::mem::MaybeUninit<u8>; 8],
+    pub num_invocations: u8,
+    pub writes_psiz: u8,
+}
+
+#[repr(C)]
+pub(crate) struct FragmentData {
+    pub base: ProgramData,
+    pub uses_pid: u8,
+    pub input_slots: [u8; 64],
+    pub flat: [u32; 3],
+    pub noperspective: [u32; 3],
+    pub centroid: [u32; 3],
+    pub num_inputs: u8,
+    pub writes_z: u8,
+    pub writes_z_from_fep: u8,
+    pub disable_ez: u8,
+    pub uses_center_w: u8,
+    pub implicit_varyings: u8,
+    pub wait_first: u8,
+    pub force_per_sample_msaa: u8,
 }
 
 #[repr(C)]
@@ -161,6 +208,40 @@ const _: () = {
     assert!(offset_of!(ProgramData, uniforms) == 0 && offset_of!(ProgramData, spill_size) == 24);
     assert!(offset_of!(ProgramData, threads) == 45 && offset_of!(ProgramData, single_seg) == 46);
     assert!(offset_of!(ProgramData, has_control_barrier) == 48);
+    assert!(offset_of!(ProgramData, tmu_spills) == 28 && offset_of!(ProgramData, tmu_fills) == 32);
+    assert!(offset_of!(ProgramData, compile_strategy_idx) == 44);
+    assert!(size_of::<VertexData>() == 344 && align_of::<VertexData>() == 8);
+    assert!(offset_of!(VertexData, base) == 0 && offset_of!(VertexData, uses_iid) == 56);
+    assert!(offset_of!(VertexData, uses_biid) == 57 && offset_of!(VertexData, uses_vid) == 58);
+    assert!(offset_of!(VertexData, vattr_sizes) == 59 && offset_of!(VertexData, writes_psiz) == 86);
+    assert!(offset_of!(VertexData, vpm_input_size) == 76);
+    assert!(offset_of!(VertexData, vpm_output_size) == 80);
+    assert!(size_of::<GeometryData>() == 152 && align_of::<GeometryData>() == 8);
+    assert!(offset_of!(GeometryData, base) == 0 && offset_of!(GeometryData, uses_pid) == 56);
+    assert!(
+        offset_of!(GeometryData, num_inputs) == 73 && offset_of!(GeometryData, input_slots) == 74
+    );
+    assert!(offset_of!(GeometryData, num_invocations) == 146);
+    assert!(offset_of!(GeometryData, writes_psiz) == 147);
+    assert!(size_of::<FragmentData>() == 168 && align_of::<FragmentData>() == 8);
+    assert!(offset_of!(FragmentData, base) == 0 && offset_of!(FragmentData, uses_pid) == 56);
+    assert!(offset_of!(FragmentData, input_slots) == 57 && offset_of!(FragmentData, flat) == 124);
+    assert!(
+        offset_of!(FragmentData, noperspective) == 136 && offset_of!(FragmentData, centroid) == 148
+    );
+    assert!(
+        offset_of!(FragmentData, num_inputs) == 160 && offset_of!(FragmentData, writes_z) == 161
+    );
+    assert!(offset_of!(FragmentData, writes_z_from_fep) == 162);
+    assert!(
+        offset_of!(FragmentData, disable_ez) == 163
+            && offset_of!(FragmentData, uses_center_w) == 164
+    );
+    assert!(offset_of!(FragmentData, implicit_varyings) == 165);
+    assert!(
+        offset_of!(FragmentData, wait_first) == 166
+            && offset_of!(FragmentData, force_per_sample_msaa) == 167
+    );
     assert!(size_of::<ComputeData>() == 72 && align_of::<ComputeData>() == 8);
     assert!(offset_of!(ComputeData, base) == 0 && offset_of!(ComputeData, shared_size) == 56);
     assert!(

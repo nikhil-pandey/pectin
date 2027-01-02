@@ -13,7 +13,7 @@ use super::{
     BaseKey, ComputePipeline, Inputs, Key, RenderPipeline, Samples, Shader, Stage, Target, Targets,
     Vpm,
 };
-use crate::abi::{ComputeData, Device, ProgramData};
+use crate::abi::{ComputeData, Device, FragmentData, GeometryData, ProgramData};
 use crate::device_ffi::{allocate_buffer, release_buffer};
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{ManuallyDrop, take};
@@ -23,9 +23,8 @@ use core::slice;
 type Ptr = *mut c_void;
 const NO_PREDICTION: Option<fn(&Inputs)> = None;
 
-// SAFETY: Mesa's v3d_compiler.h and the matching wrappers in mfv3d_shader_abi.c.
-// Each program data pointer must match its compiled stage and stay live
-// during the call. The VPM and local-size outputs are caller-owned.
+// SAFETY: Mesa's v3d_compiler.h. Each program pointer matches its stage
+// and stays live during the call. The caller owns both VPM outputs.
 unsafe extern "C" {
     fn v3d_compute_vpm_config(
         info: *const crate::abi::DeviceInfo,
@@ -36,9 +35,6 @@ unsafe extern "C" {
         bin: *mut Vpm,
         render: *mut Vpm,
     ) -> bool;
-    fn pectin_v3d_inputs(data: Ptr, stage: i32, slots: *mut u8) -> u32;
-    fn pectin_v3d_uses_pid(data: Ptr) -> bool;
-    fn pectin_v3d_sample_rate(data: Ptr) -> bool;
 }
 
 /// # Safety
@@ -84,17 +80,26 @@ pub(crate) unsafe fn destroy_pipeline(dev: *mut Device, p: &mut RenderPipeline) 
 /// # Safety
 /// The data must be a live fragment or geometry program of the given stage.
 unsafe fn slots(data: Ptr, stage: Stage) -> Option<Inputs> {
-    if data.is_null() {
-        return None;
-    }
-    let mut inputs = Inputs {
-        valid: true,
-        n: 0,
-        slots: [0; 64],
+    // SAFETY: All stages use a zeroed, stage-sized Mesa allocation or the
+    // complete stored record. Each varying slot contains one packed byte.
+    let (count, slots) = unsafe {
+        match stage {
+            Stage::Fragment => {
+                let fs = data.cast::<FragmentData>().as_ref()?;
+                (fs.num_inputs, fs.input_slots)
+            }
+            Stage::Geometry | Stage::GeometryBin => {
+                let gs = data.cast::<GeometryData>().as_ref()?;
+                (gs.num_inputs, gs.input_slots)
+            }
+            _ => return None,
+        }
     };
-    // SAFETY: The bridge copies exactly 64 slot bytes for either legal stage.
-    inputs.n = unsafe { pectin_v3d_inputs(data, stage.mesa_stage(), inputs.slots.as_mut_ptr()) };
-    (inputs.n <= 64).then_some(inputs)
+    (count <= 64).then_some(Inputs {
+        valid: true,
+        n: u32::from(count),
+        slots,
+    })
 }
 
 struct Pipeline<'a> {
@@ -210,7 +215,8 @@ impl<'a> Pipeline<'a> {
         // SAFETY: The successful FS compilation supplied a live FS program.
         unsafe {
             let data = self.out.fs.prog_data;
-            self.out.sample_rate = samples.msaa && pectin_v3d_sample_rate(data);
+            self.out.sample_rate =
+                samples.msaa && (*data.cast::<FragmentData>()).force_per_sample_msaa != 0;
             if sys::enabled(c"MF_DUMP_NIR")
                 && let Some(inputs) = slots(data, Stage::Fragment)
             {
@@ -262,7 +268,7 @@ impl<'a> Pipeline<'a> {
             return false;
         };
         // SAFETY: slots required the live fragment program above.
-        if unsafe { pectin_v3d_uses_pid(data) } {
+        if unsafe { (*data.cast::<FragmentData>()).uses_pid != 0 } {
             self.compiler.message(c"layered vertex stage: [[primitive_id]] with [[render_target_array_index]] is not supported (the layer geometry shader does not pass it)\n");
             return false;
         }

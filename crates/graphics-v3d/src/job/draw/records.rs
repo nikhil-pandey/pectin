@@ -2,7 +2,7 @@
 //! src/broadcom/cle/v3d_packet.xml and v3dx_draw.c through mfv3d_job.c.
 //! See third_party/licenses/mesa.txt.
 
-use super::{Buffers, Commands, Encoder, Program, VertexInfo};
+use super::{Buffers, Commands, Encoder, Program, VertexData};
 
 impl Program<'_> {
     fn record(self, output: &mut [u8], buffers: &mut Buffers, uniforms: u32) {
@@ -14,11 +14,11 @@ impl Program<'_> {
     }
 }
 
-impl VertexInfo {
+impl VertexData {
     fn builtins(&self) -> u32 {
-        u32::from(self.uses_vid)
-            | (u32::from(self.uses_iid) << 1)
-            | (u32::from(self.uses_biid) << 2)
+        u32::from(self.uses_vid != 0)
+            | (u32::from(self.uses_iid != 0) << 1)
+            | (u32::from(self.uses_biid != 0) << 2)
     }
 }
 
@@ -28,6 +28,7 @@ impl Encoder<'_> {
         commands: &mut Commands<'_>,
         buffers: &mut Buffers,
         [bin, render]: [u32; 2],
+        invocations: u8,
     ) {
         let p = self.inputs.pipeline;
         let mut record = [0; 16];
@@ -38,7 +39,7 @@ impl Encoder<'_> {
         // Common params use one clockwise triangle tessellation invocation.
         // Both triangle primitive classes emit triangle strips.
         let format = p.gs_prim.min(2);
-        let instances = self.info.gs.num_invocations & 31;
+        let instances = invocations & 31;
         commands.emit(&[0x40, 0x10, (format << 1) | (instances << 3), 0]);
 
         // Bin then render. Unused tessellation stages use one sector, 16-way
@@ -74,16 +75,20 @@ impl Encoder<'_> {
         point_size: bool,
     ) {
         let p = self.inputs.pipeline;
-        let cs = &self.info.cs;
-        let vs = &self.info.vs;
-        let fs = &self.info.fs;
-        let pid = fs.uses_pid || (p.has_gs && (self.info.gs.uses_pid || self.info.gs_bin.uses_pid));
-        let depth = u32::from(fs.writes_z) | (u32::from(fs.disable_ez) << 1);
+        let cs = self.info.cs;
+        let vs = self.info.vs;
+        let fs = self.info.fs;
+        let pid = fs.uses_pid != 0
+            || self
+                .info
+                .geometry
+                .is_some_and(|(bin, render)| render.uses_pid != 0 || bin.uses_pid != 0);
+        let depth = u32::from(fs.writes_z != 0) | (u32::from(fs.disable_ez != 0) << 1);
         let shading = u32::from(p.sample_rate)
             | (u32::from(pid) << 1)
-            | (u32::from(fs.uses_pid && !p.has_gs) << 2)
-            | (u32::from(fs.wait_first) << 4)
-            | (u32::from(!fs.implicit_varyings) << 5);
+            | (u32::from(fs.uses_pid != 0 && !p.has_gs) << 2)
+            | (u32::from(fs.wait_first != 0) << 4)
+            | (u32::from(fs.implicit_varyings == 0) << 5);
 
         // V3D 7.1.10 inserts base-vertex and draw-index bits for CS and VS.
         // The real pixel centre W bit also moves relative to depth writes.
@@ -91,12 +96,12 @@ impl Encoder<'_> {
         if self.draw_index {
             header |= (vs.builtins() << 7)
                 | (depth << 12)
-                | (u32::from(fs.uses_center_w) << 15)
+                | (u32::from(fs.uses_center_w != 0) << 15)
                 | (shading << 16);
         } else {
             header |= (vs.builtins() << 5)
                 | (depth << 8)
-                | (u32::from(fs.uses_center_w) << 12)
+                | (u32::from(fs.uses_center_w != 0) << 12)
                 | (shading << 13);
         }
         let mut packet = [0; 32];

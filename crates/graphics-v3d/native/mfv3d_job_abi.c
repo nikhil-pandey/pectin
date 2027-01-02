@@ -1,8 +1,7 @@
-/* Mesa owns the program layouts. Copy the fields used by the Rust draw
- * and dispatch encoders, borrowing their uniform arrays for one call. */
+/* Check the Mesa compiler records read directly by the Rust draw and
+ * dispatch encoders, shader compiler and reporter. */
 #include "mfv3d.h"
 #include <stddef.h>
-#include <string.h>
 #include "broadcom/common/v3d_device_info.h"
 #include "broadcom/compiler/v3d_compiler.h"
 #include "util/format_rgb9e5.h"
@@ -25,6 +24,9 @@ CHECK_FIELD(v3d_uniform_list, count, 16, 4);
 _Static_assert(sizeof(struct v3d_prog_data) == 56 && _Alignof(struct v3d_prog_data) == 8, "stage data");
 CHECK_FIELD(v3d_prog_data, uniforms, 0, 24);
 CHECK_FIELD(v3d_prog_data, spill_size, 24, 4);
+CHECK_FIELD(v3d_prog_data, tmu_spills, 28, 4);
+CHECK_FIELD(v3d_prog_data, tmu_fills, 32, 4);
+CHECK_FIELD(v3d_prog_data, compile_strategy_idx, 44, 1);
 CHECK_FIELD(v3d_prog_data, threads, 45, 1);
 CHECK_FIELD(v3d_prog_data, single_seg, 46, 1);
 CHECK_FIELD(v3d_prog_data, has_control_barrier, 48, 1);
@@ -34,6 +36,40 @@ CHECK_FIELD(v3d_compute_prog_data, base, 0, 56);
 CHECK_FIELD(v3d_compute_prog_data, shared_size, 56, 4);
 CHECK_FIELD(v3d_compute_prog_data, local_size, 60, 6);
 CHECK_FIELD(v3d_compute_prog_data, can_use_supergroups, 66, 1);
+_Static_assert(sizeof(struct v3d_vs_prog_data) == 344 &&
+               _Alignof(struct v3d_vs_prog_data) == 8, "vertex data");
+CHECK_FIELD(v3d_vs_prog_data, base, 0, 56);
+CHECK_FIELD(v3d_vs_prog_data, uses_iid, 56, 1);
+CHECK_FIELD(v3d_vs_prog_data, uses_biid, 57, 1);
+CHECK_FIELD(v3d_vs_prog_data, uses_vid, 58, 1);
+CHECK_FIELD(v3d_vs_prog_data, vattr_sizes, 59, 16);
+CHECK_FIELD(v3d_vs_prog_data, vpm_input_size, 76, 4);
+CHECK_FIELD(v3d_vs_prog_data, vpm_output_size, 80, 4);
+CHECK_FIELD(v3d_vs_prog_data, writes_psiz, 86, 1);
+_Static_assert(sizeof(struct v3d_gs_prog_data) == 152 &&
+               _Alignof(struct v3d_gs_prog_data) == 8, "geometry data");
+CHECK_FIELD(v3d_gs_prog_data, base, 0, 56);
+CHECK_FIELD(v3d_gs_prog_data, uses_pid, 56, 1);
+CHECK_FIELD(v3d_gs_prog_data, num_inputs, 73, 1);
+CHECK_FIELD(v3d_gs_prog_data, input_slots, 74, 64);
+CHECK_FIELD(v3d_gs_prog_data, num_invocations, 146, 1);
+CHECK_FIELD(v3d_gs_prog_data, writes_psiz, 147, 1);
+_Static_assert(sizeof(struct v3d_fs_prog_data) == 168 &&
+               _Alignof(struct v3d_fs_prog_data) == 8, "fragment data");
+CHECK_FIELD(v3d_fs_prog_data, base, 0, 56);
+CHECK_FIELD(v3d_fs_prog_data, uses_pid, 56, 1);
+CHECK_FIELD(v3d_fs_prog_data, input_slots, 57, 64);
+CHECK_FIELD(v3d_fs_prog_data, flat_shade_flags, 124, 12);
+CHECK_FIELD(v3d_fs_prog_data, noperspective_flags, 136, 12);
+CHECK_FIELD(v3d_fs_prog_data, centroid_flags, 148, 12);
+CHECK_FIELD(v3d_fs_prog_data, num_inputs, 160, 1);
+CHECK_FIELD(v3d_fs_prog_data, writes_z, 161, 1);
+CHECK_FIELD(v3d_fs_prog_data, writes_z_from_fep, 162, 1);
+CHECK_FIELD(v3d_fs_prog_data, disable_ez, 163, 1);
+CHECK_FIELD(v3d_fs_prog_data, uses_center_w, 164, 1);
+CHECK_FIELD(v3d_fs_prog_data, uses_implicit_point_line_varyings, 165, 1);
+CHECK_FIELD(v3d_fs_prog_data, lock_scoreboard_on_first_thrsw, 166, 1);
+CHECK_FIELD(v3d_fs_prog_data, force_per_sample_msaa, 167, 1);
 #undef CHECK_FIELD
 
 _Static_assert(sizeof(enum quniform_contents) == 4, "uniform kind width");
@@ -69,83 +105,3 @@ CHECK_UNIFORM(BLEND_CONSTANT_G, 43);
 CHECK_UNIFORM(BLEND_CONSTANT_B, 44);
 CHECK_UNIFORM(BLEND_CONSTANT_A, 45);
 #undef CHECK_UNIFORM
-
-/* Draws read separate compiler records for each stage. Keep their layouts
- * and the device's clipper granularity on this side of the interface. */
-struct pectin_vertex_info {
-   uint32_t vpm_input_size, vpm_output_size;
-   uint8_t vattr_sizes[16];
-   bool uses_vid, uses_iid, uses_biid, writes_psiz;
-};
-
-struct pectin_fragment_info {
-   uint32_t flat[3], noperspective[3], centroid[3];
-   uint8_t num_inputs;
-   bool writes_z, disable_ez, uses_center_w, uses_pid, wait_first, implicit_varyings;
-};
-
-struct pectin_geometry_info {
-   bool uses_pid, writes_psiz;
-   uint8_t num_invocations;
-};
-
-struct pectin_draw_info {
-   float granularity;
-   struct pectin_vertex_info cs, vs;
-   struct pectin_fragment_info fs;
-   struct pectin_geometry_info gs_bin, gs;
-};
-
-_Static_assert(sizeof(struct pectin_vertex_info) == 28, "vertex metadata");
-_Static_assert(sizeof(struct pectin_fragment_info) == 44, "fragment metadata");
-_Static_assert(sizeof(struct pectin_geometry_info) == 3, "geometry metadata");
-_Static_assert(sizeof(struct pectin_draw_info) == 112, "draw metadata");
-_Static_assert(offsetof(struct pectin_draw_info, fs) == 60, "fragment metadata");
-_Static_assert(offsetof(struct pectin_draw_info, gs_bin) == 104, "geometry metadata");
-
-static struct pectin_vertex_info
-vertex_info(const struct v3d_vs_prog_data *prog)
-{
-   struct pectin_vertex_info info = {
-      .vpm_input_size = prog->vpm_input_size, .vpm_output_size = prog->vpm_output_size,
-      .uses_vid = prog->uses_vid, .uses_iid = prog->uses_iid, .uses_biid = prog->uses_biid,
-      .writes_psiz = prog->writes_psiz,
-   };
-   _Static_assert(sizeof(info.vattr_sizes) == sizeof(prog->vattr_sizes), "vertex inputs");
-   memcpy(info.vattr_sizes, prog->vattr_sizes, sizeof(info.vattr_sizes));
-   return info;
-}
-
-static struct pectin_geometry_info
-geometry_info(const struct v3d_gs_prog_data *prog)
-{
-   return (struct pectin_geometry_info){ prog->uses_pid, prog->writes_psiz, prog->num_invocations };
-}
-
-struct pectin_draw_info
-pectin_v3d_draw_info(const struct v3d_device_info *dev, const struct mf_render_pipeline *p)
-{
-   const struct v3d_fs_prog_data *fs = (const void *)p->fs.prog_data;
-   struct pectin_draw_info info = {
-      .granularity = dev->clipper_xy_granularity,
-      .cs = vertex_info((const void *)p->cs.prog_data),
-      .vs = vertex_info((const void *)p->vs.prog_data),
-      .fs = {
-         .num_inputs = fs->num_inputs, .writes_z = fs->writes_z, .disable_ez = fs->disable_ez,
-         .uses_center_w = fs->uses_center_w, .uses_pid = fs->uses_pid,
-         .wait_first = fs->lock_scoreboard_on_first_thrsw,
-         .implicit_varyings = fs->uses_implicit_point_line_varyings,
-      },
-   };
-   _Static_assert(sizeof(info.fs.flat) == sizeof(fs->flat_shade_flags), "flat flags");
-   _Static_assert(sizeof(info.fs.noperspective) == sizeof(fs->noperspective_flags), "noperspective flags");
-   _Static_assert(sizeof(info.fs.centroid) == sizeof(fs->centroid_flags), "centroid flags");
-   memcpy(info.fs.flat, fs->flat_shade_flags, sizeof(info.fs.flat));
-   memcpy(info.fs.noperspective, fs->noperspective_flags, sizeof(info.fs.noperspective));
-   memcpy(info.fs.centroid, fs->centroid_flags, sizeof(info.fs.centroid));
-   if (p->has_gs) {
-      info.gs_bin = geometry_info((const void *)p->gs_bin.prog_data);
-      info.gs = geometry_info((const void *)p->gs.prog_data);
-   }
-   return info;
-}

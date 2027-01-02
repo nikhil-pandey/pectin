@@ -19,7 +19,7 @@ mod binning;
 #[path = "draw_records.rs"]
 mod records;
 
-// Keep the native shader metadata reader in the path under comparison.
+// Build independent Mesa records for the production metadata reader.
 // job_packets.c checks the stage suffixes and the clipper granularity.
 #[repr(C)]
 struct Vertex {
