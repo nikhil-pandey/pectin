@@ -67,11 +67,21 @@ atomics and image stores. The [shared cursor](native/resource_pass.h) projects a
 A dynamic buffer index marks every buffer. Only sampling instructions read the sampler index.
 The [texture access workload](src/texture/access/tests.rs) covers aliasing through active bindings, fetch
 order and sparse dispatch thresholds using the [same selection rules](src/texture/access.rs) as the compiler.
+The same `:texture_access` target runs the [key comparisons](src/texture/parity.rs) against the
+[original 105-entry catalog](src/texture/format/parity.rs) and [sampler calculations](src/texture/parity/samplers.rs).
+It checks every 16-bit inline sampler pattern, 65,536 compute masks and 256 fragment masks per format.
+The [sparse input adapter](src/texture_ffi/parity.rs) writes only selected slots, leaving the rest of an
+unbound descriptor uninitialized. The native texture adapter checks V3D format tags at compile time.
 A query-only texture contributes dimensions to the parameter block.
 Only storage textures need byte spans. Each [texture scan](src/tmu_ffi.rs) starts with a fresh copy of
 the read-only shader cursor. [Workgroup analysis](src/coarsen_ffi.rs) collects sites and use links before
 editing the graph. Mesa's source iterator counts the operands, then copies them in order into a Rust vector
 while the graph stays unchanged. Only native code participates in its callback.
+The [workgroup inputs](src/sampling_nir/fixture/workgroup.rs) supply the same 16 shader shapes to
+`:coarsen_nir` and `:variant_nir`. The [coarsening workload](src/coarsen_ffi/workload.rs) compares every
+usage field, loop divergence, success or failure and the serialized graph across ten workgroup sizes.
+It also retains the [eight nested-control cases](https://github.com/nikhil-pandey/pectin/blob/0a16c0d1/tests/graphics/test_coarsen_nir.c)
+with explicit expectations for barriers, jumps and divergent loop exits.
 
 The [workgroup classifier](src/coarsen.rs) uses Mesa instruction kinds, intrinsic names and the
 execution scope of each barrier. The [hoist planner](src/coarsen/hoist.rs) distinguishes deferred

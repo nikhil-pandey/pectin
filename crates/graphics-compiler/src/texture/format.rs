@@ -2,6 +2,8 @@
 //! The key is one-based and its order is part of the cached shader variant.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+pub(crate) mod parity;
 mod read;
 #[cfg(native_texture_test)]
 pub(crate) mod reference;
@@ -11,8 +13,8 @@ use core::mem::offset_of;
 use pectin_graphics_layout::image::format;
 pub use pectin_graphics_layout::image::metal_target as target;
 
-// Native identifiers from graphics/v3d/mfv3d.h. The parity test checks the
-// render and sampling translations against the actual C enum.
+// Native V3D tags. The texture workload checks both the independent Rust
+// translation tables and the C enum in the native adapter.
 #[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum Native {
@@ -33,7 +35,7 @@ pub(crate) enum Native {
     Astc4X4Srgb = format::ASTC_4X4_SRGB as u8,
 }
 
-// NIR lowering still switches on enum fmt_id in mfcs_texture.h.
+// Preserve the original fmt_id discriminants in serialized format records.
 #[repr(u8)]
 #[derive(Clone, Copy)]
 enum Kind {
@@ -52,15 +54,15 @@ enum Kind {
     Rg16Un,
     R16Un,
     Rgb10A2,
-    Gbgr422,
-    Bgrg422,
-    X420,
-    R32Ui,
-    D32F,
+    Gbgr422, // Read-only yuvs bytes Y'0 Cb Y'1 Cr.
+    Bgrg422, // Read-only 2vuy bytes Cb Y'0 Cr Y'1.
+    X420,    // Raw 10-bit luma with the CbCr plane bound as level one.
+    R32Ui,   // VideoToolbox packs four Y' or two CbCr pairs per texel.
+    D32F,    // Depth reads and samples return (d, d, d, 1).
     D16,
-    Rg16Ui,
+    Rg16Ui, // Jump-flood coordinates.
     Rgb10A2Ui,
-    S8,
+    S8, // The stencil pitch field holds the V3D UIF parameter.
     Int,
     Astc,
     Etc,

@@ -1,18 +1,15 @@
 //! Workgroup, placement, shared-memory and texture inputs for variant comparison.
-use super::{Counts, Ptr, VariantKey, format, ralloc_free};
+use super::{Counts, Ptr, VariantKey, format};
 use crate::sampling_nir::Def;
+use crate::sampling_nir::fixture::workgroup::{Scenario, pectin_fixture_load_ubo};
 use crate::sampling_nir::fixture::{
     Fixture, pectin_fixture_imageblock_store, pectin_fixture_local_index,
     pectin_texture_fixture_source, pectin_texture_fixture_tex,
 };
 
-// SAFETY: These are inline Mesa operations from compiler_abi.c and the
-// shared shader builder in test_coarsen_nir.c. The native adapter checks
-// the operand tags and parameter layout against the actual headers.
+// SAFETY: These are inline Mesa operations from compiler_abi.c. The
+// adapter checks operand tags and parameter layout against the headers.
 unsafe extern "C" {
-    fn pectin_variant_make(scenario: u32, flags: u32) -> Ptr;
-    fn pectin_fixture_setup(nir: Ptr, shared: u32, physical: u32);
-    fn pectin_variant_load<'a>(b: Ptr, width: u32, index: Def<'a>, address: Def<'a>) -> Def<'a>;
     fn pectin_variant_store(b: Ptr, value: Def<'_>, index: Def<'_>, address: Def<'_>, mask: u32);
     fn pectin_variant_read<'a>(
         b: Ptr,
@@ -39,10 +36,7 @@ unsafe extern "C" {
 const LOCAL: [u32; 3] = [64, 1, 1];
 
 fn shader() -> Fixture {
-    let fixture = Fixture::new(c"tg", false);
-    // SAFETY: Initialize the fresh compute shader before emitting its body.
-    unsafe { pectin_fixture_setup(fixture.nir, 1024, LOCAL[0]) };
-    fixture
+    Fixture::compute(c"tg", 1024, LOCAL[0])
 }
 
 impl Counts {
@@ -58,7 +52,7 @@ impl Counts {
             [1025, 1, 1],
         ];
         for (i, local) in groups.into_iter().enumerate() {
-            for scenario in 0..16 {
+            for scenario in Scenario::ALL {
                 for flags in 0..8 {
                     let mut key = VariantKey::fixture(local);
                     key.coarsened = u8::from(i >= 4);
@@ -72,12 +66,13 @@ impl Counts {
                         key.height = 8;
                         key.formats[0] = format::lookup(70).unwrap().key;
                     }
-                    // SAFETY: The shared builder accepts all 16 scenarios
-                    // and returns a private shader for these two requests.
-                    let template = unsafe { pectin_variant_make(scenario, flags) };
-                    self.check(template, &mut key, scenario, flags & 4 != 0);
-                    // SAFETY: Both caches have released their template borrows.
-                    unsafe { ralloc_free(template) };
+                    let fixture = scenario.shader(flags);
+                    self.check(
+                        fixture.shader(None),
+                        &mut key,
+                        scenario as u32,
+                        flags & 4 != 0,
+                    );
                 }
             }
         }
@@ -91,8 +86,13 @@ impl Counts {
                 // SAFETY: The offset intentionally straddles parameter
                 // boundaries. Keep the load live with a matching SSBO store.
                 unsafe {
-                    let v =
-                        pectin_variant_load(b.nir, width, b.imm_int(31), b.imm_int(4384 + offset));
+                    let v = pectin_fixture_load_ubo(
+                        b.nir,
+                        width,
+                        b.imm_int(31),
+                        b.imm_int(4384 + offset),
+                        1,
+                    );
                     pectin_variant_store(b.nir, v, b.imm_int(1), b.imm_int(0), (1 << width) - 1);
                 }
                 let template = fixture.shader(Some(c"before placement"));
@@ -171,7 +171,12 @@ impl Counts {
                 true,
             );
         }
-        self.check(fixture.shader(None), &mut key, 11, false);
+        self.check(
+            fixture.shader(None),
+            &mut key,
+            Scenario::Imageblock as u32,
+            false,
+        );
         assert_eq!(self.shaders, before + 3);
     }
 }

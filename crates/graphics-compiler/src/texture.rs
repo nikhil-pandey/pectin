@@ -5,6 +5,8 @@ use core::mem::offset_of;
 
 pub mod format;
 mod imageblock;
+#[cfg(test)]
+mod parity;
 mod sampling;
 mod texel;
 pub(crate) mod tmu;

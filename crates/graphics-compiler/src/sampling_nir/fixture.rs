@@ -1,4 +1,7 @@
 //! Offline shader ownership shared by the Mesa comparison workloads.
+#[cfg(any(native_coarsen_test, native_variant_test))]
+pub(crate) mod workgroup;
+
 use super::{Alu, Def, Ptr};
 use core::ffi::{CStr, c_char, c_void};
 
@@ -19,9 +22,8 @@ unsafe extern "C" {
     pub(crate) fn pectin_texture_fixture_shader(nir: Ptr, label: *const c_char) -> Ptr;
     fn pectin_texture_fixture_destroy(nir: Ptr);
     pub(crate) fn pectin_fixture_local_index<'a>(b: Ptr) -> Def<'a>;
-    #[cfg(native_texture_test)]
+    #[cfg(any(native_coarsen_test, native_texture_test))]
     pub(crate) fn pectin_fixture_clone(source: Ptr) -> Fixture;
-    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_slices(formats: &mut [u32; 16]) -> &'static [u32; 17];
     pub(crate) fn pectin_fixture_imageblock_store(
         builder: Ptr,
@@ -33,6 +35,7 @@ unsafe extern "C" {
         format: u32,
         coherent: bool,
     );
+    #[cfg(any(native_texture_test, native_variant_test))]
     pub(crate) fn pectin_texture_fixture_tex(
         nir: Ptr,
         opcode: u32,
@@ -46,6 +49,7 @@ unsafe extern "C" {
         component: u32,
         capacity: u32,
     ) -> Ptr;
+    #[cfg(any(native_texture_test, native_variant_test))]
     pub(crate) fn pectin_texture_fixture_source(tex: Ptr, source: u32, value: Def<'_>);
     fn pectin_nir_serialize(shader: Ptr, size: &mut usize) -> Ptr;
     fn free(allocation: Ptr);
@@ -74,7 +78,7 @@ impl Fixture {
         }
     }
 
-    #[cfg(native_texture_test)]
+    #[cfg(any(native_coarsen_test, native_texture_test))]
     pub(crate) fn serialize(self, label: Option<&CStr>) -> Vec<u8> {
         // SAFETY: No pass is active. The fixture owns the complete shader.
         unsafe { serialize(self.shader(label)) }
@@ -106,23 +110,31 @@ impl Drop for Fixture {
 
 // SAFETY: The Mesa inline builders in compiler_abi.c take a live fixture
 // cursor and operands from its shader. The fixture retains every definition.
-#[cfg(native_texture_test)]
 unsafe extern "C" {
     pub(crate) fn pectin_fixture_local_id<'a>(b: Ptr) -> Def<'a>;
     pub(crate) fn pectin_fixture_group_id<'a>(b: Ptr) -> Def<'a>;
     pub(crate) fn pectin_fixture_push_else(b: Ptr, guard: Ptr);
     pub(crate) fn pectin_fixture_pop_if(b: Ptr, guard: Ptr);
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_push_loop(b: Ptr);
     pub(crate) fn pectin_fixture_break(b: Ptr);
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_pop_loop(b: Ptr);
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_return(b: Ptr);
     pub(crate) fn pectin_fixture_barrier(b: Ptr);
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_shared(b: Ptr, shared: u32);
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_shared_size(b: Ptr) -> u32;
     pub(crate) fn pectin_fixture_phi<'a>(b: Ptr, x: Def<'a>, y: Def<'a>) -> Def<'a>;
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_eq<'a>(b: Ptr, x: Def<'a>, y: Def<'a>) -> super::Pred<'a>;
     pub(crate) fn pectin_fixture_ne_zero<'a>(b: Ptr, x: Def<'a>) -> super::Pred<'a>;
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_u8_to_u32<'a>(b: Ptr, x: Def<'a>) -> Def<'a>;
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_i16_to_i32<'a>(b: Ptr, x: Def<'a>) -> Def<'a>;
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_store_shared(b: Ptr, value: Def<'_>, address: Def<'_>);
 }

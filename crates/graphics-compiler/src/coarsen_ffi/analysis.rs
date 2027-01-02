@@ -163,14 +163,31 @@ impl Ops {
     }
 }
 
-#[cfg(feature = "comparison")]
+#[cfg(native_coarsen_test)]
 /// # Safety
-/// The fixture supplies the same private creation job as Ops::scan.
-// SAFETY: Sole comparison adapter for the template scan in mfcs.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_cs_scan(ops: &Ops, job: Context) -> bool {
-    // SAFETY: The fixture exclusively owns the pipeline through the scan.
-    unsafe { ops.scan(job) }
+/// Keep a complete private template live for both scans.
+pub(super) unsafe fn observe(shader: Context) -> (Usage, bool) {
+    // SAFETY: compiler_abi.c allocates one job with inline pipeline and scan
+    // storage. The second scan transfers ownership of a fresh shader clone.
+    unsafe extern "C" {
+        fn pectin_fixture_analysis() -> &'static Ops;
+        fn pectin_fixture_scan(shader: Context, usage: &mut *mut Usage) -> Context;
+        fn pectin_fixture_divergence(job: Context) -> Source;
+        fn pectin_fixture_cleanup(shader: Context, pass: CleanupPass) -> bool;
+    }
+    let mut usage = core::ptr::null_mut();
+    // SAFETY: Only this synchronous job uses the template and its field.
+    // The divergence pass releases its separate clone before we free the
+    // short-lived scan storage. Usage has no references into that storage.
+    unsafe {
+        let ops = pectin_fixture_analysis();
+        let job = pectin_fixture_scan(shader, &mut usage);
+        ops.scan(job);
+        let result = usage.read();
+        let uneven = ops.divergence(pectin_fixture_divergence(job), pectin_fixture_cleanup);
+        crate::compiler_ffi::free(job);
+        (result, uneven)
+    }
 }
 
 #[cfg(feature = "comparison")]

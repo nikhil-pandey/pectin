@@ -166,7 +166,7 @@ struct variant_key {
    uint16_t ib_w, ib_h;           /* explicit compute imageblock dimensions (0 = none) */
    uint16_t tg_len[MFCS_MAX_TG_BUFFERS]; /* [[threadgroup(n)]] buffer bytes (16-aligned, 0 = unused) */
    uint8_t tex_fmt[MFCS_MAX_TEXTURES];   /* one-based format key, 0 = unused */
-   uint32_t tex_swz[MFCS_MAX_TEXTURES];  /* channel swizzle of reads (pectin_texture_swizzle), 0 = none */
+   uint32_t tex_swz[MFCS_MAX_TEXTURES];  /* normalized read swizzle, zero for identity */
    struct sampler_key smp[MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS];   /* + inline samplers */
 };
 
@@ -474,8 +474,8 @@ tmu_inexact_format(const struct fmt_desc *f)
 
 struct lower_ctx {
    const uint8_t *tex_fmt;            /* per texture slot: one-based format key */
-   /* per texture slot: channel swizzle of what memory-path reads and samples return (pectin_texture_swizzle;
-    * 0 = none). TMU reads get it in the texture state instead. */
+   /* Normalized swizzle for memory reads and samples, zero for identity.
+    * TMU reads get the swizzle in the texture state. */
    const uint32_t *tex_swz;
    const struct sampler_key *smp;     /* MFCS_MAX_SAMPLERS + inline samplers */
    /* render stages read texture memory as UBOs (TMU loads) at tex_mem_base + t
@@ -541,7 +541,7 @@ _Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_1D == 1 && MFCS_TEX_1D_ARRAY == 2 &&
 #include "mfcs_tmu.h"
 #include "nir_pass.h"
 
-#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_VARIANT_TEST)
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Keep Mesa's inline builders, shader ownership and cursor storage here.
  * The Rust workload supplies the operands and compares serialized graphs. */
 struct pectin_texture_fixture {
@@ -753,6 +753,47 @@ pectin_fixture_store_shared(nir_builder *b, nir_def *value, nir_def *address)
 #endif
 
 #ifdef PECTIN_TEXTURE_TEST
+/* Native tags for the original render target and TMU comparisons. */
+_Static_assert(MF_FORMAT_BGRA8_UNORM == 0 && MF_FORMAT_RGBA8_UNORM == 1 && MF_FORMAT_R32_UINT == 2,
+               "texture format tags");
+_Static_assert(MF_FORMAT_RGBA16F == 3 && MF_FORMAT_R8_UINT == 4 && MF_FORMAT_RG16F == 8,
+               "texture format tags");
+_Static_assert(MF_FORMAT_R16F == 9 && MF_FORMAT_RGBA32F == 10 && MF_FORMAT_RG32F == 11,
+               "texture format tags");
+_Static_assert(MF_FORMAT_R32F == 12 && MF_FORMAT_R8_UNORM == 13 && MF_FORMAT_RG8_UNORM == 14,
+               "texture format tags");
+_Static_assert(MF_FORMAT_RGB10A2_UNORM == 15 && MF_FORMAT_RGBA8_SRGB == 16 && MF_FORMAT_BGRA8_SRGB == 17,
+               "texture format tags");
+_Static_assert(MF_FORMAT_RG16_UINT == 18 && MF_FORMAT_BGR10_XR == 19 && MF_FORMAT_BGR10A2_UNORM == 20,
+               "texture format tags");
+_Static_assert(MF_FORMAT_RG11B10F == 22 && MF_FORMAT_RGB565 == 23 && MF_FORMAT_RGBA4 == 24,
+               "texture format tags");
+_Static_assert(MF_FORMAT_RGB5A1 == 25 && MF_FORMAT_BGR5A1 == 26 && MF_FORMAT_R8_SINT == 27,
+               "texture format tags");
+_Static_assert(MF_FORMAT_RG8_UINT == 28 && MF_FORMAT_RG8_SINT == 29 && MF_FORMAT_RGBA8_UINT == 30,
+               "texture format tags");
+_Static_assert(MF_FORMAT_RGBA8_SINT == 31 && MF_FORMAT_R16_UINT == 32 && MF_FORMAT_R16_SINT == 33,
+               "texture format tags");
+_Static_assert(MF_FORMAT_RG16_SINT == 34 && MF_FORMAT_RGBA16_UINT == 35 && MF_FORMAT_RGBA16_SINT == 36,
+               "texture format tags");
+_Static_assert(MF_FORMAT_R32_SINT == 37 && MF_FORMAT_RG32_UINT == 38 && MF_FORMAT_RG32_SINT == 39,
+               "texture format tags");
+_Static_assert(MF_FORMAT_RGBA32_UINT == 40 && MF_FORMAT_RGBA32_SINT == 41 && MF_FORMAT_RGB10A2_UINT == 42,
+               "texture format tags");
+_Static_assert(MF_FORMAT_R16_UNORM == 43 && MF_FORMAT_RG16_UNORM == 44 && MF_FORMAT_RGBA16_UNORM == 45,
+               "texture format tags");
+_Static_assert(MF_FORMAT_R16_SNORM == 46 && MF_FORMAT_RG16_SNORM == 47 && MF_FORMAT_RGBA16_SNORM == 48,
+               "texture format tags");
+_Static_assert(MF_FORMAT_R8_SNORM == 49 && MF_FORMAT_RG8_SNORM == 50 && MF_FORMAT_RGBA8_SNORM == 51,
+               "texture format tags");
+_Static_assert(MF_FORMAT_BC1 == 52 && MF_FORMAT_RGB9E5 == 58 && MF_FORMAT_ETC2_RGB8 == 59,
+               "texture format tags");
+_Static_assert(MF_FORMAT_ASTC_4X4 == 69 && MF_FORMAT_ASTC_4X4_SRGB == 83,
+               "texture format tags");
+_Static_assert(MFCS_SWIZZLE_IDENTITY == 0x05040302u && MFCS_ADDR_CLAMP_EDGE == 0 &&
+               MFCS_ADDR_MIRROR_CLAMP_EDGE == 1 && MFCS_ADDR_REPEAT == 2 && MFCS_ADDR_MIRROR_REPEAT == 3 &&
+               MFCS_ADDR_CLAMP_ZERO == 4 && MFCS_ADDR_CLAMP_BORDER == 5, "sampler and swizzle tags");
+
 unsigned
 pectin_fixture_merge_sources(nir_builder *b, unsigned *predecessors)
 {
@@ -793,15 +834,7 @@ cs_clone_for_divergence(struct cs_scan *scan, const nir_shader *tmpl)
 }
 
 #ifdef PECTIN_COMPILER_COMPARISON
-bool pectin_test_cs_scan(const struct pectin_cs_analysis *, void *job);
 bool pectin_test_cs_uneven(const struct pectin_cs_analysis *, struct cs_scan_source, bool (*cleanup)(void *, uint8_t));
-
-static void
-scan_template(struct mfcs_pipeline *p)
-{
-   struct cs_creation job = { .pipeline = p };
-   pectin_test_cs_scan(&cs_analysis, &job);
-}
 
 static bool
 cs_has_uneven_loop(const nir_shader *tmpl)
@@ -862,7 +895,7 @@ pectin_fixture_job_free(void *job)
 }
 #endif
 
-#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_VARIANT_TEST)
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 struct pectin_nir_alu
 pectin_fixture_clone(nir_builder *source)
 {
@@ -1112,6 +1145,103 @@ cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct va
    };
 }
 
+#if defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
+/* Inline Mesa inputs for the shared workgroup scenarios. */
+_Static_assert(V3D_MAX_WG == 256, "workgroup fixture size");
+
+const struct wg_operations *
+pectin_fixture_workgroup(void)
+{
+   return &wg_ops;
+}
+
+nir_def *
+pectin_fixture_load_ubo(nir_builder *b, unsigned width, nir_def *index, nir_def *address, unsigned alignment)
+{
+   return nir_load_ubo(b, width, 32, index, address, .align_mul = alignment, .range_base = 0, .range = 4 * width);
+}
+
+nir_def *pectin_fixture_global_id(nir_builder *b, unsigned bits) { return nir_load_global_invocation_id(b, bits); }
+nir_def *pectin_fixture_group_size(nir_builder *b) { return nir_load_workgroup_size(b); }
+nir_def *pectin_fixture_group_count(nir_builder *b) { return nir_load_num_workgroups(b); }
+nir_def *pectin_fixture_subgroup_id(nir_builder *b) { return nir_load_subgroup_id(b); }
+nir_def *pectin_fixture_subgroup_count(nir_builder *b) { return nir_load_num_subgroups(b); }
+nir_def *pectin_fixture_half(nir_builder *b, nir_def *x) { return nir_u2u16(b, x); }
+nir_def *pectin_fixture_uge(nir_builder *b, nir_def *x, nir_def *y) { return nir_uge(b, x, y); }
+nir_def *pectin_fixture_uge_imm(nir_builder *b, nir_def *x, uint64_t y) { return nir_uge_imm(b, x, y); }
+
+void
+pectin_fixture_store_vector(nir_builder *b, nir_def *value, nir_def *address, unsigned alignment)
+{
+   nir_store_shared(b, value, address, .align_mul = alignment, .write_mask = nir_component_mask(value->num_components));
+}
+
+nir_variable *
+pectin_fixture_array(nir_builder *b, unsigned count)
+{
+   return nir_local_variable_create(b->impl, glsl_array_type(glsl_uint_type(), count, 0), "array");
+}
+
+void
+pectin_fixture_array_store(nir_builder *b, nir_variable *var, nir_def *index, nir_def *value)
+{
+   nir_store_array_var(b, var, index, value, 1);
+}
+
+nir_def *
+pectin_fixture_array_load(nir_builder *b, nir_variable *var, nir_def *index)
+{
+   return nir_load_array_var(b, var, index);
+}
+
+nir_variable *
+pectin_fixture_iteration(nir_builder *b)
+{
+   return nir_local_variable_create(b->impl, glsl_uint_type(), "iteration");
+}
+
+nir_def *pectin_fixture_load_var(nir_builder *b, nir_variable *var) { return nir_load_var(b, var); }
+void pectin_fixture_store_var(nir_builder *b, nir_variable *var, nir_def *value) { nir_store_var(b, var, value, 1); }
+
+void
+pectin_fixture_memory_barrier(nir_builder *b)
+{
+   nir_barrier(b, .execution_scope = SCOPE_NONE, .memory_scope = SCOPE_WORKGROUP,
+               .memory_semantics = NIR_MEMORY_ACQ_REL, .memory_modes = nir_var_mem_shared);
+}
+#endif
+
+#ifdef PECTIN_COARSEN_TEST
+/* Lend the actual scan cursors and usage field. Divergence owns a private
+ * clone, released by the Rust driver before this creation job is freed. */
+const struct pectin_cs_analysis *
+pectin_fixture_analysis(void)
+{
+   return &cs_analysis;
+}
+
+struct cs_creation *
+pectin_fixture_scan(nir_shader *shader, struct pectin_cs_usage **usage)
+{
+   struct scan_job {
+      struct cs_creation creation;
+      struct mfcs_pipeline pipeline;
+   } *job = calloc(1, sizeof(*job));
+   if (!job)
+      abort();
+   job->creation.pipeline = &job->pipeline;
+   job->pipeline.tmpl = shader;
+   *usage = &job->pipeline.usage;
+   return &job->creation;
+}
+
+struct cs_scan_source
+pectin_fixture_divergence(struct cs_creation *job)
+{
+   return cs_clone_for_divergence(&job->scan, job->pipeline->tmpl);
+}
+#endif
+
 #ifdef PECTIN_VARIANT_TEST
 /* Pair each isolated cache with stationary storage for its request. The
  * offline workload supplies its own template, key and compile operation. */
@@ -1174,12 +1304,6 @@ pectin_variant_head(const struct mfcs_pipeline *p, uint32_t *count)
 
 _Static_assert(CS_PARAM_TG == 4384 && PIPE_FORMAT_R16G16_FLOAT == 54 && nir_type_float32 == 160,
                "threadgroup offsets and imageblock format");
-
-nir_def *
-pectin_variant_load(nir_builder *b, unsigned width, nir_def *index, nir_def *address)
-{
-   return nir_load_ubo(b, width, 32, index, address, .align_mul = 1, .range = 4 * width);
-}
 
 void
 pectin_variant_store(nir_builder *b, nir_def *value, nir_def *index, nir_def *address, unsigned mask)
@@ -1413,7 +1537,7 @@ struct rp_stage {
    /* fragment: texture slots every access of which can go to the TMU, and the
     * argument samplers used only with such slots (their state is not compiled in) */
    uint32_t tmu_tex_mask, tmu_smp_mask;
-   /* fragment: the argument samplers each such slot is sampled with (pectin_texture_canonicalize) */
+   /* Argument samplers associated with each fragment texture slot. */
    uint32_t tmu_tex_smp[MFCS_MAX_TEXTURES];
 };
 
@@ -1441,7 +1565,7 @@ struct rp_key {
    uint32_t raster_fragment_mask;
    struct vertex_bindings vertex;
    uint8_t fs_tex[MFCS_MAX_TEXTURES];
-   uint32_t fs_swz[MFCS_MAX_TEXTURES];   /* pectin_texture_swizzle; 0 = none */
+   uint32_t fs_swz[MFCS_MAX_TEXTURES];   /* normalized read swizzle, zero for identity */
    struct sampler_key fs_smp[RP_NUM_SMP];
    uint8_t fs_config_size;
    uint8_t fs_config[MFRP_MAX_CONFIG];   /* mfrp_draw_state.fs_config */
@@ -2687,7 +2811,7 @@ rp_window_server(void)
 
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
 #if defined(PECTIN_ATTRIBUTE_TEST) || defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST) || \
-    defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_MIP_CACHE_TEST) || defined(PECTIN_VARIANT_TEST)
+    defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_MIP_CACHE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Lend the actual compiler storage to the offline Rust fixture. */
 struct mf_device *
 pectin_fixture_device(void)

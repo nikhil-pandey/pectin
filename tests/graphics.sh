@@ -21,7 +21,7 @@ metal_headers=(
         //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison //crates/graphics-air:lower_test \
         //crates/graphics-air:math_test //crates/graphics-air:module_test //crates/graphics-air:stitch_checker \
         //crates/graphics-air:survey_test //crates/graphics-air:unordered_test //crates/graphics-air:unroll_nir_test \
-        //crates/graphics-compiler:attributes_nir //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test \
+        //crates/graphics-compiler:attributes_nir //crates/graphics-compiler:coarsen_nir //crates/graphics-compiler:config_test \
         //crates/graphics-compiler:depth_stencil //crates/graphics-compiler:mip_cache //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
         //crates/graphics-compiler:shared_jobs //crates/graphics-compiler:split_pass \
@@ -39,7 +39,6 @@ v3d_native=("$out"/obj/mfv3d_{device,job,shader,iokit}_abi.o)
 renderer_native=("${v3d_native[@]}" "$out"/obj/{compositor,stream}_abi.o)
 xcrun libtool -static -o libmfv3d_standalone.a "${renderer_native[@]}" \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor.a
-compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
 
 # Exercise damage, history, uploads, scheduling, stages, validation, pipeline caching,
 # parameter writes, geometry, display pairing, draw plans, submission order, pooled jobs,
@@ -84,25 +83,22 @@ for name in mip_cache depth_stencil open_passes sampling_nir \
         mip_cache) fixture=PECTIN_MIP_CACHE_TEST ;;
         depth_stencil) fixture=PECTIN_DEPTH_STENCIL_TEST ;;
         attributes_nir) fixture=PECTIN_ATTRIBUTE_TEST ;;
+        coarsen_nir) fixture=PECTIN_COARSEN_TEST ;;
         variant_nir) fixture=PECTIN_VARIANT_TEST ;;
         open_passes) fixture=PECTIN_OPEN_PASSES_TEST ;;
         sampling_nir) fixture=PECTIN_TEXTURE_TEST ;;
-        *) fixture= ;;
     esac
-    if [[ -n $fixture ]]; then
+    target="$name"
+    if [[ $name == sampling_nir ]]; then
+        target=texture_nir
+    fi
+    if [[ $name == variant_nir || $name == coarsen_nir ]]; then
+        input=("-D$fixture" "$root/tests/graphics/test_coarsen_nir.c")
+    else
         input=("-D$fixture" -DPECTIN_COMPILER_COMPARISON
             "$root/crates/graphics-compiler/native/compiler_abi.c")
-        target="$name"
-        if [[ $name == sampling_nir ]]; then
-            target=texture_nir
-        elif [[ $name == variant_nir ]]; then
-            input=("-D$fixture" "$root/tests/graphics/test_coarsen_nir.c")
-        fi
-        archive="bazel-bin/crates/graphics-compiler/libpectin_graphics_$target.a"
-    else
-        input=("$root/tests/graphics/test_$name.c")
-        archive="$compiler_comparison"
     fi
+    archive="bazel-bin/crates/graphics-compiler/libpectin_graphics_$target.a"
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "${input[@]}" -o "$name" "$out/lib/libair2nir.a" \
         "$archive" "${renderer_native[@]}" libdiagnostics.a \

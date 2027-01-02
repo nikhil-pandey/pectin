@@ -63,7 +63,7 @@ const _: () = {
     assert!(offset_of!(Ops, finish_flushes) == 96);
 };
 
-#[cfg(native_texture_test)]
+#[cfg(any(native_texture_test, native_coarsen_test))]
 impl Ops {
     pub(crate) fn fixture() -> &'static Self {
         // SAFETY: The comparison adapter shares the production pass
@@ -122,17 +122,30 @@ impl Ops {
         local: &[u32; 3],
         cleanup: impl FnMut(CleanupPass) -> bool,
     ) -> bool {
-        // SAFETY: The context supplies a fresh shader with no live cursors.
-        let ok = unsafe {
-            let ctx = Ctx((self.context)(job, false), PhantomData);
-            let ops = &*self.workgroup.cast::<super::Ops<'_>>();
-            apply_coarsening(ops, ctx, local, cleanup)
-        };
+        // SAFETY: The compiler owns the whole job for this operation.
+        let ok = unsafe { self.coarsen_graph(job, local, cleanup) };
         if !ok {
             // SAFETY: The private diagnostic buffer stays live on failure.
             unsafe { (self.coarsen_failed)(job) };
         }
         ok
+    }
+
+    /// # Safety
+    /// Supply the same fresh variant context and cleanup passes as coarsen.
+    /// The graph comparison has no diagnostic output or cache entry.
+    pub(super) unsafe fn coarsen_graph(
+        &self,
+        job: Job,
+        local: &[u32; 3],
+        cleanup: impl FnMut(CleanupPass) -> bool,
+    ) -> bool {
+        // SAFETY: The context supplies a fresh shader with no live cursors.
+        unsafe {
+            let ctx = Ctx((self.context)(job, false), PhantomData);
+            let ops = &*self.workgroup.cast::<super::Ops<'_>>();
+            apply_coarsening(ops, ctx, local, cleanup)
+        }
     }
 
     /// # Safety

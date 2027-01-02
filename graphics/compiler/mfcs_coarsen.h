@@ -542,7 +542,6 @@ static const struct wg_operations wg_ops = {
 static bool cs_cleanup_pass(void *, uint8_t);
 bool pectin_coarsen(const struct wg_operations *, struct wg_context *, const uint32_t logical[3],
                     void *, bool (*)(void *, uint8_t));
-bool pectin_uniform_ssa(const struct wg_operations *, nir_def *);
 
 static bool
 coarsen_workgroup(nir_shader *shader, const uint32_t logical[3])

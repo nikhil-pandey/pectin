@@ -10,17 +10,6 @@ enum {
    PECTIN_BIND_ALIGNMENT, PECTIN_BIND_MIP, PECTIN_BIND_KIND, PECTIN_BIND_SWIZZLE,
    PECTIN_BIND_UNBOUND_TEXTURE, PECTIN_BIND_UNBOUND_SAMPLER,
 };
-struct pectin_metal_texture_key {
-   uint8_t status, level, expected, format;
-   uint32_t swizzle;
-};
-_Static_assert(sizeof(struct pectin_metal_texture_key) == 8 && _Alignof(struct pectin_metal_texture_key) == 4 &&
-               offsetof(struct pectin_metal_texture_key, status) == 0 && offsetof(struct pectin_metal_texture_key, level) == 1 &&
-               offsetof(struct pectin_metal_texture_key, expected) == 2 && offsetof(struct pectin_metal_texture_key, format) == 3 &&
-               offsetof(struct pectin_metal_texture_key, swizzle) == 4, "pectin_metal_texture_key");
-/* The texture comparison supplies one initialized bound texture. */
-struct pectin_metal_texture_key pectin_metal_texture_key(const struct mfcs_texture *texture, uint8_t dimension,
-                                             bool render, bool read, bool write);
 
 /* Byte-count query for the parameter comparison archive. */
 uint32_t pectin_render_param_bytes(uint32_t mip_used);

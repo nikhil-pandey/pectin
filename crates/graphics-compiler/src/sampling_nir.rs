@@ -4,7 +4,7 @@
     reason = "Synchronous calls into Mesa's inline NIR builders"
 )]
 
-#[cfg(any(native_texture_test, native_variant_test))]
+#[cfg(any(native_coarsen_test, native_texture_test, native_variant_test))]
 pub(crate) mod fixture;
 pub(crate) mod imageblock;
 pub(crate) mod lower;

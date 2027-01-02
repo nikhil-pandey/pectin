@@ -190,18 +190,3 @@ impl ComputeResources {
         Ok((texture, binding, format))
     }
 }
-
-/// # Safety
-/// Each array must hold three live, aligned, initialized and immutable
-/// dimensions. A null threads pointer selects groups times local dimensions.
-// SAFETY: Sole implementation of pectin_raster_reads in texture_access.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_raster_reads(
-    view: tmu::View,
-    groups: &[u32; 3],
-    local: &[u32; 3],
-    threads: Option<&[u32; 3]>,
-) -> bool {
-    view.raster(groups, local, threads)
-}

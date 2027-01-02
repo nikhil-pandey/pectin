@@ -24,6 +24,14 @@ const _: () = {
 };
 
 impl KeyStatus {
+    #[cfg(test)]
+    pub(crate) fn fields(self) -> ([u8; 4], u32) {
+        (
+            [self.status as u8, self.slot, self.expected, self.level],
+            self.raster_reads,
+        )
+    }
+
     pub(super) fn finish<'a>(
         self,
         raster_reads: &mut u32,

@@ -185,8 +185,6 @@ use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 use core::mem::MaybeUninit;
 
 use crate::compiler::dispatch::{Dispatch, Driver, Outcome, bind_units};
-#[cfg(feature = "comparison")]
-use crate::compiler::variant;
 use crate::shadow::JobView;
 use crate::texture::tmu::Binding;
 use crate::tmu_ffi::ComputeResources;
@@ -292,7 +290,9 @@ unsafe extern "C" fn pectin_cs_dispatch(
                     // SAFETY: Only after memory validation may we read the
                     // inline prefix.
                     let inline = unsafe {
-                        inline_samplers(&*input.bits, *input.inline_count, half_to_float)
+                        inline_samplers(&*input.bits, *input.inline_count, |bits| {
+                            half_to_float(bits)
+                        })
                     };
                     stage.compute(
                         dispatch,

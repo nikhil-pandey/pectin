@@ -428,7 +428,9 @@ enum {
 /* Supply NULL usage for an unavailable backend or pipeline. Read group
  * counts through the first zero before accessing other dimensions. Project
  * inputs only for a valid plan. Supply a fully initialized AIR record
- * and only active binding lengths. Stage data follows the pectin_cs_stage_key contract.
+ * and only active binding lengths. Provide each selected texture handle
+ * and sampler validity flag. Initialize bound descriptors, their AIR
+ * dimensions and up to eight declared inline sampler words.
  * All callbacks are synchronous. Lend disjoint diagnostic storage (at
  * least one writable byte) through unlock. Only active validated
  * storage slots receive a byte span and are bound to the dispatch. */

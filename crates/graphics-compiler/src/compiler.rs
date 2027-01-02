@@ -496,6 +496,7 @@ const _: () = {
 // What a compute shader actually uses, including accesses through dynamic
 // buffer indices. One hardware lane runs every round of its virtual thread.
 #[derive(Default)]
+#[cfg_attr(native_coarsen_test, derive(Debug, PartialEq))]
 #[repr(C)]
 pub(crate) struct Usage {
     buf_used_mask: u32,
@@ -509,7 +510,7 @@ pub(crate) struct Usage {
     has_subgroup: bool,
     has_barrier: bool,
     pub(crate) bar_in_loop: bool,
-    bar_if_phi: bool,
+    pub(crate) bar_if_phi: bool,
 }
 
 // Mesa supplies the texture opcode or the intrinsic name before any source is read.

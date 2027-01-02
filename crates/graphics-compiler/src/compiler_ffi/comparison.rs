@@ -1,15 +1,11 @@
 //! Direct calls to the dispatch components for the C comparison workloads.
 
-use super::{JobView, Launch, Locked, Outcome, Size, Submit, Usage, compiler, variant};
+use super::{JobView, Launch, Locked, Outcome, Size, Submit, Usage, compiler};
 use crate::compiler::pipeline;
 use crate::compiler::variant::{Step, Variant};
 use crate::compiler::{Access, Plan};
-use crate::pass::Texture;
-use crate::texture::{INLINE, Key, SLOTS, Sampler, StageKey};
-use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 use core::ffi::c_void;
 use core::ffi::{CStr, c_char};
-use core::mem::MaybeUninit;
 
 // SAFETY: Sole value-only implementation of pectin_cs_usage in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
@@ -213,51 +209,6 @@ unsafe extern "C" fn pectin_cs_memory(
         // SAFETY: Only active slots below MFCS_MAX_TG_BUFFERS are queried.
         unsafe { (*bound.add(slot), *required.add(slot)) }
     })
-}
-
-/// # Safety
-/// Lend aligned, immutable input arrays, the initialized usage record, and the
-/// original dispatch dimensions. Each selected slot needs a handle or validity
-/// flag. Bound descriptors and their AIR dimensions must be initialized. Supply
-/// the declared inline prefix (at most eight words). Lend the three
-/// disjoint, initialized output arrays exclusively until return.
-// SAFETY: Sole implementation of pectin_cs_stage_key in mfcs_texture.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_stage_key(
-    usage: &Usage,
-    groups: &[u32; 3],
-    local: &[u32; 3],
-    grid: Option<&[u32; 3]>,
-    inline_count: u32,
-    dimensions: &[MaybeUninit<u8>; SLOTS],
-    inline_bits: &[MaybeUninit<u64>; INLINE],
-    textures: &[MaybeUninit<Texture>; SLOTS],
-    samplers: &[MaybeUninit<Sampler>; SLOTS],
-    formats: &mut [u8; SLOTS],
-    swizzles: &mut [u32; SLOTS],
-    keys: &mut [Key; SLOTS + INLINE],
-    half_to_float: extern "C" fn(u16) -> f32,
-) -> variant::KeyStatus {
-    // SAFETY: The caller supplies the declared prefix until return.
-    let inline = unsafe { inline_samplers(inline_bits, inline_count, half_to_float) };
-    StageKey {
-        formats,
-        swizzles,
-        samplers: keys,
-    }
-    .compute(
-        variant::Dispatch {
-            usage,
-            groups,
-            local,
-            grid,
-        },
-        // SAFETY: Only selected slots reach these readers. Bound slots are initialized.
-        |slot| unsafe { bound_texture(&textures[slot], &dimensions[slot]) },
-        // SAFETY: The selected flag and any valid sampler are initialized.
-        |slot| unsafe { bound_sampler(&samplers[slot]) },
-        inline,
-    )
 }
 
 // SAFETY: Unique implementation of the value-only pectin_cs_plan ABI.

@@ -169,24 +169,7 @@ unsafe fn read_visibility(
     });
 }
 
-use crate::resources::Binding;
-
-/// # Safety
-/// Supply an aligned, initialized bound texture immutable for this call.
-// SAFETY: Unique implementation of the texture key query in mfcs_pass.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_texture_key(
-    texture: &Texture,
-    dimension: u8,
-    render: bool,
-    read: bool,
-    write: bool,
-) -> crate::pass::TextureKey {
-    texture.key(dimension, render, read, write)
-}
-
-use crate::resources;
+use crate::resources::{self, Binding};
 use core::ffi::c_void;
 
 /// # Safety

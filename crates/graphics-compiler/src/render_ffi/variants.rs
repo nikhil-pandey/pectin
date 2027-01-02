@@ -90,8 +90,11 @@ unsafe fn key(
         |index, stage| {
             let input = &stages[index];
             // SAFETY: Only declared inline words are decoded during this call.
-            let inline =
-                unsafe { inline_samplers(input.inline_bits, input.inline_count, half_to_float) };
+            let inline = unsafe {
+                inline_samplers(input.inline_bits, input.inline_count, |bits| {
+                    half_to_float(bits)
+                })
+            };
             stage.prepare(
                 input.texture_mask,
                 input.sampler_mask,

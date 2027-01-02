@@ -10,6 +10,8 @@ pub(crate) mod analysis;
 pub(crate) mod hoist;
 pub(crate) mod instructions;
 pub(crate) mod passes;
+#[cfg(native_coarsen_test)]
+mod workload;
 
 use crate::coarsen::{self, Edit, Item, Kind, List, Pass, Piece};
 use crate::compiler::variant::CleanupPass;
@@ -655,13 +657,26 @@ unsafe extern "C" fn pectin_coarsen<'a>(
     unsafe { apply_coarsening(ops, ctx, logical, |pass| cleanup(shader, pass)) }
 }
 
-#[cfg(feature = "comparison")]
+#[cfg(any(native_coarsen_test, native_variant_test))]
 /// # Safety
-/// Supply the same wg_ops table and callback guarantees as pectin_coarsen.
-/// A non-null value must be a live SSA definition in an immutable shader
-/// for this call, including all transitively referenced operands.
-// SAFETY: Sole implementation of pectin_uniform_ssa in mfcs_coarsen.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_uniform_ssa<'a>(ops: &'a Ops<'a>, value: Option<Def<'a>>) -> bool {
-    value.is_some_and(|def| coarsen::uniform(&Read(ops), def, 0))
+/// The builder must retain the definition and its entire source graph
+/// during these read-only walks of the same live Mesa instructions.
+pub(crate) unsafe fn check_uniform(value: NonNull<c_void>) {
+    // SAFETY: The adapter supplies the immutable wg_operations table and
+    // the original independent walk, both on opaque Mesa definition handles.
+    unsafe extern "C" {
+        fn pectin_fixture_workgroup() -> *const c_void;
+        fn pectin_reference_uniform(value: NonNull<c_void>) -> bool;
+    }
+    // SAFETY: The definition and all of its operand links remain live.
+    // Borrow their identities for this synchronous classification only.
+    unsafe {
+        let read = Read(&*pectin_fixture_workgroup().cast::<Ops<'_>>());
+        let def = Def(value, PhantomData);
+        assert_eq!(
+            coarsen::uniform(&read, def, 0),
+            pectin_reference_uniform(value),
+            "uniform classification mismatch"
+        );
+    }
 }
