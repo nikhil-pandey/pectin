@@ -6,6 +6,7 @@
 )]
 
 use crate::pixels::{self, Format, Pixel};
+use crate::transfer::BlockSize;
 use core::mem::offset_of;
 
 const _: () = {
@@ -17,20 +18,56 @@ const _: () = {
 
 // SAFETY: Sole native/pixels.h entry with copied scalars.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_pixel_format(format: usize) -> Format {
-    Format::new(format)
+extern "C" fn pectin_block(format: usize) -> BlockSize {
+    Format::new(format).block
+}
+
+// SAFETY: These native/pixels.h projections take and return copied values.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_pvrtc(format: usize) -> bool {
+    Format::new(format).pvrtc
+}
+
+// SAFETY: Unique native/pixels.h entry with copied scalars.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_compressed(format: usize) -> bool {
+    Format::new(format).block.width > 1
+}
+
+// SAFETY: Unique native/pixels.h entry with copied scalars.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_decoded_format(format: usize) -> usize {
+    Format::new(format).decoded.into()
+}
+
+// SAFETY: Unique native/pixels.h entry with copied scalars.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_texel_format(format: usize) -> usize {
+    Format::new(format).texel.into()
+}
+
+// SAFETY: Unique native/pixels.h entry with copied scalars.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_bpp(format: usize) -> usize {
+    Format::new(format).bytes.into()
+}
+
+// SAFETY: Unique native/pixels.h entry with copied scalars.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_can_read(format: usize) -> bool {
+    Format::new(format).readable
 }
 
 // SAFETY: Sole native/pixels.h entry with copied scalars. Format block
 // dimensions are positive, including the uncompressed 1 x 1 case.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_block_count(extent: usize, side: usize) -> usize {
+extern "C" fn pectin_blocks(extent: usize, side: usize) -> usize {
     if side == 0 { 0 } else { extent.div_ceil(side) }
 }
 
 // SAFETY: Sole native/pixels.h entry with copied scalars.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_same_block(a: usize, b: usize) -> bool {
+extern "C" fn pectin_same_block(a: usize, b: usize) -> bool {
     Format::new(a).same_block(&Format::new(b))
 }
 

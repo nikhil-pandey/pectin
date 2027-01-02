@@ -3,14 +3,16 @@
 
 mod mirrors;
 
-use super::{List, Object, realloc};
+use super::{List, Object, free, realloc, release_objects};
+use crate::objc;
 use crate::recording::render::{self, Area, Command, Direct};
 use crate::recording::{Arguments, Backing, Buffer, Change, Draw, Grid, Indirect, Mapping, Role};
 use core::mem::offset_of;
 use core::slice;
 
-type Retain = unsafe extern "C" fn(Object) -> Object;
-type SurfaceId = unsafe extern "C" fn(Object) -> u32;
+unsafe extern "C" {
+    fn IOSurfaceGetID(surface: Object) -> u32;
+}
 
 #[repr(C)]
 struct Used {
@@ -90,10 +92,10 @@ extern "C" fn pectin_metal_owned_buffer(backing: Backing) -> bool {
 impl Mirrors {
     /// # Safety
     /// The live buffer must support a synchronous, non-reentrant retain.
-    unsafe fn note(&mut self, object: Object, retain: Retain) {
+    unsafe fn note(&mut self, object: Object) {
         if !self.buffers.items().contains(&object) {
             // SAFETY: Take one reference only after reserving the slot.
-            self.buffers.append(8, || unsafe { retain(object) });
+            self.buffers.append(8, || unsafe { objc::retain(object) });
         }
     }
 }
@@ -103,24 +105,18 @@ impl Mirrors {
 /// application index mappings omit the set. The native owner keeps any
 /// CPU address and IOSurface alive through use. Retain and IOSurfaceGetID
 /// must return synchronously without unwinding or reentering the encoder.
-unsafe fn bind_buffer(
-    mirrors: Option<&mut Mirrors>,
-    object: Object,
-    mapping: &Mapping,
-    retain: Retain,
-    surface_id: SurfaceId,
-) -> Buffer {
+unsafe fn bind_buffer(mirrors: Option<&mut Mirrors>, object: Object, mapping: &Mapping) -> Buffer {
     if let Some(mirrors) = mirrors
         && mapping
             .backing
             .track(mapping.window_server, mapping.mirrored)
     {
         // SAFETY: This buffer remains live until the native caller returns.
-        unsafe { mirrors.note(object, retain) };
+        unsafe { mirrors.note(object) };
     }
     mapping.binding(|| {
         // SAFETY: Only WindowServer requests an ID for a live non-null surface.
-        unsafe { surface_id(mapping.surface) }
+        unsafe { IOSurfaceGetID(mapping.surface) }
     })
 }
 
@@ -133,11 +129,9 @@ unsafe extern "C" fn pectin_metal_bind_buffer(
     mirrors: &mut Mirrors,
     object: Object,
     mapping: Mapping,
-    retain: Retain,
-    surface_id: SurfaceId,
 ) -> Buffer {
     // SAFETY: Shader bindings always have a successful mapping.
-    unsafe { bind_buffer(Some(mirrors), object, &mapping, retain, surface_id) }
+    unsafe { bind_buffer(Some(mirrors), object, &mapping) }
 }
 
 /// # Safety
@@ -177,13 +171,11 @@ unsafe extern "C" fn pectin_metal_direct_draw(
     mirrors: Option<&mut Mirrors>,
     object: Object,
     mapping: Option<&Mapping>,
-    retain: Retain,
-    surface_id: SurfaceId,
 ) -> Command {
     let index = mapping.map_or_else(Buffer::default, |mapping| {
         // SAFETY: Any supplied index follows the same ownership rules as
         // shader buffers. Only a successful mapping can add a mirror.
-        unsafe { bind_buffer(mirrors, object, mapping, retain, surface_id) }
+        unsafe { bind_buffer(mirrors, object, mapping) }
     });
     draw.command(index)
 }
@@ -231,7 +223,7 @@ impl Used {
 /// Lend the encoder's exclusive, disjoint sets, a live buffer and its successful
 /// GPU mapping. The synchronous retain must not reenter the encoder. Refresh
 /// borrowed GPU pointers after every call, even on failure.
-// SAFETY: Both encoders keep the counted objects alive until rv_used_free.
+// SAFETY: Both encoders keep the counted objects alive until teardown.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_use_resource(
     used: &mut Used,
@@ -241,7 +233,6 @@ unsafe extern "C" fn pectin_metal_use_resource(
     handle: u32,
     va: u32,
     window_server: bool,
-    retain: Retain,
 ) {
     let count = used.count as usize;
     if count != 0 {
@@ -260,7 +251,7 @@ unsafe extern "C" fn pectin_metal_use_resource(
     // reference only after both allocations have succeeded.
     unsafe {
         used.gpu.add(count).write(binding);
-        used.objects.add(count).write(retain(object));
+        used.objects.add(count).write(objc::retain(object));
     }
     used.count += 1;
     // A successful non-direct mapping always has a mirror handle. Only
@@ -269,7 +260,38 @@ unsafe extern "C" fn pectin_metal_use_resource(
         && backing.track(window_server, handle != 0)
     {
         // SAFETY: The first retain above pins the buffer independently.
-        unsafe { mirrors.note(object, retain) };
+        unsafe { mirrors.note(object) };
+    }
+}
+
+/// # Safety
+/// Surrender an initialized mirror set after the last GPU writeback. No
+/// caller may change it while the held objects are being released.
+// SAFETY: native/recording.h declares one entry for all three encoder paths.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_free_mirrors(mirrors: *mut Mirrors) {
+    // SAFETY: The caller owns the set. Each inserted object owns one
+    // reference, and the pointer array is a libSystem allocation or null.
+    unsafe {
+        let objects = (*mirrors).buffers.items;
+        release_objects(objects, (*mirrors).buffers.count);
+        free(objects.cast());
+        mirrors.write_bytes(0, 1);
+    }
+}
+
+/// # Safety
+/// Surrender the encoder's used set once no draw or dispatch can read it.
+// SAFETY: native/recording.h declares the compute and render cleanup entry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_free_used(used: *mut Used) {
+    // SAFETY: Release only counted entries. Each array can have a distinct
+    // capacity after failed growth and both belong to this encoder.
+    unsafe {
+        release_objects((*used).objects, (*used).count as usize);
+        free((*used).objects.cast());
+        free((*used).gpu.cast());
+        used.write_bytes(0, 1);
     }
 }
 

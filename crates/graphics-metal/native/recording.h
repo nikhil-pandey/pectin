@@ -13,6 +13,8 @@ typedef struct {
 
 struct rv_used_set;
 struct rv_mirror_set;
+void pectin_metal_free_mirrors(struct rv_mirror_set *);
+void pectin_metal_free_used(struct rv_used_set *);
 _Static_assert(sizeof(PectinMetalBacking) == 12 && _Alignof(PectinMetalBacking) == 4 &&
                offsetof(PectinMetalBacking, handle) == 0 && offsetof(PectinMetalBacking, va) == 4 &&
                offsetof(PectinMetalBacking, no_copy) == 8 && offsetof(PectinMetalBacking, imported) == 9 &&
@@ -31,7 +33,7 @@ uint8_t pectin_metal_fragment_config(uint8_t output[MFRP_MAX_CONFIG], const stru
 bool pectin_metal_owned_buffer(PectinMetalBacking);
 // All counted source buffers already have a successful GPU mapping.
 void pectin_metal_note_mirrors(struct rv_mirror_set *, PectinV3DBuffer *const *, size_t count, bool window_server,
-                               PectinMetalBacking (*backing)(PectinV3DBuffer *), id (*retain)(id));
+                               PectinMetalBacking (*backing)(PectinV3DBuffer *));
 typedef enum : uint8_t {
     PectinUploadCompute, PectinUploadApplication, PectinUploadWindow,
 } PectinMetalUpload;
@@ -67,7 +69,7 @@ void pectin_metal_writeback(const struct rv_mirror_set *, const PectinMetalStore
 // Supply a successful mapping. Render also registers newly used mirrors here.
 // Refresh the draw state's GPU pointer after every call, including a failed second allocation.
 void pectin_metal_use_resource(struct rv_used_set *, struct rv_mirror_set *, id, PectinMetalBacking,
-                               uint32_t handle, uint32_t va, bool window_server, id (*retain)(id));
+                               uint32_t handle, uint32_t va, bool window_server);
 
 // Application and compute bindings use the standard range. WindowServer
 // additionally identifies shared surfaces, and exposes readable fragment
@@ -103,8 +105,7 @@ _Static_assert(sizeof(PectinMetalBufferMapping) == 64 && _Alignof(PectinMetalBuf
                offsetof(PectinMetalBufferMapping, window_server) == 56 && offsetof(PectinMetalBufferMapping, mirrored) == 57,
                "Metal buffer mapping");
 
-struct mfcs_buffer pectin_metal_bind_buffer(struct rv_mirror_set *, id, PectinMetalBufferMapping,
-                                           id (*retain)(id), uint32_t (*surface_id)(void *));
+struct mfcs_buffer pectin_metal_bind_buffer(struct rv_mirror_set *, id, PectinMetalBufferMapping);
 void pectin_metal_change_buffer(struct mfcs_buffer *, PectinMetalBufferChange, size_t);
 
 typedef struct {
@@ -151,8 +152,7 @@ PectinMetalRenderArea pectin_metal_render_area(uint32_t width, uint32_t height, 
 // Only an index buffer supplies a mapping. A failed application mapping
 // still describes the index range, with no mirror set to retain the buffer.
 struct mfrp_draw pectin_metal_direct_draw(PectinMetalDirect, struct rv_mirror_set *, id,
-                                          const PectinMetalBufferMapping *, id (*retain)(id),
-                                          uint32_t (*surface_id)(void *));
+                                          const PectinMetalBufferMapping *);
 
 typedef enum : uint32_t {
     PectinIndirectDispatch, PectinIndirectDraw, PectinIndirectIndexed,
@@ -214,7 +214,6 @@ typedef struct {
     size_t (*count)(id invocation, size_t index, bool range);
     void (*replace)(id invocation, size_t index, void *copy);
     void (*prepare)(id invocation);
-    id (*retain)(id object);
     PectinMetalChild (*child)(id recorder);
 } PectinMetalRecordingOps;
 
@@ -228,10 +227,10 @@ _Static_assert(sizeof(PectinMetalRecording) == 88 && _Alignof(PectinMetalRecordi
 _Static_assert(sizeof(PectinMetalChild) == 24 && _Alignof(PectinMetalChild) == 8 &&
                offsetof(PectinMetalChild, recording) == 0 && offsetof(PectinMetalChild, error) == 8 &&
                offsetof(PectinMetalChild, ended) == 16, "Metal sub-encoder");
-_Static_assert(sizeof(PectinMetalRecordingOps) == 48 && _Alignof(PectinMetalRecordingOps) == 8 &&
+_Static_assert(sizeof(PectinMetalRecordingOps) == 40 && _Alignof(PectinMetalRecordingOps) == 8 &&
                offsetof(PectinMetalRecordingOps, pointer) == 0 && offsetof(PectinMetalRecordingOps, count) == 8 &&
                offsetof(PectinMetalRecordingOps, replace) == 16 && offsetof(PectinMetalRecordingOps, prepare) == 24 &&
-               offsetof(PectinMetalRecordingOps, retain) == 32 && offsetof(PectinMetalRecordingOps, child) == 40,
+               offsetof(PectinMetalRecordingOps, child) == 32,
                "Metal recording messages");
 
 // Zero-initialize per replay. The batch borrows calls held by the recorder.
@@ -259,7 +258,7 @@ const char *pectin_metal_capture(PectinMetalRecording *, const PectinMetalRecord
 const char *pectin_metal_merge(PectinMetalRecording *, const PectinMetalRecordingOps *,
                                const id *children, size_t count, id tail, bool failed, size_t *index);
 PectinMetalBatch pectin_metal_replay(const PectinMetalRecording *, PectinMetalCursor *, bool render);
-// Dispose a detached recording after releasing its calls, then its objects.
+// Detach the recording, release calls before objects, then free its copies.
 void pectin_metal_dispose(PectinMetalRecording *);
 
 // Storage for the private operation list. Initialized to zero with its
@@ -297,12 +296,12 @@ _Static_assert(sizeof(PectinMetalProgress) == 4 && PectinMetalComplete == 0 && P
 _Static_assert(sizeof(PectinMetalResume) == 4 && PectinMetalStart == 0 && PectinMetalAfterBarrier == 1 &&
                PectinMetalAfterCommand == 2, "Metal command resumption");
 
-bool pectin_metal_enqueue(PectinMetalCommands *, const PectinMetalRecordingOps *, int kind,
+bool pectin_metal_enqueue(PectinMetalCommands *, int kind,
                           id object, uint64_t value, int encoder_kind);
 PectinMetalProgress pectin_metal_run(PectinMetalCommands *, uint64_t (*value)(id),
                                     PectinMetalResume, PectinMetalPending *);
-// Drain a detached list. Release each object before the next call.
-bool pectin_metal_discard(PectinMetalCommands *, id *object);
+// Detach and drain the remaining commands in order.
+void pectin_metal_discard(PectinMetalCommands *);
 
 // All three list operations require gEvLock. The detached nodes are
 // transferred to the caller, which dispatches them after unlocking.
@@ -318,8 +317,8 @@ struct rv_ev_listen *pectin_metal_ready_listeners(struct rv_ev_listen **, id eve
 PectinMetalWatch pectin_metal_watch(const struct rv_ev_listen *, id event, uint64_t current);
 
 // Only the WindowServer recording path holds IOSurfaces through GPU completion.
-bool pectin_metal_hold(PectinMetalList *, void *surface, void *(*retain)(void *), void (*increment)(void *));
-void pectin_metal_release_held(PectinMetalList *, void (*decrement)(void *), void (*release)(void *));
+bool pectin_metal_hold(PectinMetalList *, void *surface);
+void pectin_metal_release_held(PectinMetalList *);
 
 // Zeroed ivars in stationary command buffers and queues. Each entry owns
 // the buffer and queue references taken before push. Pop transfers both to

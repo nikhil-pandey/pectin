@@ -12,12 +12,12 @@ mod inline;
 mod queue;
 mod resources;
 
+use crate::objc::{self, Object};
 use crate::recording;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char};
 use core::mem::offset_of;
 use core::{ptr, slice};
 
-type Object = *mut c_void;
 type Message = *const c_char;
 
 #[repr(C)]
@@ -51,7 +51,6 @@ struct Ops {
     count: unsafe extern "C" fn(Object, usize, bool) -> usize,
     replace: unsafe extern "C" fn(Object, usize, Object),
     prepare: unsafe extern "C" fn(Object),
-    retain: unsafe extern "C" fn(Object) -> Object,
     child: unsafe extern "C" fn(Object) -> Child,
 }
 
@@ -74,10 +73,10 @@ const _: () = {
     assert!(size_of::<Child>() == 24 && align_of::<Child>() == 8);
     assert!(offset_of!(Child, recording) == 0 && offset_of!(Child, error) == 8);
     assert!(offset_of!(Child, ended) == 16);
-    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 40 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, pointer) == 0 && offset_of!(Ops, count) == 8);
     assert!(offset_of!(Ops, replace) == 16 && offset_of!(Ops, prepare) == 24);
-    assert!(offset_of!(Ops, retain) == 32 && offset_of!(Ops, child) == 40);
+    assert!(offset_of!(Ops, child) == 32);
     assert!(size_of::<recording::Cursor>() == 16 && align_of::<recording::Cursor>() == 8);
     assert!(
         offset_of!(recording::Cursor, call) == 0 && offset_of!(recording::Cursor, segment) == 8
@@ -142,9 +141,9 @@ impl List {
     /// # Safety
     /// Lend a live object and synchronous retain message. Its result must
     /// be suitable for a single release by this recorder.
-    unsafe fn keep(&mut self, ops: &Ops, object: Object) -> bool {
+    unsafe fn keep(&mut self, object: Object) -> bool {
         // SAFETY: The owner holds the input through this retain.
-        self.append(32, || unsafe { (ops.retain)(object) })
+        self.append(32, || unsafe { objc::retain(object) })
     }
 }
 
@@ -207,7 +206,7 @@ unsafe extern "C" fn pectin_metal_capture(
             let object = unsafe { copy.cast::<Object>().add(k).read() };
             // SAFETY: Keep each live object once per occurrence. Previously
             // retained objects and copies remain owned even on a later error.
-            if !object.is_null() && !unsafe { recording.objects.keep(ops, object) } {
+            if !object.is_null() && !unsafe { recording.objects.keep(object) } {
                 return MEMORY.as_ptr();
             }
         }
@@ -218,7 +217,7 @@ unsafe extern "C" fn pectin_metal_capture(
     // the recorded invocation cannot keep its owning recorder alive.
     unsafe { (ops.prepare)(invocation) };
     // SAFETY: The invocation remains live through the final retain.
-    if unsafe { recording.calls.keep(ops, invocation) } {
+    if unsafe { recording.calls.keep(invocation) } {
         ptr::null()
     } else {
         MEMORY.as_ptr()
@@ -283,14 +282,14 @@ unsafe extern "C" fn pectin_metal_merge(
         }
         // SAFETY: The child owns its copies. Retain it before retaining
         // any invocation whose pointer arguments refer into those copies.
-        if !unsafe { destination.objects.keep(ops, child) } {
+        if !unsafe { destination.objects.keep(child) } {
             return MEMORY.as_ptr();
         }
         // SAFETY: The newly retained child owns this immutable list.
         let calls = unsafe { (*source.recording).calls.items() };
         for &call in calls {
             // SAFETY: The child holds the invocation through this retain.
-            if !unsafe { destination.calls.keep(ops, call) } {
+            if !unsafe { destination.calls.keep(call) } {
                 return MEMORY.as_ptr();
             }
         }
@@ -328,12 +327,20 @@ unsafe extern "C" fn pectin_metal_replay(
 }
 
 /// # Safety
-/// Exclusively surrender a detached recording after the native owner has
-/// released the invocations, then all retained child and argument objects.
+/// Surrender the encoder's recording after replay ends. Nothing may
+/// access its lists or invoke the recorded calls after this point.
 // SAFETY: Unique recording.h entry at the end of recorder deallocation.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_dispose(recording: &mut Recording) {
-    let owned = core::mem::take(recording);
+unsafe extern "C" fn pectin_metal_dispose(recording: *mut Recording) {
+    // SAFETY: Detach first. Releasing a child encoder can recursively
+    // enter this destructor with its own distinct recording.
+    let owned = unsafe { recording.replace(Recording::default()) };
+    // SAFETY: Each entry owns one reference. Invocations may use both
+    // the retained arguments and the byte copies until they are released.
+    unsafe {
+        release_objects(owned.calls.items, owned.calls.count);
+        release_objects(owned.objects.items, owned.objects.count);
+    }
     for &copy in owned.memory.items() {
         // SAFETY: No invocation can use these distinct malloc blocks now.
         unsafe { free(copy) };
@@ -345,5 +352,15 @@ unsafe extern "C" fn pectin_metal_dispose(recording: &mut Recording) {
         free(owned.objects.items.cast());
         free(owned.memory.items.cast());
         free(owned.segments.cast());
+    }
+}
+
+/// # Safety
+/// Surrender count references in order. Keep the array live until the
+/// final release returns. Callers free each allocation separately.
+unsafe fn release_objects(objects: *const Object, count: usize) {
+    for i in 0..count {
+        // SAFETY: No outstanding slice borrows cross a possible deallocation.
+        unsafe { objc::release(objects.add(i).read()) };
     }
 }

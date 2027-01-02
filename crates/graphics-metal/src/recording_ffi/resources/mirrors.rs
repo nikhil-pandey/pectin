@@ -1,6 +1,6 @@
 //! Synchronous native projections of retained buffers and their mappings.
 
-use super::{Backing, Mirrors, Object, Retain};
+use super::{Backing, Mirrors, Object};
 use crate::recording::mirrors::{self, Stores, Upload};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
@@ -38,7 +38,6 @@ unsafe extern "C" fn pectin_metal_note_mirrors(
     count: usize,
     window_server: bool,
     backing: unsafe extern "C" fn(Object) -> Backing,
-    retain: Retain,
 ) {
     if count == 0 {
         return;
@@ -50,7 +49,7 @@ unsafe extern "C" fn pectin_metal_note_mirrors(
         // rv_buf_gpu succeeds only with a direct allocation or a mirror.
         if backing.track(window_server, true) {
             // SAFETY: The caller keeps the source alive through insertion.
-            unsafe { mirrors.note(object, retain) };
+            unsafe { mirrors.note(object) };
         }
     }
 }

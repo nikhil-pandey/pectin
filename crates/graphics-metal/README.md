@@ -734,8 +734,9 @@ that pointer even on failure. A capacity that cannot double safely also leaves t
 Mirrors retain each distinct buffer object. A render encoder registers the first buffer for a GPU handle
 and its mirror in the same call, in that order. Compute waits to register mirrors until a dispatch reads
 addresses. WindowServer includes directly owned buffers for vertex reads.
-Imported, no-copy and heap storage cannot use the direct allocation's write-only wait. Objective-C keeps the
-native mapping, cache synchronization and release calls. The render split hook can run under the compiler lock
+Imported, no-copy and heap storage cannot use the direct allocation's write-only wait. Objective-C owns the
+native mapping and cache synchronization. [Rust](src/recording_ffi/resources.rs) retains each inserted
+buffer through libobjc and releases the counted entries before freeing the arrays. The render split hook can run under the compiler lock
 and uploads only newly tracked mirrors to avoid overwriting earlier GPU stores.
 
 The [mirror traversal](src/recording/mirrors.rs) follows [device.m](../../graphics/metal/device.m) at `fb070438`.
@@ -785,7 +786,8 @@ for any other out-of-range span. It waits for prior GPU writes outside Rust and 
 words. Dispatch skips an empty grid. Draws keep the direct selectors' zero-count handling, signed base
 vertices and wrapping index buffer offset arithmetic.
 
-WindowServer uses a separate list of distinct IOSurfaces per command buffer. Each surface gains one reference and
+WindowServer uses a separate [list of distinct IOSurfaces](src/recording_ffi/commands.rs) per command buffer.
+Rust calls CoreFoundation and IOSurface directly. Each surface gains one reference and
 one use count, in that order. Completion and abandonment release the use count first. The existing
 [ahead](../../tests/metal/ahead_host_test.m) and [deferred](../../tests/metal/deferred_test.m) workloads cover
 timing and resource lifetimes on a signed bundle.

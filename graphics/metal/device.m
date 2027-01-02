@@ -88,8 +88,6 @@ extern kern_return_t mach_vm_remap(mach_port_t task, mach_vm_address_t *addr, ma
 extern uint32_t IOSurfaceGetID(void *surface);
 extern void *IOSurfaceLookup(uint32_t surface);
 extern uint32_t IOSurfaceGetSeed(void *surface);
-extern void IOSurfaceIncrementUseCount(void *surface);
-extern void IOSurfaceDecrementUseCount(void *surface);
 extern kern_return_t IOSurfaceLock(void *surface, uint32_t options, uint32_t *seed);
 extern kern_return_t IOSurfaceUnlock(void *surface, uint32_t options, uint32_t *seed);
 extern void *IOSurfaceGetBaseAddress(void *surface);
@@ -3963,7 +3961,6 @@ static inline void rv_mir_lock(void) { os_unfair_lock_lock(&gMirLock); }
 static inline void rv_mir_unlock(void) { os_unfair_lock_unlock(&gMirLock); }
 // Shared GPU reads need one stable allocation identity. Imported
 // surfaces can have multiple handles and a mirror upload is a CPU write.
-static id rv_rec_retain(id object);
 static PectinMetalBacking rv_buffer_backing(PectinV3DBuffer *b) {
     return (PectinMetalBacking){ b->_boHandle, b->_gpuVa, b->_isNoCopy != NO, b->_iosurface != NULL, b->_rvHeap != nil };
 }
@@ -4030,7 +4027,7 @@ _Static_assert(sizeof(struct rv_mirror_set) == 32 && _Alignof(struct rv_mirror_s
                offsetof(struct rv_mirror_set, cap) == 16 && offsetof(struct rv_mirror_set, uploaded) == 24,
                "Metal mirror set");
 static void rv_mirror_add(struct rv_mirror_set *ms, PectinV3DBuffer *const *buffers, size_t count) {
-    pectin_metal_note_mirrors(ms, buffers, count, gIsWindowServer, rv_buffer_backing, rv_rec_retain);
+    pectin_metal_note_mirrors(ms, buffers, count, gIsWindowServer, rv_buffer_backing);
 }
 static PectinMetalBufferMapping rv_buffer_mapping(struct rv_mirror_set *mirrors, PectinV3DBuffer *b,
                                                   uint32_t handle, uint32_t va, NSUInteger offset,
@@ -4045,14 +4042,14 @@ static PectinMetalBufferMapping rv_buffer_mapping(struct rv_mirror_set *mirrors,
 static struct mfcs_buffer rv_bind_buffer(struct rv_mirror_set *mirrors, PectinV3DBuffer *b, uint32_t handle,
                                          uint32_t va, NSUInteger offset, PectinMetalBufferRole role) {
     const PectinMetalBufferMapping mapping = rv_buffer_mapping(mirrors, b, handle, va, offset, role);
-    return pectin_metal_bind_buffer(mirrors, b, mapping, rv_rec_retain, IOSurfaceGetID);
+    return pectin_metal_bind_buffer(mirrors, b, mapping);
 }
 static struct mfrp_draw rv_direct_draw(PectinMetalDirect draw, struct rv_mirror_set *mirrors, PectinV3DBuffer *b,
                                        uint32_t handle, uint32_t va, NSUInteger offset) {
     PectinMetalBufferMapping mapping;
     if (b) mapping = rv_buffer_mapping(mirrors, b, handle, va, offset,
                                        draw.window ? PectinBufferWindowIndex : PectinBufferStandard);
-    return pectin_metal_direct_draw(draw, mirrors, b, b ? &mapping : NULL, rv_rec_retain, IOSurfaceGetID);
+    return pectin_metal_direct_draw(draw, mirrors, b, b ? &mapping : NULL);
 }
 static void rv_mirror_upload(struct rv_mirror_set *ms) {
     pectin_metal_upload_mirrors(ms, PectinUploadCompute, rv_buf_upload);
@@ -4126,25 +4123,13 @@ static bool rv_bind_texture(struct mfcs_texture *mt, PectinV3DTexture *t, bool c
     }
     return pectin_metal_bind_texture(&view, mt);
 }
-/* An attachment made from a buffer lives in that buffer's mirror. */
-static void rv_mirror_free(struct rv_mirror_set *ms) {
-    for (NSUInteger i = 0; i < ms->n; ++i) [ms->b[i] release];
-    free(ms->b);
-    memset(ms, 0, sizeof(*ms));
-}
 static void rv_used_note(struct rv_used_set *us, id res, struct rv_mirror_set *mirrors) {
     PectinV3DBuffer *b = nil;
     if (pectin_is_cls(res, "PectinV3DBuffer")) b = (PectinV3DBuffer *)res;
     else if (pectin_is_cls(res, "PectinV3DHeap")) b = ((PectinV3DHeap *)res)->_back;
     uint32_t bh = 0, bva = 0;
     if (rv_buf_gpu(b, &bh, &bva))
-        pectin_metal_use_resource(us, mirrors, b, rv_buffer_backing(b), bh, bva, gIsWindowServer, rv_rec_retain);
-}
-static void rv_used_free(struct rv_used_set *us) {
-    for (uint32_t i = 0; i < us->n; ++i) [us->b[i] release];
-    free(us->b);
-    free(us->gpu);
-    memset(us, 0, sizeof(*us));
+        pectin_metal_use_resource(us, mirrors, b, rv_buffer_backing(b), bh, bva, gIsWindowServer);
 }
 /* The word at a place in an argument buffer: the ID the application, or its argument encoder, put there. */
 static uint64_t rv_arg_resource(const struct mfcs_arg_resource *r, PectinV3DBuffer *buf, NSUInteger off,
@@ -5850,7 +5835,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
         if (_boundTexs[i]) [_boundTexs[i] release];
         if (_boundSamps[i]) [_boundSamps[i] release];
     }
-    rv_used_free(&_used);
+    pectin_metal_free_used(&_used);
     [super dealloc];
 }
 - (void)setComputePipelineState:(PectinV3DComputePipelineState *)pso {
@@ -6030,7 +6015,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
                 !__atomic_exchange_n(&firstCompute, 1, __ATOMIC_RELAXED))
                 pectin_public_log("V3D app compute dispatch completed");
             rv_mirror_writeback(&mir);
-            rv_mirror_free(&mir);
+            pectin_metal_free_mirrors(&mir);
             const uint32_t wmask = mfcs_pipeline_tex_write_mask((struct mfcs_pipeline *)_pso->_mfcs);
             rv_dispatch_complete(texs, wmask, texMir, true);
             if (_cb->_gpuStart == 0.0) _cb->_gpuStart = t0;
@@ -6042,7 +6027,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
         }
     }
 fail:
-    rv_mirror_free(&mir);
+    pectin_metal_free_mirrors(&mir);
     free(b);
     mfcs_log_failure(emsg);
     if (!_cb->_rvErr[0]) snprintf(_cb->_rvErr, sizeof(_cb->_rvErr), "%s", emsg);
@@ -7629,7 +7614,7 @@ PECTIN_RESOLVE_FALLBACK
     /* released without -endEncoding (an error in Metal): its AIR draws are dropped */
     if (_airPass) mfrp_pass_abort((struct mfrp_pass *)_airPass);
     free(_airShare);
-    if (_airMir) { rv_mirror_free(_airMir); free(_airMir); }
+    if (_airMir) { pectin_metal_free_mirrors(_airMir); free(_airMir); }
     if (_airDst) [_airDst release];
     [super dealloc];
 }
@@ -8618,8 +8603,8 @@ PECTIN_APP_FALLBACK("render command encoder")
         for (int i = 0; i < MFCS_MAX_BUFFERS; ++i) free(_bytes[s][i]);
     for (NSUInteger i = 0; i < _nkeep; ++i) [_keep[i] release];
     free(_keep);
-    rv_used_free(&_used);
-    rv_mirror_free(&_mir);
+    pectin_metal_free_used(&_used);
+    pectin_metal_free_mirrors(&_mir);
     if (_label) [_label release];
     [super dealloc];
 }
@@ -9340,26 +9325,19 @@ static void rv_rec_prepare(id inv) {
     [inv setTarget:nil];
     [inv retainArguments];
 }
-static id rv_rec_retain(id object) { return [object retain]; }
 static PectinMetalChild rv_rec_child(id object) {
     PectinV3DRecEncoder *r = object;
     return (PectinMetalChild){&r->_recording, r->_err[0] ? r->_err : NULL, r->_ended != NO};
 }
 static const PectinMetalRecordingOps rv_rec_ops = {
     .pointer = rv_rec_pointer, .count = rv_rec_count, .replace = rv_rec_replace, .prepare = rv_rec_prepare,
-    .retain = rv_rec_retain, .child = rv_rec_child,
+    .child = rv_rec_child,
 };
 
 
 @implementation PectinV3DRecEncoder
 - (void)dealloc {
-    // The final release of a sub-encoder can enter its own Rust destructor.
-    PectinMetalRecording owned = _recording;
-    _recording = (PectinMetalRecording){0};
-    const id *calls = owned.calls.items, *objects = owned.objects.items;
-    for (size_t i = 0; i < owned.calls.count; ++i) [calls[i] release];
-    for (size_t i = 0; i < owned.objects.count; ++i) [objects[i] release];
-    pectin_metal_dispose(&owned);
+    pectin_metal_dispose(&_recording);
     if (_desc) [_desc release];
     if (_label) [_label release];
     [super dealloc];
@@ -9514,7 +9492,7 @@ static BOOL rv_cb_defers(PectinV3DCommandBuffer *cb) {
 static BOOL rv_cb_add_op(PectinV3DCommandBuffer *cb, int kind, id obj, uint64_t value) {
     _Static_assert(RV_OP_ENCODER == 1 && RV_OP_WAIT == 2 && RV_OP_SIGNAL == 3, "Metal operation kinds");
     const int encoder = kind == RV_OP_ENCODER ? ((PectinV3DRecEncoder *)obj)->_kind : 0;
-    if (pectin_metal_enqueue(&cb->_rvCommands, &rv_rec_ops, kind, obj, value, encoder)) return YES;
+    if (pectin_metal_enqueue(&cb->_rvCommands, kind, obj, value, encoder)) return YES;
     if (!cb->_rvErr[0]) snprintf(cb->_rvErr, sizeof(cb->_rvErr), "deferred command buffer: out of memory");
     return NO;
 }
@@ -9940,10 +9918,10 @@ static void *rv_object_surface(id o) {
 static void rv_cb_hold(PectinV3DCommandBuffer *cb, id o) {
     void *surface = rv_object_surface(o);
     if (!surface) return;
-    if (!pectin_metal_hold(&cb->_rvHeld, surface, CFRetain, IOSurfaceIncrementUseCount)) __builtin_trap();
+    if (!pectin_metal_hold(&cb->_rvHeld, surface)) __builtin_trap();
 }
 static void rv_cb_release_held(PectinV3DCommandBuffer *cb) {
-    pectin_metal_release_held(&cb->_rvHeld, IOSurfaceDecrementUseCount, CFRelease);
+    pectin_metal_release_held(&cb->_rvHeld);
 }
 
 @interface PectinV3DAheadEncoder : NSObject {
@@ -10183,10 +10161,7 @@ PECTIN_APP_FALLBACK("command buffer")
     if (_userDict) { [_userDict release]; _userDict = nil; }
     for (int i = 0; i < _rvDrawableCount; ++i) [_rvDrawables[i].drawable release];
     free(_rvDrawables);
-    PectinMetalCommands owned = _rvCommands;
-    _rvCommands = (PectinMetalCommands){0};
-    id object;
-    while (pectin_metal_discard(&owned, &object)) [object release];
+    pectin_metal_discard(&_rvCommands);
     rv_cb_undefer_count(self); /* recorded but never committed */
     rv_cb_release_held(self);
     if (_rvCompletedGroup) {
@@ -13018,7 +12993,7 @@ static void rv_ws_air_pass_end(PectinV3DRenderCommandEncoder *e) {
     e->_airShare = NULL;
     if (e->_airMir) {
         if (ok && !gIsWindowServer) rv_mirror_writeback(e->_airMir);
-        rv_mirror_free(e->_airMir);
+        pectin_metal_free_mirrors(e->_airMir);
     }
     ++gRvAirStat.passes;
     if (!ok) {
@@ -13068,7 +13043,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
     memset(&mir, 0, sizeof(mir));
     struct mfcs_texture mt;
     rv_app_tex(&mt, dst, &mir);
-    if (!mt.handle) { rv_mirror_free(&mir); rv_ws_air_decline(pso, "target has no GPU memory"); return NO; }
+    if (!mt.handle) { pectin_metal_free_mirrors(&mir); rv_ws_air_decline(pso, "target has no GPU memory"); return NO; }
     /* A view can point into an imported output under another handle.
      * Only whole IOSurface stores have a tracked damage record. */
     if (mt.surface_id && (dst->_viewOf || dst->_parentBuf)) mfrp_desktop_barrier();
@@ -13112,7 +13087,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
             if (s) rv_app_sampler(&sb->samplers[i], e->_fragSamp[i]);
         }
     }
-    if (bad) { rv_mirror_free(&mir); rv_ws_air_decline(pso, bad); return NO; }
+    if (bad) { pectin_metal_free_mirrors(&mir); rv_ws_air_decline(pso, bad); return NO; }
     const PectinMetalRenderArea area = pectin_metal_render_area(mt.width, mt.height, 0, 0,
                                                                e->_hasVp ? &e->_vp : NULL,
                                                                e->_hasScissor ? &e->_scissor : NULL, e->_cullBack);
@@ -13133,7 +13108,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
     };
     uint32_t bh = 0, bva = 0;
     if (indexed && (!pectin_is_cls(ibObj, "PectinV3DBuffer") || !rv_buf_gpu((PectinV3DBuffer *)ibObj, &bh, &bva))) {
-        rv_mirror_free(&mir); rv_ws_air_decline(pso, "index buffer without GPU memory"); return NO;
+        pectin_metal_free_mirrors(&mir); rv_ws_air_decline(pso, "index buffer without GPU memory"); return NO;
     }
     struct mfrp_draw dr = rv_direct_draw(draw, &mir, indexed ? (PectinV3DBuffer *)ibObj : nil, bh, bva, ibo);
     const struct pectin_window_draw input = {
@@ -13143,8 +13118,8 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
     const struct pectin_window_plan plan = pectin_window_draw(input, &mt, &st.vs, &st.fs, w->vn, w->fn, rv_off_word);
     st.raster_fragment_mask = plan.mask;
     const int ready = plan.wait_for_shader ? 1 : mfrp_draw_ready(&st, err, sizeof(err));
-    if (ready < 0) { rv_mirror_free(&mir); rv_ws_air_decline(pso, err); return NO; }
-    if (ready == 0) { rv_mirror_free(&mir); rv_ws_air_compiling(pso); return NO; }
+    if (ready < 0) { pectin_metal_free_mirrors(&mir); rv_ws_air_decline(pso, err); return NO; }
+    if (ready == 0) { pectin_metal_free_mirrors(&mir); rv_ws_air_compiling(pso); return NO; }
     const BOOL settle = plan.settle;
     if (e->_airPass && plan.end_pass) rv_ws_air_pass_end(e);
     const BOOL cleared = !e->_airPass && rv_gpu_take_clear(dst);
@@ -13173,7 +13148,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
                 PectinV3DTexture *t = s ? e->_textures.fragment[i] : e->_textures.vertex[i];
                 if (!rv_cs_tex_mirror(&sb->textures[i], t)) {
                     if (cleared) rv_gpu_clear(dst, 0, 0, 0, 0);
-                    rv_mirror_free(&mir);
+                    pectin_metal_free_mirrors(&mir);
                     rv_ws_air_decline(pso, "could not mirror host texture for sampling");
                     return NO;
                 }
@@ -13195,7 +13170,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         pd.width = mt.width; pd.height = mt.height;
         e->_airPass = mfrp_pass_begin(&pd, err, sizeof(err));
         if (!e->_airPass && cleared) rv_gpu_clear(dst, 0, 0, 0, 0);
-        if (!e->_airPass) { rv_mirror_free(&mir); rv_ws_air_decline(pso, err); return NO; }
+        if (!e->_airPass) { pectin_metal_free_mirrors(&mir); rv_ws_air_decline(pso, err); return NO; }
         e->_airDst = [dst retain];
         if (shared && !(e->_airShare = malloc(sizeof(share)))) mfws_submit();
         if (e->_airShare) {
@@ -13212,7 +13187,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
     }
     if (!mfrp_draw((struct mfrp_pass *)e->_airPass, &st, &dr, err, sizeof(err))) {
         /* not recorded; the pass's earlier draws stand */
-        rv_mirror_free(&mir);
+        pectin_metal_free_mirrors(&mir);
         rv_ws_air_decline(pso, err);
         return NO;
     }
@@ -13225,7 +13200,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
             rv_buf_upload(mir.b[i]);
         }
     }
-    rv_mirror_free(&mir);
+    pectin_metal_free_mirrors(&mir);
     ++e->_airDraws;
     static uint32_t sDraws = 0;
     ++gRvAirStat.draws;

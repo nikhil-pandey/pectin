@@ -1,6 +1,7 @@
 //! Native event messages, recorder and IOSurface ownership. Commands are
 //! private Rust storage. The adapter only lends the list and cursor.
-use super::{List, Object, Ops, free};
+use super::{List, Object, free};
+use crate::objc;
 use crate::recording::{Command, Progress, Resume};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
@@ -48,7 +49,6 @@ const _: () = {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_enqueue(
     list: &mut Commands,
-    ops: &Ops,
     kind: i32,
     object: Object,
     value: u64,
@@ -56,7 +56,7 @@ unsafe extern "C" fn pectin_metal_enqueue(
 ) -> bool {
     list.commands.append(16, || Operation {
         // SAFETY: Take ownership only after reserving the command slot.
-        object: unsafe { (ops.retain)(object) },
+        object: unsafe { objc::retain(object) },
         value,
         kind,
         encoder_kind,
@@ -123,36 +123,35 @@ unsafe extern "C" fn pectin_metal_run(
 }
 
 /// # Safety
-/// Drain one detached, exclusively owned list to completion. Release each
-/// transferred reference before asking for the next one. Supply a separate
-/// writable output slot. The final call frees the list and returns false.
+/// Exclusively surrender this command buffer's pending list at teardown.
 // SAFETY: Unique recording.h entry when destroying a command buffer.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_discard(
-    list: &mut Commands,
-    object: &mut MaybeUninit<Object>,
-) -> bool {
-    if let Some(pending) = list.take_current() {
-        object.write(pending);
-        return true;
+unsafe extern "C" fn pectin_metal_discard(list: *mut Commands) {
+    // SAFETY: Detach before the first release can run an object's destructor.
+    let mut owned = unsafe { list.replace(Commands::default()) };
+    while let Some(pending) = owned.take_current() {
+        // SAFETY: This slot transferred its reference to us exactly once.
+        unsafe { objc::release(pending) };
     }
-    let owned = core::mem::take(list);
     // SAFETY: Only this detached list owns the libSystem allocation or null.
     unsafe { free(owned.commands.items.cast()) };
-    false
+}
+
+// The device already links these CoreFoundation and IOSurface primitives.
+// An IOSurface use count protects the underlying storage independently of
+// the CF object's reference count.
+unsafe extern "C" {
+    fn CFRetain(surface: Object) -> Object;
+    fn CFRelease(surface: Object);
+    fn IOSurfaceIncrementUseCount(surface: Object);
+    fn IOSurfaceDecrementUseCount(surface: Object);
 }
 
 /// # Safety
-/// Lend the private surface list and a live IOSurface or null. Supply
-/// CFRetain and IOSurfaceIncrementUseCount from the device's frameworks.
+/// Lend the private surface list and a live IOSurface or null.
 // SAFETY: Unique recording.h entry during WindowServer encoding.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_hold(
-    list: &mut List,
-    surface: Object,
-    retain: unsafe extern "C" fn(Object) -> Object,
-    increment: unsafe extern "C" fn(Object),
-) -> bool {
+unsafe extern "C" fn pectin_metal_hold(list: &mut List, surface: Object) -> bool {
     if surface.is_null() || list.items().contains(&surface) {
         return true;
     }
@@ -160,8 +159,8 @@ unsafe extern "C" fn pectin_metal_hold(
         // SAFETY: The originating texture or buffer owns the surface
         // until these calls have taken both forms of ownership.
         unsafe {
-            retain(surface);
-            increment(surface);
+            CFRetain(surface);
+            IOSurfaceIncrementUseCount(surface);
         }
         surface
     })
@@ -169,20 +168,16 @@ unsafe extern "C" fn pectin_metal_hold(
 
 /// # Safety
 /// Exclusively surrender the list once the GPU no longer uses the surfaces.
-/// Supply IOSurfaceDecrementUseCount and CFRelease for those same surfaces.
 // SAFETY: Unique recording.h entry for completion and command buffer cleanup.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_release_held(
-    list: &mut List,
-    decrement: unsafe extern "C" fn(Object),
-    release: unsafe extern "C" fn(Object),
-) {
-    let owned = core::mem::take(list);
+unsafe extern "C" fn pectin_metal_release_held(list: *mut List) {
+    // SAFETY: Detach first so the buffer owns no references during CFRelease.
+    let owned = unsafe { list.replace(List::default()) };
     for &surface in owned.items() {
         // SAFETY: Exactly one use and retain per distinct live surface.
         unsafe {
-            decrement(surface);
-            release(surface);
+            IOSurfaceDecrementUseCount(surface);
+            CFRelease(surface);
         }
     }
     // SAFETY: The detached allocation or null belongs only to this list.
