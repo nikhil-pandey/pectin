@@ -1,4 +1,4 @@
-//! Layouts shared with media/hevc/lib/hevcfe.h. The engine embeds Decoder and
+//! Decoder layouts from media/hevc/lib/hevcfe.h at 9d60886b. The engine embeds Decoder and
 //! reads its parameter sets, frame slots and sequence flags directly.
 
 #![forbid(unsafe_code)]
@@ -394,9 +394,11 @@ impl Default for ReferenceSets {
     }
 }
 
-// Matched by tests/hevc/decoder_layout.c. In particular the two nested Rust
-// structs must introduce no extra padding in the caller's flat hfe_decoder.
+// Preserve the offsets from tests/hevc/decoder_layout.c at 9d60886b. The nested Rust
+// structs must introduce no extra padding in the original flat decoder.
 const _: () = {
+    assert!(MAX_SLOTS == 32 && MAX_REFS == 16 && MAX_ACTIVE == 15 && MAX_SEGMENTS == 600);
+    assert!(size_of::<Status>() == 4 && align_of::<Status>() == 4);
     assert!(size_of::<Config>() == 12 && align_of::<Config>() == 4);
     assert!(offset_of!(Config, max_level_idc) == 4);
     assert!(offset_of!(Config, drop_prior_on_cra) == 8);

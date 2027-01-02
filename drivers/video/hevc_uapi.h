@@ -38,7 +38,7 @@ struct mh_open {
     uint32_t frame_bo[MH_MAX_FRAMES];
     uint32_t bitstream_bo[MH_MAX_BITSTREAMS];
 };
-// Same facts as struct hfe_picture, without any address or register value.
+// Same facts as the Rust decoder picture, without any address or register value.
 struct mh_job {
     uint32_t version, session;
     uint32_t bitstream, bitstream_bytes;         // index into bitstream_bo, bytes used

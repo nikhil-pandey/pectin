@@ -30,13 +30,14 @@ expected result. The aggregate checks retain the 35,059 acceptances and 13,619 r
 The [decoder workload](src/decoder_test.rs) checks the original [synthetic headers](src/decoder_test/samples.rs)
 against explicit picture and queue transitions, including all 55 truncated inputs, one-slot retries and both
 overflow points. It checks the [expected command words](src/decoder_test/fifo.rs) after each operation.
-The [command](../../tests/hevc/commands_layout.c) and [decoder](../../tests/hevc/decoder_layout.c) layout
-checks still compile against their respective native headers.
+The [decoder](src/types.rs) and [command records](../hevc-registers/src/abi.rs) retain their size, alignment
+and offset checks. The [kernel service](../driver-hevc/native/service.hpp) checks the four records that still
+cross the driver boundary. The former `hevcfe.h` status strings are captured in the Rust workload.
 
 The [CABAC workload](src/contexts.rs) compares all 491,520 emitted bytes against an
 [independent calculation](src/decoder_test/contexts.rs) using the [HM table](../../media/hevc/lib/cabac.h).
 It covers all 1,536 combinations of slice type, initialization flag and signed quantization parameter.
-On an Apple silicon Mac, `make test-hevc` also verifies the pinned command digest and compares the two headers.
+On an Apple silicon Mac, `make test-hevc` also verifies the pinned command digest.
 Playback, seek and teardown still need [reference board verification](../../docs/rust-retirement.md#hevc).
 
 See `88080788` for the original `media/hevc/lib/{decoder,emit,params,slice}.c` and `internal.h`, the

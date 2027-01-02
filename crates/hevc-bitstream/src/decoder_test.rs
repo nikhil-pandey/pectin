@@ -15,7 +15,7 @@ use samples::sample;
 use std::boxed::Box;
 use std::vec::Vec;
 
-// Preserve the old Rust status table independently of the public header.
+// Preserve the old Rust status table independently of the former header entries.
 fn status_text(status: u32) -> &'static CStr {
     const TEXT: &[&CStr] = &[
         c"OK: accepted",
@@ -51,7 +51,7 @@ fn status_text(status: u32) -> &'static CStr {
 
 fn check_statuses() {
     use Status::*;
-    // The driver-only E_ADDRESS follows the decoder statuses in the header.
+    // The driver-only E_ADDRESS follows the decoder statuses.
     for (code, status) in [
         Ok,
         Skipped,
@@ -83,22 +83,66 @@ fn check_statuses() {
     {
         assert_eq!(status as usize, code);
     }
-    let header = include_str!("../../../media/hevc/lib/hevcfe.h");
-    let mut code = 0;
-    for row in header
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix("X("))
-    {
-        let (name, rest) = row.split_once(", \"").unwrap();
-        let (words, _) = rest.split_once("\")").unwrap();
+    // Name and description pairs from HFE_STATUS_LIST at 9d60886b.
+    let expected = [
+        ("OK", "accepted"),
+        (
+            "SKIPPED",
+            "not decoded by rule: RASL after a random access point, other layer, or NAL without effect",
+        ),
+        ("E_ARGUMENT", "caller error"),
+        ("E_STATE", "call or NAL out of sequence"),
+        (
+            "E_SYNTAX",
+            "truncated or malformed header, or value outside the standard",
+        ),
+        ("E_NEED_IRAP", "waiting for a random access picture"),
+        ("E_NO_PARAMETER_SET", "SPS or PPS not received"),
+        (
+            "E_PARAMETER_CHANGE",
+            "SPS changed inside a coded video sequence",
+        ),
+        ("E_PROFILE", "not Main, Main 10 or Main Still Picture"),
+        ("E_LEVEL", "level above the configured limit"),
+        ("E_CHROMA", "not 4:2:0"),
+        ("E_BIT_DEPTH", "not 8/8 or 10/10 bit"),
+        ("E_SIZE", "picture size outside the decoder range"),
+        ("E_CTB_SIZE", "coding tree block smaller than 16"),
+        ("E_EXTENSION", "range, 3D or screen content extension"),
+        ("E_TILES_AND_WPP", "tiles together with wavefront"),
+        ("E_TILE_COUNT", "more than 20x22 tiles"),
+        (
+            "E_PARTITION",
+            "slice, tile or wavefront partition breaks the standard",
+        ),
+        ("E_SEGMENT_COUNT", "more than 600 slice segments"),
+        ("E_SLICE_MISMATCH", "slices of one picture disagree"),
+        (
+            "E_MISSING_REFERENCE",
+            "a picture needed for prediction is absent",
+        ),
+        (
+            "E_NO_MOTION",
+            "collocated picture has no stored motion vectors",
+        ),
+        (
+            "E_NO_SLOT",
+            "no free frame slot: release one and send the NAL again",
+        ),
+        ("E_FIFO_FULL", "command buffer too small"),
+        (
+            "E_ADDRESS",
+            "buffer misaligned, out of range, too small or overlapping",
+        ),
+    ];
+    assert_eq!(expected.len(), 25);
+    for (code, (name, words)) in expected.into_iter().enumerate() {
         assert_eq!(
-            status_text(code).to_str().unwrap(),
+            status_text(code as u32).to_str().unwrap(),
             std::format!("{name}: {words}")
         );
-        code += 1;
     }
-    assert_eq!(code, 25);
-    assert_eq!(status_text(code), c"unknown status");
+    assert_eq!(status_text(25), c"unknown status");
 }
 
 // Both SPSs carry the same video signal and 1001/30000 timing.

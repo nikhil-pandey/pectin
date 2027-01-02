@@ -1,4 +1,4 @@
-//! Shared layouts from drivers/video/hevcfe.h and media/hevc/lib/hevcfe.h.
+//! Register layouts and the driver records in drivers/video/hevcfe.h.
 
 #![forbid(unsafe_code)]
 
@@ -40,7 +40,17 @@ pub struct Write {
     pub value: u32,
 }
 
-// Matched by the C assertions in tests/hevc/commands_layout.c.
+// The service adapter also checks every layout still crossing its boundary.
+const _: () = {
+    assert!(MAX_SLOTS == 32 && MAX_REFS == 16 && MAX_SIDE == 4096);
+    assert!(PHASE1_WRITES == 6 && PHASE2_WRITES == 80);
+    assert!(size_of::<Status>() == 4 && align_of::<Status>() == 4);
+    assert!(Status::Ok as u32 == 0 && Status::Argument as u32 == 2);
+    assert!(
+        Status::BitDepth as u32 == 11 && Status::Size as u32 == 12 && Status::Address as u32 == 24
+    );
+};
+
 macro_rules! layout {
     ($ty:ty, $size:literal, $align:literal, $($field:ident = $offset:literal),+ $(,)?) => {
         const _: () = {

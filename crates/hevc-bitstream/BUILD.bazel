@@ -96,16 +96,12 @@ rust_test(
         "src/decoder_test/samples.rs",
         "src/pace/tests.rs",
     ],
-    compile_data = [
-        "//media/hevc/lib:cabac.h",
-        "//media/hevc/lib:hevcfe.h",
-    ],
+    compile_data = ["//media/hevc/lib:cabac.h"],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = [
         "//crates/hevc-layout:for_tests",
         "//crates/hevc-registers:for_tests",
-        "//tests/hevc:decoder_layout",
     ],
 )
 

@@ -1,12 +1,4 @@
-load("@rules_cc//cc:cc_library.bzl", "cc_library")
-
 exports_files(
-    ["cabac.h", "hevcfe.h"],
+    ["cabac.h"],
     visibility = ["//crates/hevc-bitstream:__pkg__"],
-)
-
-cc_library(
-    name = "frontend_header",
-    hdrs = ["hevcfe.h"],
-    visibility = ["//tests/hevc:__pkg__"],
 )

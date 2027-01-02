@@ -1,6 +1,6 @@
 // Keep the original client records and the kernel wire layouts checked
 // against kern_ffi.rs, the target SDK and hevc_uapi.h.
-#include "../../media/hevc/src/hevc_uapi.h"
+#include "../../drivers/video/hevc_uapi.h"
 #include <IOKit/IOKitLib.h>
 #include <stddef.h>
 

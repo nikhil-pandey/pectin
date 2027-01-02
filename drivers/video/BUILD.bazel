@@ -1,7 +1,7 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
 cc_library(
-    name = "commands_headers",
-    hdrs = ["hevcfe.h"],
+    name = "kern_header",
+    hdrs = ["hevc_uapi.h"],
     visibility = ["//tests/hevc:__pkg__"],
 )

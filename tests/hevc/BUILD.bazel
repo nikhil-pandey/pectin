@@ -15,24 +15,10 @@ cc_library(
     testonly = True,
     srcs = ["kern_layout.c"],
     visibility = ["//crates/hevc-videotoolbox:__pkg__"],
-    deps = ["//media/hevc/src:kern_header"] + select({
+    deps = ["//drivers/video:kern_header"] + select({
         "@platforms//os:macos": [],
         "//conditions:default": [":iokit_headers"],
     }),
-)
-
-cc_library(
-    name = "decoder_layout",
-    testonly = True,
-    srcs = [
-        "commands_layout.c",
-        "decoder_layout.c",
-    ],
-    visibility = ["//crates/hevc-bitstream:__pkg__"],
-    deps = [
-        "//drivers/video:commands_headers",
-        "//media/hevc/lib:frontend_header",
-    ],
 )
 
 cc_library(

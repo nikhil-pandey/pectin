@@ -1,8 +1,6 @@
 #pragma once
 #include "hevc_uapi.h"
-extern "C" {
 #include "hevcfe.h"
-}
 #include <stddef.h>
 
 namespace pectin::hevc::service {
@@ -93,7 +91,26 @@ static_assert(offsetof(Decode, width) == 0 && offsetof(Decode, height) == 4);
 static_assert(offsetof(Decode, depth) == 8 && offsetof(Decode, frames) == 12);
 static_assert(offsetof(Decode, source) == 16 && offsetof(Decode, fifo) == 24);
 static_assert(HFE_PHASE1_WRITES == 6 && HFE_PHASE2_WRITES == 80);
-static_assert(sizeof(hfe_write) == 8 && alignof(hfe_write) == 4 && offsetof(hfe_write, value) == 4);
+static_assert(HFE_MAX_SIDE == 4096 && HFE_MAX_LUMA == 8912896 && HFE_MIN_IOVA == 0x10000);
+static_assert(HFE_MAX_SLOTS == 32 && HFE_MAX_REFS == 16);
+static_assert(sizeof(hfe_write) == 8 && alignof(hfe_write) == 4);
+static_assert(offsetof(hfe_write, reg) == 0 && offsetof(hfe_write, value) == 4);
+static_assert(sizeof(hfe_sizes) == 44 && alignof(hfe_sizes) == 4);
+static_assert(offsetof(hfe_sizes, columns) == 0 && offsetof(hfe_sizes, column_height) == 4);
+static_assert(offsetof(hfe_sizes, luma_pitch) == 8 && offsetof(hfe_sizes, chroma_offset) == 12);
+static_assert(offsetof(hfe_sizes, output) == 16 && offsetof(hfe_sizes, motion_pitch) == 20);
+static_assert(offsetof(hfe_sizes, motion) == 24 && offsetof(hfe_sizes, prediction) == 28);
+static_assert(offsetof(hfe_sizes, coefficients) == 32 && offsetof(hfe_sizes, fifo) == 36);
+static_assert(offsetof(hfe_sizes, bitstream) == 40);
+static_assert(sizeof(hfe_window) == 16 && alignof(hfe_window) == 8);
+static_assert(offsetof(hfe_window, iova) == 0 && offsetof(hfe_window, size) == 8);
+static_assert(sizeof(hfe_buffers) == 1616 && alignof(hfe_buffers) == 8);
+static_assert(offsetof(hfe_buffers, fifo) == 0 && offsetof(hfe_buffers, bitstream) == 16);
+static_assert(offsetof(hfe_buffers, prediction) == 32 && offsetof(hfe_buffers, coefficients) == 48);
+static_assert(offsetof(hfe_buffers, luma_pitch) == 64 && offsetof(hfe_buffers, chroma_pitch) == 68);
+static_assert(offsetof(hfe_buffers, motion_pitch) == 72 && offsetof(hfe_buffers, slot[0].luma) == 80);
+static_assert(offsetof(hfe_buffers, slot[0].chroma) == 96 && offsetof(hfe_buffers, slot[0].motion) == 112);
+static_assert(offsetof(hfe_buffers, slot[1]) == 128);
 static_assert(sizeof(mh_job) == 124 && alignof(mh_job) == 4);
 static_assert(offsetof(mh_job, version) == 0 && offsetof(mh_job, session) == 4);
 static_assert(offsetof(mh_job, bitstream) == 8 && offsetof(mh_job, bitstream_bytes) == 12);

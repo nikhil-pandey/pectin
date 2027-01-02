@@ -71,7 +71,6 @@ test-graphics:
 
 test-hevc:
 	mkdir -p build/tests/hevc
-	cmp drivers/video/hevcfe.h media/hevc/lib/hevcfe.h
 	bazelisk test --lockfile_mode=error --config=sanitize //crates/hevc-bitstream:unit
 	bazelisk test --lockfile_mode=error --config=release \
 		//crates/hevc-layout:unit //crates/hevc-bitstream:unit \

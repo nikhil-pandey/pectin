@@ -13,12 +13,6 @@ cc_library(
 )
 
 cc_library(
-    name = "kern_header",
-    hdrs = ["hevc_uapi.h"],
-    visibility = ["//tests/hevc:__pkg__"],
-)
-
-cc_library(
     name = "engine_header",
     hdrs = ["engine.h"],
     visibility = ["//tests/hevc:__pkg__"],

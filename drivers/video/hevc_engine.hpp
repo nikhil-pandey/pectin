@@ -1,7 +1,5 @@
 #pragma once
-extern "C" {
 #include "hevcfe.h"
-}
 // The one owner of the HEVC decoder, its interrupt and IOMMU2. Nothing here is
 // reachable from a client. All calls except usable() are serialized by the
 // service: one job, or one isolate(), at a time, on a thread that may sleep.

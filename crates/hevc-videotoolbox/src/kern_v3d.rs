@@ -1,6 +1,6 @@
 //! Decoder method selectors and replies for the V3D user client.
 
-// drivers/gpu/v3d_service.cpp and media/hevc/src/hevc_uapi.h.
+// drivers/gpu/v3d_service.cpp and drivers/video/hevc_uapi.h.
 pub const CREATE_BO: u32 = 2;
 pub const FREE_BO: u32 = 3;
 pub const CACHE_SYNC: u32 = 7;
