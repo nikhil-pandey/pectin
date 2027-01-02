@@ -2,8 +2,13 @@
 //! Clock and stream ownership from drivers/audio/hdmi_audio_bcm2712.cpp at cec6be16.
 #![forbid(unsafe_code)]
 
+use super::dma::{self, Fault, Start};
 use super::packet::Slot;
-use super::{Bank, CONTROL, Playback, Register, Registers, dma};
+use super::{Bank, CONTROL, Link, MODE_ACTIVE, Playback, Register, Registers, Running};
+use crate::format::StreamFormat;
+use crate::sink::LpcmRates;
+use crate::stream::{Plan, Status};
+use crate::transport::{Dma, Ring};
 
 const GATE: Register = Register::new(Bank::Clock, 0x08);
 const MAI_ENABLE: u32 = 1 << 3;
@@ -16,11 +21,38 @@ pub struct Session {
     pub dma_stuck: bool,
 }
 
-#[repr(u32)]
-pub enum Acquire {
-    Ready = 0,
-    LinkChanged = 1,
-    Cancelled = 2,
+#[repr(C)]
+pub struct Request {
+    pub state: u32,
+    pub revision: u32,
+    pub gate_mask: u32,
+    pub config: u32,
+    pub format: StreamFormat,
+    pub physical: u64,
+    pub fifo: u64,
+    pub dreq: u32,
+    pub interrupt: bool,
+}
+
+impl Request {
+    pub fn configure(&self, ring: &Ring, plan: &Plan) -> Dma {
+        ring.configure(plan.iec_rate, plan.word_length, self.format.channels);
+        Dma {
+            physical: self.physical,
+            fifo: self.fifo,
+            request: self.dreq,
+            interrupt: self.interrupt,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Report {
+    pub hotplug: u32,
+    pub scheduler: u32,
+    pub tmds: u32,
+    pub fault: Fault,
 }
 
 #[repr(u32)]
@@ -71,7 +103,7 @@ impl<R: Registers> Playback<'_, R> {
     }
 
     /// Resolve the previous stream before the owner replaces its clock snapshot.
-    pub fn begin(&self, session: &mut Session) -> bool {
+    fn begin(&self, session: &mut Session) -> bool {
         if !self.finish_packet_return(session) {
             return false;
         }
@@ -81,25 +113,93 @@ impl<R: Registers> Playback<'_, R> {
         true
     }
 
-    pub fn acquire(&self, session: &mut Session) -> Acquire {
+    fn acquire(&self, session: &mut Session) -> Result<(), Start> {
         if !self.connected() {
-            return Acquire::LinkChanged;
+            return Err(Start::LinkChanged);
         }
         if !self.enable_clock(session) {
-            return Acquire::Cancelled;
+            return Err(Start::Cancelled);
         }
         let control = self.link.io.read(CONTROL);
         if control & MAI_ENABLE != 0 {
             self.link.io.mai_busy(control);
             self.restore_clock(session);
-            return Acquire::Cancelled;
+            return Err(Start::Cancelled);
         }
         if !self.take_slot(&mut session.slot) {
             self.restore_clock(session);
-            return Acquire::Cancelled;
+            return Err(Start::Cancelled);
         }
         session.owned = true;
-        Acquire::Ready
+        Ok(())
+    }
+
+    /// From hdmi_audio_bcm2712.cpp at 10f145cd. The owner holds the display
+    /// lock and checks stream ownership and DMA buffer validity before entry.
+    /// It logs the outcome before the final generation check or rollback.
+    pub fn launch(
+        &self,
+        session: &mut Session,
+        request: &Request,
+        sink: impl FnOnce() -> LpcmRates,
+        capture: impl FnOnce(Running),
+        prime: impl FnOnce(&Plan) -> bool,
+        report: &mut Report,
+    ) -> Start {
+        if !self.begin(session) {
+            return Start::Cancelled;
+        }
+        if request.state & 3 != 1 {
+            return Start::Sink;
+        }
+        let link = Link {
+            io: self.link.io,
+            state: request.state,
+        };
+        let Some(probe) = link.probe() else {
+            return Start::Cancelled;
+        };
+        if probe.hotplug & 1 == 0 || probe.scheduler & MODE_ACTIVE == 0 {
+            report.hotplug = probe.hotplug;
+            report.scheduler = probe.scheduler;
+            return Start::Inactive;
+        }
+        if !dma::idle(link.io, Some(&mut report.fault)) {
+            return Start::Busy;
+        }
+        if probe.config & super::packet::ENABLE == 0 {
+            return Start::PacketsDisabled;
+        }
+        // Borrow the result in place. Copying the entire plan into another
+        // stack slot pulls in a freestanding memcpy that uses XNU's x18.
+        let planned = probe.mode.plan(sink(), request.format, request.revision);
+        let plan = match &planned {
+            Ok(plan) => plan,
+            Err(Status::Unavailable) => return Start::Unavailable,
+            Err(Status::Clock) => return Start::Clock,
+        };
+        let running = Running {
+            state: request.state,
+            rm: probe.mode.rm,
+            vco: probe.mode.vco,
+            gate_mask: request.gate_mask,
+        };
+        capture(running);
+        let next = Playback::new(link.io, running);
+        if let Err(status) = next.acquire(session) {
+            return status;
+        }
+        if !prime(plan) {
+            return Start::Cancelled;
+        }
+        report.tmds = plan.tmds;
+        next.start(
+            &mut session.slot,
+            plan,
+            request.physical,
+            request.config,
+            &mut report.fault,
+        )
     }
 
     pub fn stop(&self, session: &mut Session, config: u32, transport: bool) -> Stop {

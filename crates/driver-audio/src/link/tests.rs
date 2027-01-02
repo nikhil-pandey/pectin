@@ -5,14 +5,14 @@
 
 mod packet;
 
-use super::dma::{self, Fault, Start};
+use super::dma::{self, Start};
 use super::packet::Slot;
-use super::session::{Acquire, Session, Stop};
+use super::session::{Report, Request, Session, Stop};
 use super::{Bank, Link, Playback, Register, Registers, Running};
 use crate::format::StreamFormat;
 use crate::loan::Loan;
 use crate::sink::LpcmRates;
-use crate::stream::{Plan, Route, dma_route};
+use crate::stream::{Route, dma_route};
 use crate::transport::{Dma, Ring};
 use core::cell::RefCell;
 use std::collections::BTreeMap;
@@ -297,7 +297,14 @@ impl Case {
         );
         assert!(dma::idle(&self.io, None));
         assert_ne!(*self.word(Bank::Hdmi, CONFIG) & ENABLE, 0);
-        self.describe(None);
+        let request = self.request();
+        let dma = Dma {
+            physical: PHYSICAL,
+            fifo: request.fifo,
+            request: self.route.dreq,
+            interrupt: false,
+        };
+        assert!(describe(&self.ring, &mut self.buffer, dma));
     }
 
     fn trial(&mut self) -> &mut Trial {
@@ -331,22 +338,22 @@ impl Case {
         assert_eq!(*self.word(Bank::Hdmi, CONFIG) & SLOT != 0, self.armed);
     }
 
-    fn describe(&mut self, plan: Option<&Plan>) {
-        if let Some(plan) = plan {
-            self.ring.configure(plan.iec_rate, plan.word_length, 2);
-        }
-        let dma = Dma {
+    fn request(&self) -> Request {
+        Request {
+            state: self.io.generation(),
+            revision: self.chip,
+            gate_mask: 8 << self.port,
+            config: self.route.config,
+            format: StreamFormat {
+                hz: self.hz,
+                channels: 2,
+                bits: 16,
+            },
             physical: PHYSICAL,
             fifo: 0x0010_7c72_001c + u64::from(self.port) * 0x20,
-            request: self.route.dreq,
+            dreq: self.route.dreq,
             interrupt: false,
-        };
-        let (samples, descriptor) = self.buffer.split_at_mut(8 * 64 * 192);
-        assert!(self.ring.describe(
-            dma,
-            |words| descriptor.copy_from_slice(&words),
-            |index, word| samples[index] = word,
-        ));
+        }
     }
 
     fn start(&mut self) -> bool {
@@ -358,70 +365,29 @@ impl Case {
     }
 
     fn start_locked(&mut self) -> bool {
-        let state = self.io.generation();
-        if self.session.owned
-            || self.session.dma_stuck
-            || !Playback::new(&self.io, self.running).begin(&mut self.session)
-            || state & 3 != 1
-        {
+        let request = self.request();
+        if self.session.owned || self.session.dma_stuck {
             return false;
         }
-        let link = Link {
-            io: &self.io,
-            state,
-        };
-        let Some(probe) = link.probe() else {
-            return false;
-        };
-        let mut fault = Fault {
-            cs: 0,
-            cb: 0,
-            debug: 0,
-        };
-        if probe.hotplug & 1 == 0
-            || probe.scheduler & 2 == 0
-            || !dma::idle(&self.io, Some(&mut fault))
-            || probe.config & ENABLE == 0
-        {
-            return false;
-        }
-        let sink = LpcmRates {
-            rates: [[0x7f; 3]; 3],
-        };
-        let format = StreamFormat {
-            hz: self.hz,
-            channels: 2,
-            bits: 16,
-        };
-        let Ok(plan) = probe.mode.plan(sink, format, self.chip) else {
-            return false;
-        };
-        self.running = Running {
-            state,
-            rm: probe.mode.rm,
-            vco: probe.mode.vco,
-            gate_mask: 8 << self.port,
-        };
-        let play = Playback::new(&self.io, self.running);
-        if !matches!(play.acquire(&mut self.session), Acquire::Ready) {
-            return false;
-        }
-        self.describe(Some(&plan));
-        let play = Playback::new(&self.io, self.running);
-        if matches!(
-            play.start(
-                &mut self.session.slot,
-                &plan,
-                PHYSICAL,
-                self.route.config,
-                &mut fault
-            ),
-            Start::Active
-        ) && self.io.generation() == state
-        {
+        let result = Playback::new(&self.io, self.running).launch(
+            &mut self.session,
+            &request,
+            || LpcmRates {
+                rates: [[0x7f; 3]; 3],
+            },
+            |running| self.running = running,
+            |plan| {
+                let dma = request.configure(&self.ring, plan);
+                describe(&self.ring, &mut self.buffer, dma)
+            },
+            &mut Report::default(),
+        );
+        if matches!(result, Start::Active) && self.io.generation() == self.running.state {
             return true;
         }
-        play.stop(&mut self.session, self.route.config, false);
+        if self.session.owned {
+            Playback::new(&self.io, self.running).stop(&mut self.session, self.route.config, false);
+        }
         false
     }
 
@@ -444,4 +410,13 @@ impl Case {
         self.io.get_mut().locked = false;
         matches!(result, Stop::Complete | Stop::Pending)
     }
+}
+
+fn describe(ring: &Ring, buffer: &mut [u32], dma: Dma) -> bool {
+    let (samples, descriptor) = buffer.split_at_mut(8 * 64 * 192);
+    ring.describe(
+        dma,
+        |words| descriptor.copy_from_slice(&words),
+        |index, word| samples[index] = word,
+    )
 }

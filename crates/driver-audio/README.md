@@ -32,6 +32,12 @@ The [session](src/link/session.rs) owns the active-low clock gate, packet and DM
 An engine stop may succeed with a pending packet once the transport is down. A failed channel reset
 keeps the ring pinned and blocks restart, even after a later packet retry succeeds.
 
+The driver and [scripted registers](src/link/tests.rs) share the startup sequence from
+`drivers/audio/hdmi_audio_bcm2712.cpp` at `10f145cd`. The session settles a previous loan before probing
+the new sink, captures the new clock before opening the gate, and publishes the silent ring before
+enabling DMA. The native driver supplies the system barrier and reports the result before the final
+generation check or rollback. Rust borrows the plan in place to avoid a copy routine that uses x18.
+
 The freestanding build uses one code generation unit to keep record producers with their callers.
 Splitting them pulled in a compiler copy routine using XNU's reserved x18. Keep the ARM64 object check
 when changing the snapshot layouts or compiler.
@@ -40,8 +46,8 @@ The twelve compile-time cases from the [slot fixture](../../tests/drivers/hdmi_a
 `1c288223` check the MAI control words and channel maps in [format.rs](src/format.rs) and the C0 and D0 DMA requests
 in [stream.rs](src/stream.rs). Rust also checks each six-bit MAI threshold and the DMA4 policy mask.
 The MIT-licensed `drivers/display/mai_positions.hpp` and `drivers/audio/dma4_channel.hpp` supplied the remaining
-native register fields. The nine-word packet layout from `drivers/audio/audio_image.hpp` remains in
-[hdmi_audio_format.hpp](../../drivers/audio/hdmi_audio_format.hpp).
+native register fields. The nine-word packet layout from `drivers/audio/audio_image.hpp` is in
+[stream.rs](src/stream.rs), with a native check on the mapped packet group size.
 
 For each validated mix frame, [sample conversion](src/volume.rs) advances the gain once, writes the PCM buffer
 and returns the HDMI samples in macOS channel order. The [ring writer](src/transport.rs) translates

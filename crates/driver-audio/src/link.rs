@@ -233,7 +233,7 @@ impl<R: Registers> Link<'_, R> {
 
     // The start diagnostic needs both presence words even when HPD is low.
     // Keep a final generation check on each side of the two separate reads.
-    pub fn probe(&self) -> Option<Probe> {
+    fn probe(&self) -> Option<Probe> {
         let [hotplug, scheduler] = self.collect([HOTPLUG, SCHEDULER])?;
         if hotplug & 1 == 0 || scheduler & MODE_ACTIVE == 0 {
             return Some(Probe {

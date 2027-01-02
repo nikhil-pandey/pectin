@@ -6,7 +6,7 @@
 use super::{Bank, Link, PACKET_CONFIG, PACKET_STATUS, Playback, Poll, Register, Registers, Wait};
 use crate::loan::Loan;
 
-const ENABLE: u32 = 1 << 16;
+pub(super) const ENABLE: u32 = 1 << 16;
 const SLOT: u32 = 1 << 4;
 const GROUP: usize = 4;
 type Packet = [u32; 9];

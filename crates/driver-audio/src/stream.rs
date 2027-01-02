@@ -119,11 +119,9 @@ const _: () = {
     assert!(info_frame(2)[0] != 0 && info_frame(6)[0] != 0 && info_frame(8)[0] != 0);
 };
 
-#[repr(u32)]
 pub enum Status {
-    Ready = 0,
-    Unavailable = 1,
-    Clock = 2,
+    Unavailable,
+    Clock,
 }
 
 #[repr(C)]

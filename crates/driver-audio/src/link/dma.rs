@@ -21,6 +21,7 @@ const PROTECTION: u32 = 3 << 8;
 const _: () = assert!(PROTECTION == 0x300);
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Fault {
     pub cs: u32,
     pub cb: u32,
@@ -34,6 +35,13 @@ pub enum Start {
     BeforeMai = 2,
     BeforeDma = 3,
     Timeout = 4,
+    Sink = 5,
+    Inactive = 6,
+    Busy = 7,
+    PacketsDisabled = 8,
+    Unavailable = 9,
+    Clock = 10,
+    LinkChanged = 11,
 }
 
 pub fn idle(io: &impl Registers, report: Option<&mut Fault>) -> bool {
@@ -58,7 +66,7 @@ pub fn idle(io: &impl Registers, report: Option<&mut Fault>) -> bool {
 impl<R: Registers> Playback<'_, R> {
     // The owner has already taken the packet and primed the ring. It logs
     // the result, rechecks the generation on success and rolls back on error.
-    pub fn start(
+    pub(super) fn start(
         &self,
         slot: &mut Slot,
         plan: &Plan,

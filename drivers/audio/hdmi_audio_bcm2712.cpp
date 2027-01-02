@@ -39,7 +39,7 @@ using AudioLocation = pectin::packet::Slot<4, 4>;
 constexpr uint32_t kPacketEnable = pectin::packet::configuration_only_bit;
 static_assert(kPacketEnable == (1u << 16) && AudioLocation::mask == (1u << 4));
 constexpr uint32_t kAudioSlotOffset = AudioLocation::byte_offset;
-static_assert(kAudioSlotOffset == 0x90 && sizeof(AudioInfoFrame) == pectin::packet::group_bytes);
+static_assert(kAudioSlotOffset == 0x90 && pectin::packet::group_bytes == 36);
 
 // Byte offsets and status bits from dma4_channel.hpp (MIT).
 constexpr uint32_t kDmaCs = 0x00, kDmaCb = 0x04, kDmaDebug = 0x0c, kDmaTi = 0x10;
@@ -96,6 +96,7 @@ constexpr LinkIo link_io{
     [](uint32_t control) noexcept {
         vlog("[pectin:audio] start rejected: HDMI%u MAI already enabled, CTL=0x%08x\n", g_sink_port, control);
     },
+    write_barrier,
 };
 
 bool active_link(uint32_t state) noexcept {
@@ -242,10 +243,10 @@ bool irq_active() noexcept { return g_dma_irq_enabled; }
 static uint64_t ring_fifo() noexcept { return kHdAudio + kPorts[g_sink_port].mai_offset + kMaiData; }
 
 // Fill the ring with silence and point the descriptor behind it at the part that these channels use.
-static bool describe_ring(const StreamPlan *plan = nullptr, uint8_t channels = 0) noexcept {
+static bool describe_ring() noexcept {
     auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
     if (!pectin_audio_describe(ring, g_buffer.phys, ring_fifo(), g_dma_request,
-                               g_dma_irq_enabled, plan, channels)) return false;
+                               g_dma_irq_enabled)) return false;
     write_barrier();
     return true;
 }
@@ -260,11 +261,11 @@ bool prepare() noexcept {
     }
     const PortRegisters &port = kPorts[g_sink_port];
     if (!g_hdmi.map(port.hdmi, kAudioCoreBytes) || !g_mai.map(kHdAudio + port.mai_offset, kMaiBytes) ||
-        !g_packet.map(port.packets, kAudioSlotOffset + sizeof(AudioInfoFrame)) ||
+        !g_packet.map(port.packets, kAudioSlotOffset + pectin::packet::group_bytes) ||
         !g_clock.map(kDvpClock, 0x0c) ||
         !g_dma.map(hdmi_dma::registers.address, static_cast<uint32_t>(hdmi_dma::registers.size)) ||
         !g_phy.map(port.phy, kPhyVco + sizeof(uint32_t)) || !g_rm.map(port.rate_manager, kRmOffset + sizeof(uint32_t)) ||
-        !link_ok() || !pectin_audio_dma_idle(&link_io, nullptr) ||
+        !link_ok() || !pectin_audio_dma_idle(&link_io) ||
         (g_hdmi.rd32(kPacketConfig) & kPacketEnable) == 0 ||
         !g_buffer.alloc(kMaxDmaBytes + kDescriptorBytes, kHostPageSize)) return false;
     setup_dma10_irq();
@@ -308,73 +309,55 @@ bool start(const StreamFormat &format) noexcept {
              g_session.owned ? 1u : 0u, g_session.dma_stuck ? 1u : 0u, g_buffer.valid() ? 1u : 0u);
         return false;
     }
-    // Resolve the previous loan before replacing its generation or saved bytes.
-    if (!pectin_audio_begin(&link_io, g_running, &g_session)) return false;
-    if (!sink_ready(sink_state)) {
+    const StartRequest request{sink_state, g_hvs_version, kPorts[g_sink_port].clock_gate, g_dma_config,
+                               format, g_buffer.phys, ring_fifo(), g_dma_request, g_dma_irq_enabled};
+    auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
+    StartReport report{};
+    const auto started = pectin_audio_start(&link_io, &g_running, &g_session, &request, &g_sink_rates, ring, &report);
+    const auto &fault = report.fault;
+    switch (started) {
+    case Start::sink:
         vlog("[pectin:audio] start rejected: HDMI%u sink state=0x%x\n", g_sink_port, sink_state);
-        return false;
-    }
-    Probe probe;
-    if (!pectin_audio_probe(&link_io, sink_state, &probe)) return false;
-    const auto &[hpd, sched, config, mode] = probe;
-    if ((hpd & 1u) == 0 || (sched & pectin::scheduler::mode_active) == 0) {
+        break;
+    case Start::inactive:
         vlog("[pectin:audio] start rejected: inactive HDMI%u link, HPD=0x%08x SCHED=0x%08x\n", g_sink_port,
-             hpd, sched);
-        return false;
-    }
-
-    DmaFault fault{};
-    if (!pectin_audio_dma_idle(&link_io, &fault)) {
+             report.hotplug, report.scheduler);
+        break;
+    case Start::busy:
         vlog("[pectin:audio] start rejected: DMA10 busy or faulted, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n",
              fault.cs, fault.cb, fault.debug);
-        return false;
-    }
-    if ((config & kPacketEnable) == 0) {
+        break;
+    case Start::packets_disabled:
         vlog("[pectin:audio] start rejected: HDMI%u packet RAM disabled\n", g_sink_port);
-        return false;
-    }
-    StreamPlan plan;
-    const auto status = pectin_audio_plan(g_sink_rates, mode, format, g_hvs_version, &plan);
-    if (status == StreamStatus::unavailable) {
+        break;
+    case Start::unavailable:
         vlog("[pectin:audio] start rejected: PCM %u Hz %u ch %u bit unavailable\n",
              format.hz, format.channels, format.bits);
-        return false;
-    }
-    if (status != StreamStatus::ready) {
+        break;
+    case Start::clock:
         vlog("[pectin:audio] start rejected: invalid HDMI%u clock for audio\n", g_sink_port);
-        return false;
-    }
-    g_running = {sink_state, mode.rm, mode.vco, kPorts[g_sink_port].clock_gate};
-    const auto acquired = pectin_audio_acquire(&link_io, g_running, &g_session);
-    if (acquired == Acquire::link_changed) {
+        break;
+    case Start::link_changed:
         vlog("[pectin:audio] start rejected: HDMI%u link or clock changed during probe\n", g_sink_port);
-    }
-    if (acquired != Acquire::ready) return false;
-    if (!describe_ring(&plan, format.channels)) {
-        (void)stop_locked();
-        return false;
-    }
-    const auto started = pectin_audio_start_dma(&link_io, g_running, &g_session.slot, &plan,
-                                                 g_buffer.phys, g_dma_config, &fault);
-    switch (started) {
-    case DmaStart::active:
+        break;
+    case Start::active:
         vlog("[pectin:audio] HDMI%u DMA channel 10 started, PCM=%u Hz %u ch %u bit TMDS=%u Hz\n",
-             g_sink_port, format.hz, format.channels, format.bits, plan.tmds);
+             g_sink_port, format.hz, format.channels, format.bits, report.tmds);
         if (same_stream_link()) return true;
         break;
-    case DmaStart::before_mai:
-    case DmaStart::before_dma:
+    case Start::before_mai:
+    case Start::before_dma:
         vlog("[pectin:audio] start rejected: HDMI%u link or clock changed before %s\n",
-             g_sink_port, started == DmaStart::before_dma ? "DMA" : "MAI setup");
+             g_sink_port, started == Start::before_dma ? "DMA" : "MAI setup");
         break;
-    case DmaStart::timeout:
+    case Start::timeout:
         vlog("[pectin:audio] start rejected: DMA10 did not start, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n",
              fault.cs, fault.cb, fault.debug);
         break;
-    case DmaStart::cancelled:
+    case Start::cancelled:
         break;
     }
-    (void)stop_locked();
+    if (g_session.owned) (void)stop_locked();
     return false;
 }
 

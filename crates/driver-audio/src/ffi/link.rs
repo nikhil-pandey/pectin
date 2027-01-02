@@ -3,10 +3,9 @@
 
 use crate::link::dma::{self, Fault, Start};
 use crate::link::packet::Slot;
-use crate::link::session::{Acquire, Session, Stop};
+use crate::link::session::{Report, Request, Session, Stop};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::sink::LpcmRates;
-use crate::stream::Plan;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
@@ -27,10 +26,11 @@ struct LinkIo {
     delay_us: extern "C" fn(u32),
     restore_timeout: extern "C" fn(u32),
     mai_busy: extern "C" fn(u32),
+    barrier: extern "C" fn(),
 }
 
 const _: () = {
-    assert!(size_of::<LinkIo>() == 120 && align_of::<LinkIo>() == 8);
+    assert!(size_of::<LinkIo>() == 128 && align_of::<LinkIo>() == 8);
     assert!(offset_of!(LinkIo, hdmi) == 0 && offset_of!(LinkIo, mai) == 8);
     assert!(offset_of!(LinkIo, phy) == 16 && offset_of!(LinkIo, rate) == 24);
     assert!(offset_of!(LinkIo, packet) == 32 && offset_of!(LinkIo, dma) == 40);
@@ -38,7 +38,7 @@ const _: () = {
     assert!(offset_of!(LinkIo, valid) == 64 && offset_of!(LinkIo, read) == 72);
     assert!(offset_of!(LinkIo, write) == 80 && offset_of!(LinkIo, sleep_ms) == 88);
     assert!(offset_of!(LinkIo, delay_us) == 96 && offset_of!(LinkIo, restore_timeout) == 104);
-    assert!(offset_of!(LinkIo, mai_busy) == 112);
+    assert!(offset_of!(LinkIo, mai_busy) == 112 && offset_of!(LinkIo, barrier) == 120);
     assert!(size_of::<Fault>() == 12 && align_of::<Fault>() == 4);
     assert!(offset_of!(Fault, cs) == 0 && offset_of!(Fault, cb) == 4);
     assert!(offset_of!(Fault, debug) == 8);
@@ -46,7 +46,16 @@ const _: () = {
     assert!(size_of::<Running>() == 16 && align_of::<Running>() == 4);
     assert!(offset_of!(Running, state) == 0 && offset_of!(Running, rm) == 4);
     assert!(offset_of!(Running, vco) == 8 && offset_of!(Running, gate_mask) == 12);
-    assert!(size_of::<Acquire>() == 4 && size_of::<Stop>() == 4);
+    assert!(size_of::<Stop>() == 4);
+    assert!(size_of::<Request>() == 48 && align_of::<Request>() == 8);
+    assert!(offset_of!(Request, state) == 0 && offset_of!(Request, revision) == 4);
+    assert!(offset_of!(Request, gate_mask) == 8 && offset_of!(Request, config) == 12);
+    assert!(offset_of!(Request, format) == 16 && offset_of!(Request, physical) == 24);
+    assert!(offset_of!(Request, fifo) == 32 && offset_of!(Request, dreq) == 40);
+    assert!(offset_of!(Request, interrupt) == 44);
+    assert!(size_of::<Report>() == 24 && align_of::<Report>() == 4);
+    assert!(offset_of!(Report, hotplug) == 0 && offset_of!(Report, scheduler) == 4);
+    assert!(offset_of!(Report, tmds) == 8 && offset_of!(Report, fault) == 12);
     assert!(size_of::<Session>() == 88 && align_of::<Session>() == 4);
     assert!(offset_of!(Session, slot) == 0 && offset_of!(Session, owned) == 84);
     assert!(offset_of!(Session, ungated) == 85 && offset_of!(Session, dma_stuck) == 86);
@@ -156,23 +165,6 @@ unsafe extern "C" fn pectin_audio_offered_rates(
 }
 
 /// # Safety
-/// Lend the live HDMI, PHY and rate manager mappings under the display lock
-/// and a disjoint output. Read the result only on success.
-// SAFETY: start supplies a private probe and checks presence before using its mode.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_probe(
-    io: &LinkIo,
-    state: u32,
-    out: &mut MaybeUninit<Probe>,
-) -> bool {
-    let Some(probe) = (Link { io, state }).probe() else {
-        return false;
-    };
-    out.write(probe);
-    true
-}
-
-/// # Safety
 /// Keep the active stream's MAI and HDMI regions mapped and lend five
 /// separate writable words. Only success initializes the output.
 // SAFETY: Transport diagnostics use a private snapshot of the active link.
@@ -190,12 +182,11 @@ unsafe extern "C" fn pectin_audio_fault(
 }
 
 /// # Safety
-/// Retain the DMA10 mapping and callbacks, and exclusively lend an initialized
-/// fault record for a diagnostic probe or pass null for a quiet probe.
-// SAFETY: prepare and start retain the channel until the read completes.
+/// Retain the DMA10 mapping and callbacks for a quiet preflight probe.
+// SAFETY: prepare retains the channel until the read completes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_dma_idle(io: &LinkIo, report: Option<&mut Fault>) -> bool {
-    dma::idle(io, report)
+unsafe extern "C" fn pectin_audio_dma_idle(io: &LinkIo) -> bool {
+    dma::idle(io, None)
 }
 
 /// # Safety
@@ -207,47 +198,49 @@ unsafe extern "C" fn pectin_audio_dma_frame(io: &LinkIo, base: u64) -> u32 {
 }
 
 /// # Safety
-/// Exclusively lend the initialized session under the display lock. Keep all
-/// mappings live. No callback may access the session until this call returns.
-// SAFETY: The caller supplies the previous stream's clock and generation.
+/// Hold the display lock and exclusively lend initialized session and report
+/// records. Keep the request, sink rates and previous running snapshot
+/// readable, and lend storage to replace that snapshot before acquisition.
+/// Keep all mappings live and disjoint. The ring must provide
+/// MAX_BYTES plus 32 aligned descriptor bytes, with no competing writers.
+/// The caller serializes stream changes. Callbacks can observe the running
+/// generation but must not touch the session, report or ring.
+// SAFETY: The owner has checked buffer validity and excluded another stream.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_begin(
+unsafe extern "C" fn pectin_audio_start(
     io: &LinkIo,
-    previous: Running,
+    running: *mut Running,
     session: &mut Session,
-) -> bool {
-    Playback::new(io, previous).begin(session)
-}
-
-/// # Safety
-/// Exclusively lend the initialized session under the display lock, retaining
-/// all mappings and callbacks. Callbacks must leave the session untouched.
-// SAFETY: The owner has already resolved the previous loan.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_acquire(
-    io: &LinkIo,
-    running: Running,
-    session: &mut Session,
-) -> Acquire {
-    Playback::new(io, running).acquire(session)
-}
-
-/// # Safety
-/// Hold the display lock, keep the initialized plan readable, the banks mapped
-/// and the described ring pinned. Lend the initialized slot and fault record
-/// exclusively throughout this operation, including in all callbacks.
-// SAFETY: The caller owns the suspended slot and has published the descriptor.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_start_dma(
-    io: &LinkIo,
-    running: Running,
-    slot: &mut Slot,
-    plan: &Plan,
-    physical: u64,
-    config: u32,
-    report: &mut Fault,
+    request: &Request,
+    rates: *const LpcmRates,
+    ring: *mut u32,
+    report: &mut Report,
 ) -> Start {
-    Playback::new(io, running).start(slot, plan, physical, config, report)
+    // SAFETY: Copy the previous stream before any callback. Keep no borrow
+    // across register access because native notifications can inspect it.
+    let previous = unsafe { running.read() };
+    Playback::new(io, previous).launch(
+        session,
+        request,
+        || {
+            // SAFETY: Read the locked sink only after a successful probe.
+            unsafe { rates.read() }
+        },
+        |current| {
+            // SAFETY: Publish at the original handoff, before acquiring the gate.
+            unsafe { running.write(current) };
+        },
+        |plan| {
+            let dma = request.configure(&super::RING, plan);
+            // SAFETY: The newly acquired stream owns the full pinned mapping.
+            if !unsafe { super::describe(ring, dma) } {
+                return false;
+            }
+            (io.barrier)();
+            true
+        },
+        report,
+    )
 }
 
 /// # Safety

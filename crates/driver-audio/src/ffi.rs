@@ -13,7 +13,7 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use crate::format::{self, AudioFormat, Available, SampleRate, StreamFormat, StreamWords};
 
 use crate::sink::{self, LpcmRates};
-use crate::stream::{self, Mode, Plan, Route, Status};
+use crate::stream::{self, Mode, Plan, Route};
 use crate::transport::{self, Dma, Progress, Ring, WatchdogSample};
 use crate::volume;
 
@@ -211,26 +211,6 @@ pub extern "C" fn pectin_audio_default_format(sink: LpcmRates) -> StreamFormat {
     format::default_format(sink)
 }
 
-/// # Safety
-/// Supply exclusive, aligned storage for a plan. Read the plan only on success.
-// SAFETY: start lends its local plan and retains all register and DMA ownership.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_plan(
-    sink: LpcmRates,
-    mode: Mode,
-    stream: StreamFormat,
-    revision: u32,
-    out: &mut MaybeUninit<Plan>,
-) -> Status {
-    match mode.plan(sink, stream, revision) {
-        Ok(plan) => {
-            out.write(plan);
-            Status::Ready
-        }
-        Err(status) => status,
-    }
-}
-
 // SAFETY: Only the port number, HVS revision and firmware DMA word cross the ABI.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_audio_dma_route(port: u32, revision: u32, request: u32) -> Route {
@@ -242,7 +222,6 @@ static RING: Ring = Ring::new();
 /// # Safety
 /// Lend the idle, aligned mapping of MAX_BYTES followed by a 32-byte
 /// descriptor. The mapping must be writable and exclusive until return.
-/// Supply the validated plan and channel count at start, or null at prepare.
 // SAFETY: The driver owns the pinned ring and orders all writes before enabling DMA.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_describe(
@@ -251,18 +230,21 @@ pub unsafe extern "C" fn pectin_audio_describe(
     fifo: u64,
     request: u32,
     interrupt: bool,
-    plan: Option<&Plan>,
-    channels: u8,
 ) -> bool {
-    if let Some(plan) = plan {
-        RING.configure(plan.iec_rate, plan.word_length, channels);
-    }
     let dma = Dma {
         physical,
         fifo,
         request,
         interrupt,
     };
+    // SAFETY: The caller retains the exclusive descriptor and ring mapping.
+    unsafe { describe(base, dma) }
+}
+
+/// # Safety
+/// Supply the exclusive, aligned mapping of MAX_BYTES plus a 32-byte
+/// descriptor. The caller completes the writes with a system barrier.
+unsafe fn describe(base: *mut u32, dma: Dma) -> bool {
     RING.describe(
         dma,
         |words| {
