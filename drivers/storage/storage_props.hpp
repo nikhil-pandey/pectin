@@ -12,6 +12,33 @@
 
 namespace pectin::storage_props {
 
+// The Rust IOBlockStorageDevice methods use the verified 26B131 table.
+static_assert(kpi::kVtableSlotsIOBlockStorageDevice == 326);
+static_assert(kpi::kSlotBlkDoEjectMedia == 272);
+static_assert(kpi::kSlotBlkDoFormatMedia == 273);
+static_assert(kpi::kSlotBlkDoGetFormatCapacities == 274);
+static_assert(kpi::kSlotBlkDoLockUnlockMedia == 275);
+static_assert(kpi::kSlotBlkDoSynchronizeCache == 276);
+static_assert(kpi::kSlotBlkGetVendorString == 277);
+static_assert(kpi::kSlotBlkGetProductString == 278);
+static_assert(kpi::kSlotBlkGetRevisionString == 279);
+static_assert(kpi::kSlotBlkGetAdditionalInfo == 280);
+static_assert(kpi::kSlotBlkReportBlockSize == 281);
+static_assert(kpi::kSlotBlkReportEjectability == 282);
+static_assert(kpi::kSlotBlkReportLockability == 283);
+static_assert(kpi::kSlotBlkReportMaxValidBlock == 284);
+static_assert(kpi::kSlotBlkReportMediaState == 285);
+static_assert(kpi::kSlotBlkReportPollRequirements == 286);
+static_assert(kpi::kSlotBlkReportRemovability == 287);
+static_assert(kpi::kSlotBlkReportWriteProtection == 288);
+static_assert(kpi::kSlotBlkGetWriteCacheState == 289);
+static_assert(kpi::kSlotBlkSetWriteCacheState == 290);
+static_assert(kpi::kSlotBlkDoAsyncReadWrite == 291);
+static_assert(kpi::kSlotBlkDoSynchronize == 296);
+
+// kernel-iokit reads this slot directly from each descriptor.
+static_assert(kpi::kSlotMdGetPhysicalSegment == 43);
+
 struct Characteristics {
     const char *vendor;        /* "Vendor Name" (Device Characteristics) */
     const char *product;       /* "Product Name" */

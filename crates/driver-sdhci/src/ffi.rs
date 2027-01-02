@@ -10,6 +10,7 @@ mod command;
 mod engine;
 mod inspect;
 mod io;
+mod media;
 mod retry;
 mod start;
 

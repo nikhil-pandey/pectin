@@ -20,9 +20,6 @@ namespace pectin::nvme {
 
 namespace {
 
-// kernel-iokit reads this slot directly from each descriptor.
-static_assert(kpi::kSlotMdGetPhysicalSegment == 43);
-
 extern "C" uint32_t kpi_OSMetaClass_getClassSize(const OSMetaClass *);
 extern "C" void kpi_IOService_detach(IOService *, IOService *);
 
@@ -1067,30 +1064,6 @@ void prov_systemWillShutdown(void *self, uint32_t specifier) noexcept {
     }
     kpi_IOService_systemWillShutdown(static_cast<IOService *>(self), specifier);
 }
-
-// The Rust IOBlockStorageDevice methods use the verified 26B131 table.
-static_assert(kpi::kVtableSlotsIOBlockStorageDevice == 326);
-static_assert(kpi::kSlotBlkDoEjectMedia == 272);
-static_assert(kpi::kSlotBlkDoFormatMedia == 273);
-static_assert(kpi::kSlotBlkDoGetFormatCapacities == 274);
-static_assert(kpi::kSlotBlkDoLockUnlockMedia == 275);
-static_assert(kpi::kSlotBlkDoSynchronizeCache == 276);
-static_assert(kpi::kSlotBlkGetVendorString == 277);
-static_assert(kpi::kSlotBlkGetProductString == 278);
-static_assert(kpi::kSlotBlkGetRevisionString == 279);
-static_assert(kpi::kSlotBlkGetAdditionalInfo == 280);
-static_assert(kpi::kSlotBlkReportBlockSize == 281);
-static_assert(kpi::kSlotBlkReportEjectability == 282);
-static_assert(kpi::kSlotBlkReportLockability == 283);
-static_assert(kpi::kSlotBlkReportMaxValidBlock == 284);
-static_assert(kpi::kSlotBlkReportMediaState == 285);
-static_assert(kpi::kSlotBlkReportPollRequirements == 286);
-static_assert(kpi::kSlotBlkReportRemovability == 287);
-static_assert(kpi::kSlotBlkReportWriteProtection == 288);
-static_assert(kpi::kSlotBlkGetWriteCacheState == 289);
-static_assert(kpi::kSlotBlkSetWriteCacheState == 290);
-static_assert(kpi::kSlotBlkDoAsyncReadWrite == 291);
-static_assert(kpi::kSlotBlkDoSynchronize == 296);
 
 const protocol::MediaSource media_source{
     []() noexcept -> protocol::MediaController {

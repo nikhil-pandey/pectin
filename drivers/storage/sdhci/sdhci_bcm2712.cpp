@@ -33,9 +33,6 @@ namespace pectin::sdhci {
 
 namespace {
 
-// kernel-iokit reads this slot directly from each descriptor.
-static_assert(kpi::kSlotMdGetPhysicalSegment == 43);
-
 inline constexpr uint64_t kSdhciPhys       = 0x1000fff000ULL;
 inline constexpr uint64_t kGioAonPhys      = aon_gpio::kPhys;
 inline constexpr uint64_t kBlockSize = card::sector;
@@ -142,7 +139,9 @@ struct CardIdentity {
     char transport[48];
 };
 inline constexpr size_t kCardIdentityOffset = kCardGenOffset - sizeof(CardIdentity);
-static_assert(kCardIdentityOffset >= 0x100u);
+static_assert(kCardIdentityOffset == 0x1b6u && kCardGenOffset == 0x1f0u);
+static_assert(offsetof(CardIdentity, revision) == 6 && offsetof(CardIdentity, transport) == 10);
+static_assert(kBlockSize == 512);
 
 struct Controller {
     MmioRegion mmio;
@@ -927,118 +926,25 @@ const OSMetaClass *mc_getMetaClass(const void *) noexcept { return g_meta.as_met
 OSObject *mc_alloc(const OSMetaClass *) noexcept { return nullptr; }
 void dtor_noop(void *) noexcept {}
 
-IOReturn blk_doEjectMedia(void *self) noexcept {
-    if (g_ctl.is_root_card) return kIOReturnUnsupported;
-    if (!g_ctl.lock) return kIOReturnOffline;
-    kpi_IOLockLock(g_ctl.lock);
-    const bool active = is_active_instance(self);
-    if (active) {
-        __atomic_store_n(&g_ctl.ejected, true, __ATOMIC_RELEASE);
-        __atomic_store_n(&g_ctl.online, false, __ATOMIC_RELEASE);
-        pectin_sdhci_power_off(&kStartOps);
-    }
-    kpi_IOLockUnlock(g_ctl.lock);
-    if (active) {
-        update_slot_card_properties(false);
-        klog("[pectin:sd] Ejected SD card -> slot powered off (safe to remove)\n");
-    }
-    return kIOReturnSuccess;
-}
-IOReturn blk_doFormatMedia(void *, uint64_t) noexcept { return kIOReturnUnsupported; }
-
-uint32_t blk_doGetFormatCapacities(const void *self, uint64_t *capacities, uint32_t max_count) noexcept {
-    if (!is_active_instance(self)) return 0u;
-    if (capacities && max_count >= 1u) capacities[0] = g_ctl.capacity_bytes;
-    return 1u;
-}
-
-IOReturn blk_doLockUnlockMedia(void *, bool) noexcept { return kIOReturnUnsupported; }
-IOReturn blk_doSynchronizeCache(void *self) noexcept {
-    if (!is_active_instance(self) || !__atomic_load_n(&g_ctl.online, __ATOMIC_ACQUIRE)) {
-        return kIOReturnNotReady;
-    }
-    return kIOReturnSuccess;
-}
-IOReturn blk_doSynchronize(void *self, uint64_t, uint64_t, uint32_t) noexcept {
-    return blk_doSynchronizeCache(self);
-}
-
-char *blk_getVendorString(void *) noexcept {
-    static char s[] = "";
-    return s;
-}
-char *blk_getProductString(void *self) noexcept {
-    return instance_identity(self).name;
-}
-char *blk_getRevisionString(void *self) noexcept {
-    return instance_identity(self).revision;
-}
-char *blk_getAdditionalInfo(void *self) noexcept {
-    return instance_identity(self).transport;
-}
-
-IOReturn blk_reportBlockSize(void *, uint64_t *out) noexcept {
-    if (!out) return kIOReturnBadArgument;
-    *out = kBlockSize;
-    return kIOReturnSuccess;
-}
-
-IOReturn blk_reportMaxValidBlock(void *self, uint64_t *out) noexcept {
-    if (!out) return kIOReturnBadArgument;
-    if (!is_active_instance(self) || g_ctl.block_count == 0u) {
-        *out = 0ULL;
-        return kIOReturnOffline;
-    }
-    *out = g_ctl.block_count - 1ULL;
-    return kIOReturnSuccess;
-}
-
-IOReturn blk_reportMediaState(void *self, bool *media_present, bool *changed_state) noexcept {
-    const bool present = is_active_instance(self) &&
-                         __atomic_load_n(&g_ctl.online, __ATOMIC_ACQUIRE) &&
-                         !__atomic_load_n(&g_ctl.ejected, __ATOMIC_ACQUIRE);
-    if (media_present) *media_present = present;
-    if (changed_state) *changed_state = false;
-    return kIOReturnSuccess;
-}
-
-IOReturn blk_reportEjectability(void *, bool *out) noexcept {
-    if (!out) return kIOReturnBadArgument;
-    *out = !g_ctl.is_root_card;
-    return kIOReturnSuccess;
-}
-
-IOReturn blk_reportLockability(void *, bool *out) noexcept {
-    if (!out) return kIOReturnBadArgument;
-    *out = false;
-    return kIOReturnSuccess;
-}
-
-IOReturn blk_reportPollRequirements(void *, bool *poll_req, bool *poll_exp) noexcept {
-    if (poll_req) *poll_req = false;
-    if (poll_exp) *poll_exp = false;
-    return kIOReturnSuccess;
-}
-
-IOReturn blk_reportRemovability(void *, bool *out) noexcept {
-    if (!out) return kIOReturnBadArgument;
-    *out = !g_ctl.is_root_card;
-    return kIOReturnSuccess;
-}
-
-IOReturn blk_reportWriteProtection(void *, bool *out) noexcept {
-    if (!out) return kIOReturnBadArgument;
-    *out = g_ctl.read_only;
-    return kIOReturnSuccess;
-}
-
-IOReturn blk_getWriteCacheState(void *, bool *out) noexcept {
-    if (!out) return kIOReturnBadArgument;
-    *out = false;
-    return kIOReturnSuccess;
-}
-
-IOReturn blk_setWriteCacheState(void *, bool) noexcept { return kIOReturnUnsupported; }
+const MediaSource media_source{
+    &g_ctl.active_gen, &g_ctl.online, &g_ctl.ejected, &kStartOps,
+    []() noexcept { return g_ctl.is_root_card; },
+    []() noexcept { return g_ctl.read_only; },
+    []() noexcept { return g_ctl.capacity_bytes; },
+    []() noexcept { return g_ctl.block_count; },
+    []() noexcept {
+        if (!g_ctl.lock) return false;
+        kpi_IOLockLock(g_ctl.lock);
+        return true;
+    },
+    [](bool active) noexcept {
+        kpi_IOLockUnlock(g_ctl.lock);
+        if (active) {
+            update_slot_card_properties(false);
+            klog("[pectin:sd] Ejected SD card -> slot powered off (safe to remove)\n");
+        }
+    },
+};
 
 IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t block, uint64_t count,
                               IOStorageAttributes *, IOStorageCompletion *completion) noexcept {
@@ -1178,27 +1084,8 @@ static bool ensure_meta() noexcept {
     set_vslot(g_vptr, kpi::kSlotDtorD1, dtor_noop);
     set_vslot(g_vptr, kpi::kSlotDtorD0, dtor_noop);
     set_vslot(g_vptr, kpi::kSlotGetMetaClass, mc_getMetaClass);
-    set_vslot(g_vptr, kpi::kSlotBlkDoEjectMedia, blk_doEjectMedia);
-    set_vslot(g_vptr, kpi::kSlotBlkDoFormatMedia, blk_doFormatMedia);
-    set_vslot(g_vptr, kpi::kSlotBlkDoGetFormatCapacities, blk_doGetFormatCapacities);
-    set_vslot(g_vptr, kpi::kSlotBlkDoLockUnlockMedia, blk_doLockUnlockMedia);
-    set_vslot(g_vptr, kpi::kSlotBlkDoSynchronizeCache, blk_doSynchronizeCache);
-    set_vslot(g_vptr, kpi::kSlotBlkGetVendorString, blk_getVendorString);
-    set_vslot(g_vptr, kpi::kSlotBlkGetProductString, blk_getProductString);
-    set_vslot(g_vptr, kpi::kSlotBlkGetRevisionString, blk_getRevisionString);
-    set_vslot(g_vptr, kpi::kSlotBlkGetAdditionalInfo, blk_getAdditionalInfo);
-    set_vslot(g_vptr, kpi::kSlotBlkReportBlockSize, blk_reportBlockSize);
-    set_vslot(g_vptr, kpi::kSlotBlkReportEjectability, blk_reportEjectability);
-    set_vslot(g_vptr, kpi::kSlotBlkReportLockability, blk_reportLockability);
-    set_vslot(g_vptr, kpi::kSlotBlkReportMaxValidBlock, blk_reportMaxValidBlock);
-    set_vslot(g_vptr, kpi::kSlotBlkReportMediaState, blk_reportMediaState);
-    set_vslot(g_vptr, kpi::kSlotBlkReportPollRequirements, blk_reportPollRequirements);
-    set_vslot(g_vptr, kpi::kSlotBlkReportRemovability, blk_reportRemovability);
-    set_vslot(g_vptr, kpi::kSlotBlkReportWriteProtection, blk_reportWriteProtection);
-    set_vslot(g_vptr, kpi::kSlotBlkGetWriteCacheState, blk_getWriteCacheState);
-    set_vslot(g_vptr, kpi::kSlotBlkSetWriteCacheState, blk_setWriteCacheState);
+    pectin_sdhci_install_media(g_vptr, &media_source);
     set_vslot(g_vptr, kpi::kSlotBlkDoAsyncReadWrite, blk_doAsyncReadWrite);
-    set_vslot(g_vptr, kpi::kSlotBlkDoSynchronize, blk_doSynchronize);
     g_meta_ready = true;
     return true;
 }

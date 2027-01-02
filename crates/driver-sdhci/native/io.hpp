@@ -4,6 +4,27 @@
 
 namespace pectin::sdhci {
 
+struct MediaSource {
+    uint32_t *active;
+    bool *online, *ejected;
+    const StartOps *start;
+    bool (*root)() noexcept;
+    bool (*read_only)() noexcept;
+    uint64_t (*capacity)() noexcept;
+    uint64_t (*blocks)() noexcept;
+    bool (*lock)() noexcept;
+    void (*unlock)(bool active) noexcept;
+};
+
+static_assert(sizeof(MediaSource) == 80 && alignof(MediaSource) == 8);
+static_assert(offsetof(MediaSource, active) == 0 && offsetof(MediaSource, online) == 8);
+static_assert(offsetof(MediaSource, ejected) == 16 && offsetof(MediaSource, start) == 24);
+static_assert(offsetof(MediaSource, root) == 32 && offsetof(MediaSource, read_only) == 40);
+static_assert(offsetof(MediaSource, capacity) == 48 && offsetof(MediaSource, blocks) == 56);
+static_assert(offsetof(MediaSource, lock) == 64 && offsetof(MediaSource, unlock) == 72);
+
+extern "C" void pectin_sdhci_install_media(uint64_t *methods, const MediaSource *source) noexcept;
+
 // The owner retains the mapping, descriptor and controller lock until return.
 // Raw requests have no DMA mapping and supply no descriptor.
 struct Io {

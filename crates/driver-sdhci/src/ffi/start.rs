@@ -81,7 +81,7 @@ impl Ops {
         gpio.write_data(RAILS, io | supply);
     }
 
-    fn power_off(&self) {
+    pub(super) fn power_off(&self) {
         // SAFETY: The slot owner gates the clock and clears both host controls
         // before relinquishing the rails. An unmapped controller does neither.
         if unsafe { (self.disable_slot)() } {
@@ -93,7 +93,7 @@ impl Ops {
 /// # Safety
 /// Call with exclusive slot ownership or before publication. Keep the host
 /// and AON mappings, lock slot and non-throwing callbacks live through return.
-// SAFETY: Native eject, initial discovery and removal use the same shutdown.
+// SAFETY: Native initial discovery and removal use the same shutdown.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_sdhci_power_off(ops: &Ops) {
     ops.power_off();

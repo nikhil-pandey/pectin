@@ -1,5 +1,11 @@
 # Pectin SDHCI
 
+The [block service](src/ffi/media.rs) installs the card reports and ejection methods on the
+IOBlockStorageDevice table. Each instance owns its identity strings, even after termination. The
+generation check keeps an old service from ejecting a replacement card. A live card reports one
+format even for a capacity count query with no output. Ejection powers down the slot under its
+lock and the native owner updates registry properties after releasing the lock.
+
 The [controller](../../drivers/storage/sdhci/sdhci_bcm2712.cpp) waits for a card-detect interrupt or poll
 timeout. [Hotplug detection](src/card.rs) waits 150 ms after an insertion, then checks five samples 5 ms
 apart. Removal needs three independent absence readings 10 ms apart. An unavailable GPIO cannot confirm
