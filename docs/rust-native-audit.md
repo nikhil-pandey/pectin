@@ -30,6 +30,21 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Texture instructions and render tickets
+
+[Sampler primitives](../crates/graphics-compiler/src/sampling_nir/primitives.rs) replace the 98-operation
+table. AIR and the compiler share the [texture instruction](../crates/graphics-air/src/nir/texture.rs).
+[Rust lowering](../crates/graphics-compiler/src/sampling_nir/lower/intrinsic.rs) consumes checked Mesa
+tags and inline functions from the target headers. The texture, coarsening, variant and attribute
+fixtures linked with Mesa and LLVM. Both Darwin architectures compiled the production and diagnostic
+selectors. The existing Mesa notices include the generated index helpers.
+
+[Attachment handling](../crates/graphics-layout/src/transfer.rs) and [pass records](../crates/graphics-compiler/src/pass_ffi/record.rs)
+serve the late store, split and mip paths. [Tickets](../crates/graphics-compiler/src/pass_ffi/pending/tickets.rs)
+publish an outstanding reference before exposing a slot and retire it after reporting failure. The
+pending wait, idle and drain exports and completion callback table are gone. Both Darwin architectures
+linked production, depth, mip, shared and MFCS configurations. No render workload ran.
+
 ## Compositor, AIR and render submissions
 
 At `6f4d644b` the [compositor](../crates/graphics-compositor/src/color_nir.rs) removed the 94-entry operation
@@ -878,7 +893,7 @@ both the remaining decisions and the native code that applies decisions already 
 | [Compute](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) → [graphics-compiler](../crates/graphics-compiler/src/) | 85 | `rp_last_kr` through `mfcs_dispatch`. Review `scan_template`, `lower_instr`, `cs_bind_unit` and failure handling in `cs_finish_step`. Preserve callback order, live shadow references and resource masks. Rust already plans dispatch boxes and variants. |
 | Render pipelines in the same file | 94 | `rp_lower_base_vertex` through `rp_predict_key`. Review `rp_validate_inputs`, `rp_restore_template`, `rp_compile_worker` and `rp_enqueue`. Move decisions on copied inputs. Keep Mesa mutations, pthread locks, wakeups and reference releases ordered around Rust scheduling. |
 | Render passes in the same file | 122 | `rp_window_server` through `mfrp_pass_end_mip`. Inspect `rp_pool_get`, `shadow_acquire_step`, `rp_submit_async`, `rp_draw_step` and `rp_cover_draw`. Preserve submission receipts, store marks on failure, copy completion and the distinction between uploaded and live vertex data. |
-| Compiler headers used by `mfcs.c`, excluding shared AIR and V3D | 63 | [Coarsening](../graphics/compiler/mfcs_coarsen.h) (35), [hoisting](../graphics/compiler/mfcs_hoist.h) (9), [imageblocks](https://github.com/nikhil-pandey/pectin/blob/ebfacc236c6a00dcb442e0adf6eda501c1d5ed2f/graphics/compiler/mfcs_imageblock.h) (3), [sampling](../graphics/compiler/mfcs_sample.h) (12) and [TMU](../graphics/compiler/mfcs_tmu.h) (4) expose Mesa operations. Check whether `wg_kind`, `ib_detail` and `texture_op` can return classifications by value. Keep private graph handles in callbacks. |
+| Compiler headers used by `mfcs.c`, excluding shared AIR and V3D | 63 | [Coarsening](../graphics/compiler/mfcs_coarsen.h) (35), [hoisting](../graphics/compiler/mfcs_hoist.h) (9), [imageblocks](https://github.com/nikhil-pandey/pectin/blob/ebfacc236c6a00dcb442e0adf6eda501c1d5ed2f/graphics/compiler/mfcs_imageblock.h) (3), [sampling](https://github.com/nikhil-pandey/pectin/blob/f4c2102241bc7b5ffa1d71e93749c5acb64bc16b/graphics/compiler/mfcs_sample.h) (12) and [TMU](https://github.com/nikhil-pandey/pectin/blob/f4c2102241bc7b5ffa1d71e93749c5acb64bc16b/graphics/compiler/mfcs_tmu.h) (4) expose Mesa operations. Check whether `wg_kind`, `ib_detail` and `texture_op` can return classifications by value. Keep private graph handles in callbacks. |
 | Other `mfcs.c` headers | 10 | [Dispatch](../graphics/compiler/mfcs_dispatch.h) (2), [render](../graphics/compiler/mfcs_render.h) (3), [fetch](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/graphics/compiler/texel_fetch.h) (1) and [access](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/graphics/compiler/texture_access.h) (4). `base_copy_only` must read only active handles. Keep `cs_decay` under the existing compiler flags until slice traces match each architecture’s original rounding. ARM64 can fuse the multiply-add. Intel rounds twice. |
 
 The remaining eight selected compiler definitions are in [bc67.h](../graphics/compiler/bc67.h). Both Metal and the

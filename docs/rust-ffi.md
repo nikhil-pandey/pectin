@@ -5,6 +5,23 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Reporters and USB storage](rust-migration.md#gpu-and-cpu-reporting-storage-and-render-tickets).**
+At `e6bd98c5` the 26 pairs shared 525 names. The kernel adds the log trampoline and HDMI IRQ entry.
+Both synthetic modes built 38 native sources and selected 482 project functions, no data, two registration
+wrappers and 1,098 branch sites. Eight of 71 literal callback roots reach only the logger. The cooling
+worker now calls the [GPU reporter](../crates/driver-gpu/src/report.rs) directly.
+
+In the optimized scan, `pectin_storage_usb_open` shares a record with six storage operations. The
+[caller](../kernel/runtime/nvstore_ean.cpp) assigns the read, write and sync callbacks after the opener
+returns. The [opener](../crates/driver-storage/src/apple_block.rs) populates only the common disk fields.
+ARM64 disassembly shows no indirect branch there. As with the recovery record and SD property queries,
+sharing storage does not establish a call path.
+
+At `685a80a8` both feature configurations covered 55 packages in 177 Linux ARM64, 177 Intel Darwin and
+178 ARM64 Darwin units. All six LLVM scans found zero direct Rust calls through C exports. The sole
+indirect reference was the four-byte `mock::YES` flag. All four Darwin configurations linked 74
+executables each without unresolved symbols. Dynamic callbacks remain unverified.
+
 **January 2, 2027 · [RP1 fan and render completion](rust-migration.md#fan-worker-hdmi-and-render-completion).**
 At `f6a49c39` the 26 pairs shared 528 names. The kernel adds two assembly entries. The 40 native sources
 selected 485 project functions, no data exports and two registration wrappers, with 1,108 and 1,109 branch
@@ -12,7 +29,7 @@ sites. Eight of 71 callback roots merit review. Seven still reach only the log t
 The [fan worker](../crates/driver-sensors/src/fan_driver.rs) schedules native
 [GPU reporting](../drivers/gpu/v3d_service.cpp) on alternate polls. The linker shows paths through that
 callback to service lookup, utilization, scanout snapshots, mailbox telemetry and client usage. Its
-scheduling is asynchronous. Move these calls to shared Rust interfaces before closing the callback audit.
+scheduling was asynchronous. The shared Rust reporter at `df5a033a` superseded this path.
 
 At `a1c1ed4c` the default and all-feature LLVM scans each covered 55 packages, with 177 Linux ARM64,
 177 Intel Darwin and 178 ARM64 Darwin units. All six found zero direct Rust calls through C exports.

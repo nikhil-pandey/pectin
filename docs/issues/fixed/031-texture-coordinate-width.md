@@ -17,6 +17,6 @@ paths preserve the original channels.
 
 ## Code and checks
 
-- [`mfcs_tmu.h`](../../../graphics/compiler/mfcs_tmu.h)
+- [`mfcs_tmu.h`](https://github.com/nikhil-pandey/pectin/blob/f4c2102241bc7b5ffa1d71e93749c5acb64bc16b/graphics/compiler/mfcs_tmu.h)
 - [`tmu.rs`](../../../crates/graphics-compiler/src/texture/tmu.rs)
 - [`test_tmu_nir.c`](https://github.com/nikhil-pandey/pectin/blob/4f584496719239d68bc6c4fa3ec7067112b216d2/tests/graphics/test_tmu_nir.c)

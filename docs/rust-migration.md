@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#fan-worker-hdmi-and-render-completion)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#gpu-and-cpu-reporting-storage-and-render-tickets)
 
 ## Non-negotiable rules
 
@@ -49,7 +49,7 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `f6a49c39`](#fan-worker-hdmi-and-render-completion) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `3d5dd8f7`](#gpu-and-cpu-reporting-storage-and-render-tickets) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -58,10 +58,10 @@ and fresh runtime receipts.
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Six remain. Rust owns the removed EL1, AIR primitive and V3D job adapters. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 1,243 Rust files, including tests |
-| Local builds | At `a1c1ed4c` [Linux ARM64](#fan-worker-hdmi-and-render-completion) built 357 targets per profile, 323 with nightly Rust ASan and 39 freestanding. Both synthetic drivers linked at `f6a49c39`. |
+| Rust workspace | 55 packages and 1,250 Rust files, including tests |
+| Local builds | At `3d5dd8f7` [Linux ARM64](#gpu-and-cpu-reporting-storage-and-render-tickets) built 359 targets per profile, 325 with nightly Rust ASan and 39 freestanding. Both synthetic drivers linked at `e6bd98c5`. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | At `f6a49c39` both sets shared [528 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 log trampoline and HDMI IRQ acknowledgement. Both synthetic links selected 485 names plus two registration wrappers. Native Wi-Fi still needs the kernelcache. |
+| Driver interfaces | At `e6bd98c5` both sets shared [525 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 log trampoline and HDMI IRQ acknowledgement. Both synthetic links selected 482 names plus two registration wrappers. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -162,6 +162,12 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `f6a49c39` · outside `tests/` | 12 | 53 | 318 | 1 | 1,243 |
 | `f6a49c39` · under `tests/` | 0 | 13 | 28 | 71 | 0 |
 | `f6a49c39` · all paths | 12 | 66 | 346 | 72 | 1,243 |
+| `3d5dd8f7` · outside `tests/` | 12 | 51 | 315 | 1 | 1,250 |
+| `3d5dd8f7` · under `tests/` | 0 | 13 | 28 | 71 | 0 |
+| `3d5dd8f7` · all paths | 12 | 64 | 343 | 72 | 1,250 |
+
+Through `3d5dd8f7` the tree lost 239 C and C++ files and 253 headers and fragments relative to `8b9bac3b`.
+These five extensions fell by 124,496 lines. The 13 C++ test sources are still in scope.
 
 Through `f6a49c39` the tree lost 237 C and C++ files and 250 headers and fragments relative to `8b9bac3b`.
 These five extensions fell by 122,949 lines. Thirteen C++ fixtures remain under `tests/`.
@@ -306,7 +312,9 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Move Ethernet packed records, HDMI clipping, ACT LED startup and SD activity to Rust.
 - [x] Port AIR graph and interface operations plus compute creation and dispatch.
 - [x] Port the platform polling and pin cases, RP1 fan worker, compositor builder and render completion.
-- [ ] Move periodic GPU reporting out of the native callback reached from the fan worker.
+- [x] Move periodic GPU reporting out of the native callback reached from the fan worker.
+- [x] Move the CPU IOReport provider and Apple USB block operations to Rust.
+- [x] Retire the native sampler and TMU helpers and move ticket ownership into Rust.
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
@@ -776,7 +784,8 @@ flowchart TD
     StorageMedia --> ServiceCases["22 · GPU classes, IOKit MMIO and HDMI IRQ<br/>Metal, AIR and compiler ownership"]
     ServiceCases --> ActivityCases["22 · ACT and SD activity, Ethernet and HDMI<br/>HEVC layouts, Mesa packets and compute"]
     ActivityCases --> CoolingCases["22 · RP1 cooling, platform waits and HDMI sessions<br/>AIR arithmetic, compositor and render completion"]
-    CoolingCases --> Coverage["Remaining workloads and FFI review"]
+    CoolingCases --> Reports["22 · CPU and GPU reports, USB block I/O and HDMI DMA<br/>Mesa textures and render tickets"]
+    Reports --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -1604,6 +1613,7 @@ flowchart TD
     AIR --> PassCases[Block compression, unroll and compiler pool]
     Device --> WindowVectors[Window vectors, layers and video]
     Device --> ReportCases[QPU reports and packet checks]
+    Device --> TicketCases[Render ticket and Mesa texture fixtures]
     Device --> FanCases[Platform polling and audio interruption cases]
     Device --> SDKCases[Darwin interface and HEVC layout checks]
     Device --> ServiceFixture[GPU service and IOKit class cases]
@@ -1728,7 +1738,7 @@ flowchart TD
     class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,EncoderCases,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
-    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases,WindowVectors,ReportCases,QuartzChecks,ServiceFixture,SDKCases,FanCases comparison
+    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases,WindowVectors,ReportCases,QuartzChecks,ServiceFixture,SDKCases,FanCases,TicketCases comparison
     classDef moved fill:#1f6feb,color:#fff
     class El1Native comparison
     class AirNative,CompilerAbi,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
@@ -3089,7 +3099,7 @@ The [mailbox driver](../platform/bcm2712/vc_mailbox.cpp) calls the
 [frequency policy](../crates/driver-power/native/dvfs_policy.hpp) with the busiest core's load and the current
 ceiling. Rust retains the 100 MHz steps, exact firmware maximum, faster choice on ties and one-step hysteresis.
 C++ applies the result and records the rate the firmware actually acknowledged. The
-[CPU reporter](../drivers/power/cpu_report.cpp) publishes the same frequency and unavailable-voltage pairs.
+[CPU reporter](../crates/driver-power/src/cpu_report.rs) publishes the same frequency and unavailable-voltage pairs.
 
 The [PMIC adapter](../crates/driver-power/native/pmic_policy.hpp) lends the firmware response and rail label for
 one call. Rust parses decimal micro-units and computes power for paired readings. The
@@ -5516,7 +5526,7 @@ found zero matches across 114 units. At that revision the prediction callback st
 
 | Source and revision | Production change | Evidence and pending verification |
 | --- | --- | --- |
-| [Texture lowering](../graphics/compiler/mfcs_tmu.h) and [visibility](../graphics/compiler/mfcs_pass.h) · `d265c71`, `b801a3c` | [Texture queries, samples and conversions](../crates/graphics-compiler/src/texture/tmu.rs) and [visibility slot selection](../crates/graphics-compiler/src/pass.rs) | Compiler exports fell from 71 to 62 per slice. Check mask updates, failed allocations and counting modes. |
+| [Texture lowering](https://github.com/nikhil-pandey/pectin/blob/f4c2102241bc7b5ffa1d71e93749c5acb64bc16b/graphics/compiler/mfcs_tmu.h) and [visibility](../graphics/compiler/mfcs_pass.h) · `d265c71`, `b801a3c` | [Texture queries, samples and conversions](../crates/graphics-compiler/src/texture/tmu.rs) and [visibility slot selection](../crates/graphics-compiler/src/pass.rs) | Compiler exports fell from 71 to 62 per slice. Check mask updates, failed allocations and counting modes. |
 | [Fixed programs](../graphics/metal/shaders/link.py) · `65b540a` | [Rust](../crates/graphics-metal/src/link.rs) lays out the program image, verifies pins and replaces the generated header. | [All 29 pins matched](rust-host-tools.md#fixed-metal-programs). Recheck the signed slices and display scenes. |
 | [Vertex prediction](../graphics/compiler/mfcs_render.h) · `cb2c523` | [Compiler](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) and [V3D](../crates/graphics-v3d/src/shader/ffi.rs) share one backend with the compositor. Prediction uses a Rust closure. | Compare early and final lender selection, thread creation failures and layered draws. |
 | [Draws](../crates/graphics-compiler/src/pass_ffi/draw.rs) and [shadow transfers](../crates/graphics-compiler/src/shadow_ffi/transfer.rs) · `8452438`, `a7236b7` | Rust calls V3D directly for job capacity, encoding, buffer counts, texture cache statistics and timing. | Verify split jobs, visibility, mapping lifetimes and failed submissions. |
@@ -5536,7 +5546,7 @@ device execution. Neither the host test suite nor hardware workloads ran.
 | Phase and change | Source operation | Rust owner | Remaining native responsibility |
 | --- | --- | --- | --- |
 | 20 · `63f7599` | [Buffer placement and cache lookup](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/graphics/metal/heap_cache.h) | [Heap](../crates/graphics-metal/src/heap.rs) selects ranges, accounts for allocations and evicts unused textures. | Lock the heap and release objects after unlocking. |
-| 5–6 · `225c8b7` | [Stage translation](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) and [block samples](../graphics/compiler/mfcs_sample.h) | The [compiler](../crates/graphics-compiler/src/render_ffi/translation.rs) calls [AIR](../crates/graphics-air/src/llvm/translate.rs) directly with shared varying slots. | Lend stage descriptors, Mesa objects and output slots under the frontend lock. |
+| 5–6 · `225c8b7` | [Stage translation](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) and [block samples](https://github.com/nikhil-pandey/pectin/blob/f4c2102241bc7b5ffa1d71e93749c5acb64bc16b/graphics/compiler/mfcs_sample.h) | The [compiler](../crates/graphics-compiler/src/render_ffi/translation.rs) calls [AIR](../crates/graphics-air/src/llvm/translate.rs) directly with shared varying slots. | Lend stage descriptors, Mesa objects and output slots under the frontend lock. |
 | 5–6 · `dab3861`, `d3cae50`, `62d703a` | [Render passes](../graphics/compiler/mfcs_pass.h), compute timing and fragment prediction | [Pass completion](../crates/graphics-compiler/src/pass_ffi/finish.rs), [variant timing](../crates/graphics-compiler/src/compiler_ffi/cache.rs) and [prediction](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) use V3D directly. | Handle native tickets, diagnostics and worker joins. |
 | 20 · `9d969cd`, `8cd2e6c` | [Metal device](../graphics/metal/device.m) library origin, function and bitcode lookup | [Library reader](../crates/graphics-metal/src/metallib.rs) and [cache publication](issues/fixed/114-library-publication.md) | Map each file and read Objective-C names and resolved function constants. |
 | 5–6 · `dc9c740` | [AIR cache](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) reads and writes | [Template validation](../crates/graphics-compiler/src/render/templates.rs) and [fragment specialization](../crates/graphics-compiler/src/render_ffi/variants/fragment.rs) use the [V3D cache](../crates/graphics-v3d/src/shader/ffi.rs). | Serialize and restore Mesa objects, retaining the original disk layout. |
@@ -6769,6 +6779,27 @@ and 39 freestanding. Five ARM64 Darwin driver executables linked with no undefin
 TF-A built. The three synthetic Stage 1 links used 18,476, 19,492 and 19,700 bytes. At `ebfacc23` both
 synthetic driver configurations linked. The [interface review](rust-ffi.md#current-interfaces) found a
 periodic GPU callback to port. No workloads ran. Signed images, full SDK integration and Pi checks remain open.
+
+### GPU and CPU reporting, storage and render tickets
+
+At `df5a033a` the [cooling worker](../crates/driver-sensors/src/fan_driver.rs) took ownership of the
+[GPU reporter](../crates/driver-gpu/src/report.rs). The [CPU provider](../crates/driver-power/src/cpu_report.rs)
+at `685a80a8` replaces `drivers/power/cpu_report.cpp`. The [Apple block adapter](../crates/driver-storage/src/apple_block.rs)
+at `f1030e27` replaces `drivers/storage/apple_block_raw.{cpp,hpp}`. For both deletions the last published
+baseline is `f4c21022`. See the [driver audit](rust-driver-audit.md#reporters-block-io-and-hdmi-dma) for
+ownership and release-specific inputs.
+
+From `789c6344` through `e6bd98c5` HDMI polling, format publication, gain, descriptor setup and DMA pinning
+moved into Rust. At `9c054338` and `3d5dd8f7` the compiler dropped `mfcs_sample.h` and `mfcs_tmu.h`.
+The [graphics audit](rust-native-audit.md#texture-instructions-and-render-tickets) tracks the replacement
+interfaces and the direct queue calls at `ce115019`.
+
+At `3d5dd8f7` all 359 targets built in each of the default, sanitizer and release profiles, 325 under
+nightly Rust ASan and 39 freestanding. At `e6bd98c5` both synthetic links passed, as did EL1 (15,616 bytes
+plus 40 dispatch bytes, 388 spare), EL2 (8,721 resident), TF-A and three synthetic Stage 1 links (18,476,
+19,492 and 19,700 bytes). Five ARM64 Darwin boot-device, startup and storage fixture links resolved all
+symbols. See the [six LLVM scans and callback review](rust-ffi.md#current-interfaces). No tests or hardware
+ran. The private 26B131 kernelcache, full macOS integration and signature checks remain open.
 
 ### Remaining native work and hardware gates
 

@@ -378,6 +378,9 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `3d5dd8f7` the 58 roots, 462 exclusions and 22 fixed inputs resolve. All original C and test paths
+are absent or excluded. The new GPU, CPU, USB, texture and ticket modules belong to production.
+
 At `ebfacc23` the 58 input trees, 462 exclusions and 22 fixed inputs all resolved. The platform cases
 use the existing pin and polling test paths in the exclusion list. The new fan, audio notification and
 shader modules participate in production builds.

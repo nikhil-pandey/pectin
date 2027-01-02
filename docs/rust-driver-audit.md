@@ -46,6 +46,28 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Reporters, block I/O and HDMI DMA
+
+The [GPU reporter](../crates/driver-gpu/src/report.rs) keeps 49 registry strings in order, collects six
+live mailbox readings and samples display counters directly. The fan thread owns reporter state after
+registration. The accelerator retains dirty clients under its lock. Rust releases them after publishing.
+The [CPU provider](../crates/driver-power/src/cpu_report.rs) clones the actual vtable with two prefix
+words and receives the release-specific slot count and method indices from the platform. It restores the
+original vptr on failure. The synthetic count of 272 and slots 137 and 138 are build inputs only. The 20
+direct XNU function imports match the removed provider.
+
+The [USB block adapter](../crates/driver-storage/src/apple_block.rs) keeps all 15 XNU imports, the
+32-byte disk reference, single startup probe, generation and liveness checks, 16-parent lookup and
+512/4096-byte block limits. Its 256 KiB transfers use 4096-byte alignment. It pairs prepare with complete
+and copies read data to the caller only after a full transfer. Both Darwin journal fixtures linked.
+
+The [HDMI poll](../crates/driver-audio/src/ffi/link.rs) distinguishes an absent sink, a changed generation
+and an invalid DMA position. The watchdog retains its timestamp and wrap rules. The gain and mute words
+use relaxed atomic access. Format publication reloads the nine-byte snapshot after each native call.
+[DMA setup](../crates/driver-audio/src/link/dma.rs) pins 393,248 bytes aligned to 16 KiB, releases on
+description failure and orders the descriptor barrier before configuration. Check the live handoff,
+publication timing and interrupt ownership on the Pi.
+
 ## RP1 cooling, platform waits and audio sessions
 
 The [fan worker](../crates/driver-sensors/src/fan_driver.rs) retains the order of five mappings, full
@@ -582,7 +604,7 @@ The table already counts these functions.
   [native adapter](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/platform/bcm2712/rp1_msi.cpp) still maps the host first and stops at the first
   failed bank. Check interrupt routing and repeated setup on the reference board.
 - **Existing Rust callers.** [`heartbeat_timing`](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/drivers/power/act_led.cpp),
-  [`acknowledged`](../drivers/power/cpu_report.cpp),
+  [`acknowledged`](../crates/driver-power/src/cpu_report.rs),
   [`poll_tick`](../drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),
   and [`read` and `write`](../drivers/nvram/nvram_controller.cpp)
   already use Rust policy. Keep timers, HID dispatch, native result translation, sysctl registration,
@@ -824,7 +846,7 @@ The table already counts these functions.
   [ADMA and PIO attempts](../crates/driver-sdhci/src/transfer.rs), including stop commands and retuning.
   [The driver](../drivers/storage/sdhci/sdhci_bcm2712.cpp) still samples pins, checks removal, issues commands,
   switches rails and owns timing, buffers and interrupt acknowledgement. Check boot, sustained I/O and removal.
-  [Apple raw I/O](../drivers/storage/apple_block_raw.cpp) requires
+  [Apple raw I/O](../crates/driver-storage/src/apple_block.rs) requires
   separate live checks for `transfer` and `raw_disk_for_driver`.
 - **Ethernet.** Through `bc0c6d1`, [Rust](../crates/driver-ethernet/README.md) owns PHY probe, configuration,
   MDIO sequencing, ring startup, transmit admission and publication, reclamation and receive budgets.

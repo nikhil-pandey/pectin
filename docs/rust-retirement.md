@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `f6a49c39`](rust-migration.md#fan-worker-hdmi-and-render-completion).**
+**January 2, 2027 · [through `3d5dd8f7`](rust-migration.md#gpu-and-cpu-reporting-storage-and-render-tickets).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,11 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+The [reporting and storage ports](rust-migration.md#gpu-and-cpu-reporting-storage-and-render-tickets)
+removed the CPU reporter, Apple block driver, its private header and the two sampler headers. The
+shared disk record still serves the SD, NVMe and USB adapters. The old GPU worker callback, DVFS
+helpers and block geometry exports are gone. Metal still calls the public command-buffer entry points.
 
 The [fan, audio and graphics changes](rust-migration.md#fan-worker-hdmi-and-render-completion) removed the
 fan driver, both of its control headers, the platform executable source, three audio headers and the compositor
