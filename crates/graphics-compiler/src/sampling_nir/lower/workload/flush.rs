@@ -2,25 +2,16 @@
 //! a private clone, including cleanup and partial failures.
 use super::{Def, Fixture, OfflineDevice, Ptr, pectin_texture_fixture_shader};
 use crate::coarsen_ffi::passes::workload::Config;
+use crate::sampling_nir::fixture::{
+    pectin_fixture_clone, pectin_fixture_imageblock_store, pectin_fixture_slices,
+};
 use crate::texture::format;
 use core::ptr;
 
-// SAFETY: compiler_abi.c checks the format array sizes and lends the same
-// Mesa builder, shader and tagged subpass intrinsic used by the compiler.
+// SAFETY: compiler_abi.c sets the workgroup size before emitting the group ID
+// in the fixture's live compute shader.
 unsafe extern "C" {
-    fn pectin_fixture_clone(source: Ptr) -> Fixture;
-    fn pectin_fixture_slices(formats: &mut [u32; 16]) -> &'static [u32; 17];
     fn pectin_fixture_imageblock_setup<'a>(builder: Ptr, shared: u32, physical: u32) -> Def<'a>;
-    fn pectin_fixture_imageblock_store(
-        builder: Ptr,
-        slot: Def<'_>,
-        dst: Def<'_>,
-        member: Def<'_>,
-        origin: Def<'_>,
-        lod: Def<'_>,
-        format: u32,
-        coherent: bool,
-    );
 }
 
 #[derive(Clone, Copy, PartialEq)]

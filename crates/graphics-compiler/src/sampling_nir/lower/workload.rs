@@ -1,7 +1,11 @@
 //! Synthetic, pre-optimization memory texture shaders on one offline device.
 //! Mesa owns the shader, its linked instructions and the pass cursor.
 use super::{Alu, Builder, Def, Ptr};
-use core::ffi::{CStr, c_char, c_void};
+use crate::sampling_nir::fixture::{
+    Fixture, pectin_fixture_device, pectin_texture_fixture_shader, pectin_texture_fixture_source,
+    pectin_texture_fixture_tex,
+};
+use core::ffi::{CStr, c_char};
 use pectin_graphics_v3d::compiler::OfflineDevice;
 
 mod flush;
@@ -33,82 +37,9 @@ fn shapes(cube_axes: u32) -> [Shape; 7] {
     })
 }
 
-// Receive the two pointers of pectin_nir_alu without manufacturing an
-// unbounded shader lifetime. Borrow the table only through Fixture::alu.
-#[repr(C)]
-struct Fixture {
-    nir: Ptr,
-    ops: *const c_void,
-}
-
-// SAFETY: compiler_abi.c supplies the private builder with the exact layout
-// checked in mfcs_sample.h. The serializer in mfv3d_shader_abi.c returns a
-// malloc buffer or null on failure.
+// SAFETY: The builder lends a live shader for the typed undef instruction.
 unsafe extern "C" {
-    fn pectin_fixture_device() -> Ptr;
-    fn pectin_texture_fixture_create(name: *const c_char, fragment: bool) -> Fixture;
-    fn pectin_texture_fixture_shader(nir: Ptr, label: *const c_char) -> Ptr;
-    fn pectin_texture_fixture_destroy(nir: Ptr);
     fn pectin_texture_fixture_undef<'a>(nir: Ptr, count: u32) -> Def<'a>;
-    fn pectin_texture_fixture_tex(
-        nir: Ptr,
-        opcode: u32,
-        dimension: u32,
-        array: bool,
-        shadow: bool,
-        slot: u32,
-        sampler: u32,
-        ty: u32,
-        coords: u32,
-        component: u32,
-        capacity: u32,
-    ) -> Ptr;
-    fn pectin_texture_fixture_source(tex: Ptr, source: u32, value: Def<'_>);
-    fn pectin_nir_serialize(shader: Ptr, size: &mut usize) -> Ptr;
-    fn free(allocation: Ptr);
-}
-
-impl Fixture {
-    fn new(name: &CStr, fragment: bool) -> Self {
-        // SAFETY: The process owns the active offline device. Mesa copies
-        // the shader name and allocates the stationary builder and cursor.
-        unsafe { pectin_texture_fixture_create(name.as_ptr(), fragment) }
-    }
-
-    fn alu(&self) -> Alu<'_> {
-        Alu {
-            nir: self.nir,
-            // SAFETY: The native ALU table is immutable for the shader's lifetime.
-            ops: unsafe { &*self.ops.cast() },
-        }
-    }
-
-    fn serialize(self, label: Option<&CStr>) -> Vec<u8> {
-        let mut len = 0;
-        // SAFETY: No pass is active. The shader is live until drop and the
-        // diagnostic label remains valid through validation.
-        let bytes = unsafe {
-            let shader = pectin_texture_fixture_shader(
-                self.nir,
-                label.map_or(core::ptr::null(), CStr::as_ptr),
-            );
-            pectin_nir_serialize(shader, &mut len)
-        };
-        assert!(!bytes.is_null() && len != 0 && len <= isize::MAX as usize);
-        // SAFETY: Copy the initialized blob before releasing its allocation.
-        unsafe {
-            let data = core::slice::from_raw_parts(bytes.cast(), len).to_vec();
-            free(bytes);
-            data
-        }
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        // SAFETY: The fixture owns this builder and its shader exclusively.
-        unsafe { pectin_texture_fixture_destroy(self.nir) }
-    }
 }
 
 impl<'a> Alu<'a> {

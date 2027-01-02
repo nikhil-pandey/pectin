@@ -207,6 +207,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/graphics-compiler/src/render_ffi/variants/fixture.rs",
     "crates/graphics-compiler/src/render_ffi/variants/fixture/config.rs",
     "crates/graphics-compiler/src/render_ffi/variants/instructions/reference.rs",
+    "crates/graphics-compiler/src/sampling_nir/fixture.rs",
     "crates/graphics-compiler/src/sampling_nir/lower/workload.rs",
     "crates/graphics-compiler/src/sampling_nir/lower/workload/flush.rs",
     "crates/graphics-compiler/src/sampling_nir/lower/workload/sample.rs",
