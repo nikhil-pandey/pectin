@@ -5,6 +5,8 @@
 pub(crate) mod bindings;
 pub(crate) mod creation;
 pub(crate) mod params;
+#[cfg(test)]
+mod parity;
 pub(crate) mod targets;
 #[cfg(not(feature = "comparison"))]
 pub(crate) mod window;
@@ -21,7 +23,7 @@ const STENCIL8: u32 = 253;
 const DEPTH32_STENCIL8: u32 = 260;
 const MAX_LAYERS: u32 = 256;
 
-// The native comparison supplies synthetic dimensions. Production queries
+// The pass comparison supplies synthetic dimensions. Production queries
 // the same V3D format and geometry code as the job encoder.
 pub(crate) struct V3d;
 
@@ -41,6 +43,7 @@ impl Formats for V3d {
 
 #[repr(u8)]
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum Status {
     #[default]
     Ready,
@@ -114,10 +117,10 @@ impl Pass {
 // The native mfrp_attachment is shared by color, resolve, depth and stencil.
 #[repr(C)]
 #[cfg_attr(
-    any(native_open_passes, native_pipeline_test, native_depth_stencil),
+    any(test, native_open_passes, native_pipeline_test, native_depth_stencil),
     derive(Default)
 )]
-#[cfg_attr(native_depth_stencil, derive(Clone, Copy))]
+#[cfg_attr(any(test, native_depth_stencil), derive(Clone, Copy))]
 pub struct Attachment {
     pixel_format: u32,
     handle: u32,
@@ -141,8 +144,8 @@ pub struct Attachment {
     layer_stride: u32,
 }
 
-#[repr(C)]
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Target {
     pub(crate) bytes: u32,
     offset: u32,
@@ -482,17 +485,6 @@ const _: () = {
     assert!(offset_of!(Pass, has_stencil) == 18);
     assert!(offset_of!(Pass, zs_on) == 19);
     assert!(offset_of!(Pass, status) == 20);
-    assert!(size_of::<Target>() == 28 && align_of::<Target>() == 4);
-    assert!(offset_of!(Target, bytes) == 0);
-    assert!(offset_of!(Target, offset) == 4);
-    assert!(offset_of!(Target, width) == 8);
-    assert!(offset_of!(Target, height) == 12);
-    assert!(offset_of!(Target, pitch) == 16);
-    assert!(offset_of!(Target, layer_stride) == 20);
-    assert!(offset_of!(Target, format) == 24);
-    assert!(offset_of!(Target, load) == 25);
-    assert!(offset_of!(Target, store) == 26);
-    assert!(offset_of!(Target, status) == 27);
     assert!(size_of::<Attachment>() == 96 && align_of::<Attachment>() == 8);
     assert!(offset_of!(Attachment, pixel_format) == 0);
     assert!(offset_of!(Attachment, handle) == 4);
@@ -545,16 +537,10 @@ const fn counter_offset(index: usize) -> usize {
     index / 16 * 1024 + index % 16 * 4
 }
 
-#[repr(C)]
 pub struct Counter {
     pub buffer: u32,
     pub offset: u32,
 }
-
-const _: () = {
-    assert!(size_of::<Counter>() == 8 && align_of::<Counter>() == 4);
-    assert!(offset_of!(Counter, buffer) == 0 && offset_of!(Counter, offset) == 4);
-};
 
 pub fn counter(offset: u32, size: usize) -> Option<Counter> {
     let offset = offset as usize;

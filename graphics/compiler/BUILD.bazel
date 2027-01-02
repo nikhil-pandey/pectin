@@ -1,20 +1,8 @@
 exports_files(
-    ["mfcs.h"],
-    visibility = [
-        "//tests/graphics/pass:__pkg__",
-        "//tests/graphics/render:__pkg__",
-    ],
-)
-
-exports_files(
     [
         "air2nir.h",
+        "mfcs.h",
         "mfcs_render.h",
     ],
     visibility = ["//tests/graphics/render:__pkg__"],
-)
-
-exports_files(
-    ["mfcs_pass.h"],
-    visibility = ["//tests/graphics/pass:__pkg__"],
 )

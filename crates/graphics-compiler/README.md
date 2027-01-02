@@ -312,6 +312,13 @@ load actions. Later jobs reload stored samples from the [retained targets](src/p
 allocation needs no unlock. If setup fails after allocation, Rust releases the pass under the compiler lock,
 then unlocks before logging the caller's bounded diagnostic.
 
+The [pass workload](src/pass/parity.rs) in `:compiler_test` checks the full attachment records and diagnostics
+against the [original geometry rules](https://github.com/nikhil-pandey/pectin/blob/50aab865/tests/graphics/pass/reference.inc).
+It compares every word of the compute and render parameter blocks against the
+[original packing loops](https://github.com/nikhil-pandey/pectin/blob/50aab865/tests/graphics/pass/params_reference.inc).
+The [resource traces](src/resources/parity.rs) cover pool reuse, complete buffer wrappers, render retirement,
+failed copies and waits. The [adapter checks](src/pass_ffi/parity.rs) retain the unaligned counter output.
+
 The [open-pass workload](src/pass_ffi/open_passes.rs) uses an [offline allocation](../graphics-v3d/src/offline_ffi/compiler.rs)
 and the real native compiler device, pool table and lock. Eight sequential passes reuse one pool. Sixteen
 simultaneous passes exhaust the table, the next one fails with the original diagnostic and the first pass

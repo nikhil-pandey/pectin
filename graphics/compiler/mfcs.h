@@ -331,10 +331,6 @@ uint32_t mfrp_debug_pipeline_state(struct mfrp_pipeline *p, int *translated);
  * rows 'pitch' bytes apart. */
 void mfrp_s8_move(void *image, uint32_t width, uint32_t height, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
                   void *rows, uint32_t pitch, int load);
-/* Select the depth plane of a native Depth32Float_Stencil8 shader binding. */
-void mfcs_bind_depth_plane(struct mfcs_texture *tex);
-/* The stencil of a texture that the driver allocated (pixel formats 253, 260 and 261), for shader reads. */
-void mfcs_bind_stencil_plane(struct mfcs_texture *tex, int combined);
 
 struct mfrp_attachment {
    uint32_t pixel_format;     /* MTLPixelFormat, 0 = no attachment */

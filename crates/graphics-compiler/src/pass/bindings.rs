@@ -1,7 +1,6 @@
 //! Render stages share the draw's UBO table and one zero-filled allocation per pass.
 use crate::compiler::BUFFERS;
 use crate::texture::SLOTS;
-use core::mem::offset_of;
 
 // Slot 31 holds the parameter block. Each stage reserves the same gap
 // between its Metal buffers and textures in the shared draw table.
@@ -18,7 +17,6 @@ pub(crate) fn fragment_ubo(index: u32) -> u32 {
     }
 }
 
-#[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum Source {
     Upload,
@@ -28,7 +26,6 @@ pub(crate) enum Source {
     Texture,
 }
 
-#[repr(C)]
 pub(crate) struct Binding {
     pub(crate) source: Source,
     pub(crate) slot: u8,
@@ -42,10 +39,6 @@ const _: () = {
     assert!(BUFFERS == 31 && SLOTS == 16);
     assert!(TEXTURE_BASE == 32 && FRAGMENT_BASE == 48);
     assert!(FRAGMENT_BASE + TEXTURE_BASE == 80);
-    assert!(size_of::<Binding>() == 6 && align_of::<Binding>() == 1);
-    assert!(offset_of!(Binding, source) == 0 && offset_of!(Binding, slot) == 1);
-    assert!(offset_of!(Binding, index) == 2 && offset_of!(Binding, binning) == 3);
-    assert!(offset_of!(Binding, no_sync) == 4 && offset_of!(Binding, shared_read) == 5);
 };
 
 pub(crate) enum Status {

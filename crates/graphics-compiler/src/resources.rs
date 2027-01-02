@@ -1,6 +1,8 @@
 //! Render-pass pool choice and client buffer dependencies under the compiler lock.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+pub(crate) mod parity;
 pub(crate) mod retirement;
 
 use core::mem::{MaybeUninit, offset_of};
@@ -46,7 +48,6 @@ pub(crate) struct PoolPlan {
     pub(crate) initialize: bool,
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub struct Pools {
     pub(crate) allocated: u16,
@@ -148,9 +149,6 @@ impl Access {
 }
 
 const _: () = {
-    assert!(size_of::<Pools>() == 6 && align_of::<Pools>() == 2);
-    assert!(offset_of!(Pools, allocated) == 0 && offset_of!(Pools, compact) == 2);
-    assert!(offset_of!(Pools, busy) == 4);
     assert!(size_of::<Binding>() == 72 && align_of::<Binding>() == 8);
     assert!(offset_of!(Binding, handle) == 0 && offset_of!(Binding, offset) == 4);
     assert!(offset_of!(Binding, size) == 8 && offset_of!(Binding, no_sync) == 24);
@@ -260,7 +258,6 @@ impl Job {
     }
 }
 
-#[repr(C)]
 pub(crate) struct Store {
     pub(crate) job: Job,
     pub(crate) handle: u32,
@@ -356,23 +353,6 @@ const _: () = {
             && offset_of!(Job, jobs) == 12
             && offset_of!(Job, depth_stencil) == 16
     );
-    assert!(size_of::<Store>() == 68 && align_of::<Store>() == 4);
-    assert!(offset_of!(Store, job) == 0);
-    assert!(offset_of!(Store, handle) == 20);
-    assert!(offset_of!(Store, offset) == 24);
-    assert!(offset_of!(Store, stride) == 28);
-    assert!(offset_of!(Store, width) == 32);
-    assert!(offset_of!(Store, height) == 36);
-    assert!(offset_of!(Store, pass_width) == 40);
-    assert!(offset_of!(Store, pass_height) == 44);
-    assert!(offset_of!(Store, output_handle) == 48);
-    assert!(offset_of!(Store, output_pitch) == 52);
-    assert!(offset_of!(Store, output_width) == 56);
-    assert!(offset_of!(Store, output_height) == 60);
-    assert!(offset_of!(Store, store) == 64);
-    assert!(offset_of!(Store, load) == 65);
-    assert!(offset_of!(Store, resolve) == 66);
-    assert!(offset_of!(Store, raster) == 67);
     assert!(Step::FlushEarlier as u8 == 0);
     assert!(Step::WaitInputs as u8 == 1);
     assert!(Step::Mark as u8 == 2);
@@ -388,7 +368,6 @@ const _: () = {
 
 // A split needs storage for transient depth and stencil. Keep the original
 // per-aspect reservation even though packed D24S8 uses only one surface.
-#[repr(C)]
 pub(crate) struct Capacity {
     pub(crate) buffers: u32,
     pub(crate) shadows: u32,
@@ -396,7 +375,6 @@ pub(crate) struct Capacity {
     pub(crate) transient_stencil: bool,
 }
 
-#[repr(C)]
 pub(crate) struct DrawRoom {
     pub(crate) indirect: u32,
     pub(crate) resources_full: bool,
@@ -441,7 +419,6 @@ impl Job {
 // Only triangle lists and strips with a full-surface viewport use this path.
 const FIXED_STRIDE: u32 = 48;
 
-#[repr(C)]
 pub(crate) struct BoundDraw {
     pub(crate) viewport: [f32; 4],
     pub(crate) width: u32,
@@ -521,12 +498,6 @@ pub(crate) fn partial_clip(width: u32, height: u32, x0: u32, y0: u32, x1: u32, y
 }
 
 const _: () = {
-    assert!(size_of::<BoundDraw>() == 40 && align_of::<BoundDraw>() == 4);
-    assert!(offset_of!(BoundDraw, viewport) == 0 && offset_of!(BoundDraw, width) == 16);
-    assert!(offset_of!(BoundDraw, height) == 20 && offset_of!(BoundDraw, vertices) == 24);
-    assert!(offset_of!(BoundDraw, stride) == 28 && offset_of!(BoundDraw, instances) == 32);
-    assert!(offset_of!(BoundDraw, primitive) == 36 && offset_of!(BoundDraw, index_type) == 37);
-    assert!(offset_of!(BoundDraw, offset) == 38);
     assert!(size_of::<FixedLayout>() == 8 && align_of::<FixedLayout>() == 4);
     assert!(
         offset_of!(FixedLayout, vertex_bytes) == 0 && offset_of!(FixedLayout, index_bytes) == 4
@@ -543,16 +514,6 @@ pub(crate) fn invalidate_aspects(store: u8, scratch: u8, same: bool) -> u8 {
     let unique = if same && store & 1 != 0 { 1 } else { 3 };
     store & !scratch & unique
 }
-
-const _: () = {
-    assert!(size_of::<Capacity>() == 12 && align_of::<Capacity>() == 4);
-    assert!(offset_of!(Capacity, buffers) == 0 && offset_of!(Capacity, shadows) == 4);
-    assert!(
-        offset_of!(Capacity, transient_depth) == 8 && offset_of!(Capacity, transient_stencil) == 9
-    );
-    assert!(size_of::<DrawRoom>() == 8 && align_of::<DrawRoom>() == 4);
-    assert!(offset_of!(DrawRoom, indirect) == 0 && offset_of!(DrawRoom, resources_full) == 4);
-};
 
 // The compiler lock spans the entire sequence. Native code owns the pass,
 // its command list and all GPU resources, including any deferred cleanup.
@@ -637,7 +598,6 @@ const _: () = {
     assert!(FinishStep::RecordFailure as u8 == 16);
 };
 
-#[repr(u8)]
 pub(crate) enum Barrier {
     Failed,
     Empty,

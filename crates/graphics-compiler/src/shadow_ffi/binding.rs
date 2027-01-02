@@ -302,9 +302,10 @@ impl Shadows {
             ok &= retirement::copies(
                 receipts,
                 levels,
+                handle,
                 // SAFETY: Wait only for nonzero receipts on the owning device.
                 |sequence| unsafe { pending.queue().wait(sequence) },
-                || pending.cache().invalidate(handle, 0),
+                |handle, sid| pending.cache().invalidate(handle, sid),
             );
         }
         ok

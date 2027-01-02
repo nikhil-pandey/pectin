@@ -20,6 +20,8 @@ mod finish;
 mod mip_cache;
 #[cfg(native_open_passes)]
 mod open_passes;
+#[cfg(test)]
+pub(crate) mod parity;
 pub(crate) mod pending;
 mod start;
 #[cfg(not(feature = "comparison"))]
@@ -91,26 +93,6 @@ unsafe fn report_diagnostic(error: *mut u8, size: usize, diagnostic: &Diagnostic
     }
 }
 
-/// # Safety
-/// Pass the status and indices from the matching Rust stage key. The slot
-/// must be addressable, but only bound textures require initialized fields.
-// SAFETY: Unique implementation of pectin_binding_diagnostic in mfcs_pass.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_binding_diagnostic(
-    status: crate::pass::BindingStatus,
-    slot: u8,
-    expected: u8,
-    level: u8,
-    render: bool,
-    texture: &core::mem::MaybeUninit<Texture>,
-) -> Diagnostic {
-    status.diagnostic(slot, expected, level, render, || {
-        // SAFETY: Only a bound texture can fail format, kind or layout validation.
-        unsafe { texture.assume_init_ref() }
-    })
-}
-
 #[repr(C)]
 struct StencilLayout {
     stride: u32,
@@ -135,16 +117,6 @@ extern "C" fn pectin_stencil_layout(width: u32, height: u32) -> StencilLayout {
         padded: level.padded_height,
         xor: level.tiling == UIF_XOR,
     }
-}
-
-// SAFETY: Direct counter query for the pass comparison archive.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_pass_counter(offset: u32, size: usize) -> crate::pass::Counter {
-    crate::pass::counter(offset, size).unwrap_or(crate::pass::Counter {
-        buffer: u32::MAX,
-        offset: 0,
-    })
 }
 
 /// # Safety
@@ -192,36 +164,6 @@ unsafe fn binding_plan<T>(
         used += 1;
     }
     used
-}
-
-// SAFETY: Unique by-value exports matching mfcs_pass.h. No borrowed storage.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_pass_draw_room(
-    capacity: resources::Capacity,
-    layers: u32,
-) -> resources::DrawRoom {
-    capacity.room(layers)
-}
-
-// SAFETY: Unique by-value implementation declared in mfcs_pass.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_can_bound(
-    job: resources::Job,
-    draws: u32,
-    width: u32,
-    height: u32,
-    bbox_only: bool,
-) -> bool {
-    job.can_bound(draws, width, height, bbox_only)
-}
-
-// SAFETY: Sole implementation taking an initialized by-value draw projection.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_fixed_draw(draw: resources::BoundDraw) -> bool {
-    draw.fixed()
 }
 
 use crate::pass::params;
@@ -597,23 +539,4 @@ unsafe extern "C" fn pectin_set_color_store(
     // SAFETY: Success acquired the mutex once. The job borrow has ended.
     unsafe { unlock() };
     true
-}
-
-// SAFETY: Unique scalar implementation matching mfcs_pass.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_aspect_store(store: bool, bound: bool, scratch: bool) -> bool {
-    crate::pass::aspect_store(store, bound, scratch)
-}
-
-// SAFETY: Unique by-value implementation matching mfcs_pass.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_color_store(
-    index: u32,
-    bound: bool,
-    resolve: bool,
-    destination: bool,
-) -> Diagnostic {
-    crate::pass::color_store(index, bound, resolve, destination)
 }

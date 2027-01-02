@@ -24,6 +24,7 @@ pub(crate) const TEX_2D_MS: u8 = 6;
     ),
     derive(Default)
 )]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Texture {
     pub(crate) handle: u32,
     pub(crate) va: u32,

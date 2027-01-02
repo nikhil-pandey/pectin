@@ -19,6 +19,7 @@ pub(crate) fn metal_error(fault: u32) -> (core::ffi::c_long, &'static core::ffi:
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(crate) enum Step {
     ClearFault,
     FinishCopies,
@@ -69,13 +70,14 @@ pub(crate) fn retire(mut perform: impl FnMut(Step, u64) -> u64) -> u64 {
 pub(crate) fn copies(
     receipts: &mut [u64],
     levels: u32,
+    handle: u32,
     mut wait: impl FnMut(u64) -> bool,
-    mut invalidate: impl FnMut(),
+    mut invalidate: impl FnMut(u32, u32),
 ) -> bool {
     let mut ok = true;
     for sequence in receipts.iter_mut().take(levels as usize) {
         if *sequence != 0 && !wait(*sequence) {
-            invalidate();
+            invalidate(handle, 0);
             ok = false;
         }
         *sequence = 0;
@@ -125,17 +127,10 @@ impl Access {
 // Rendering is ordered, but the next geometry step can overlap it.
 // Recheck client storage before binning or a CPU sync, then wait for
 // any queued writer before exposing the buffer to geometry.
-#[repr(C)]
 pub(crate) struct InputWait {
     pub(crate) access: Access,
     pub(crate) writer: bool,
 }
-
-const _: () = {
-    assert!(size_of::<InputWait>() == 20 && align_of::<InputWait>() == 4);
-    assert!(core::mem::offset_of!(InputWait, access) == 0);
-    assert!(core::mem::offset_of!(InputWait, writer) == 16);
-};
 
 impl Binding {
     pub(crate) fn input_wait(&self) -> Option<InputWait> {

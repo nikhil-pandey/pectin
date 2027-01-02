@@ -593,7 +593,6 @@ struct rp_variant;
 struct rp_variant_cursor;
 struct rp_translation;
 struct pectin_key_stage;
-struct pectin_pass_diagnostic;
 struct sampler_key;
 
 struct pectin_variant_shader {
