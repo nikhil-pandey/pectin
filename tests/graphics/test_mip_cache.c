@@ -6,7 +6,7 @@
 #define mf_iokit_note_write written_for_test
 #define mf_iokit_wait_writer writer_for_test
 #define PECTIN_COMPILER_COMPARISON 1
-#include "mfcs.c"
+#include "../../crates/graphics-compiler/native/compiler_abi.c"
 #undef PECTIN_COMPILER_COMPARISON
 #undef mf_iokit_finish_cl
 #undef mf_iokit_submit_cl_async

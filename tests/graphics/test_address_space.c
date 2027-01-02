@@ -1,6 +1,6 @@
 /* A buffer argument without "air.address_space" in its metadata is bound by its pointer type.
  * Each function of address_space.ll must reach its buffers the way it would with the entry. */
-#include "mfcs.c"
+#include "../../crates/graphics-compiler/native/compiler_abi.c"
 #include "mfv3d_offline.h"
 
 static struct mf_offline gpu;

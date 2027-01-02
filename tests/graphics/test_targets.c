@@ -1,6 +1,6 @@
 /* RG11B10Float as a render target and a texture, and vertex functions that take the amplification arguments,
  * whose only values on V3D are view 0 of 1. */
-#include "mfcs.c"
+#include "../../crates/graphics-compiler/native/compiler_abi.c"
 #include "mfv3d_offline.h"
 
 static struct mf_offline gpu;

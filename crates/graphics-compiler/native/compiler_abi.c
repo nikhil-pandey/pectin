@@ -1,7 +1,7 @@
 /* Native Mesa, pthread and Metal compiler adapters for the Rust renderer.
- * Adapted from graphics/compiler/mfcs.c at 9dd5442. Its retained implementation
- * serves the inclusion-based comparison workloads. These adapters share one
- * translation unit so each native operation uses the same locks and device. */
+ * Adapted from graphics/compiler/mfcs.c at 9dd5442. The inclusion fixtures at
+ * 0666e381 used a second copy. Keep their access to private records and hooks
+ * under PECTIN_COMPILER_COMPARISON, sharing the actual locks and device. */
 #include "mfcs.h"
 #include "mfcs_dispatch.h"
 #include "mfcs_pass.h"
@@ -9,6 +9,9 @@
 #include "mfcs_shadow.h"
 #include "mfcs_texture.h"
 #include "tile_pass.h"
+#ifdef PECTIN_COMPILER_COMPARISON
+#include "texture_access.h"
+#endif
 
 #include <pthread.h>
 #include <pthread/qos.h>
@@ -31,6 +34,9 @@
 
 #include "broadcom/common/v3d_tiling.h"
 #include "compiler/nir/nir.h"
+#ifdef PECTIN_COMPILER_COMPARISON
+#include "texel_fetch.h"
+#endif
 #include "compiler/nir/nir_serialize.h"
 #include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_builtin_builder.h"
@@ -40,6 +46,9 @@
 #include "util/box.h"
 #include "util/hash_table.h"
 #include "util/mesa-blake3.h"
+#ifdef PECTIN_COMPILER_COMPARISON
+#include "air_bc.h"
+#endif
 #include "util/half_float.h"
 
 #define MFCS_PARAM_UBO 31          /* NIR UBO index of mfcs' parameter block */
@@ -87,8 +96,17 @@ static inline uint64_t rp_last_job_us(void)
    return g_kio_used ? __atomic_load_n(&g_kio_used->last_job_us, __ATOMIC_RELAXED) : 0u;
 }
 static struct mf_device g_dev;
+#ifdef PECTIN_COMPILER_COMPARISON
+static const struct pectin_queue_hooks rp_queue_hooks = {
+   .wait = mf_iokit_wait_seqno, .writer = mf_iokit_wait_writer, .note = mf_iokit_note_write,
+   .transfer = mf_iokit_submit_tfu_async, .submit = mf_iokit_submit_cl_async, .finish = mf_iokit_finish_cl,
+};
+#endif
 static const struct pectin_render_queue rp_queue = {
    .device = &g_dev, .client = &g_kio_used,
+#ifdef PECTIN_COMPILER_COMPARISON
+   .hooks = &rp_queue_hooks,
+#endif
 };
 static bool g_inited, g_ok;
 static struct mf_bo *g_scratch;
@@ -143,6 +161,27 @@ mfcs_init_backend(const struct mf_backend_ops *ops, void *backend)
 {
    return cs_initialize((struct pectin_cs_backend){.ops = ops, .backend = backend, .supplied = true});
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON
+/* ---- formats -------------------------------------------------------------- */
+static const struct fmt_desc *
+fmt_lookup(uint32_t mtl)
+{
+   return pectin_texture_format(mtl);
+}
+
+static bool
+fmt_is_int(const struct fmt_desc *f)
+{
+   return f && f->integer;
+}
+
+static bool
+fmt_is_tmu_only(const struct fmt_desc *f)
+{
+   return f && f->tmu_only;
+}
+#endif
 
 /* ---- pipelines and variants ------------------------------------------------ */
 
@@ -216,6 +255,18 @@ is_parallel_ib_flush(const nir_instr *instr)
       return false;
    return (nir_intrinsic_access(nir_instr_as_intrinsic(instr)) & ACCESS_COHERENT) != 0;
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static bool
+is_wg_barrier(const nir_instr *instr)
+{
+   if (instr->type != nir_instr_type_intrinsic)
+      return false;
+   const nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+   return in->intrinsic == nir_intrinsic_barrier &&
+          nir_intrinsic_execution_scope(in) != SCOPE_NONE;
+}
+#endif
 
 #include "mfcs_coarsen.h"
 
@@ -446,6 +497,14 @@ mfcs_pipeline_set_exact_sampling(struct mfcs_pipeline *p, uint32_t tex_mask)
       p->exact_tex_mask = tex_mask;
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
+static bool
+tmu_inexact_format(const struct fmt_desc *f)
+{
+   return f && f->inexact;
+}
+#endif
+
 /* ---- texture lowering (raw memory) -------------------------------------- */
 
 struct lower_ctx {
@@ -481,12 +540,35 @@ struct lower_ctx {
    bool failed;
 };
 
+#ifdef PECTIN_COMPILER_COMPARISON
+static nir_def *
+tex_mem_load(nir_builder *b, const struct lower_ctx *lc, unsigned ncomp, unsigned t, nir_def *addr,
+             unsigned align)
+{
+   if (lc->ubo)
+      return nir_load_ubo(b, ncomp, 32, nir_imm_int(b, (int)(lc->tex_mem_base + t)), addr, .align_mul = align,
+                          .align_offset = 0, .range_base = 0, .range = ~0u);
+   return nir_load_ssbo(b, ncomp, 32, nir_imm_int(b, MFCS_TEX_SSBO_BASE + (int)t), addr, .align_mul = align,
+                        .align_offset = 0);
+}
+#endif
+
 static nir_def *
 param(nir_builder *b, unsigned byte_off, unsigned ncomp)
 {
    return nir_load_ubo(b, ncomp, 32, nir_imm_int(b, MFCS_PARAM_UBO), nir_imm_int(b, (int)byte_off),
                        .align_mul = 16, .align_offset = byte_off % 16, .range_base = 0, .range = ~0u);
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static const struct fmt_desc *
+slot_fmt(const struct lower_ctx *lc, unsigned t)
+{
+   if (t >= MFCS_MAX_TEXTURES || !lc->tex_fmt[t])
+      return NULL;
+   return pectin_texture_slot(lc->tex_fmt[t]);
+}
+#endif
 
 static bool
 def_is_const_zero(const nir_def *d)
@@ -496,12 +578,22 @@ def_is_const_zero(const nir_def *d)
    return nir_instr_as_load_const(nir_def_instr(d))->value[0].u32 == 0;
 }
 
-/* Render stages' mip table: after the parameter slots, per table slot 16
+/* Render stages' mip table: after the parameter slots, per table slot (rp_mip_slot) 16
  * entries of 16 bytes - levels 0..14 as kernels have them (width, height, pitch, offset from
  * level 0; levels past the texture's last repeat it) and in entry 15 the last level. Filled by
  * mfrp_draw for the slots a variant uses. */
 #define RP_MIP_TABLE 768
 #define RP_MIP_SLOT_BYTES 256
+#ifdef PECTIN_COMPILER_COMPARISON
+/* Independent reference for tests/graphics/texel_reference.inc. */
+static inline unsigned
+rp_mip_slot(const struct lower_ctx *lc, unsigned t)
+{
+   const unsigned slot = lc->mip_slot_base + t;
+   *lc->mip_used |= 1u << slot;
+   return RP_MIP_TABLE + slot * RP_MIP_SLOT_BYTES;
+}
+#endif
 
 #include "mfcs_sample.h"
 
@@ -516,6 +608,14 @@ _Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_1D == 1 && MFCS_TEX_1D_ARRAY == 2 &&
 
 #include "mfcs_tmu.h"
 #include "nir_pass.h"
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static bool
+lower_instr(nir_builder *b, nir_instr *instr, void *data)
+{
+   return pectin_test_lower_instr(data, nir_alu_builder(b), instr, &texture_ops);
+}
+#endif
 
 /* ---- Parallel workgroup imageblock slice flush ----------------------------
  * Apple QuartzCore AIR calls air.write_imageblock_slice_to_texture_2d inside a
@@ -539,6 +639,46 @@ _Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_1D == 1 && MFCS_TEX_1D_ARRAY == 2 &&
  *      bitops for power-of-2 widths, and raw 64/128-bit shared->SSBO copies when
  *      imageblock and texture formats match bit-for-bit. */
 
+#ifdef PECTIN_COMPILER_COMPARISON
+/* Independent reference for the original imageblock hoist and flush fixtures. */
+static inline bool
+extract_const_u32(nir_def *d, unsigned comp, uint32_t *out, int depth)
+{
+   if (!d || depth > 12 || comp >= d->num_components)
+      return false;
+   nir_instr *in = nir_def_instr(d);
+   if (in->type == nir_instr_type_load_const) {
+      nir_load_const_instr *lc = nir_instr_as_load_const(in);
+      switch (lc->def.bit_size) {
+      case 1:  *out = lc->value[comp].b ? 1u : 0u; return true;
+      case 8:  *out = lc->value[comp].u8; return true;
+      case 16: *out = lc->value[comp].u16; return true;
+      case 32: *out = lc->value[comp].u32; return true;
+      default: return false;
+      }
+   }
+   if (in->type != nir_instr_type_alu)
+      return false;
+   nir_alu_instr *alu = nir_instr_as_alu(in);
+   switch (alu->op) {
+   case nir_op_mov:
+   case nir_op_u2u8:
+   case nir_op_u2u16:
+   case nir_op_u2u32:
+   case nir_op_i2i8:
+   case nir_op_i2i16:
+   case nir_op_i2i32:
+      return extract_const_u32(alu->src[0].src.ssa, alu->src[0].swizzle[comp], out, depth + 1);
+   case nir_op_vec2:
+   case nir_op_vec3:
+   case nir_op_vec4:
+      return extract_const_u32(alu->src[comp].src.ssa, alu->src[comp].swizzle[0], out, depth + 1);
+   default:
+      return false;
+   }
+}
+#endif
+
 static void
 emit_wg_shared_barrier(nir_builder *b)
 {
@@ -550,6 +690,16 @@ emit_wg_shared_barrier(nir_builder *b)
 
 #include "mfcs_imageblock.h"
 
+#ifdef PECTIN_COMPILER_COMPARISON
+/* The shared-memory offsets of the [[threadgroup(n)]] buffer arguments (air2nir reads them from
+ * the parameter block at MF_AIR_TG_PARAM_OFF): constants of the variant. */
+struct tg_place {
+   struct pectin_cs_placement layout;
+   unsigned left;
+};
+
+#endif
+
 static struct cs_scan_source
 cs_clone_for_divergence(struct cs_scan *scan, const nir_shader *tmpl)
 {
@@ -557,6 +707,25 @@ cs_clone_for_divergence(struct cs_scan *scan, const nir_shader *tmpl)
    scan->walk = (struct shader_scan){ .shader = shader };
    return (struct cs_scan_source){ .cursor = scan, .shader = shader };
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON
+bool pectin_test_cs_scan(const struct pectin_cs_analysis *, void *job);
+bool pectin_test_cs_uneven(const struct pectin_cs_analysis *, struct cs_scan_source, bool (*cleanup)(void *, uint8_t));
+
+static void
+scan_template(struct mfcs_pipeline *p)
+{
+   struct cs_creation job = { .pipeline = p };
+   pectin_test_cs_scan(&cs_analysis, &job);
+}
+
+static bool
+cs_has_uneven_loop(const nir_shader *tmpl)
+{
+   struct cs_scan scan;
+   return pectin_test_cs_uneven(&cs_analysis, cs_clone_for_divergence(&scan, tmpl), cs_cleanup_pass);
+}
+#endif
 
 struct variant_context {
    struct pectin_nir_cursor cursor;
@@ -572,6 +741,33 @@ struct variant_context {
 };
 
 #include "compute_pass.h"
+
+#ifdef PECTIN_COMPILER_COMPARISON
+void pectin_test_imageblock_hoist(const struct pectin_cs_passes *, void *, const uint32_t[3], uint32_t,
+                                  void *, bool (*)(void *, uint8_t));
+bool pectin_test_imageblock_flush(const struct pectin_cs_passes *, void *, uint32_t,
+                                  void *, bool (*)(void *, uint8_t));
+
+static void
+hoist_imageblock_flushes(nir_shader *s, const uint32_t local[3])
+{
+   struct variant_context ctx = {.s = s};
+   pectin_test_imageblock_hoist(&cs_passes, &ctx, local, s->info.shared_size, s, cs_cleanup_pass);
+}
+
+static bool
+lower_imageblock_flushes(nir_shader *s, struct lower_ctx *lc, uint32_t phys_wg_size,
+                         uint32_t ib_shared_base, uint32_t ib_pixel_bytes)
+{
+   struct mfcs_pipeline pipe = {.info = {
+      .imageblock_shared_base = ib_shared_base, .imageblock_pixel_bytes = ib_pixel_bytes,
+   }};
+   struct variant_context ctx = {.p = &pipe, .s = s, .lc = *lc};
+   bool ok = pectin_test_imageblock_flush(&cs_passes, &ctx, phys_wg_size, s, cs_cleanup_pass);
+   lc->failed = ctx.lc.failed;
+   return ok;
+}
+#endif
 
 static void
 apply_variant_step(void *data, struct pectin_cs_step step, uint32_t shared_bytes)
@@ -695,6 +891,9 @@ cs_compile_target(void *context, bool uneven)
    ctx->v->uneven = uneven;
    return (struct pectin_cs_target){
       .device = &g_dev, .shader = ctx->s, .output = &ctx->v->cp, .log = g_log, .mask = ctx->tex32,
+#ifdef mf_compute_compile /* The NIR and partial-group fixtures capture the clone. */
+      .capture = mf_compute_compile,
+#endif
    };
 }
 
@@ -727,6 +926,18 @@ cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct va
    };
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
+static struct variant *
+get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, size_t err_size)
+{
+   struct variant_context ctx;
+   struct variant *output;
+   const struct pectin_cs_request request = cs_request(&ctx, p, key, err, err_size, &output);
+   pectin_cs_compare_variant(key, request, &cs_cache_ops);
+   return output;
+}
+#endif
+
 struct cs_shadow_ref {
    struct shadow_cache_ent *cache_ent;
    struct mf_bo *uncached_bo;
@@ -735,13 +946,46 @@ struct cs_shadow_ref {
 
 struct shadow_request {
    struct mfrp_pass *pass;
+#ifdef PECTIN_COMPILER_COMPARISON
+   struct cs_shadow_ref *compute;
+#endif
    char *err;
    size_t err_size;
 };
 
 static const struct pectin_shadow_ops shadow_ops;
 
+#ifdef PECTIN_COMPILER_COMPARISON
+static uint32_t
+tex_byte_span(const struct mfcs_texture *bt)
+{
+   return pectin_pass_texture_span(bt);
+}
+#endif
+
 static void rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state state);
+
+#ifdef mf_compute_run /* The partial-group fixture interprets each submitted slice. */
+/* Rust owns the slice schedule. The native dispatch and its bindings stay
+ * live under g_lock until this synchronous sequence of submissions ends. */
+static bool
+cs_submit(void *context, struct pectin_cs_slice slice, uint64_t *us)
+{
+   struct mf_compute_dispatch *d = context;
+   d->base_x = slice.base[0];
+   d->base_y = slice.base[1];
+   d->base_z = slice.base[2];
+   d->wg_x = slice.groups[0];
+   d->wg_y = slice.groups[1];
+   d->wg_z = slice.groups[2];
+   d->not_first = slice.not_first;
+   d->not_last = slice.not_last;
+   if (!mf_compute_run(&g_dev, d))
+      return false;
+   *us = rp_last_job_us();
+   return true;
+}
+#endif
 
 struct cs_submission {
    struct mfcs_pipeline *pipeline;
@@ -765,6 +1009,9 @@ cs_select_box(void *context, uint32_t index)
       .physical = cs_size(v->cp.local_size), .uneven = v->uneven,
       .estimate = &v->us_per_wg, .peak = &v->peak_us,
       .context = job->dispatch, .device = &g_dev, .last_us = rp_last_job_us,
+#ifdef mf_compute_run
+      .submit = cs_submit,
+#endif
    };
 }
 
@@ -909,11 +1156,20 @@ _Static_assert(RP_PARAM_BYTES <= RP_MIP_TABLE, "render mip table overlaps the pa
 /* Rust drives the render visitors. Mesa owns the graph, variables and metadata. */
 _Static_assert(RP_PARAM_BASE_VERTEX == 0, "render parameter offset");
 
-
 #define RP_NUM_SMP (MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS)
 _Static_assert(MF_AIR_MAX_INLINE_SAMPLERS == 8, "render stage inline samplers");
 #define RP_ZERO_BYTES (16u << 10)
 #define RP_MAX_SHADOWS 32
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static enum mf_format
+rp_rt_format(uint32_t mtl, bool *ok)
+{
+   const uint8_t target = pectin_texture_target(mtl);
+   *ok = target != UINT8_MAX;
+   return *ok ? target : MF_FORMAT_RGBA8_UNORM;
+}
+#endif
 
 struct rp_stage {
    bool read_only;
@@ -1031,6 +1287,26 @@ struct mfrp_pipeline {
    struct mfrp_pipeline *share_next;
 };
 
+#ifdef PECTIN_COMPILER_COMPARISON
+/* The standalone TMU fixture compares each scan on its own shader. */
+static inline void
+rp_scan_textures(nir_shader *s, uint32_t *tex_mask, uint32_t *smp_mask)
+{
+   const struct pectin_texture_usage usage = pectin_texture_scan(s, next_texture, false, 0);
+   *tex_mask |= usage.textures;
+   *smp_mask |= usage.samplers;
+}
+
+static inline void
+rp_scan_tmu(nir_shader *s, unsigned units, uint32_t *tex_ok, uint32_t *smp_ok, uint32_t tex_smp[MFCS_MAX_TEXTURES])
+{
+   const struct pectin_texture_usage usage = pectin_texture_scan(s, next_texture, true, units);
+   *tex_ok = usage.tmu_textures;
+   *smp_ok = usage.tmu_samplers;
+   memcpy(tex_smp, usage.pairs, sizeof(usage.pairs));
+}
+#endif
+
 uint32_t
 mfcs_pipeline_unsampled_textures(const struct mfcs_pipeline *p)
 {
@@ -1040,6 +1316,7 @@ mfcs_pipeline_unsampled_textures(const struct mfcs_pipeline *p)
 /* Applications and WindowServer keep many specialized PSOs. Retain their
  * immutable translation in Mesa's compact form between variant builds.
  * Pack before publishing RP_X_DONE. Each compiler gets a private reader. */
+
 static nir_shader *
 rp_clone_template(const struct rp_stage *stage)
 {
@@ -1392,6 +1669,7 @@ rp_fragment_step(void *data, uint8_t step)
    case RP_FS_DCE: NIR_PASS(progress, s, nir_opt_dce); break;
    case RP_FS_ALGEBRAIC: NIR_PASS(progress, s, nir_opt_algebraic); break;
    case RP_FS_CSE: NIR_PASS(progress, s, nir_opt_cse); break;
+
    }
    return progress;
 }
@@ -1477,6 +1755,14 @@ rp_thread_start(pthread_t *t, void *(*fn)(void *), void *arg, bool detached)
 /* Metal BGR10_XR uses B:G:R in bits 0:10:20 and has no alpha.
  * Use a single uint tile word. The AIR template stays format-independent
  * for disk caching. Specialize its clone before V3D lowers shader I/O. */
+#ifdef PECTIN_COMPILER_COMPARISON
+struct rp_xr_lower {
+   nir_variable *packed;
+   unsigned mask;
+   bool invalid;
+};
+
+#endif
 
 #include "render_pass.h"
 
@@ -1575,6 +1861,19 @@ static const struct pectin_fragment_ops rp_fragment_ops = {
    .stage = rp_fragment_stage, .storage = &rp_template_storage_ops,
 };
 
+#ifdef PECTIN_COMPILER_COMPARISON
+void pectin_specialize_fragment(const struct pectin_fragment_ops *, void *, const struct rp_key *, bool,
+                                const struct rp_field (*)[RP_MAX_FIELDS], uint32_t);
+
+static nir_shader *
+rp_fragment_shader(const struct mfrp_pipeline *p, const struct rp_key *key)
+{
+   struct rp_fragment ctx = { .p = p, .key = key };
+   pectin_specialize_fragment(&rp_fragment_ops, &ctx, key, p->cacheable, &p->field, p->nfields);
+   return ctx.stage.tmpl;
+}
+#endif
+
 static void
 rp_vertex_prepared(void *storage)
 {
@@ -1668,6 +1967,7 @@ rp_compile_step(void *context, uint8_t step)
    case RP_JOIN_VS:
       pthread_join(job->vertex.t, NULL);
       return job->vertex.work.ok;
+
    default: return false;
    }
    return true;
@@ -1701,6 +2001,16 @@ rp_compile_stats(const void *storage)
       .spill = v->rp.spill_size_per_thread, .units = v->nunits,
    };
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON /* The priority fixture runs a native translation. */
+static void
+rp_translating_locked(struct mfrp_pipeline *p)
+{
+   p->xlate = RP_X_RUNNING;
+   p->runner = pthread_self();
+}
+
+#endif
 
 /* Waits until something about p changes. The runner may be a compile thread, which gives way to all other work,
  * so it gets the caller's priority for that long. A thread without a QoS class has a fixed one that no class
@@ -1750,6 +2060,15 @@ rp_wait_runner(struct mfrp_pipeline *p, const struct rp_variant *v)
    rp_wait_locked(p, v ? v->runner : p->runner);
    return p->xlate;
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static inline struct rp_variant *
+rp_get_variant(struct mfrp_pipeline *p, const struct rp_key *key, char *err, size_t err_size)
+{
+   struct rp_compile_job job;
+   return pectin_test_variant(&rp_variant_ops, p, key, err, err_size, &job);
+}
+#endif
 
 /* ---- background compiles ---------------------------------------------------- */
 
@@ -1825,6 +2144,15 @@ rp_discard_templates(struct mfrp_pipeline *p, const char *error)
    rp_creation_refused(p, error);
    rp_release_templates(p);
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON /* The configuration fixture directly waits for translation. */
+static bool
+rp_ensure_translated(struct mfrp_pipeline *p, char *err, size_t err_size)
+{
+   struct rp_compile_job work;
+   return pectin_pipeline_ensure(&rp_variant_ops, p, err, err_size, &work);
+}
+#endif
 
 uint32_t
 mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
@@ -1975,6 +2303,14 @@ mfrp_can_join(struct mfrp_pipeline *p)
    return ok;
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
+static inline void
+rp_config_key(const struct mfrp_draw_state *st, struct rp_key *key)
+{
+   pectin_render_config_key(key, st->fs_config_size, st->fs_config, st->stencil_step);
+}
+#endif
+
 static struct pectin_key_stage
 rp_key_stage(const struct rp_stage *stage, const struct mfrp_stage_bindings *bindings)
 {
@@ -2058,6 +2394,27 @@ static const struct pectin_variant_ops rp_variant_ops = {
    .discard = rp_discard_templates, .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
+
+#ifdef PECTIN_COMPILER_COMPARISON
+/* Which of the values that the fragment function reads are 0 or 1 in this draw. */
+static inline bool
+rp_values_key(const struct mfrp_pipeline *p, const struct mfrp_draw_state *st, struct rp_key *key)
+{
+   return pectin_render_values_key(key, p->field, p->nfields, st->fs.buffers);
+}
+
+static inline struct rp_variant *
+rp_values_variant(struct mfrp_pipeline *p, const struct mfrp_draw_state *st, const struct rp_key *key)
+{
+   return pectin_test_values(&rp_variant_ops, p, st, key);
+}
+
+static inline bool
+rp_predict_key(struct mfrp_pipeline *p, struct rp_key *key)
+{
+   return pectin_test_prediction(&rp_variant_ops, p, key);
+}
+#endif
 
 /* Whether the variant a draw with 'st' needs is compiled (1), still being or
  * waiting to be compiled (0: its compile is queued now if nobody started it),
@@ -2196,6 +2553,13 @@ rp_window_server(void)
 }
 
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
+#ifdef PECTIN_COMPILER_COMPARISON
+static unsigned
+rp_in_flight_limit(void)
+{
+   return pectin_in_flight_limit(rp_window_server());
+}
+#endif
 
 static struct pectin_pool_snapshot
 rp_pool_snapshot(void)
@@ -2273,6 +2637,28 @@ shadow_cache_mip(const struct mf_surface *rt, const struct mfcs_texture *root, u
       .root = root, .format = rt->format, .handle = rt->bo->handle,
    };
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static void
+shadow_cache_clear_locked(void)
+{
+   pectin_test_cache_clear(&rp_cache_ops);
+}
+
+static void
+shadow_cache_store_mip_locked(const struct mf_surface *rt, const struct mfcs_texture *root, uint64_t next_gen)
+{
+   pectin_test_cache_store(&rp_cache_ops, shadow_cache_mip(rt, root, next_gen));
+}
+#endif
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static void
+shadow_ref_release_locked(struct cs_shadow_ref *ref)
+{
+   pectin_test_cache_release(&rp_cache_ops, (struct pectin_shadow_hold){&ref->cache_ent, &ref->uncached_bo});
+}
+#endif
 
 void
 mfcs_invalidate_bo(uint32_t handle)
@@ -2394,6 +2780,22 @@ rp_wrappers(struct mfrp_pass *ps)
    return (struct pectin_wrappers){&ps->wraps, rp_alloc_chunk};
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
+static struct mf_bo *
+rp_wrap_ex(struct mfrp_pass *ps, uint32_t handle, uint32_t va, uint32_t size, bool no_sync,
+           bool no_post_sync, bool shared_read)
+{
+   const struct pectin_access access = {handle, va, 0, shared_read};
+   return pectin_test_wrap(rp_wrappers(ps), access, size, no_sync, no_post_sync);
+}
+
+static struct mf_bo *
+rp_wrap_buffer(struct mfrp_pass *ps, const struct mfcs_buffer *b, bool read_only)
+{
+   return pectin_test_wrap_buffer(rp_wrappers(ps), b, read_only);
+}
+#endif
+
 static struct pectin_pass_buffers
 rp_release_start(void *data)
 {
@@ -2443,6 +2845,20 @@ rp_damage(void *data)
    };
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
+static int (*g_call_job)(const void *surface, struct mf_job *part, uint64_t *receipt);
+static void (*g_submit_jobs)(void);
+
+void
+mfrp_set_shared_jobs(int (*call)(const void *surface, struct mf_job *part, uint64_t *receipt), void (*submit)(void))
+{
+   pthread_mutex_lock(&g_lock);
+   g_call_job = call;
+   g_submit_jobs = submit;
+   pthread_mutex_unlock(&g_lock);
+}
+#endif
+
 void
 mfrp_pass_share(struct mfrp_pass *ps, const void *surface)
 {
@@ -2462,6 +2878,11 @@ rp_retire_step(void *context, uint8_t step, uint64_t value)
       __atomic_store_n(&g_kio_used->last_fault, PECTIN_FAULT_NONE, __ATOMIC_RELAXED);
       break;
    case RP_RETIRE_RECEIPT: return __atomic_load_n(&ps->receipt, __ATOMIC_ACQUIRE);
+#ifdef PECTIN_COMPILER_COMPARISON
+   case RP_RETIRE_SUBMIT:
+      g_submit_jobs();
+      break;
+#endif
    case RP_RETIRE_READ_FAULT: return __atomic_load_n(&g_kio_used->last_fault, __ATOMIC_RELAXED);
    case RP_RETIRE_FAIL: {
       uint32_t none = PECTIN_FAULT_NONE;
@@ -2687,6 +3108,16 @@ rp_copy_reader(uint32_t index)
    return (struct pectin_copy_reader){prior, receipt, &prior->nshadow, prior->shadow};
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
+/* Fill the shadow copies the job about to run samples (TFU, raster -> UIF). */
+static int
+rp_copy_shadows(struct mfrp_pass *ps, char *err, size_t err_size)
+{
+   struct rp_completion job = {.pass = ps, .err = err, .err_size = err_size};
+   return pectin_test_copy_shadows(&job, &rp_completion_ops);
+}
+#endif
+
 void
 mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
 {
@@ -2700,6 +3131,9 @@ rp_share_state(void *data)
    const struct mfrp_pass *ps = job->pass;
    return (struct pectin_share){
       .surface = ps->share, .writes_memory = ps->writes_memory, .failed = ps->failed,
+#ifdef PECTIN_COMPILER_COMPARISON
+      .callback = g_call_job != NULL,
+#endif
    };
 }
 
@@ -2761,6 +3195,39 @@ rp_publish_submission(void *data)
 #endif
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
+static bool
+rp_submit_step(void *data, uint8_t step)
+{
+   struct rp_completion *job = data;
+   struct mfrp_pass *ps = job->pass;
+   switch (step) {
+   case RP_FLUSH_EARLIER:
+      if (ps->share && g_submit_jobs)
+         g_submit_jobs();
+      return true;
+   case RP_JOIN:
+      if (!g_call_job(ps->share, &ps->job, &ps->receipt))
+         return false;
+      ps->shared = true;
+      return true;
+   case RP_TRACK_SHARED:
+      rp_in_flight(ps);
+      return true;
+   default: abort();
+   }
+}
+#endif
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static bool
+rp_submit_render(struct mfrp_pass *ps, struct mf_submit_cl *sub)
+{
+   struct rp_completion job = {.pass = ps, .commands = *sub};
+   return pectin_test_submit_render(&job, &rp_completion_ops);
+}
+#endif
+
 void
 mfrp_pass_set_prepare_split(struct mfrp_pass *ps, void (*prepare)(void *), void *ctx)
 {
@@ -2784,6 +3251,16 @@ rp_preserve(void *data)
    }
    return state;
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON
+/* Called with g_lock held, before the next draw makes its texture copies. */
+static int
+rp_split(struct mfrp_pass *ps, enum mf_rp_end reason, char *err, size_t err_size)
+{
+   struct rp_completion job = {.pass = ps, .reason = reason, .err = err, .err_size = err_size};
+   return pectin_test_split(ps->prepare_split != NULL, &job, &rp_completion_ops);
+}
+#endif
 
 struct rp_begin {
    const struct mfrp_pass_desc *desc;
@@ -2870,7 +3347,11 @@ shadow_output(void *data)
    const struct shadow_request *job = data;
    struct mfrp_pass *ps = job->pass;
    return (struct pectin_shadow_output){
+#ifdef PECTIN_COMPILER_COMPARISON
+      .compute = job->compute, .render = ps ? ps->shadow : NULL, .count = ps ? &ps->nshadow : NULL,
+#else
       .render = ps->shadow, .count = &ps->nshadow,
+#endif
       .error = job->err, .capacity = job->err_size,
    };
 }
@@ -2879,6 +3360,23 @@ static const struct pectin_shadow_ops shadow_ops = {
    .wrappers = shadow_wrappers, .cache = &rp_cache_ops, .queue = &rp_queue,
    .calloc = calloc, .clock = &g_shadow_lru, .output = shadow_output,
 };
+
+#ifdef PECTIN_COMPILER_COMPARISON
+static int
+shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf_format mf,
+                               struct cs_shadow_ref *out, char *err, size_t err_size)
+{
+   struct shadow_request request = {.compute = out, .err = err, .err_size = err_size};
+   return pectin_test_shadow(&request, &shadow_ops, bt, mf, false) != NULL;
+}
+
+static const struct mf_surface *
+rp_shadow(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum mf_format mf, char *err, size_t err_size)
+{
+   struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
+   return pectin_test_shadow(&request, &shadow_ops, bt, mf, true);
+}
+#endif
 
 static uint32_t g_last_vb_stride;
 uint32_t
@@ -2904,6 +3402,18 @@ rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state stat
    tb->swizzle_explicit = true;
    memcpy(tb->swizzle, state.swizzle, 4);
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON
+/* test_mip_cache.c includes this helper to set up mixed coverage.
+ * The hardware clip window intersects this scissor with the viewport.
+ * A draw whose vertex transform we don't know can cover at most this area. */
+static void
+rp_record_clip(const struct mfrp_pass *ps, struct rp_qc_bounds *q, const struct mf_draw *d)
+{
+   if (d->has_scissor && pectin_partial_clip(ps->width, ps->height, d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1))
+      q->clip = (struct mf_rect){d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1};
+}
+#endif
 
 void
 mfrp_pass_set_visibility(struct mfrp_pass *ps, void *results, size_t size, int add)
@@ -3275,6 +3785,7 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
    case RP_DRAW_BUFFERS:
       d->num_textures = ctx->v->nunits;
       return true;
+
    case RP_DRAW_CLIP:
       ps->qc[arg].clip = (struct mf_rect){d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1};
       return true;
@@ -3411,7 +3922,11 @@ rp_prepare_mirrors(struct mfrp_pass *ps)
 static const struct pectin_completion_ops rp_completion_ops = {
    .last_us = rp_last_job_us, .last_status = rp_last_kr, .log = logf_,
    .prepare = rp_prepare_mirrors, .copies = { .status = rp_copy_status, .reader = rp_copy_reader },
+#ifdef PECTIN_COMPILER_COMPARISON
+   .submit = rp_submit_step,
+#else
    .submit = rp_in_flight,
+#endif
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,
    .preserve = rp_preserve, .targets = rp_job_targets,

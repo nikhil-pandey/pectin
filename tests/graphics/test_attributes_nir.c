@@ -1,6 +1,6 @@
 /* Compare render system values and output metadata before V3D optimization. */
 #define PECTIN_COMPILER_COMPARISON 1
-#include "mfcs.c"
+#include "../../crates/graphics-compiler/native/compiler_abi.c"
 #include "mfv3d_offline.h"
 #include "attributes_reference.inc"
 

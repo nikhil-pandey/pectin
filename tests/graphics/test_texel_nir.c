@@ -1,7 +1,7 @@
 /* Lower complete memory texture instructions through C and Rust. Compare the
  * serialized shaders and render-stage mip masks before optimization. */
 #define PECTIN_COMPILER_COMPARISON 1
-#include "mfcs.c"
+#include "../../crates/graphics-compiler/native/compiler_abi.c"
 #include "mfv3d_offline.h"
 #include "texel_reference.inc"
 #include "texel_lower_reference.inc"

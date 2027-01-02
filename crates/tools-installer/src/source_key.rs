@@ -288,7 +288,6 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/tools-image-builder/src/logo.rs",
     "crates/tools-image-builder/src/tests.rs",
     "drivers/wifi/wifi_native_scan_worker.cpp",
-    "graphics/compiler/mfcs.c",
     "graphics/compiler/texel_fetch.h",
     "graphics/compiler/texture_access.h",
     "graphics/metal/shaders/link.py",

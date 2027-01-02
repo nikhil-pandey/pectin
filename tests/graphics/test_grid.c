@@ -1,6 +1,6 @@
 /* [[threads_per_grid]] is the size given to dispatchThreads:, also when it ends in partial threadgroups.
  * The kernels of grid.ll must store the words mfcs_dispatch writes for the grid, and those must be right. */
-#include "mfcs.c"
+#include "../../crates/graphics-compiler/native/compiler_abi.c"
 #include "mfv3d_offline.h"
 
 static struct mf_offline gpu;

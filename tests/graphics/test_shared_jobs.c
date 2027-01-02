@@ -4,7 +4,7 @@
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
 #define PECTIN_COMPILER_COMPARISON 1
-#include "mfcs.c"
+#include "../../crates/graphics-compiler/native/compiler_abi.c"
 #undef PECTIN_COMPILER_COMPARISON
 #include "mfws.h"
 #include "../../drivers/gpu/jobs.h"

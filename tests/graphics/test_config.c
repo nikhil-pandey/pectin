@@ -1,7 +1,7 @@
 /* A fragment function that chooses by a configuration is compiled for the configuration of each draw. */
 #define RP_LARGE_FUNCTION 0
 #define PECTIN_COMPILER_COMPARISON 1
-#include "mfcs.c"
+#include "../../crates/graphics-compiler/native/compiler_abi.c"
 #undef PECTIN_COMPILER_COMPARISON
 #include <mach/mach.h>
 #include "mfv3d_offline.h"
