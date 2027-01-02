@@ -14,7 +14,6 @@ use core::ptr::NonNull;
 pub use crate::job::Surface as Image;
 pub use crate::job::format::{BGRA8_UNORM, D24S8, D32F};
 pub use crate::job::{RASTER, UIF_XOR};
-pub use pectin_graphics_layout::image::Block;
 
 mod device;
 mod pipeline;
@@ -22,13 +21,6 @@ mod render;
 
 pub use pipeline::{Compute, Pipeline};
 pub use render::{Depth, Draw, Index, Job, Stencil};
-
-/// Block sizes in the packet decoder's contiguous V3D ASTC format order.
-pub fn astc_blocks() -> [Block; 14] {
-    use pectin_graphics_layout::image::{block, format};
-    const _: () = assert!(format::ASTC_12X12 - format::ASTC_4X4 == 13);
-    core::array::from_fn(|i| block(format::ASTC_4X4 + i as u32))
-}
 
 pub struct Context {
     device: NonNull<abi::Device>,

@@ -170,30 +170,3 @@ pectin_gpu_tile(const struct mf_surface *uif, uint32_t *linear, bool store)
       v3d_load_tiled_image(linear, uif->width * 4, uif->bo->map, uif->stride,
                            mode, 4, uif->padded_height_ub * 8, &box);
 }
-
-/* The native decoder consumes borrowed, fully encoded records. */
-extern uint32_t pectin_validate_submit(struct mf_device *, const struct mf_submit_cl *,
-                                       struct mf_bo *const *, uint32_t, struct mf_cl_stats *,
-                                       FILE *, const struct mf_block astc[14]);
-
-bool
-pectin_gpu_validate(const struct mf_job *job, const struct mf_submit_cl *submit,
-                    const char *name, const char *dir, const struct mf_block astc[14])
-{
-   struct mf_cl_stats st;
-   uint32_t errors = pectin_validate_submit(job->dev, submit, job->bos, job->bo_count, &st, stdout, astc);
-   printf("         %s encoded: BCL %u packets, RCL %u, tile list %u, %u draw(s), %u supertiles, "
-          "%u BOs; validation %u error(s)\n",
-          name, st.bcl_packets, st.rcl_packets, st.gtl_packets, st.draws, st.supertiles,
-          job->bo_count, errors);
-   if (dir) {
-      char path[1024];
-      snprintf(path, sizeof(path), "%s/%s.clif", dir, name);
-      FILE *f = fopen(path, "w");
-      if (f) {
-         mf_clif_dump(job->dev, submit, job->bos, job->bo_count, f, true);
-         fclose(f);
-      }
-   }
-   return errors == 0;
-}

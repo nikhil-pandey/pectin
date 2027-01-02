@@ -128,6 +128,16 @@ impl crate::diagnostic::Job<'_> {
     /// # Safety
     /// Supply a writable FILE or null. Keep all GPU mappings idle during validation.
     pub unsafe fn validate(&self, stream: *mut c_void) -> [u32; 5] {
+        // SAFETY: The caller keeps the job idle and supplies the stream.
+        let [errors, bin, render, tile, draws, _, _] = unsafe { self.validation_counts(stream) };
+        [errors, bin, render, tile, draws]
+    }
+
+    /// Include the supertile and job buffer counts for the GPU diagnostic.
+    ///
+    /// # Safety
+    /// Supply a writable FILE or null. Keep all GPU mappings idle during validation.
+    pub unsafe fn validation_counts(&self, stream: *mut c_void) -> [u32; 7] {
         let (job, submit) = self.raw_commands();
         let bos = &job.bos[..job.bo_count as usize];
         // SAFETY: This job retains the submitted records and all buffers.
@@ -138,6 +148,8 @@ impl crate::diagnostic::Job<'_> {
             stats.rcl_packets,
             stats.gtl_packets,
             stats.draws,
+            stats.supertiles,
+            job.bo_count,
         ]
     }
 

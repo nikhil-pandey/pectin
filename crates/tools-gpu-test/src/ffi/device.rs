@@ -15,7 +15,6 @@ use crate::{
     workload::{self, Target},
 };
 use core::ffi::{CStr, c_char, c_void};
-use core::ptr::null;
 use pectin_graphics_v3d::diagnostic::{self as v3d, Context, Draw, Image};
 pub(crate) use pectin_graphics_v3d::diagnostic::{Buffer, Pipeline, Surface};
 use std::ffi::CString;
@@ -30,20 +29,57 @@ pub(crate) enum Format {
     DepthStencil = v3d::D24S8,
 }
 
-// SAFETY: gpu_test_abi.c validates the surface and command records without
-// retaining them.
+// SAFETY: gpu_test_abi.c tiles a borrowed surface synchronously.
 // gpu_nir_abi.c implements deserialization with the pinned Mesa version.
 unsafe extern "C" {
     fn pectin_gpu_tile(uif: *const Image, linear: *mut u32, store: bool);
     fn pectin_gpu_deserialize(device: Handle, bytes: *const u8, size: usize) -> Handle;
     fn ralloc_free(data: Handle);
-    fn pectin_gpu_validate(
-        job: *const c_void,
-        submit: *const c_void,
-        name: *const c_char,
-        dir: *const c_char,
-        astc: &[v3d::Block; 14],
-    ) -> bool;
+}
+
+// SAFETY: stdio.h on Darwin and the Linux build host. Formatted arguments
+// use C integer promotions and the platform's NUL-terminated byte strings.
+unsafe extern "C" {
+    #[cfg_attr(target_vendor = "apple", link_name = "__stdoutp")]
+    static stdout: *mut c_void;
+    fn printf(format: *const c_char, ...) -> i32;
+    fn snprintf(out: *mut c_char, capacity: usize, format: *const c_char, ...) -> i32;
+    fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+    fn fclose(stream: *mut c_void) -> i32;
+}
+
+// Dump failed jobs too. The diagnostic path has always been truncated to
+// 1023 bytes and file creation failure does not change validation status.
+fn validate(encoded: &v3d::Job<'_>, name: &CStr, dir: Option<&CStr>) -> bool {
+    // SAFETY: Encoding just finished. The command mappings are idle and
+    // stdout is retained by the launcher for the full diagnostic.
+    let [errors, bin, render, tile, draws, supertiles, buffers] =
+        unsafe { encoded.validation_counts(stdout) };
+    // SAFETY: The format matches the borrowed name and unsigned counts.
+    unsafe {
+        printf(c"         %s encoded: BCL %u packets, RCL %u, tile list %u, %u draw(s), %u supertiles, %u BOs; validation %u error(s)\n".as_ptr(),
+            name.as_ptr(), bin, render, tile, draws, supertiles, buffers, errors);
+    }
+    if let Some(dir) = dir {
+        let mut path = [0; 1024];
+        // SAFETY: snprintf terminates the bounded output. Only a successful
+        // open lends a stream to the idle job and the stream is closed once.
+        unsafe {
+            snprintf(
+                path.as_mut_ptr(),
+                path.len(),
+                c"%s/%s.clif".as_ptr(),
+                dir.as_ptr(),
+                name.as_ptr(),
+            );
+            let stream = fopen(path.as_ptr(), c"w".as_ptr());
+            if !stream.is_null() {
+                encoded.dump(stream);
+                fclose(stream);
+            }
+        }
+    }
+    errors == 0
 }
 
 pub(crate) struct Device {
@@ -192,12 +228,7 @@ impl Device {
                 draws,
             )
         }?;
-        let (job, submit) = encoded.descriptors();
-        let dir = self.dump.as_ref().map_or(null(), |dir| dir.as_ptr());
-        // SAFETY: The native decoder borrows the stationary command
-        // descriptors, paths and ASTC dimensions until validation and any CLIF dump finish.
-        let valid =
-            unsafe { pectin_gpu_validate(job, submit, name.as_ptr(), dir, &v3d::astc_blocks()) };
+        let valid = validate(&encoded, name, self.dump.as_deref());
         valid.then_some(Job { gpu: self, encoded })
     }
 

@@ -4,7 +4,6 @@ use super::{Buffer, Context, Pipeline, Surface, calloc, free};
 use crate::abi::SubmitCl;
 use crate::job::{draw, render};
 use crate::job_ffi;
-use core::ffi::c_void;
 use core::ptr::{NonNull, null, null_mut};
 
 #[derive(Clone, Copy)]
@@ -205,15 +204,6 @@ impl Job<'_> {
     pub fn references(&self, buffer: &Buffer<'_>) -> bool {
         let (job, _) = self.raw_commands();
         job.bos[..job.bo_count as usize].contains(&buffer.raw())
-    }
-
-    /// Borrow the job and submission for the native CLIF decoder.
-    pub fn descriptors(&self) -> (*const c_void, *const c_void) {
-        let (job, submit) = self.raw_commands();
-        (
-            core::ptr::from_ref(job).cast(),
-            core::ptr::from_ref(submit).cast(),
-        )
     }
 
     /// # Safety
