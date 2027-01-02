@@ -37,9 +37,4 @@ struct kept {
     size_t size;
     uint8_t data[];
 };
-struct kept *kept_new(const uint8_t *data, size_t size, unsigned length);       // also sets kind and the flags but reset
-struct kept *kept_retain(struct kept *k);
-void kept_release(struct kept *k);
-// *sets with this set added or replaced. Untouched when nothing is new. False: out of memory or too many.
-bool kept_sets_add(struct kept_sets **sets, const uint8_t *nal, size_t size);
 #endif

@@ -38,8 +38,18 @@ the recording thread before querying the swap. An unanswered query leaves the cu
 up to 4 ms unless another thread needs it. The [native pthread entry](../../graphics/metal/device.m) pulls
 one action at a time. Each Objective-C encoder or commit call runs after Rust returns, on the same thread
 under the stream lock. The next pull completes a held swap after the command buffer reference is released,
-then records slow calls, unlocks and advances the tail. The [stream fixture](../../tests/graphics/test_stream.c)
-retains the generic callback and lookahead interface.
+then records slow calls, unlocks and advances the tail.
+
+The [stream workload](src/stream_ffi/tests.rs) runs a private consumer on the production ring. It checks
+lookahead, retry and wake behavior, payload alignment, wraparound and per-thread ordering for four producers.
+The [Darwin checks](src/stream_ffi/tests/darwin.rs) also verify the worker name, fixed priority inheritance
+and progress with a suspended lock waiter. The launch argument and the pthread entry stay paired from
+the synchronous once callback through thread creation. There is no separate comparison callback.
+
+The stable Bazel target is `//crates/graphics-compositor:stream_test`. The [macOS runner](../../tests/graphics.sh)
+also requires `nightly-2026-12-21` with the `rust-src` component. It rebuilds the standard library with the
+workload for ThreadSanitizer and AddressSanitizer. Clang instruments the native lock adapter in both builds
+and adds UndefinedBehaviorSanitizer to the address check.
 
 The [session](src/runtime_ffi.rs) checks GPU availability before reading client data. An expired pause needs
 a second clock check under the native mutex. Only the thread that clears the pause logs the recovery.
@@ -56,6 +66,13 @@ The [render-pass compiler](../graphics-compiler/src/pass_ffi/finish.rs) calls th
 submission functions directly. It enters with the compiler lock held and the compositor mutex free on that
 thread. The compositor must never re-enter the compiler while holding its mutex. Pass damage updates share
 the [Metal table and lock](native/damage.h) with draw recording and scanout conversion.
+
+The [damage tracker](src/damage.rs) records 128 × 64 cells and coalesces matching rows into rectangles.
+Untracked writes, a new IOSurface seed or a change in dimensions force a full conversion. The
+[scanout fixture](src/damage_ffi/tests.rs) uses a private table and the same strided triangle reader as
+the plug-in. It checks edge clipping, combined draw and store damage, reset between conversions and
+invalidation. The [unit target](src/damage_test.rs) shares [rectangle and triangle types](src/geometry/primitives.rs)
+with the renderer and builds independently of V3D.
 
 The [WindowServer AIR encoder](../graphics-compiler/src/pass_ffi/window.rs) enters the compositor before drawing,
 with both locks free. A shared target keeps its recording open. A draw that writes memory submits earlier work,
@@ -111,16 +128,15 @@ The [pipeline cache](src/pipeline.rs) assigns color program IDs before lookup. B
 the same locked cache, including cached compilation failures. The [Metal adapter](../../graphics/compositor/mfws_glue.inc)
 lends the six opcode bytes to [Rust](src/color.rs) for packing and validation. A wide opcode or an unsupported
 step returns `UINT32_MAX` so the adapter can still distinguish a valid empty program for logging.
-The [color fixture](../../tests/graphics/test_color_nir.c) calls `mfws_cprog_ok` from the compositor comparison archive.
-The standalone C shader fixture gets that entry from the compositor comparison archive. Both use the same
-validator as the production packing operation.
+The [color fixture](../../tests/graphics/test_color_nir.c) calls `mfws_cprog_ok` from the compositor comparison
+archive to check the same validator as the production packing operation.
 
 The [display color planner](src/color/display.rs) decodes the direct scanout reply and builds the
 contrast, inversion, matrix and transfer steps for SDR or HDR10. It also builds the three Y′CbCr
 conversion rows for the stored video range, full range or raw packed samples. The
 [Metal adapter](../../graphics/metal/device.m) lends ten initialized words and keeps the decoded tint live
 through submission. [The compositor header](../../graphics/compositor/mfws.h) attaches the caller's
-parameter array to the source surface. The native reference device retains the original calculations.
+parameter array to the source surface.
 
 The ARM64 compiler combines the multiply and add in each video row offset and the contrast offset.
 The [matrix boundary](src/color_ffi.rs) uses the ARM64 intrinsics for this single rounding because scalar
@@ -188,12 +204,12 @@ Run `bazel test --config=ci //crates/graphics-compositor:tests` for the Rust and
 workloads that inspect intermediate results. Compile those callers with `PECTIN_COMPOSITOR_COMPARISON` so the
 operation tables include the scripted clocks, job capacity and allocator callbacks. Both variants check their
 native and Rust layouts. The geometry fixture uses the comparison archive to inspect rectangles before V3D
-consumes them. The damage fixture uses it to call the region operation directly.
+consumes them. Run `bazel test //crates/graphics-compositor:unit` for the scanout damage sequence alone.
 
 The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
 `standalone` for the `mfws_init_backend` entry. The [shared-job fixture](../../tests/graphics/test_shared_jobs.c)
 uses `//crates/graphics-compiler:comparison`, which enables `compiler-test` on the full compositor for backend
-replacement, the native `mfws_call` registration hook and the reference Metal device's color check. The
+replacement and the native `mfws_call` registration hook. The
 [failure fixture](../../tests/graphics/test_compositor_failures.c) keeps its own C entry in `mfws.c` and
 calls `pectin_ws_install_backend` in the compositor comparison archive. The production renderer embeds the
 compositor without these features.
@@ -220,5 +236,5 @@ are feature gated.
 | `src/submission_ffi.rs` | [`comparison/submission_ffi.rs`](comparison/submission_ffi.rs) |
 | `src/validation_ffi.rs` | [`comparison/validation_ffi.rs`](comparison/validation_ffi.rs) |
 
-The original native implementations remain in place for upstream changes. Device waits, scanout and rendering
+The remaining native comparisons cover the fixtures listed above. Device waits, scanout and rendering
 still need final Pi verification before hardware-dependent retirement.

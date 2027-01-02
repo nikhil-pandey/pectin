@@ -263,8 +263,7 @@ first 16 buffers in each stage for aliases by handle or IOSurface ID. An indepen
 The [submission adapter](src/pass_ffi/window.rs) calls the compositor directly with both locks free.
 Objective-C retains the textures, asks for live diagnostic settings, projects the current GPU surface and
 performs full flushes at the original call site for timing. The [native declarations](native/window_pass.h)
-check the layouts used by the encoder. The compiler comparison branches in
-[device.m](../../graphics/metal/device.m) retain the original bodies.
+check the layouts used by the [encoder](../../graphics/metal/device.m).
 
 [WindowServer draw bounds](src/pass_ffi/bounds.rs) resolve uploaded positions, matrices and indices at submission.
 Rust reads only the four position floats in each referenced vertex. A partial scissor needs no vertex lookup.

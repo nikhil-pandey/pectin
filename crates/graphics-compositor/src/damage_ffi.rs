@@ -7,6 +7,9 @@
 use crate::damage::{self, Damage, Rectangles};
 use crate::geometry::{self, Point, Rect};
 
+#[cfg(test)]
+mod tests;
+
 // SAFETY: Unique by-value export matching damage.h. The caller can reject an
 // unsupported surface before acquiring the lock.
 #[unsafe(no_mangle)]
@@ -22,22 +25,12 @@ unsafe extern "C" fn pectin_damage_break(table: &mut Damage, id: u32) {
     table.invalidate(id);
 }
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Exclusively lend the initialized table under gRvSdLock.
-// SAFETY: Unique export for the standalone damage fixture.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_damage_region(
-    table: &mut Damage,
-    id: u32,
-    width: u32,
-    height: u32,
-    x0: u32,
-    y0: u32,
-    x1: u32,
-    y1: u32,
-) {
-    table.region(id, [width, height], [x0, y0, x1, y1]);
+struct Vertices {
+    xy: *const f32,
+    stride: u32,
+    valid: *const u8,
+    count: usize,
+    strip: bool,
 }
 
 /// # Safety
@@ -62,6 +55,36 @@ unsafe extern "C" fn pectin_damage_draw(
     x1: i32,
     y1: i32,
 ) {
+    let vertices = Vertices {
+        xy,
+        stride,
+        valid,
+        count,
+        strip,
+    };
+    // SAFETY: The native draw lends the active vertex fields and validity mask.
+    unsafe {
+        draw(
+            table,
+            id,
+            [width, height],
+            Rect { x0, y0, x1, y1 },
+            vertices,
+        )
+    }
+}
+
+/// # Safety
+/// Keep the optional validity bytes and the aligned XY pairs of every valid
+/// vertex readable through the draw. Each stride counts floats.
+unsafe fn draw(table: &mut Damage, id: u32, size: [u32; 2], clip: Rect, vertices: Vertices) {
+    let Vertices {
+        xy,
+        stride,
+        valid,
+        count,
+        strip,
+    } = vertices;
     // Delay every read until a matching record exists. Rejected vertices in
     // device.m can have uninitialized positions.
     let allowed = |i: usize| {
@@ -73,12 +96,11 @@ unsafe extern "C" fn pectin_damage_draw(
             return None;
         }
         Some(indices.into_iter().map(|i| {
-            // SAFETY: mfws_glue.inc passes the leading x,y of each RvVert.
-            // The standalone fixture uses tightly packed pairs instead.
+            // SAFETY: Valid vertices have an initialized XY pair at this stride.
             unsafe { xy.add(i * stride as usize).cast::<Point>().read() }
         }))
     });
-    table.draw(id, [width, height], Rect { x0, y0, x1, y1 }, triangles);
+    table.draw(id, size, clip, triangles);
 }
 
 /// # Safety

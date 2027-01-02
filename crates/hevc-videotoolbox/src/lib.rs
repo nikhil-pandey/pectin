@@ -29,7 +29,7 @@ mod engine;
 mod engine_client;
 #[cfg(any(test, target_arch = "aarch64"))]
 mod ffi;
-#[cfg(any(test, target_arch = "aarch64"))]
+#[cfg(all(not(test), target_arch = "aarch64"))]
 mod framework;
 #[cfg(all(not(test), target_arch = "aarch64"))]
 mod hook;
@@ -50,7 +50,7 @@ mod provider;
 mod provider_ffi;
 #[cfg(any(test, target_arch = "aarch64"))]
 mod sample_abi;
-#[cfg(any(test, target_arch = "aarch64"))]
+#[cfg(all(not(test), target_arch = "aarch64"))]
 mod software;
 #[cfg(any(test, target_arch = "aarch64"))]
 mod threads;
@@ -58,9 +58,9 @@ mod threads;
 #[cfg(all(not(test), target_arch = "aarch64"))]
 use ffi::software_ffi as software_session;
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(not(test), target_arch = "aarch64"))]
 mod neon;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(not(test), target_arch = "aarch64"))]
 mod sand;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(not(test), target_arch = "aarch64"))]
 mod sand_ffi;

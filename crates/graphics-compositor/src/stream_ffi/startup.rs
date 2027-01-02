@@ -4,7 +4,7 @@
 
 mod priority;
 
-use super::{Thread, replay};
+use super::Thread;
 use core::ffi::{c_char, c_void};
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
@@ -57,13 +57,6 @@ unsafe extern "C" {
     fn pthread_setname_np(name: *const c_char) -> i32;
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Job {
-    Replay(Thread, &'static replay::Ops),
-    #[cfg(any(feature = "comparison", feature = "compiler-test"))]
-    Callback(super::Run),
-}
-
 struct Start<T> {
     name: *const c_char,
     priority: i32,
@@ -90,25 +83,6 @@ pub(super) unsafe fn take<T>(arg: *mut c_void) -> T {
     let _ = start.name;
     priority::inherit(start.priority);
     start.job
-}
-
-#[cfg(any(feature = "comparison", feature = "compiler-test"))]
-/// # Safety
-/// Only the stream's once callback may launch this comparison consumer.
-/// The callback must borrow each record only during its synchronous call.
-unsafe extern "C" fn comparison_main(arg: *mut c_void) -> *mut c_void {
-    // SAFETY: The once callback created a Start<Run> and initialized the ring.
-    let run = unsafe { take::<super::Run>(arg) };
-    let mut consumer = super::Consumer::default();
-    loop {
-        // SAFETY: The sole consumer holds the record and state lock for
-        // exactly one callback, including on a retry.
-        unsafe {
-            let record = consumer.acquire();
-            let done = run(record.op);
-            consumer.finish(record.size, done);
-        }
-    }
 }
 
 /// # Safety
@@ -147,35 +121,29 @@ unsafe fn spawn<T: Copy>(name: *const c_char, job: T, entry: Thread, id: *mut Th
 
 /// # Safety
 /// Only dispatch_once_f may call this with the live consumer supplied to start.
-unsafe extern "C" fn start_once(ctx: *mut c_void) {
-    // SAFETY: The caller supplies a Copy job for this synchronous callback.
-    let job = unsafe { ctx.cast::<Job>().read() };
+unsafe extern "C" fn start_once<T: Copy>(ctx: *mut c_void) {
+    // SAFETY: start lends this exact entry and job for the synchronous callback.
+    let (entry, job) = unsafe { ctx.cast::<(Thread, T)>().read() };
     // SAFETY: This is the only creator of the process-lifetime ring.
     if !unsafe { super::create_ring() } {
         return;
     }
     let name = c"pectin.graphics.stream".as_ptr();
     let id = WORKER.as_ptr();
-    // SAFETY: Each entry receives precisely its own Start<T>. In production
-    // pthreads enters the native Metal loop directly, as for the tint worker.
-    let started = unsafe {
-        match job {
-            Job::Replay(entry, ops) => spawn(name, ops, entry, id),
-            #[cfg(any(feature = "comparison", feature = "compiler-test"))]
-            Job::Callback(run) => spawn(name, run, comparison_main, id),
-        }
-    };
-    if started {
+    // SAFETY: The matching pthread entry takes a Start<T> on launch.
+    if unsafe { spawn(name, job, entry, id) } {
         RUNNING.store(true, Release);
     }
 }
 
 /// # Safety
-/// Supply a process-lifetime consumer.
-pub(super) unsafe fn start(mut job: Job) -> bool {
+/// Supply a process-lifetime consumer. The entry must take its Start<T>
+/// exactly once and the job must remain valid on the detached worker.
+pub(super) unsafe fn start<T: Copy>(entry: Thread, job: T) -> bool {
+    let mut launch = (entry, job);
     // SAFETY: libdispatch exclusively manages the static predicate. The
     // synchronous callback copies the job before a detached worker can run.
-    unsafe { dispatch_once_f(ONCE.as_ptr(), (&raw mut job).cast(), start_once) };
+    unsafe { dispatch_once_f(ONCE.as_ptr(), (&raw mut launch).cast(), start_once::<T>) };
     RUNNING.load(Acquire)
 }
 

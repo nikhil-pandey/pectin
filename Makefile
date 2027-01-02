@@ -75,11 +75,12 @@ test-hevc:
 	bazelisk test --lockfile_mode=error --config=sanitize //crates/hevc-bitstream:unit
 	bazelisk test --lockfile_mode=error --config=release \
 		//crates/hevc-layout:unit //crates/hevc-decoder:unit \
-		//crates/hevc-videotoolbox:engine_test //tests/hevc:contexts_parity
+		//crates/hevc-videotoolbox:engine_test //crates/hevc-videotoolbox:kernel_test \
+		//crates/hevc-videotoolbox:software_test //crates/hevc-videotoolbox:sand_test \
+		//tests/hevc:contexts_parity
 	bazelisk run --lockfile_mode=error --config=release //crates/hevc-decoder:contexts > build/tests/hevc/commands.bin
 	echo "54275254834fd5f567a91b9a421090b597b3dc8b226cddf354bf04d9a8e46d1d  build/tests/hevc/commands.bin" | shasum -c
-	xcrun clang -O2 -fobjc-arc tests/hevc/sand.m media/hevc/src/sand.c -o build/tests/hevc/sand -framework Foundation -framework CoreVideo -framework CoreFoundation -framework QuartzCore
-	build/tests/hevc/sand 4000 check
+	bazelisk run --lockfile_mode=error --config=release //crates/hevc-videotoolbox:sand -- 4000 check
 
 test-drivers:
 	bash tests/drivers.sh

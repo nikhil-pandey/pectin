@@ -19,8 +19,8 @@ extern "C" fn pectin_pipeline_key(settings: Pipeline) -> u64 {
     settings.key()
 }
 
-#[cfg(any(feature = "comparison", feature = "compiler-test"))]
-// SAFETY: Unique by-value validator for the C fixtures and reference Metal device.
+#[cfg(feature = "comparison")]
+// SAFETY: Unique by-value validator for the compositor and color fixtures.
 #[unsafe(no_mangle)]
 extern "C" fn mfws_cprog_ok(program: u32) -> i32 {
     i32::from(crate::color::program_supported(program))

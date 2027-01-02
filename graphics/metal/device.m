@@ -648,14 +648,10 @@ extern void os_unfair_lock_lock(void *lock);
 extern void os_unfair_lock_unlock(void *lock);
 #define os_unfair_lock rv_sd_lock_t
 #define OS_UNFAIR_LOCK_INIT 0u
-#ifndef PECTIN_COMPILER_COMPARISON
 #include "../../crates/graphics-compositor/native/damage.h"
 static const struct mfrp_damage gRvOutputDamage = {
     &gRvSd, &gRvSdLock, os_unfair_lock_lock, os_unfair_lock_unlock
 };
-#else
-#include "stage_damage.inc"
-#endif
 #undef os_unfair_lock
 #undef OS_UNFAIR_LOCK_INIT
 /* texture 't' is written in a way the record cannot place: its surface is converted in full next time */
@@ -13069,44 +13065,7 @@ static void rv_ws_air_pass_end(PectinV3DRenderCommandEncoder *e) {
                       (unsigned long long)nTr, (unsigned long long)nCo, nQ, nTh);
     }
 }
-#ifndef PECTIN_COMPILER_COMPARISON
 #include "../../crates/graphics-compiler/native/window_pass.h"
-#else
-/* Whether a draw to 'dst' can become part of the compositor's open job on it. That job writes only 'dst', so the
- * draw must not read 'dst'. Word "sharedjob" in pectin_off: a job of its own again. */
-static BOOL rv_ws_air_shares(struct mfws_surface *s, PectinV3DTexture *dst, const struct mfcs_texture *mt,
-                             const struct mfrp_draw_state *st) {
-    if (!gIsWindowServer || dst->_viewOf || dst->_parentBuf || !mt->gpu_clean || !mt->no_post_sync ||
-        rv_off_word("sharedjob")) return NO;
-    for (int k = 0; k < 2; ++k) {
-        const struct mfrp_stage_bindings *sb = k ? &st->fs : &st->vs;
-        for (int i = 0; i < MFCS_MAX_TEXTURES; ++i)
-            if (sb->textures[i].handle && (sb->textures[i].handle == mt->handle ||
-                (mt->surface_id && sb->textures[i].surface_id == mt->surface_id))) return NO;
-        for (int i = 0; i < 16; ++i)
-            if (sb->buffers[i].handle == mt->handle || (mt->surface_id && sb->buffers[i].surface_id == mt->surface_id))
-                return NO;
-    }
-    return rv_gpu_surface(s, dst, 1, NULL) && s->handle == mt->handle && s->gpu_clean;
-}
-/* The compositor's work so far goes to the GPU, except an open job that the draw does not depend on. */
-static void rv_ws_air_submit_before(const struct mfcs_texture *mt, const struct mfrp_draw_state *st) {
-    struct mfws_ref reads[2 * (MFCS_MAX_TEXTURES + MFCS_MAX_BUFFERS)];
-    unsigned n = 0;
-    if (mfrp_pipeline_writes_memory(st->pipeline)) {
-        mfws_submit();
-        return;
-    }
-    for (int k = 0; k < 2; ++k) {
-        const struct mfrp_stage_bindings *sb = k ? &st->fs : &st->vs;
-        for (int i = 0; i < MFCS_MAX_TEXTURES; ++i)
-            if (sb->textures[i].handle) reads[n++] = (struct mfws_ref){sb->textures[i].handle, sb->textures[i].surface_id};
-        for (int i = 0; i < MFCS_MAX_BUFFERS; ++i)
-            if (sb->buffers[i].handle) reads[n++] = (struct mfws_ref){sb->buffers[i].handle, sb->buffers[i].surface_id};
-    }
-    mfws_submit_before((struct mfws_ref){mt->handle, mt->surface_id}, (uint64_t)mt->width * mt->height, reads, n);
-}
-#endif
 /* One WindowServer draw with the pipeline's AIR, into the encoder's AIR pass: returns NO (with
  * nothing drawn) when it cannot be bound or its variant is not compiled yet. */
 static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipelineState *pso, NSUInteger pt,
@@ -13189,7 +13148,6 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         rv_mirror_free(&mir); rv_ws_air_decline(pso, "index buffer without GPU memory"); return NO;
     }
     struct mfrp_draw dr = rv_direct_draw(draw, &mir, indexed ? (PectinV3DBuffer *)ibObj : nil, bh, bva, ibo);
-#ifndef PECTIN_COMPILER_COMPARISON
     const struct pectin_window_draw input = {
         texMirrors, e->_airDraws, gIsWindowServer, e->_fragSamp[0] && e->_fragSamp[0]->_rvValid,
         w->needsShader, dynamicShader, e->_airDst != dst
@@ -13197,85 +13155,26 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
     const struct pectin_window_plan plan = pectin_window_draw(input, &mt, &st.vs, &st.fs, w->vn, w->fn, rv_off_word);
     st.raster_fragment_mask = plan.mask;
     const int ready = plan.wait_for_shader ? 1 : mfrp_draw_ready(&st, err, sizeof(err));
-#else
-    /* Avoid a full-screen UIF copy per small backdrop. Keep a live A/B
-     * switch. Both variants execute QuartzCore AIR on V3D. Its argument
-     * named texture0 is at air.location_index 3 (RV_VS_QC_SPC). */
-    if (!strcmp(w->fn, "downsample_8_frag_lph") && mt.width <= 64 && mt.height <= 64 &&
-        st.fs.textures[3].width >= 1920 && st.fs.textures[3].height >= 1080 && !rv_off_word("ds8raw"))
-        st.raster_fragment_mask = 1u << 3;
-    /* The 26B131 SkyLight pixel-coordinate copy spends more time
-     * rebuilding its changing UIF shadow than drawing. The AIR shader
-     * can fetch raster texels directly. Keep filtered draws on the TMU. */
-    const struct mfcs_texture *src0 = &st.fs.textures[0];
-    const struct mfcs_sampler *sm0 = &st.fs.samplers[0];
-    if (gIsWindowServer && src0->handle && src0->kind == MFCS_TEX_2D &&
-        src0->pixel_format == 115 && src0->width == 1920 && src0->height == 1080 &&
-        src0->levels <= 1 && src0->layers <= 1 &&
-        (!src0->swizzle || src0->swizzle == MFCS_SWIZZLE_IDENTITY) &&
-        mt.pixel_format == 115 && mt.width == 1920 && mt.height == 1080 &&
-        sm0->valid && e->_fragSamp[0] && e->_fragSamp[0]->_rvValid &&
-        !sm0->normalized && !sm0->min_linear && !sm0->mag_linear &&
-        !sm0->mip && sm0->max_aniso <= 1 && sm0->addr_s == sm0->addr_t &&
-        (sm0->addr_s == MFCS_ADDR_CLAMP_EDGE || sm0->addr_s == MFCS_ADDR_CLAMP_ZERO) &&
-        !strcmp(w->vn, "SimpleVertex") && !strcmp(w->fn, "SimpleTextureFragment") &&
-        !rv_off_word("skyraw"))
-        st.raster_fragment_mask |= 1u;
-    /* Diagnostic A/B for full-size half-float sources. The other slots
-     * still use the TMU, including small masks and lookup textures. */
-    if (gIsWindowServer && rv_off_word("bigtmu")) {
-        for (unsigned i = 0; i < MFCS_MAX_TEXTURES; ++i) {
-            const struct mfcs_texture *tex = &st.fs.textures[i];
-            if (tex->handle && tex->kind == MFCS_TEX_2D && tex->pixel_format == 115 &&
-                tex->levels <= 1 && tex->width >= 1920 && tex->height >= 1080)
-                st.raster_fragment_mask |= 1u << i;
-        }
-    }
-    /* mfrp_draw takes over a pending translation or waits for the compiler.
-     * A draw without a built-in renderer must not disappear on a cold cache. */
-    const int ready = (w->needsShader || dynamicShader) ? 1 : mfrp_draw_ready(&st, err, sizeof(err));
-#endif
     if (ready < 0) { rv_mirror_free(&mir); rv_ws_air_decline(pso, err); return NO; }
     if (ready == 0) { rv_mirror_free(&mir); rv_ws_air_compiling(pso); return NO; }
-#ifndef PECTIN_COMPILER_COMPARISON
     const BOOL settle = plan.settle;
     if (e->_airPass && plan.end_pass) rv_ws_air_pass_end(e);
-#else
-    /* The compositor's draws run before this pass (this target, the textures it samples). Wait for them
-     * only if the CPU has to read or sync the memory. The wait by buffer handle does not cover an
-     * IOSurface that was drawn under another handle. */
-    BOOL settle = texMirrors != 0 || (mt.surface_id && !mt.gpu_clean);
-    for (int i = 0; i < MFCS_MAX_TEXTURES && !settle; ++i) {
-        const struct mfcs_texture *v = &st.vs.textures[i], *f = &st.fs.textures[i];
-        settle = (v->handle && v->surface_id && !v->gpu_clean) || (f->handle && f->surface_id && !f->gpu_clean);
-    }
-    if (e->_airPass && (e->_airDst != dst || e->_airDraws >= RV_AIR_PASS_DRAWS)) rv_ws_air_pass_end(e);
-#endif
     const BOOL cleared = !e->_airPass && rv_gpu_take_clear(dst);
     struct mfws_surface share;
-#ifndef PECTIN_COMPILER_COMPARISON
     const struct pectin_window_sharing sharing = {
         gIsWindowServer, dst->_viewOf != nil, dst->_parentBuf != nil, settle, cleared,
         e->_airPass != NULL, e->_airShare != NULL
     };
     const BOOL shared = pectin_window_share(sharing, &mt, &st.vs, &st.fs, rv_off_word) &&
                         rv_gpu_surface(&share, dst, 1, NULL) && share.handle == mt.handle && share.gpu_clean;
-#else
-    BOOL shared = !settle && !cleared && (!e->_airPass || e->_airShare) && rv_ws_air_shares(&share, dst, &mt, &st);
-#endif
     if (e->_airShare && !shared) rv_ws_air_pass_end(e);   /* its draws come before this one's inputs are settled */
     if (PECTIN_GRAPHICS_DIAGNOSTICS && settle)
         mf_perf_trace("W%x/%ux%u/%s", texMirrors, mt.width, mt.height, w->fn);
     if (PECTIN_GRAPHICS_DIAGNOSTICS)
         mf_perf_trace("S%s", w->spec);
     if (settle) mfws_flush();
-#ifndef PECTIN_COMPILER_COMPARISON
     else pectin_window_submit(&mt, &st.vs, &st.fs, shared ? &share : NULL,
                                !shared && mfrp_pipeline_writes_memory(st.pipeline));
-#else
-    else if (shared) mfws_submit_others(&share);
-    else rv_ws_air_submit_before(&mt, &st);
-#endif
     /* The AIR render pass samples these textures without writing to them. Upload after
      * flushing so the mirror sees the results of any earlier compositor work. */
     if (texMirrors) {
@@ -13313,21 +13212,12 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         if (shared && !(e->_airShare = malloc(sizeof(share)))) mfws_submit();
         if (e->_airShare) {
             memcpy(e->_airShare, &share, sizeof(share));
-#ifdef PECTIN_COMPILER_COMPARISON
-            static int sHooks;
-            if (!__atomic_exchange_n(&sHooks, 1, __ATOMIC_ACQ_REL))
-                mfrp_set_shared_jobs(mfws_call_shared, mfws_submit);
-#endif
             mfrp_pass_share((struct mfrp_pass *)e->_airPass, e->_airShare);
         }
         if (gIsWindowServer && dst->_iosurface && !dst->_viewOf) {
             mfrp_track_output(e->_airPass, (struct mfrp_output){
                 IOSurfaceGetID(dst->_iosurface), dst->_boHandle, (uint32_t)dst->_width,
-#ifdef PECTIN_COMPILER_COMPARISON
-                (uint32_t)dst->_height, (uint32_t)dst->_pitch, rv_sd_region});
-#else
                 (uint32_t)dst->_height, (uint32_t)dst->_pitch, &gRvOutputDamage});
-#endif
         }
         if (!e->_airMir) e->_airMir = (struct rv_mirror_set *)calloc(1, sizeof(struct rv_mirror_set));
         if (e->_airMir) mfrp_pass_set_prepare_split(e->_airPass, rv_mirror_prepare_render, e->_airMir);

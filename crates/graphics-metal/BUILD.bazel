@@ -177,7 +177,7 @@ rust_test(
     srcs = DEVICE_SRCS + [
         "src/bitmap_ffi/tests.rs",
         "src/encoder_ffi/tests.rs",
-        "src/integral/tests.rs",
+        "src/integral_ffi/tests.rs",
         "src/pixels_ffi/tests.rs",
         "src/raster/tests.rs",
         "src/transfer/tests.rs",

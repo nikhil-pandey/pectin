@@ -3,7 +3,6 @@
 #ifndef MH_ENGINE_H
 #define MH_ENGINE_H
 #include "kept.h"
-#include "kern.h"
 #include "sand.h"
 enum mhe_status {
     MHE_OK,

@@ -1,8 +1,5 @@
 exports_files(
-    [
-        "stream.c",
-        "stream.h",
-    ],
+    ["stream.h"],
     visibility = ["//tests/graphics/stream:__pkg__"],
 )
 
@@ -27,7 +24,6 @@ exports_files(
         "scanout.h",
         "schedule.h",
         "stage.h",
-        "stage_damage.inc",
         "storage.h",
         "submission.h",
         "upload.h",

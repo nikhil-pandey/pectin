@@ -1,4 +1,4 @@
-// Only the declarations exercised by media/hevc/src/software.c. On macOS the
+// Only the declarations exercised by the framework mock. On macOS the
 // separate software_layout.c compilation checks these assumptions against the SDK.
 #pragma once
 #include <CoreFoundation/CoreFoundation.h>

@@ -10,7 +10,7 @@ use core::slice;
 /// # Safety
 /// Both aligned descriptors must be initialized and stable. The input mapping
 /// must contain bytes readable after DMA completion and cache synchronization.
-/// Each plane must cover the requested rows at its stride. The output bands
+/// Each plane must cover the rows accepted by Sand::bands at its stride. The output bands
 /// must be exclusively writable and disjoint from each other and all inputs.
 pub(crate) unsafe fn convert(picture: &Sand, out: &Planes, from: u32, to: u32) -> bool {
     let Some(bands) = picture.bands(out.stride, from, to) else {
@@ -34,14 +34,4 @@ pub(crate) unsafe fn convert(picture: &Sand, out: &Planes, from: u32, to: u32) -
         }
     }
     true
-}
-
-/// # Safety
-/// The sand.h caller lends synchronized input and exclusive output bands as for convert.
-#[cfg(test)]
-// SAFETY: The session comparison checks both descriptors against sand.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn sand_convert(picture: &Sand, out: &Planes, from: u32, to: u32) -> bool {
-    // SAFETY: Keep all native borrows within this call.
-    unsafe { convert(picture, out, from, to) }
 }

@@ -54,7 +54,10 @@ mod schedule;
 mod stage;
 mod storage;
 mod storage_ffi;
+// The stream test links native locks in its own process.
+#[cfg(not(test))]
 mod stream;
+#[cfg(not(test))]
 mod stream_ffi;
 mod submission;
 mod texture;

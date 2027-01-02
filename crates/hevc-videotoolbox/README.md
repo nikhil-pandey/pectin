@@ -28,16 +28,32 @@ Run `bazel test --config=ci //crates/hevc-videotoolbox:tests`. The `engine_test`
 - The [replay workload](src/ffi/tests.rs) covers 29,699 samples, snapshot retention, replacement at capacity,
   image release counts and the 48 MiB history limit.
 
-The [session archive](src/sessions.rs) still serves the native kernel client, software decoder and SAND
-comparisons. The [provider fixture](../../tests/hevc/provider_parity.c) checks the native constructor,
-class records and callback layout using its own scripted engine. For upstream comparisons, see
-`media/hevc/src/engine.c` and `media/hevc/src/kept.c` at `8b9bac3b`.
+The [kernel workload](src/kernel_test.rs) checks all ten client operations against an independent
+[IOKit script](src/kernel_test/iokit.rs). It checks the call order for partial mappings, the submitted bytes
+through 8,192 FIFO entries, and all 72 wait replies with and without a duration output.
+[Native assertions](../../tests/hevc/kern_layout.c) check the wire records and IOKit constants against the
+target SDK on macOS.
 
-| Former location | Comparison-only code |
-| --- | --- |
-| `src/engine_client.rs` | [Copied engine.h callback table](src/comparison/client.rs) |
-| `src/ffi.rs` | [Software sample ownership and snapshot adapters](src/comparison/kept.rs) |
-| `src/kern_ffi.rs` | [Kernel client output slots](src/comparison/kernel.rs) |
+The [software workload](src/software_test.rs) scripts 14 scenarios and checks session numbers, errors,
+callback timing and ownership. Bazel links a [native framework mock](../../tests/hevc/software_framework.c)
+into this test alone. This keeps real `dlsym` resolution, pthread delivery and packed callback records in
+the test path. A separate [layout check](../../tests/hevc/software_layout.c) uses the SDK on macOS.
+
+The ARM64 [SAND workload](src/sand_test.rs) runs two passes of 4,000 random pictures. It reads each 8-bit
+or packed 10-bit sample independently, checks untouched stride padding and places the last byte of each
+input and output plane against a [guard page](src/sand_test/guarded.rs). The second pass also compares
+random bands with a whole-frame conversion. Both passes check empty inputs and oversized rectangles.
+On Apple silicon, `bazel run --config=release //crates/hevc-videotoolbox:sand -- 4000 check` runs the first
+pass. Omit `check` to also [time conversions](src/sand_test/timing.rs) into eight rotating CoreVideo buffers
+at 1080p and 2160p, with full frames and 64-row bands.
+
+The [provider fixture](../../tests/hevc/provider_parity.c) checks the native constructor, class records and
+[callback table](src/comparison/client.rs) using its own scripted engine and software decoder.
+For upstream comparisons, see `media/hevc/src/engine.c` and `media/hevc/src/kept.c` at `8b9bac3b`.
+The last versions of `media/hevc/src/kern_v3d.c`, `media/hevc/src/software.c`, `tests/hevc/kern_parity.c`
+and `tests/hevc/software_parity.c` are at `93653ac9`.
+See `3248f95e` for `media/hevc/src/sand.c`, `tests/hevc/sand_check.c`, `tests/hevc/sand_check.h`
+and `tests/hevc/sand.m`. The provider fixture still checks [sand.h](../../media/hevc/src/sand.h).
 
 These checks cover host behavior. Hardware submission, playback, callback timing and session teardown still
 need final Pi verification.

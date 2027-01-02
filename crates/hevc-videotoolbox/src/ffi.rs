@@ -4,14 +4,12 @@
     reason = "Shared references to variable-size sample and parameter allocations"
 )]
 
-#[cfg(test)]
-#[path = "comparison/kept.rs"]
-mod comparison;
 #[path = "engine_samples.rs"]
 pub(crate) mod engine_samples;
+#[cfg(any(not(test), native_software_test))]
 #[path = "software_ffi.rs"]
 pub(crate) mod software_ffi;
-#[cfg(test)]
+#[cfg(all(test, not(native_software_test)))]
 pub(crate) mod tests;
 
 use crate::kept::{self, Entry, MAX_SETS};
@@ -76,20 +74,6 @@ fn allocate<T>(payload: usize) -> *mut T {
 }
 
 /// # Safety
-/// Nonempty inputs must be readable, initialized and immutable for the borrow.
-#[cfg(test)]
-pub(crate) unsafe fn input<'a>(data: *const u8, size: usize) -> Option<&'a [u8]> {
-    if size == 0 {
-        return Some(&[]);
-    }
-    if data.is_null() || size > isize::MAX as usize {
-        return None;
-    }
-    // SAFETY: The caller supplies a single live buffer for these bytes.
-    Some(unsafe { slice::from_raw_parts(data, size) })
-}
-
-/// # Safety
 /// Return a single reference or null for an empty snapshot.
 unsafe fn release_sets(sets: *mut Sets) {
     // SAFETY: The transferred reference keeps the aligned atomic alive.
@@ -141,7 +125,7 @@ fn make_sets(entries: &[Entry<'_>], layers: u32) -> *mut Sets {
 
 /// # Safety
 /// The exclusive slot owns a reference to an immutable snapshot or is empty.
-unsafe fn add_set(slot: &mut *mut Sets, nal: &[u8]) -> bool {
+pub(super) unsafe fn add_set(slot: &mut *mut Sets, nal: &[u8]) -> bool {
     let Some((key, mut layers)) = kept::identify(nal) else {
         return true;
     };

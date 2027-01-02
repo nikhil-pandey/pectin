@@ -11,7 +11,7 @@ pub const WAIT: u32 = 35;
 pub const CLOSE: u32 = 36;
 pub const VERSION: u32 = 1;
 
-// IOKit/IOReturn.h, checked against the SDK by the native parity workload on macOS.
+// IOKit/IOReturn.h, checked against the SDK by tests/hevc/kern_layout.c on macOS.
 const NO_RESOURCES: u32 = 0xe000_02be;
 const BUSY: u32 = 0xe000_02d5;
 const TIMEOUT: u32 = 0xe000_02d6;

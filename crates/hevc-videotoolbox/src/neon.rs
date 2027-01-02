@@ -1,4 +1,4 @@
-//! SAND10 unpacking from media/hevc/src/sand.c on the ARM64 video provider.
+//! SAND10 unpacking for the ARM64 video provider.
 #![allow(
     unsafe_code,
     reason = "NEON loads and three-way interleaved stores use raw pointers"

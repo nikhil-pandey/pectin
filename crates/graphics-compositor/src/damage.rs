@@ -2,8 +2,9 @@
 #![forbid(unsafe_code)]
 
 use crate::geometry::{Point, Rect};
-use crate::validation::presentation::MAX_RECTS;
 use core::mem::MaybeUninit;
+
+pub(crate) const MAX_RECTS: usize = 96;
 
 // Each bit covers one 1080p BGRA supertile. The last row can be partial.
 const CELL_WIDTH: u32 = 128;
@@ -137,6 +138,8 @@ impl Damage {
         surface.valid.then_some(surface)
     }
 
+    // The linked render compiler reports stores directly through this method.
+    #[cfg(any(test, not(feature = "comparison")))]
     pub fn region(&mut self, id: u32, size: [u32; 2], [x0, y0, x1, y1]: [u32; 4]) {
         let Some(surface) = self.writable(id, size) else {
             return;

@@ -8,6 +8,9 @@ use crate::integral::{self, Coverage, Pixel};
 use core::mem::{MaybeUninit, offset_of};
 use core::slice;
 
+#[cfg(test)]
+mod tests;
+
 const _: () = {
     assert!(size_of::<Coverage>() == 8 && align_of::<Coverage>() == 4);
     assert!(offset_of!(Coverage, low) == 0 && offset_of!(Coverage, high) == 4);
@@ -37,12 +40,30 @@ unsafe extern "C" fn pectin_metal_integral(
     trace: bool,
 ) -> Coverage {
     let stride = width + 1;
-    let bytes = if half { 8 } else { 4 };
     // SAFETY: Accepted dimensions bound the product. malloc supplies all
     // cells, including the border, with at least float alignment.
     let table = unsafe {
         slice::from_raw_parts_mut(output.cast::<MaybeUninit<Pixel>>(), stride * (height + 1))
     };
+    // SAFETY: The caller supplies a separate synchronized source mapping.
+    unsafe { build(table, base, length, pitch, width, half, trace) }
+}
+
+/// # Safety
+/// The output holds complete rows of width + 1 pixels, including the top
+/// border. A non-null source must be separate, with all complete pixels
+/// readable and initialized through the end of the call.
+unsafe fn build(
+    table: &mut [MaybeUninit<Pixel>],
+    base: *const u8,
+    length: usize,
+    pitch: usize,
+    width: usize,
+    half: bool,
+    trace: bool,
+) -> Coverage {
+    let stride = width + 1;
+    let bytes = if half { 8 } else { 4 };
     let (previous, rest) = table.split_at_mut(stride);
     previous.fill(MaybeUninit::new([0.0; 4]));
     // SAFETY: Every cell of the top border has just been initialized.

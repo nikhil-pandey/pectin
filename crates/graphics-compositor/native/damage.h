@@ -1,4 +1,4 @@
-/* Scanout damage. device.m supplies os_unfair_lock, test_damage.c a pthread mutex. */
+/* Scanout damage. device.m supplies os_unfair_lock. */
 #pragma once
 
 #include <stdbool.h>
@@ -32,10 +32,6 @@ _Static_assert(sizeof(int[4]) == 16 && _Alignof(int[4]) == 4, "damage rectangle 
 
 bool pectin_damage_trackable(uint32_t id, uint32_t width, uint32_t height);
 void pectin_damage_break(PectinDamage *, uint32_t id);
-#ifdef PECTIN_RUST_COMPOSITOR_DAMAGE /* Standalone damage fixture. */
-void pectin_damage_region(PectinDamage *, uint32_t id, uint32_t width, uint32_t height,
-                          uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
-#endif
 void pectin_damage_draw(PectinDamage *, uint32_t id, uint32_t width, uint32_t height, const float *xy,
                         uint32_t stride, const uint8_t *valid, size_t count, bool strip,
                         int x0, int y0, int x1, int y1);
@@ -50,15 +46,6 @@ static void rv_sd_break(uint32_t id) {
     pectin_damage_break(&gRvSd, id);
     os_unfair_lock_unlock(&gRvSdLock);
 }
-
-#ifdef PECTIN_RUST_COMPOSITOR_DAMAGE
-static void rv_sd_region(uint32_t id, uint32_t width, uint32_t height,
-                         uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
-    os_unfair_lock_lock(&gRvSdLock);
-    pectin_damage_region(&gRvSd, id, width, height, x0, y0, x1, y1);
-    os_unfair_lock_unlock(&gRvSdLock);
-}
-#endif
 
 static void rv_sd_draw(uint32_t id, uint32_t width, uint32_t height, const float *xy, unsigned stride,
                        const uint8_t *valid, unsigned long count, int strip, int x0, int y0, int x1, int y1) {

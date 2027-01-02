@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -9,6 +10,19 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
+config_setting(
+    name = "native_sanitize",
+    values = {"copt": "-fsanitize=address,undefined"},
+)
+
+config_setting(
+    name = "apple_silicon",
+    constraint_values = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:macos",
+    ],
+)
+
 ENGINE_SRCS = [
     "src/engine.rs",
     "src/engine_ffi.rs",
@@ -17,26 +31,40 @@ ENGINE_SRCS = [
     "src/lib.rs",
 ]
 
-SESSION_SRCS = [
-    "src/engine_client.rs",
-    "src/engine_samples.rs",
-    "src/ffi.rs",
-    "src/framework.rs",
-    "src/kept.rs",
+KERNEL_SRCS = [
     "src/kern_ffi.rs",
     "src/kern_v3d.rs",
+]
+
+SAND_SRCS = [
+    "src/engine_client.rs",
     "src/neon.rs",
-    "src/sample_abi.rs",
     "src/sand.rs",
     "src/sand_ffi.rs",
+]
+
+SAND_TEST_SRCS = SAND_SRCS + [
+    "src/sand_test.rs",
+    "src/sand_test/guarded.rs",
+]
+
+SAMPLE_SRCS = [
+    "src/engine_samples.rs",
+    "src/ffi.rs",
+    "src/kept.rs",
+    "src/sample_abi.rs",
+    "src/threads.rs",
+]
+
+SOFTWARE_SRCS = SAMPLE_SRCS + [
+    "src/framework.rs",
     "src/software.rs",
     "src/software_ffi.rs",
-    "src/threads.rs",
 ]
 
 rust_static_library(
     name = "hevc-videotoolbox",
-    srcs = SESSION_SRCS + ENGINE_SRCS + [
+    srcs = ENGINE_SRCS + KERNEL_SRCS + SAND_SRCS + SOFTWARE_SRCS + [
         "src/hook.rs",
         "src/platform.rs",
         "src/provider.rs",
@@ -64,36 +92,36 @@ rust_static_library(
     }),
 )
 
-COMPARISON_SRCS = [
-    "src/comparison/kept.rs",
-    "src/comparison/kernel.rs",
-    "src/ffi/tests.rs",
-]
-
-# The remaining C clients use only the session operations.
-rust_static_library(
-    name = "sessions",
-    testonly = True,
-    srcs = SESSION_SRCS + COMPARISON_SRCS + [
-        "src/platform.rs",
-        "src/sessions.rs",
-    ],
-    crate_name = "pectin_hevc_sessions",
-    crate_root = "src/sessions.rs",
+rust_test(
+    name = "sand_test",
+    size = "small",
+    srcs = SAND_TEST_SRCS,
+    crate_root = "src/sand_test.rs",
     edition = "2024",
-    rustc_flags = ["--cfg=test"] + select({
-        ":metal": ["-Cpanic=abort"],
-        "//conditions:default": [],
-    }),
-    visibility = ["//tests/hevc:__pkg__"],
+    target_compatible_with = ["@platforms//cpu:aarch64"],
+)
+
+# The standalone host workload also times real IOSurface-backed buffers.
+rust_binary(
+    name = "sand",
+    testonly = True,
+    srcs = SAND_TEST_SRCS + ["src/sand_test/timing.rs"],
+    crate_root = "src/sand_test.rs",
+    edition = "2024",
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:macos",
+    ],
 )
 
 rust_test(
     name = "engine_test",
     size = "small",
-    srcs = SESSION_SRCS + ENGINE_SRCS + COMPARISON_SRCS + [
+    srcs = ENGINE_SRCS + KERNEL_SRCS + SAMPLE_SRCS + [
         "src/engine/tests.rs",
         "src/engine/tests/iokit.rs",
+        "src/engine_client.rs",
+        "src/ffi/tests.rs",
     ],
     compile_data = ["//tests/hevc:decoder_samples.h"],
     crate_root = "src/lib.rs",
@@ -104,14 +132,64 @@ rust_test(
     ],
 )
 
+rust_test(
+    name = "kernel_test",
+    size = "small",
+    srcs = KERNEL_SRCS + [
+        "src/kernel_test.rs",
+        "src/kernel_test/iokit.rs",
+    ],
+    crate_root = "src/kernel_test.rs",
+    edition = "2024",
+    deps = ["//tests/hevc:kern_layout"],
+)
+
+# Exercise the process-wide framework symbol table in its own executable.
+rust_test(
+    name = "software_test",
+    size = "small",
+    srcs = SOFTWARE_SRCS + ["src/software_test.rs"],
+    crate_root = "src/software_test.rs",
+    edition = "2024",
+    rustc_flags = ["--cfg=native_software_test"] + select({
+        "@platforms//os:macos": ["-Clink-arg=-Wl,-export_dynamic"],
+        "//conditions:default": ["-Clink-arg=-rdynamic"],
+    }) + select({
+        # Let the C compiler driver link the instrumented framework's sanitizer runtimes.
+        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
+        "//conditions:default": [],
+    }),
+    deps = ["//tests/hevc:software_framework"],
+)
+
+SAND_CHECKS = select({
+    "@platforms//cpu:aarch64": [":sand_test"],
+    "//conditions:default": [],
+}) + select({
+    ":apple_silicon": [":sand"],
+    "//conditions:default": [],
+})
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":engine_test", ":hevc-videotoolbox", ":provider_test", ":sessions"],
+    targets = [
+        ":engine_test",
+        ":hevc-videotoolbox",
+        ":kernel_test",
+        ":provider_test",
+        ":software_test",
+    ] + SAND_CHECKS,
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":engine_test", ":hevc-videotoolbox", ":provider_test", ":sessions"],
+    targets = [
+        ":engine_test",
+        ":hevc-videotoolbox",
+        ":kernel_test",
+        ":provider_test",
+        ":software_test",
+    ] + SAND_CHECKS,
 )
 
 test_suite(
@@ -120,11 +198,10 @@ test_suite(
         ":clippy",
         ":engine_test",
         ":rustfmt",
-        "//tests/hevc:kern_parity",
+        ":kernel_test",
+        ":sand_test",
+        ":software_test",
         "//tests/hevc:provider_parity",
-        "//tests/hevc:sand_c",
-        "//tests/hevc:sand_rust",
-        "//tests/hevc:software_parity",
     ],
 )
 

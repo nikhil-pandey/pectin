@@ -1,5 +1,4 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 cc_library(
     name = "linux_headers",
@@ -25,38 +24,12 @@ cc_library(
         "@platforms//os:macos": ["-Wl,-dead_strip"],
         "//conditions:default": [],
     }),
-    visibility = ["//tests/graphics:__pkg__"],
+    visibility = [
+        "//crates/graphics-compositor:__pkg__",
+        "//tests/graphics:__pkg__",
+    ],
     deps = select({
         "@platforms//os:linux": [":linux_headers"],
         "//conditions:default": [],
     }),
-)
-
-cc_test(
-    name = "stream_c",
-    size = "small",
-    srcs = [
-        "//graphics/compositor:stream.c",
-        "//graphics/compositor:stream.h",
-        "//tests/graphics:test_stream.c",
-    ],
-    copts = ["-Igraphics/compositor"],
-    linkopts = ["-pthread"],
-    visibility = ["//crates/graphics-compositor:__pkg__"],
-    deps = select({
-        "@platforms//os:linux": [":linux_headers"],
-        "//conditions:default": [],
-    }),
-)
-
-cc_test(
-    name = "stream_rust",
-    size = "small",
-    srcs = ["//tests/graphics:test_stream.c"],
-    copts = ["-Igraphics/compositor"],
-    visibility = ["//crates/graphics-compositor:__pkg__"],
-    deps = [
-        "//crates/graphics-compositor:comparison",
-        ":stream_abi",
-    ],
 )

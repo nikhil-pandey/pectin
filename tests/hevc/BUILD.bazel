@@ -8,14 +8,6 @@ exports_files(
     visibility = ["//crates/hevc-videotoolbox:__pkg__"],
 )
 
-# No CoreFoundation objects should escape the session archive in kernel or SAND tests.
-cc_library(
-    name = "kept_image_release",
-    testonly = True,
-    srcs = ["kept_image_release.c"],
-    deps = [":software_headers"],
-)
-
 # Shared LP64 declarations for GPU queue tests on Linux.
 cc_library(
     name = "iokit_headers",
@@ -25,70 +17,16 @@ cc_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
-# Use the SDK declarations and constants on macOS. Both clients call the
-# same synchronous stand-in on every host.
+# Keep the UAPI and IOKit declarations checked against the SDK on macOS.
 cc_library(
-    name = "kern_iokit",
+    name = "kern_layout",
     testonly = True,
-    srcs = ["kern_iokit.c"],
-    hdrs = ["kern_iokit.h"] + select({
+    srcs = ["kern_layout.c"],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+    deps = ["//media/hevc/src:kern_header"] + select({
         "@platforms//os:macos": [],
-        "//conditions:default": ["IOKit/IOKitLib.h"],
+        "//conditions:default": [":iokit_headers"],
     }),
-    copts = ["-UNDEBUG"],
-    strip_include_prefix = ".",
-    visibility = ["//media/hevc/src:__pkg__"],
-    deps = ["//media/hevc/src:kern_header"],
-)
-
-cc_test(
-    name = "kern_parity",
-    size = "small",
-    srcs = ["kern_parity.c"],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
-    deps = [
-        ":kept_image_release",
-        ":kern_iokit",
-        "//crates/hevc-videotoolbox:sessions",
-        "//media/hevc/src:kern_header",
-        "//media/hevc/src:kern_reference",
-    ],
-)
-
-cc_test(
-    name = "sand_c",
-    size = "small",
-    srcs = [
-        "sand_check.c",
-        "sand_check.h",
-    ],
-    local_defines = ["sand_convert=reference_sand_convert"],
-    target_compatible_with = ["@platforms//cpu:aarch64"],
-    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
-    deps = [
-        "//media/hevc/src:sand_header",
-        "//media/hevc/src:sand_reference",
-    ],
-)
-
-cc_test(
-    name = "sand_rust",
-    size = "small",
-    srcs = [
-        "sand_check.c",
-        "sand_check.h",
-    ],
-    local_defines = ["SAND_PARITY"],
-    target_compatible_with = ["@platforms//cpu:aarch64"],
-    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
-    deps = [
-        ":kept_image_release",
-        ":kern_iokit",
-        "//crates/hevc-videotoolbox:sessions",
-        "//media/hevc/src:sand_header",
-        "//media/hevc/src:sand_reference",
-    ],
 )
 
 cc_binary(
@@ -153,24 +91,20 @@ cc_library(
     }),
 )
 
-cc_test(
-    name = "software_parity",
-    size = "small",
-    srcs = ["software_parity.c"],
+cc_library(
+    name = "software_framework",
+    testonly = True,
+    srcs = ["software_framework.c"],
     copts = ["-UNDEBUG"],
-    # Both decoders look up the same test framework symbols via dlsym.
     linkopts = select({
-        "@platforms//os:macos": ["-Wl,-export_dynamic"],
-        "//conditions:default": ["-rdynamic", "-ldl", "-pthread"],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["-ldl", "-pthread"],
     }),
     visibility = ["//crates/hevc-videotoolbox:__pkg__"],
     deps = [
-        ":kern_iokit",
         ":software_headers",
         ":software_layout",
-        "//crates/hevc-videotoolbox:sessions",
         "//media/hevc/src:kept_header",
-        "//media/hevc/src:software_reference",
     ],
 )
 

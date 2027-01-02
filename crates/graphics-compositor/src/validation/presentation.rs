@@ -3,8 +3,7 @@
 
 use super::Surface;
 use crate::compositor::{BGR10A2, BGRA8, RG16U, RGBA8, RGBA16F};
-
-pub(crate) const MAX_RECTS: usize = 96;
+pub(crate) use crate::damage::MAX_RECTS;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

@@ -8,6 +8,14 @@ publish.workspace = true
 [lib]
 crate-type = ["staticlib"]
 
+[[test]]
+name = "kernel_test"
+path = "src/kernel_test.rs"
+
+[[test]]
+name = "sand_test"
+path = "src/sand_test.rs"
+
 # The Intel slice omits the provider. Engine tests build on both hosts.
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 pectin-hevc-bitstream = { path = "../hevc-bitstream" }
@@ -16,3 +24,7 @@ pectin-hevc-layout = { path = "../hevc-layout" }
 [dev-dependencies]
 pectin-hevc-bitstream = { path = "../hevc-bitstream" }
 pectin-hevc-layout = { path = "../hevc-layout" }
+
+# Only the Bazel software workload links the native dlsym fixture.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_software_test)'] }

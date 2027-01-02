@@ -191,7 +191,7 @@ the existing rate-limited diagnostic.
 
 The [Metal suite](../../tests/metal.sh) checks the signed bundle, including [array and block layout](../../tests/metal/tt_host_test.m),
 [multisample storage](../../tests/metal/ms_host_test.m) and [mip selection](../../tests/metal/caps_host_test.m).
-Keep the native comparison branches until uploads, sampling, rendering and heap reuse pass on the 8 GB Pi 5.
+Verify uploads, sampling, rendering and heap reuse on the 8 GB Pi 5.
 
 ### Texture sampling
 
@@ -424,9 +424,9 @@ so the float at byte 16 can still supply the luminance complement when the face 
 Both GPU and CPU variable blur read a [summed-area table](src/integral.rs) prepared on the CPU.
 Flush and synchronize the source before reading it. Each row accumulates complete pixels from left to
 right and carries its sum across missing pixels. The top and left borders are zero. The
-[table fixture](../../tests/graphics/test_integral.c) compares every cell against a scalar calculation
-for both encodings. Run `bazel test //crates/graphics-metal:device_unit` to check all 65,536 half
-encodings and signed zero [directly in Rust](src/integral/tests.rs).
+[table fixture](src/integral_ffi/tests.rs) compares each channel's bits against an independent scalar
+calculation for padded and truncated 19 × 23 images in BGRA8 and RGBA16F. The same target checks all
+65,536 half encodings, including signed zero. Run `bazel test //crates/graphics-metal:device_unit` for both.
 
 ### WindowServer fragment uniforms
 

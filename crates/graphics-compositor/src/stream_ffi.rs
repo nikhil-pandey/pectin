@@ -7,6 +7,9 @@
 
 mod replay;
 mod startup;
+#[cfg(test)]
+mod tests;
+#[cfg(not(test))]
 mod tint;
 
 use self::startup::on_worker;
@@ -27,8 +30,6 @@ const _: () = {
     assert!(offset_of!(Op, bytes) == 0 && offset_of!(Op, kind) == 4);
     assert!(offset_of!(Op, object) == 8);
 };
-#[cfg(any(feature = "comparison", feature = "compiler-test"))]
-type Run = unsafe extern "C" fn(*const Op) -> bool;
 type Thread = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
 static RING_BASE: AtomicPtr<u8> = AtomicPtr::new(null_mut());
 static WAKE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
@@ -91,7 +92,7 @@ fn now_ns() -> u64 {
 
 fn pause() {
     #[cfg(target_arch = "aarch64")]
-    // SAFETY: User-mode instruction synchronization barrier, as in stream.c.
+    // SAFETY: The ARM instruction synchronization barrier is available in user mode.
     unsafe {
         core::arch::asm!("isb", options(nostack, preserves_flags))
     }
@@ -282,114 +283,129 @@ fn wait_until(position: u64) {
     }
 }
 
-// SAFETY: All names and signatures below are the sole definitions of the
-// corresponding declarations in stream.h in the production library.
+/// # Safety
+/// Start must have succeeded. Only producers may reserve records. Use
+/// nonzero kinds, keep objects valid through consumption and write only
+/// the requested bytes before calling end on the same thread.
+unsafe fn begin(kind: u32, object: *mut c_void, bytes: usize) -> *mut c_void {
+    let Some(size) = record_size(bytes) else {
+        return null_mut();
+    };
+    // SAFETY: The caller has no outstanding reservation. A successful
+    // reservation holds this native lock until the matching end call.
+    unsafe {
+        os_unfair_lock_lock(LOCKS.record);
+    }
+    let mut at = HEAD.0.load(Relaxed);
+    let skip = padding(at, size);
+    if skip != 0 {
+        let end = at.wrapping_add(skip.into());
+        if end > RING {
+            wait_until(end - RING);
+        }
+        // SAFETY: A multiple of 16 bytes remains and the consumer is
+        // finished with this range. Publish a skip record before wrapping.
+        unsafe {
+            slot(at).write(Op {
+                bytes: skip,
+                kind: 0,
+                object: null_mut(),
+            });
+        }
+        at = end;
+        HEAD.0.store(at, SeqCst);
+    }
+    let end = at.wrapping_add(size.into());
+    if end > RING {
+        wait_until(end - RING);
+    }
+    let op = slot(at);
+    // SAFETY: The wait freed this contiguous region. The record lock
+    // excludes other producers and HEAD still precedes this record.
+    unsafe {
+        op.write(Op {
+            bytes: size,
+            kind,
+            object,
+        });
+    }
+    PENDING_END.store(end, Relaxed);
+    op.wrapping_add(1).cast()
+}
+/// # Safety
+/// Relinquish payload access and finish the current thread's successful reservation.
+unsafe fn end(signal: bool) {
+    HEAD.0.store(PENDING_END.load(Relaxed), SeqCst);
+    // SAFETY: The matching reservation acquired the record lock.
+    unsafe {
+        os_unfair_lock_unlock(LOCKS.record);
+    }
+    if signal {
+        wake();
+    }
+}
+fn lock() {
+    if !on_worker() {
+        LOOKING.fetch_add(1, SeqCst);
+        // SAFETY: The state lock remains live until process exit.
+        unsafe {
+            os_unfair_lock_lock(LOCKS.state);
+        }
+        LOOKING.fetch_sub(1, SeqCst);
+    }
+}
+/// # Safety
+/// The caller must hold the state lock.
+unsafe fn unlock() {
+    if !on_worker() {
+        // SAFETY: This thread owns the state lock until this release.
+        unsafe {
+            os_unfair_lock_unlock(LOCKS.state);
+        }
+    }
+}
+
+fn drain() {
+    wait_until(position());
+}
+
+// SAFETY: Each symbol is the unique definition of its stream.h declaration.
 macro_rules! exports {
     ($($item:item)*) => { $(#[unsafe(no_mangle)] $item)* };
 }
+
 exports! {
-    /// # Safety
-    /// Supply a non-null callback valid for the process lifetime. It may
-    /// inspect records only during the call and must not record recursively.
-    #[cfg(any(feature = "comparison", feature = "compiler-test"))]
-    unsafe extern "C" fn mf_stream_start(run: Run) -> bool {
-        // SAFETY: The process-lifetime callback borrows each published record.
-        unsafe { startup::start(startup::Job::Callback(run)) }
-    }
     extern "C" fn mf_stream_here() -> bool {
         on_worker()
-    }
-    #[cfg(any(feature = "comparison", feature = "compiler-test"))]
-    extern "C" fn mf_stream_awaited() -> bool {
-        awaited()
     }
     extern "C" fn mf_stream_position() -> u64 {
         position()
     }
     extern "C" fn mf_stream_drain() {
-        wait_until(position());
+        drain();
     }
     extern "C" fn mf_stream_wait(position: u64) {
         wait_until(position);
     }
     /// # Safety
-    /// Called by the consumer only, for a live record in its current window.
-    #[cfg(any(feature = "comparison", feature = "compiler-test"))]
-    unsafe extern "C" fn mf_stream_next(op: *const Op) -> *const Op {
-        // SAFETY: Only the current consumer may inspect later records.
-        unsafe { next(op) }
-    }
-    /// # Safety
-    /// Start must have succeeded. Only producers may reserve records. Use
-    /// nonzero kinds, keep objects valid through consumption and write only
-    /// the requested bytes before calling end on the same thread.
+    /// Follow the stream.h reservation, object lifetime and publication rules.
     unsafe extern "C" fn mf_stream_begin(kind: u32, object: *mut c_void, bytes: usize) -> *mut c_void {
-        let Some(size) = record_size(bytes) else {
-            return null_mut();
-        };
-        // SAFETY: The caller has no outstanding reservation. A successful
-        // reservation holds this native lock until the matching end call.
-        unsafe { os_unfair_lock_lock(LOCKS.record); }
-        let mut at = HEAD.0.load(Relaxed);
-        let skip = padding(at, size);
-        if skip != 0 {
-            let end = at.wrapping_add(skip.into());
-            if end > RING {
-                wait_until(end - RING);
-            }
-            // SAFETY: A multiple of 16 bytes remains and the consumer is
-            // finished with this range. Publish a skip record before wrapping.
-            unsafe {
-                slot(at).write(Op {
-                    bytes: skip,
-                    kind: 0,
-                    object: null_mut(),
-                });
-            }
-            at = end;
-            HEAD.0.store(at, SeqCst);
-        }
-        let end = at.wrapping_add(size.into());
-        if end > RING {
-            wait_until(end - RING);
-        }
-        let op = slot(at);
-        // SAFETY: The wait freed this contiguous region. The record lock
-        // excludes other producers and HEAD still precedes this record.
-        unsafe {
-            op.write(Op {
-                bytes: size,
-                kind,
-                object,
-            });
-        }
-        PENDING_END.store(end, Relaxed);
-        op.wrapping_add(1).cast()
+        // SAFETY: The producer supplies the initialized stream and a valid record.
+        unsafe { begin(kind, object, bytes) }
     }
     /// # Safety
-    /// Relinquish payload access and finish the current thread's successful reservation.
+    /// Finish this thread's live reservation after releasing all payload access.
     unsafe extern "C" fn mf_stream_end(signal: bool) {
-        HEAD.0.store(PENDING_END.load(Relaxed), SeqCst);
-        // SAFETY: The matching reservation acquired the record lock.
-        unsafe { os_unfair_lock_unlock(LOCKS.record); }
-        if signal {
-            wake();
-        }
+        // SAFETY: The caller holds the reservation until this publication.
+        unsafe { end(signal) }
     }
     extern "C" fn mf_stream_lock() {
-        if !on_worker() {
-            LOOKING.fetch_add(1, SeqCst);
-            // SAFETY: The state lock remains live until process exit.
-            unsafe { os_unfair_lock_lock(LOCKS.state); }
-            LOOKING.fetch_sub(1, SeqCst);
-        }
+        lock();
     }
     /// # Safety
-    /// The caller must hold the state lock.
+    /// The caller holds the stream state lock.
     unsafe extern "C" fn mf_stream_unlock() {
-        if !on_worker() {
-            // SAFETY: This thread owns the state lock until this release.
-            unsafe { os_unfair_lock_unlock(LOCKS.state); }
-        }
+        // SAFETY: Release this thread's state lock.
+        unsafe { unlock() }
     }
 }

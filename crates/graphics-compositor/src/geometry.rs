@@ -3,23 +3,8 @@
 
 use crate::geometry_ffi::{Transform, ceilf, floorf};
 
-#[derive(Clone, Copy, Default)]
-#[repr(C)]
-pub struct Rect {
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
-}
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Rect>() == 16 && align_of::<Rect>() == 4);
-    assert!(offset_of!(Rect, x0) == 0 && offset_of!(Rect, y0) == 4);
-    assert!(offset_of!(Rect, x1) == 8 && offset_of!(Rect, y1) == 12);
-};
-
-pub type Point = [f32; 2];
+mod primitives;
+pub use primitives::{Point, Rect, triangles};
 
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -193,18 +178,6 @@ pub fn footprint(
         }
     }
     Some(Rect { x0, y0, x1, y1 })
-}
-
-pub fn triangles(count: usize, strip: bool) -> impl Iterator<Item = [usize; 3]> {
-    let n = if strip {
-        count.saturating_sub(2)
-    } else {
-        count / 3
-    };
-    (0..n).map(move |i| {
-        let start = if strip { i } else { i * 3 };
-        [start, start + 1, start + 2]
-    })
 }
 
 // Include every valid vertex, including vertices that were part of a

@@ -1,15 +1,10 @@
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     ["native/stream_abi.c"],
     visibility = ["//tests/graphics/stream:__pkg__"],
-)
-
-exports_files(
-    ["native/damage.h"],
-    visibility = ["//tests/graphics:__pkg__"],
 )
 
 config_setting(
@@ -18,15 +13,32 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
-COMPOSITOR_SRCS = [
+config_setting(
+    name = "native_sanitize",
+    values = {"copt": "-fsanitize=address,undefined"},
+)
+
+DAMAGE_SRCS = [
+    "src/damage.rs",
+    "src/damage_ffi.rs",
+    "src/geometry/primitives.rs",
+]
+
+STREAM_SRCS = [
+    "src/stream.rs",
+    "src/stream_ffi.rs",
+    "src/stream_ffi/replay.rs",
+    "src/stream_ffi/startup.rs",
+    "src/stream_ffi/startup/priority.rs",
+]
+
+COMPOSITOR_SRCS = DAMAGE_SRCS + STREAM_SRCS + [
     "src/batch.rs",
     "src/color.rs",
     "src/color/display.rs",
     "src/color_ffi.rs",
     "src/color_nir.rs",
     "src/compositor.rs",
-    "src/damage.rs",
-    "src/damage_ffi.rs",
     "src/display.rs",
     "src/display_ffi.rs",
     "src/draw_plan.rs",
@@ -73,11 +85,6 @@ COMPOSITOR_SRCS = [
     "src/stage.rs",
     "src/storage.rs",
     "src/storage_ffi.rs",
-    "src/stream.rs",
-    "src/stream_ffi.rs",
-    "src/stream_ffi/replay.rs",
-    "src/stream_ffi/startup.rs",
-    "src/stream_ffi/startup/priority.rs",
     "src/stream_ffi/tint.rs",
     "src/texture.rs",
     "src/texture/ycc.rs",
@@ -147,20 +154,47 @@ rust_static_library(
     edition = "2024",
     deps = ["//crates/graphics-v3d:comparison_backend"],
     rustc_flags = COMPOSITOR_FLAGS,
-    visibility = [
-        "//tests/graphics:__pkg__",
-        "//tests/graphics/stream:__pkg__",
+    visibility = ["//tests/graphics:__pkg__"],
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = DAMAGE_SRCS + [
+        "src/damage_ffi/tests.rs",
+        "src/damage_test.rs",
     ],
+    crate_root = "src/damage_test.rs",
+    edition = "2024",
+)
+
+# The once predicate and detached worker need their own process.
+rust_test(
+    name = "stream_test",
+    size = "small",
+    srcs = STREAM_SRCS + [
+        "src/stream_ffi/tests.rs",
+        "src/stream_ffi/tests/darwin.rs",
+        "src/stream_test.rs",
+    ],
+    crate_root = "src/stream_test.rs",
+    edition = "2024",
+    # The native lock and semaphore adapter links Clang's sanitizer runtimes.
+    rustc_flags = select({
+        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
+        "//conditions:default": [],
+    }),
+    deps = ["//tests/graphics/stream:stream_abi"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":comparison", ":graphics-compositor", ":renderer", ":renderer_comparison"],
+    targets = [":comparison", ":graphics-compositor", ":renderer", ":renderer_comparison", ":stream_test", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":comparison", ":graphics-compositor"],
+    targets = [":comparison", ":graphics-compositor", ":stream_test", ":unit"],
 )
 
 test_suite(
@@ -168,9 +202,9 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":stream_test",
+        ":unit",
         "//tests/graphics:batch_parity",
-        "//tests/graphics:damage_c",
-        "//tests/graphics:damage_rust",
         "//tests/graphics:display_parity",
         "//tests/graphics:draw_plan_parity",
         "//tests/graphics:drawing_parity",
@@ -191,7 +225,5 @@ test_suite(
         "//tests/graphics:submission_parity",
         "//tests/graphics:upload_parity",
         "//tests/graphics:validation_parity",
-        "//tests/graphics/stream:stream_c",
-        "//tests/graphics/stream:stream_rust",
     ],
 )

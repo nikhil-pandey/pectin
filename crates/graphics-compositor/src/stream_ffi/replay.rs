@@ -175,7 +175,7 @@ impl Worker {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_stream_start_replay(entry: Thread, ops: &'static Ops) -> bool {
     // SAFETY: The once callback and detached worker share this static table.
-    unsafe { startup::start(startup::Job::Replay(entry, ops)) }
+    unsafe { startup::start(entry, ops) }
 }
 
 /// # Safety

@@ -1,5 +1,5 @@
 //! A thread that WindowServer waits on inherits its fixed round-robin
-//! priority. Policy updates are best effort, as in compositor/stream.c.
+//! priority. Policy updates are best effort.
 
 const THREAD_BASIC_INFO: u32 = 3;
 const POLICY_RR: i32 = 2;

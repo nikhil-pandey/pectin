@@ -132,7 +132,7 @@ pub(crate) fn resolve() -> bool {
     // since provider factories can run on other threads as soon as we register.
     static mut TABLE: MaybeUninit<Api> = MaybeUninit::uninit();
     // Darwin pthread/pthread.h initializes the signature using _PTHREAD_MUTEX_SIG_init
-    // from pthread/pthread_impl.h. software_parity.c verifies the actual initializer.
+    // from pthread/pthread_impl.h. software_framework.c verifies the actual initializer.
     #[cfg(target_vendor = "apple")]
     static mut LOCK: Mutex = [0x32aaaba7, 0, 0, 0, 0, 0, 0, 0];
     #[cfg(not(target_vendor = "apple"))]
@@ -487,59 +487,5 @@ pub(crate) unsafe fn close(s: *mut Session) {
         pthread_cond_destroy(&raw mut (*s).change);
         pthread_mutex_destroy(&raw mut (*s).lock);
         free(s.cast());
-    }
-}
-
-#[cfg(test)]
-mod comparison {
-    use super::*;
-
-    // SAFETY: The scripted worker lends a live session and a retained sample in decode order.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhs_give(s: *mut Session, k: *mut Kept, hidden: bool, reset: bool) {
-        // SAFETY: The previous session has closed and this session gets the sample once.
-        unsafe { give(s, k, hidden, reset) };
-    }
-
-    // SAFETY: The scripted worker returns the session after its last use.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhs_close(s: *mut Session) {
-        // SAFETY: No other worker call overlaps close.
-        unsafe { close(s) };
-    }
-
-    // SAFETY: This is the no-argument software.h resolver.
-    #[unsafe(no_mangle)]
-    extern "C" fn mhs_resolve() -> bool {
-        resolve()
-    }
-
-    // SAFETY: This matches the recursion check used by both provider factories.
-    #[unsafe(no_mangle)]
-    extern "C" fn mhs_making() -> bool {
-        making()
-    }
-
-    /// # Safety
-    /// Lend a live first sample and optional dictionary as for open.
-    // SAFETY: The opaque pointer and nullable dictionary follow software.h.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhs_open(first: *const Kept, attributes: Object) -> *mut Session {
-        // SAFETY: The caller lends both objects throughout creation.
-        unsafe { open(first, attributes) }
-    }
-
-    /// # Safety
-    /// Lend a worker-owned session, its submitted sample and a disjoint writable status.
-    // SAFETY: This is software.h's blocking image transfer.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhs_take(s: *mut Session, k: *mut Kept, status: *mut i32) -> Context {
-        // SAFETY: Both inputs remain live until the worker takes any image.
-        // The caller exclusively owns the status slot through return.
-        unsafe {
-            let (image, result) = take(s, k);
-            status.write(result);
-            image
-        }
     }
 }

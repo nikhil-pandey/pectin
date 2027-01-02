@@ -11,7 +11,7 @@ metal_headers=(
     -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding"
     -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle"
 )
-for name in packets damage blend fragment_inputs image_inputs heap_cache diagnostics bc67 pvrtc; do
+for name in packets blend fragment_inputs image_inputs heap_cache diagnostics bc67 pvrtc; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
@@ -24,7 +24,7 @@ done
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
         //crates/graphics-air:comparison //crates/graphics-compiler:comparison \
-        //crates/graphics-compositor //crates/graphics-compositor:comparison \
+        //crates/graphics-compositor //crates/graphics-compositor:comparison //crates/graphics-compositor:unit \
         //crates/graphics-metal:comparison //crates/graphics-metal:device_unit \
         //crates/graphics-v3d:prepared_test
 )
@@ -37,11 +37,8 @@ xcrun libtool -static -o libmfv3d_standalone.a "${renderer_native[@]}" \
 compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
 v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a "${v3d_native[@]}")
 
-# Repeat the same scanout damage sequence through the plug-in's locked Rust adapter.
-xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-    -DPECTIN_RUST_COMPOSITOR_DAMAGE "$root/tests/graphics/test_damage.c" \
-    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a -o damage_rust
-./damage_rust
+# Exercise scanout damage tracking on a private table.
+bazel-bin/crates/graphics-compositor/unit
 # Exercise the shared grid with the original pass and desktop input planner.
 # Its standalone C entry is confined to the V3D comparison backend.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
@@ -75,11 +72,11 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
     diff -rq "$capture/native" "$capture/rust"
 )
 
-# The unit binary checks half components, pixel conversion, clipped blits,
-# triangle coverage, depth and texture transfers in Rust. Both layer planners use
+# The unit binary checks half components, integral images, pixel conversion,
+# clipped blits, triangle coverage, depth and texture transfers. Both layer planners use
 # the device archive to sample the same bounded texture mappings.
 bazel-bin/crates/graphics-metal/device_unit
-for name in integral display layers desktop draw resources; do
+for name in display layers desktop draw resources; do
     reference=(-DPECTIN_METAL_RENDER_REFERENCE)
     if [[ $name == layers ]]; then
         reference+=(-Wl,-dead_strip "$out/lib/libpectin_graphics_metal_device.a")
@@ -107,11 +104,11 @@ for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     "./$name"
 done
 
-# Exercise the writer table and queue ordering against scripted IOKit replies.
+# Exercise the stream with platform locks and the queue with scripted IOKit replies.
 (
     cd "$root"
     bazelisk test --lockfile_mode=error --config=release --config=sanitize \
-        //crates/graphics-v3d:iokit_test
+        //crates/graphics-compositor:stream_test //crates/graphics-v3d:iokit_test
 )
 
 # Run the same fragment assertions against the individual Rust decisions.
@@ -187,18 +184,29 @@ xcrun clang $CFLAGS -UNDEBUG -I"$root" -I"$llvm_inc" -mmacosx-version-min="$(sw_
 ./reflect_parity "${reflection_modules[@]}" fc_null_fragment.bc pointer_walks.bc \
     simd.bc imageblock.bc arithmetic.bc specialization.bc
 
-# Retain the instrumented C reference. Stable Rust does not instrument
-# its atomic operations for ThreadSanitizer, so run that check on C only.
-for check in thread address,undefined; do
-    xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -fsanitize="$check" -fno-sanitize-recover=all \
-        -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" "$ROOT/compositor/stream.c" -o stream_c
-    TSAN_OPTIONS=halt_on_error=1 ./stream_c
-done
-xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wl,-dead_strip \
-    -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" "$out/obj/stream_abi.o" \
-    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a -o stream
-./stream
+# ThreadSanitizer changes Rust's ABI. Rebuild the standard library with
+# the workload and use one Clang runtime for Rust and the native locks.
+(
+    stream_build="$(mktemp -d "$tests/stream.XXXXXX")"
+    trap 'rm -rf "$stream_build"' EXIT
+    stream_root="$root/crates/graphics-compositor"
+    nightly=nightly-2026-12-21
+    host="$(rustc +"$nightly" --print host-tuple)"
+    for check in thread address,undefined; do
+        xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -fsanitize="$check" -fno-sanitize-recover=all \
+            -I"$ROOT/compositor" -c "$stream_root/native/stream_abi.c" -o "$stream_build/locks.o"
+        rust_flags=(
+            -Copt-level=1 -g -Zsanitizer="${check%%,*}" -Zexternal-clangrt
+            -Clinker="$(xcrun --find clang)" -Cdefault-linker-libraries=yes
+            -Clink-arg=-fsanitize="$check" -Clink-arg="$stream_build/locks.o"
+        )
+        # Preserve spaces in the SDK and workspace paths.
+        IFS=$'\x1f'
+        CARGO_ENCODED_RUSTFLAGS="${rust_flags[*]}" TSAN_OPTIONS=halt_on_error=1 \
+            cargo +"$nightly" test -Zscript -Zbuild-std --target "$host" \
+                --manifest-path "$stream_root/src/stream_test.rs" --target-dir "$stream_build/$check"
+    done
+)
 for check in thread address,undefined; do
     xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -fsanitize="$check" -fno-sanitize-recover=all \
         -I"$ROOT/metal" "$root/tests/graphics/test_tint_wait.c" -o tint_wait

@@ -20,17 +20,6 @@ struct mf_stream_op {
    uint8_t data[];      /* aligned to 16 bytes */
 };
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-/* Starts the thread once. false: it cannot run, nothing may be recorded.
- * run() returns whether the operation is done. If not, it is called again soon, and what follows waits. */
-bool mf_stream_start(bool (*run)(const struct mf_stream_op *op));
-
-/* For run(): the next recorded operation after this one, NULL if there is none yet. */
-const struct mf_stream_op *mf_stream_next(const struct mf_stream_op *op);
-/* For run(): some thread waits for this operation or a later one. */
-bool mf_stream_awaited(void);
-#endif
-
 /* The detached worker keeps this opaque Rust state on its stack. Each
  * action holds the stream state lock until the next pull. Send the encoder
  * or commit selector, release its objects and return the result on this

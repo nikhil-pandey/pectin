@@ -4,9 +4,6 @@
 use crate::vertex::half;
 use core::mem::MaybeUninit;
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) type Pixel = [f32; 4];
 
 pub(crate) fn bytes(width: i32, height: i32) -> usize {

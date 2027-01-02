@@ -12,7 +12,7 @@ use core::ptr::{null, null_mut};
 #[derive(Default)]
 #[repr(C)]
 pub(crate) struct Client {
-    conn: u32,
+    pub(crate) conn: u32,
 }
 
 #[derive(Default)]
@@ -73,7 +73,7 @@ pub(crate) struct Job {
     pub(crate) ref_poc: [i32; 16],
 }
 
-// Match tests/hevc/kern_parity.c and the assertions in hevc_uapi.h.
+// Match tests/hevc/kern_layout.c and the assertions in hevc_uapi.h.
 const _: () = {
     assert!(size_of::<Client>() == 4 && align_of::<Client>() == 4);
     assert!(offset_of!(Client, conn) == 0);
@@ -120,10 +120,6 @@ const _: () = {
     assert!(offset_of!(Job, ref_frame) == 44);
     assert!(offset_of!(Job, ref_poc) == 60);
 };
-
-#[cfg(test)]
-#[path = "comparison/kernel.rs"]
-mod comparison;
 
 impl Client {
     pub(crate) fn connect() -> Option<Self> {

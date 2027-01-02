@@ -1,4 +1,4 @@
-//! Native calls shared by the provider and the C session comparisons.
+//! Native calls used by the VideoToolbox provider.
 use core::ffi::{c_char, c_void};
 
 // SAFETY: IOKit/IOKitLib.h on LP64 uses 32-bit name ports, options and

@@ -155,40 +155,6 @@ cc_test(
     ],
 )
 
-exports_files(
-    ["test_stream.c"],
-    visibility = ["//tests/graphics/stream:__pkg__"],
-)
-
-cc_test(
-    name = "damage_c",
-    size = "small",
-    srcs = [
-        "test_damage.c",
-        "//graphics/compositor:stage_damage.inc",
-    ],
-    copts = ["-UNDEBUG"],
-    linkopts = ["-pthread"],
-    visibility = ["//crates/graphics-compositor:__pkg__"],
-)
-
-cc_test(
-    name = "damage_rust",
-    size = "small",
-    srcs = [
-        "test_damage.c",
-        "//crates/graphics-compositor:native/damage.h",
-    ],
-    copts = ["-UNDEBUG"],
-    linkopts = ["-pthread", "-lm"],
-    local_defines = ["PECTIN_RUST_COMPOSITOR_DAMAGE"],
-    visibility = ["//crates/graphics-compositor:__pkg__"],
-    deps = [
-        "//crates/graphics-compositor:comparison",
-        "//tests/graphics/stream:stream_abi",
-    ],
-)
-
 cc_test(
     name = "shader_parity",
     size = "small",
