@@ -13,7 +13,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 43 | 32 |
+| [Open](open/README.md) | 44 | 33 |
 | [Fixed and improved](fixed/README.md) | 89 | 33 |
 
 ## Apple silicon findings
@@ -124,6 +124,7 @@ Record each result separately, including passes that leave a suspected failure u
 | Concurrent first lookup of QuartzCore and SkyLight shaders | [P114](fixed/114-library-publication.md) |
 | Concurrent compute pipeline descriptor failures | [P131](open/131-metal-compute-diagnostics.md) |
 | Power-button boot mode selection | [P132](open/132-button-mode-order.md) |
+| HDMI probe and mode change on the same port | [P133](open/133-hdmi-ddc-ownership.md) |
 | Metal event delivery and parked queue wakeup after allocation failure | [P115](open/115-metal-event-delivery.md) |
 | Concurrent Metal listener registration and signaling | [P116](fixed/116-metal-event-lock.md) |
 | Metal signals beyond sixteen pending events and concurrent wait logging | [P117](open/117-metal-signal-capacity.md), [P118](open/118-metal-wait-logging.md) |
