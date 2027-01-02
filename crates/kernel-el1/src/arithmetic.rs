@@ -205,21 +205,36 @@ pub fn is_rounding(word: u32) -> bool {
         || word & 0x9fbf_ec00 == 0x0e21_e800
 }
 
-// fast_path.S and shim.rs consume the rounding.h result: destination in
+// fast_path.S and shim.rs consume the rounding result: destination in
 // bits 7:0, accumulated FPSR bits in 15:8 and FJCVTZS's Z result in bit 16.
+#[repr(u32)]
+enum Destination {
+    None,
+    Vector,
+    General,
+}
+
+// Preserve the original rounding.h codes checked by the Rosetta workload.
+const _: () = {
+    assert!(FPSR_IOC == 1 && FPSR_IXC == 16);
+    assert!(Destination::None as u32 == 0);
+    assert!(Destination::Vector as u32 == 1);
+    assert!(Destination::General as u32 == 2);
+};
+
 pub fn round_registers(word: u32, value: &mut [u64; 2], fpcr: u32) -> u32 {
     let flush = fpcr & FPCR_FZ != 0;
     let mut flags = 0;
     if word & 0xffff_fc00 == 0x1e7e_0000 {
         let (integer, exact) = javascript_int(value[0], flush, &mut flags);
         value[0] = u64::from(integer);
-        return 2 | (flags << 8) | (u32::from(exact) << 16);
+        return Destination::General as u32 | (flags << 8) | (u32::from(exact) << 16);
     }
     let scalar = word & 0xffbe_7c00 == 0x1e28_4000;
     let wide = word & (1 << 22) != 0;
     let q = word & (1 << 30) != 0;
     if !scalar && (word & 0x9fbf_ec00 != 0x0e21_e800 || (wide && !q)) {
-        return 0;
+        return Destination::None as u32;
     }
     let (mode_bit, range_bit) = if scalar { (15, 16) } else { (29, 12) };
     let mode = if word & (1 << mode_bit) != 0 {
@@ -241,5 +256,5 @@ pub fn round_registers(word: u32, value: &mut [u64; 2], fpcr: u32) -> u32 {
             }
         }
     }
-    1 | (flags << 8)
+    Destination::Vector as u32 | (flags << 8)
 }

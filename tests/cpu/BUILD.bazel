@@ -1,12 +1,5 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
-# As in tests/metal, tell Apple's toolchain to use the ASan definition
-# of _FORTIFY_SOURCE for this workload compiled with -Werror.
-config_setting(
-    name = "sanitize",
-    values = {"copt": "-fsanitize=address,undefined"},
-)
-
 cc_library(
     name = "mac_instructions",
     testonly = True,
@@ -23,24 +16,9 @@ cc_library(
 )
 
 cc_library(
-    name = "rosetta_native",
+    name = "rosetta_execute",
     testonly = True,
-    srcs = [
-        "rosetta_execute.S",
-        "rosetta_native.c",
-    ],
-    conlyopts = ["-std=c11"],
-    copts = [
-        "-O2",
-        "-UNDEBUG",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-    ],
-    features = select({
-        ":sanitize": ["asan"],
-        "//conditions:default": [],
-    }),
+    srcs = ["rosetta_execute.S"],
     target_compatible_with = ["@platforms//cpu:aarch64"],
     visibility = ["//crates/rosetta-hook:__pkg__"],
     deps = ["//kernel/translation:x86_float"],

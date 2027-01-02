@@ -1,4 +1,4 @@
-// uint32_t x86_run(operation, wide, uint64_t v[2], fpcr), see x86_float.h. The Cortex-A76 detects
+// uint32_t x86_run(operation, wide, uint64_t v[2], fpcr), see crates/kernel-el1/src/float.rs. The Cortex-A76 detects
 // underflow before rounding and x86 after it, so the underflow flag can differ next to the smallest
 // normal number.
 .macro table_entry code_s, code_d

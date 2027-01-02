@@ -27,6 +27,12 @@ const UNARY: u32 = 8;
 const SQRT: u32 = UNARY + 3;
 const TO_SINGLE: u32 = UNARY + 4;
 const TO_DOUBLE: u32 = UNARY + 5;
+const EQUAL: u32 = 24;
+const GREATER_EQUAL: u32 = EQUAL + 1;
+const GREATER: u32 = GREATER_EQUAL + 1;
+
+// X86None was the first index outside the original 27-entry operation table.
+const _: () = assert!(size_of_val(&GREATER) == 4 && GREATER + 1 == 27);
 
 pub fn x86_operation(word: u32) -> Option<u32> {
     if word & 0xffa0_0c00 == 0x9e20_0800 {
@@ -43,9 +49,9 @@ pub fn x86_operation(word: u32) -> Option<u32> {
         return Some(UNARY + opcode);
     }
     match word & 0xffa0_fc00 {
-        0x5ea0_e400 => Some(24), // FCMEQ
-        0x5e20_ec00 => Some(25), // FCMGE
-        0x5ea0_ec00 => Some(26), // FCMGT
+        0x5ea0_e400 => Some(EQUAL),         // FCMEQ
+        0x5e20_ec00 => Some(GREATER_EQUAL), // FCMGE
+        0x5ea0_ec00 => Some(GREATER),       // FCMGT
         _ => None,
     }
 }

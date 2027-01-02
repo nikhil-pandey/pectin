@@ -12,7 +12,7 @@
 .equ THREAD_TRANSLATED_OFF, 0x120
 .equ THREAD_BOUND_PROCESSOR_OFF, 0x270
 .equ KEPT_SITE_MASK, 0x3fff             // KEPT_SITES - 1 (kept_sites.h)
-.equ ROUNDED_TO_WREG, 2                 // rounding.h
+.equ ROUNDED_TO_WREG, 2                 // crates/kernel-el1/src/arithmetic.rs
 .equ FP_FRAME, 144                      // struct float_operands, x8 to x17, x30, instruction
 
 .text

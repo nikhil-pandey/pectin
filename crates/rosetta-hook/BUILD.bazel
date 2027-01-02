@@ -22,18 +22,15 @@ rust_test(
     edition = "2024",
 )
 
-config_setting(
-    name = "native_sanitize",
-    values = {"copt": "-fsanitize=address,undefined"},
-)
-
 rust_test(
     name = "probe",
     size = "medium",
     srcs = [
         "src/lib.rs",
         "src/probe.rs",
+        "src/probe/darwin.rs",
         "src/probe/execution.rs",
+        "src/probe/linux.rs",
         "src/probe/native.rs",
     ],
     args = [
@@ -45,12 +42,9 @@ rust_test(
     rustc_flags = [
         "--cfg=rosetta_probe",
         "-Copt-level=2",
-    ] + select({
-        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
-        "//conditions:default": [],
-    }),
+    ],
     deps = ["//crates/kernel-el1:for_tests"] + select({
-        "@platforms//cpu:aarch64": ["//tests/cpu:rosetta_native"],
+        "@platforms//cpu:aarch64": ["//tests/cpu:rosetta_execute"],
         "//conditions:default": [],
     }),
 )

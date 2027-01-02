@@ -9,11 +9,6 @@ cc_library(
     name = "x86_float",
     testonly = True,
     srcs = ["x86_float.S"],
-    hdrs = [
-        "rounding.h",
-        "x86_float.h",
-    ],
-    includes = ["."],
     target_compatible_with = ["@platforms//cpu:aarch64"],
     visibility = ["//tests/cpu:__pkg__"],
 )
