@@ -15,11 +15,12 @@ pub(super) struct Pipeline {
 }
 
 #[repr(C)]
-struct Argument {
-    offset: u32,
-    buffer: u8,
-    slot: u8,
-    sampler: u8,
+#[cfg_attr(native_pipeline_test, derive(Default))]
+pub(crate) struct Argument {
+    pub(crate) offset: u32,
+    pub(crate) buffer: u8,
+    pub(crate) slot: u8,
+    pub(crate) sampler: u8,
 }
 
 const _: () = {

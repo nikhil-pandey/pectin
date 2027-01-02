@@ -8,8 +8,6 @@ use crate::air2nir::analysis;
 use core::ffi::{c_char, c_int};
 use core::iter::from_fn;
 use core::marker::PhantomData;
-#[cfg(feature = "comparison")]
-use core::ptr::null;
 use core::ptr::null_mut;
 
 pub(crate) mod constants;
@@ -19,6 +17,8 @@ pub(crate) mod gep;
 mod interface;
 pub(crate) mod specialize;
 pub(crate) mod texture;
+#[cfg(native_reflection_test)]
+mod workload;
 
 // SAFETY: llvm-c/Core.h uses borrowed opaque pointers for all handles.
 // air_analysis.h checks LLVMTypeKind, LLVMOpcode and LLVMLinkage against
@@ -420,63 +420,6 @@ impl<'m> Instruction<'m> {
     }
 }
 
-/// # Safety
-/// Supply a live LLVMTypeRef and three separate, aligned, writable outputs
-/// as in air2nir.c. The outputs may be uninitialized.
-// SAFETY: Sole definition of mf_air_type_shape in air_analysis.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_type_shape(
-    ty: Handle,
-    int64: bool,
-    components: *mut u32,
-    bits: *mut u32,
-    is_float: *mut bool,
-) -> bool {
-    // SAFETY: The caller keeps the type alive throughout the query.
-    let ty = unsafe { read_type(ty) };
-    // SAFETY: This output is always written, including for aggregate types.
-    unsafe { components.write(ty.components) };
-    let Some(shape) = analysis::shape(ty.scalar, int64) else {
-        return false;
-    };
-    // SAFETY: Both slots are writable and distinct. Do not read their
-    // previous values or overwrite caller defaults on non-numeric types.
-    unsafe {
-        bits.write(shape.bits);
-        is_float.write(shape.is_float);
-    }
-    shape.supported()
-}
-
-/// # Safety
-/// Supply a live LLVMTypeRef for the call.
-// SAFETY: Sole definition of mf_air_raw_bits in air_analysis.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_raw_bits(ty: Handle) -> u32 {
-    // SAFETY: The caller keeps the type alive for the query.
-    analysis::raw_bits(unsafe { read_type(ty) })
-}
-
-/// # Safety
-/// Supply a function from a module held live and immutable for the call.
-// SAFETY: Sole definition of mf_air_uses_int64 in air_analysis.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_uses_int64(function: Value<'_>) -> bool {
-    analysis::uses_int64(function)
-}
-
-/// # Safety
-/// Supply a function from a module held live and immutable for the call.
-// SAFETY: Sole definition of mf_air_stores_device_memory in air_analysis.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_stores_device_memory(function: Value<'_>) -> bool {
-    analysis::stores_device_memory(function)
-}
-
 impl Value<'_> {
     fn fixed_table(self) -> Option<Self> {
         let init = self.initializer()?;
@@ -493,29 +436,10 @@ impl Value<'_> {
 }
 
 /// # Safety
-/// Supply a live LLVM global variable whose module stays immutable for the call.
-// SAFETY: Sole comparison definition of mf_air_global_is_fixed_table in air_analysis.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_global_is_fixed_table(global: Value<'_>) -> bool {
-    global.fixed_table().is_some()
-}
-
-/// # Safety
 /// Supply a live LLVM value and keep its module immutable for the call.
 // SAFETY: Sole definition of mf_air_sqrt_feeds_compare in air_analysis.h.
 #[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_sqrt_feeds_compare(root: Value<'_>) -> bool {
     analysis::sqrt_feeds_compare(root)
-}
-
-/// # Safety
-/// Supply a pointer value from a module held live and immutable for the
-/// call. The returned string, when present, has static lifetime.
-// SAFETY: Sole definition of mf_air_opaque_use in air_analysis.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_opaque_use(pointer: Value<'_>) -> *const c_char {
-    analysis::opaque_use(pointer, 0).map_or(null(), |name| name.as_ptr())
 }

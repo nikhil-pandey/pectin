@@ -6,6 +6,7 @@
 
 mod llvm;
 mod metadata;
+#[cfg(not(feature = "comparison"))]
 mod reflect;
 mod stitch;
 mod storage;

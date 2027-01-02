@@ -22,7 +22,8 @@ metal_headers=(
         //crates/graphics-air:math_test //crates/graphics-air:module_test //crates/graphics-air:stitch_checker \
         //crates/graphics-air:unordered_test //crates/graphics-air:unroll_nir_test \
         //crates/graphics-compiler:comparison //crates/graphics-compiler:open_passes \
-        //crates/graphics-compiler:pipeline_test //crates/graphics-compiler:texture_access \
+        //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
+        //crates/graphics-compiler:texture_access \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
         //crates/graphics-metal:device_unit //crates/graphics-metal:fixed_test \
@@ -148,12 +149,18 @@ xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_
 xcrun clang -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -o test_air_stitch \
     bazel-bin/crates/graphics-air/libpectin_graphics_air_stitch_checker.a \
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}"
-# Keep the production compiler paths and give each module a fresh offline device.
-xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
-    -DPECTIN_PIPELINE_TEST "$root/crates/graphics-compiler/native/compiler_abi.c" -o pipeline_test \
-    "$out/lib/libair2nir.a" bazel-bin/crates/graphics-compiler/libpectin_graphics_pipeline_test.a \
-    "${renderer_native[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
-    -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
+# Keep the original compiler selection and give each module a fresh offline device.
+link_pipeline_fixture() {
+    local binary=$1
+    shift
+    xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
+        -DPECTIN_PIPELINE_TEST "$@" "$root/crates/graphics-compiler/native/compiler_abi.c" -o "$binary" \
+        "$out/lib/libair2nir.a" "bazel-bin/crates/graphics-compiler/libpectin_graphics_$binary.a" \
+        "${renderer_native[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
+        -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
+}
+link_pipeline_fixture pipeline_test
+link_pipeline_fixture pipeline_comparison -DPECTIN_COMPILER_COMPARISON
 rm -rf config-cache prepared-cache
 reflection_modules=()
 for name in clip config bits grid partial_groups argument_buffer targets address_space read opencl; do
@@ -165,6 +172,10 @@ for name in clip config bits grid partial_groups argument_buffer targets address
     fi
     if [[ $name == grid || $name == address_space || $name == targets ]]; then
         ./pipeline_test "$name"
+        continue
+    fi
+    if [[ $name == argument_buffer ]]; then
+        ./pipeline_comparison "$name"
         continue
     fi
     # This host-only executable links the local LLVM archives.

@@ -1,7 +1,7 @@
-//! Owned C reflection trees and the two exports in graphics/compiler/air_reflect.h.
+//! Owned reflection trees with the native layout from graphics/compiler/air_reflect.h.
 #![allow(
     unsafe_code,
-    reason = "The reflection tree uses the native C allocator and its comparison ABI"
+    reason = "The reflection tree uses the native C allocator"
 )]
 
 use super::{Reflection, Result, Type, reflect};
@@ -102,41 +102,5 @@ pub(super) unsafe fn free_tree(reflection: *mut Reflection) {
             owner.drop_in_place();
             free(owner.cast());
         }
-    }
-}
-
-// Standalone AIR and the retained compiler fixtures inspect the native tree.
-// The renderer consumes the same Rust owner directly.
-#[cfg(any(
-    not(feature = "hosted"),
-    feature = "compiler-test",
-    feature = "comparison"
-))]
-mod comparison {
-    use super::*;
-
-    /// # Safety
-    /// Lend readable bitcode, an optional terminated name and a disjoint
-    /// error buffer as for read_tree. Release the result exactly once.
-    // SAFETY: air_reflect.h declares this nullable constructor.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_air_reflect(
-        bitcode: *const c_void,
-        size: usize,
-        function: *const c_char,
-        err: *mut c_char,
-        err_size: usize,
-    ) -> *mut Reflection {
-        // SAFETY: The comparison interface forwards the same borrowed regions.
-        unsafe { read_tree(bitcode, size, function, err, err_size) }
-    }
-
-    /// # Safety
-    /// Transfer the sole live result of mf_air_reflect, or null.
-    // SAFETY: air_reflect.h declares this nullable destructor.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_air_reflection_free(reflection: *mut Reflection) {
-        // SAFETY: No aliases to the tree may be used after this call.
-        unsafe { free_tree(reflection) };
     }
 }

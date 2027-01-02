@@ -1,13 +1,12 @@
 //! Metal resource bindings and vertex attributes from AIR function metadata.
 //! See graphics/compiler/air_reflect.h for the tree Metal consumes.
 mod ffi;
-#[cfg(any(
-    all(test, not(feature = "comparison")),
-    all(not(test), feature = "comparison")
-))]
+#[cfg(any(all(test, not(feature = "comparison")), native_reflection_test))]
 mod reference;
-#[cfg(all(test, not(feature = "comparison")))]
+#[cfg(any(all(test, not(feature = "comparison")), native_reflection_test))]
 pub(crate) use reference::compare;
+#[cfg(all(feature = "compiler-test", feature = "hosted"))]
+pub(crate) mod argument_buffer;
 #[cfg(feature = "hosted")]
 mod metal;
 #[cfg(feature = "hosted")]

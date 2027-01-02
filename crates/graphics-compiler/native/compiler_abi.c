@@ -2062,7 +2062,11 @@ rp_wait_runner(struct mfrp_pipeline *p, const struct rp_variant *v)
 }
 
 #ifdef PECTIN_COMPILER_COMPARISON
+#ifdef PECTIN_PIPELINE_TEST
+struct rp_variant *
+#else
 static inline struct rp_variant *
+#endif
 rp_get_variant(struct mfrp_pipeline *p, const struct rp_key *key, char *err, size_t err_size)
 {
    struct rp_compile_job job;
@@ -2615,6 +2619,8 @@ pectin_fixture_next(struct shader_scan *scan, const nir_intrinsic_instr **out)
          case nir_intrinsic_store_ssbo: return 2;
          case nir_intrinsic_store_shared: return 3;
          case nir_intrinsic_store_deref: return 4;
+         case nir_intrinsic_store_global_2x32: return 5;
+         case nir_intrinsic_global_atomic_2x32: return 6;
          default: break;
          }
       }
@@ -2680,6 +2686,32 @@ pectin_fixture_constant(nir_scalar scalar, double *value)
    *value = nir_scalar_as_float(scalar);
    return true;
 }
+
+#ifdef PECTIN_COMPILER_COMPARISON
+_Static_assert(MF_MAX_JOB_BOS == 64, "argument buffer job limit");
+
+/* Synchronous stages are published before inspection. Deferred translation
+ * exposes only the synchronization objects and state protected by the lock. */
+void
+pectin_fixture_stages(const struct mfrp_pipeline *p, const struct mf_air_info **vs,
+                      const struct mf_air_info **fs, uint32_t *textures, uint32_t *samplers)
+{
+   *vs = &p->vs.info;
+   *fs = &p->fs.info;
+   *textures = p->fs.tex_mask;
+   *samplers = p->fs.smp_mask;
+}
+
+void
+pectin_fixture_translation(struct mfrp_pipeline *p, pthread_mutex_t **lock, pthread_cond_t **cond,
+                           const int **state, const char **error)
+{
+   *lock = &p->lock;
+   *cond = &p->cond;
+   *state = &p->xlate;
+   *error = p->xlate_err;
+}
+#endif
 #endif
 
 static struct pectin_pool_snapshot

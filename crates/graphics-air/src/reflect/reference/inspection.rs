@@ -97,30 +97,3 @@ pub(crate) fn compare(bytes: &[u8], name: Option<&CStr>, capacity: usize) -> boo
     unsafe { free_tree(raw) }
     tree.is_ok()
 }
-
-/// # Safety
-/// The native LLVM workload lends length readable bytes and an optional
-/// terminated name. Its diagnostic capacity is bounded by 128.
-// SAFETY: tests/graphics/reflect/fixtures.c calls this comparison-only entry.
-#[cfg(not(test))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn compare_reflection(
-    data: *const core::ffi::c_void,
-    length: usize,
-    name: *const c_char,
-    capacity: usize,
-) -> core::ffi::c_int {
-    let bytes = if length == 0 {
-        &[]
-    } else {
-        // SAFETY: The caller holds this readable LLVM buffer through the call.
-        unsafe { core::slice::from_raw_parts(data.cast::<u8>(), length) }
-    };
-    let name = if name.is_null() {
-        None
-    } else {
-        // SAFETY: The driver's comparison workload lends a terminated name.
-        Some(unsafe { CStr::from_ptr(name) })
-    };
-    compare(bytes, name, capacity).into()
-}

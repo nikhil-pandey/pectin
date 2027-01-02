@@ -9,10 +9,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 struct mf_air_member;
 
 /* A type. Fields that do not apply are 0. */
@@ -82,14 +78,5 @@ PECTIN_AIR_ASSERT(offsetof(struct mf_air_reflection, count) == 8, "mf_air_reflec
 PECTIN_AIR_ASSERT(offsetof(struct mf_air_reflection, attributes) == 12, "mf_air_reflection.attributes");
 #undef PECTIN_AIR_ALIGN
 #undef PECTIN_AIR_ASSERT
-
-/* NULL with a reason in err if the AIR cannot be read. mf_air_reflection_free() frees everything. */
-struct mf_air_reflection *mf_air_reflect(const void *bitcode, size_t size, const char *function,
-                                         char *err, size_t err_size);
-void mf_air_reflection_free(struct mf_air_reflection *reflection);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

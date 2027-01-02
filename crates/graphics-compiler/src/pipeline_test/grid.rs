@@ -1,37 +1,12 @@
 //! Check the [[threads_per_grid]] sources and values after real dispatches,
 //! including partial threadgroups and a local size above V3D's 256 threads.
 
-use super::{Fixture, diagnostic, nir};
+use super::{
+    Fixture, diagnostic, mfcs_dispatch, mfcs_pipeline_create, mfcs_pipeline_destroy, nir,
+    pectin_fixture_grid,
+};
 use crate::compiler_ffi::Bindings;
-use core::ffi::{c_char, c_int, c_void};
 use core::ptr::{self, NonNull};
-
-type Dimensions = [u32; 3];
-type Error = [u8; 256];
-
-// SAFETY: Native mfcs.h functions borrow the supplied arrays during the
-// call. compiler_abi.c lends the mapped three-word grid after a dispatch.
-unsafe extern "C" {
-    fn mfcs_pipeline_create(
-        bitcode: *const u8,
-        size: usize,
-        name: *const c_char,
-        constants: *const c_void,
-        error: &mut Error,
-        capacity: usize,
-    ) -> *mut c_void;
-    fn mfcs_dispatch(
-        pipeline: *mut c_void,
-        bindings: &Bindings,
-        groups: &Dimensions,
-        local: &Dimensions,
-        grid: *const Dimensions,
-        error: &mut Error,
-        capacity: usize,
-    ) -> c_int;
-    fn pectin_fixture_grid() -> *const Dimensions;
-    fn mfcs_pipeline_destroy(pipeline: *mut c_void);
-}
 
 pub(super) fn run(fixture: &Fixture) -> bool {
     let cases = [
@@ -53,7 +28,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
                 fixture.bitcode.len(),
                 kernel.as_ptr(),
                 ptr::null(),
-                &mut error,
+                error.as_mut_ptr(),
                 256,
             )
         });
@@ -78,7 +53,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
                     groups,
                     local,
                     grid.as_ref().map_or(ptr::null(), ptr::from_ref),
-                    &mut error,
+                    error.as_mut_ptr(),
                     256,
                 )
             };

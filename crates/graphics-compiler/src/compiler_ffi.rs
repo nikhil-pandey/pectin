@@ -12,6 +12,8 @@ mod cache;
 mod comparison;
 mod creation;
 mod metadata;
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
+pub(crate) use metadata::Argument;
 mod tile;
 
 use crate::compiler::{self, RunResult, Slice, WorkgroupBox};

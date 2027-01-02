@@ -40,6 +40,12 @@ const _: () = {
 };
 
 impl Bindings {
+    #[cfg(all(native_pipeline_test, feature = "comparison"))]
+    pub(crate) fn set_used(&mut self, buffers: &[Descriptor]) {
+        self.used.write(buffers.as_ptr());
+        self.used_count.write(buffers.len() as u32);
+    }
+
     #[cfg(native_pipeline_test)]
     pub(crate) fn output(handle: u32, va: u32, size: u32) -> Self {
         // SAFETY: The C descriptor contains only raw pointers, numbers and

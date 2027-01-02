@@ -72,6 +72,11 @@ impl Storage {
         self.array(count).unwrap_or_else(|_| abort())
     }
 
+    #[cfg(any(
+        all(test, not(feature = "comparison")),
+        feature = "hosted",
+        native_reflection_test
+    ))]
     pub(super) fn string(&self, value: &[u8]) -> Result<*const c_char, OutOfMemory> {
         let Allocation(bytes) = self.array::<u8>(value.len() + 1)?;
         bytes[..value.len()].copy_from_slice(value);

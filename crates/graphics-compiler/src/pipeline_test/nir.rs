@@ -30,6 +30,8 @@ enum Kind {
     StoreSsbo,
     StoreShared,
     StoreDeref,
+    StoreGlobal,
+    GlobalAtomic,
 }
 
 const _: () = {
@@ -86,10 +88,29 @@ impl Iterator for Cursor {
             2 => Kind::StoreSsbo,
             3 => Kind::StoreShared,
             4 => Kind::StoreDeref,
+            5 => Kind::StoreGlobal,
+            6 => Kind::GlobalAtomic,
             _ => unreachable!("unknown intrinsic tag"),
         };
         Some((kind, instruction))
     }
+}
+
+/// # Safety
+/// Retain the published compute shader through the complete traversal.
+#[cfg(feature = "comparison")]
+pub(super) unsafe fn global_writes(pipeline: NonNull<c_void>) -> (u32, u32) {
+    let (mut stores, mut atomics) = (0, 0);
+    // SAFETY: The template belongs to this immutable compute pipeline.
+    let cursor = unsafe { Cursor::new(pectin_fixture_compute_template(pipeline.as_ptr())) };
+    for (kind, _) in cursor {
+        match kind {
+            Kind::StoreGlobal => stores += 1,
+            Kind::GlobalAtomic => atomics += 1,
+            _ => {}
+        }
+    }
+    (stores, atomics)
 }
 
 /// # Safety

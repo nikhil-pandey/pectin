@@ -1,5 +1,4 @@
-// Exercise the linked Rust reader and reference with each assembled AIR module
-// and every function defined in it, including non-entry points.
+// Native comparisons called from graphics-air/src/llvm/ir/workload.rs.
 #include <llvm-c/BitReader.h>
 #include <llvm-c/Core.h>
 #include <assert.h>
@@ -17,20 +16,6 @@
 #include "imageblock_parity.inc"
 #include "call_parity.inc"
 #include "specialize_parity.inc"
-
-extern int compare_reflection(const void *, size_t, const char *, size_t);
-
-static void compare_shape(LLVMTypeRef type) {
-    assert(raw_bits(type) == mf_air_raw_bits(type));
-    for (unsigned mode = 0; mode < 2; ++mode) {
-        t_int64 = mode;
-        unsigned cn = 0, rn = 0, cbits = 123, rbits = 123;
-        bool cf = mode, rf = mode;
-        bool expected = type_shape(type, &cn, &cbits, &cf);
-        bool actual = mf_air_type_shape(type, mode, &rn, &rbits, &rf);
-        assert(expected == actual && cn == rn && cbits == rbits && cf == rf);
-    }
-}
 
 static bool lookup_pointer(void *data, LLVMValueRef v, bool resolve, struct mf_air_pointer *out) {
     struct ctx *c = data;
@@ -61,7 +46,7 @@ static bool query_pointer(struct ctx *c, LLVMValueRef v, enum mf_air_pointer_que
 // multi-buffer arguments. Compare lazy resolutions as well as the results.
 static unsigned pointer_walks;
 
-static void compare_pointer(LLVMValueRef fn, LLVMValueRef value) {
+void pectin_test_pointer(LLVMValueRef fn, LLVMValueRef value) {
     static const struct mf_air_pointer bindings[] = {
         { .kind = AV_PTR_SSBO }, { .kind = AV_NULL_PTR }, { .kind = AV_PTR_UBO },
         { .kind = AV_PTR_PRIV }, { .kind = AV_PTR_SHARED }, { .kind = AV_TEXTURE },
@@ -112,20 +97,6 @@ static void compare_pointer(LLVMValueRef fn, LLVMValueRef value) {
     }
 }
 
-static void compare_value(LLVMValueRef fn, LLVMValueRef value) {
-    LLVMTypeRef type = LLVMTypeOf(value);
-    compare_shape(type);
-    assert(sqrt_feeds_compare(value) == mf_air_sqrt_feeds_compare(value));
-    if (LLVMGetTypeKind(type) == LLVMPointerTypeKind) {
-        compare_pointer(fn, value);
-        const char *expected = opaque_use(value, 0);
-        const char *actual = mf_air_opaque_use(value);
-        assert((expected == NULL) == (actual == NULL));
-        if (expected)
-            assert(!strcmp(expected, actual));
-    }
-}
-
 static unsigned block_orders, uniformity_checks;
 
 static bool visit_block(void *data, LLVMBasicBlockRef block) {
@@ -136,7 +107,7 @@ static bool visit_block(void *data, LLVMBasicBlockRef block) {
     return true;
 }
 
-static void compare_order(LLVMValueRef fn) {
+void pectin_test_order(LLVMValueRef fn) {
     unsigned capacity = LLVMCountBasicBlocks(fn);
     struct hash_table *seen = _mesa_pointer_hash_table_create(NULL);
     LLVMBasicBlockRef *expected = ralloc_array(seen, LLVMBasicBlockRef, capacity);
@@ -150,7 +121,7 @@ static void compare_order(LLVMValueRef fn) {
     ++block_orders;
 }
 
-static void compare_uniformity(LLVMBasicBlockRef block) {
+void pectin_test_uniformity(LLVMBasicBlockRef block) {
     const uint64_t masks[] = { 0, 1, 0xaaaaaaaaaaaaaaaaull, UINT64_MAX };
     for (unsigned i = 0; i < sizeof(masks) / sizeof(masks[0]); ++i) {
         struct uniform_context c = { .s32_uniform_args = masks[i] };
@@ -162,87 +133,27 @@ static void compare_uniformity(LLVMBasicBlockRef block) {
     }
 }
 
-static unsigned compare_function(LLVMValueRef fn) {
-    size_t length;
-    bool arithmetic = !strcmp(LLVMGetValueName2(fn, &length), "arithmetic_cases");
-    compare_order(fn);
-    assert(uses_int64(fn) == mf_air_uses_int64(fn));
-    assert(stores_device_memory(fn) == mf_air_stores_device_memory(fn));
-    for (unsigned i = 0; i < LLVMCountParams(fn); ++i)
-        compare_value(fn, LLVMGetParam(fn, i));
-    unsigned instructions = 0;
-    for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb; bb = LLVMGetNextBasicBlock(bb)) {
-        compare_uniformity(bb);
-        for (LLVMValueRef inst = LLVMGetFirstInstruction(bb); inst; inst = LLVMGetNextInstruction(inst)) {
-            compare_value(fn, inst);
-            if (LLVMGetInstructionOpcode(inst) == LLVMCall) {
-                compare_texture(inst);
-                compare_simd(inst);
-                compare_imageblock(inst);
-                if (arithmetic)
-                    compare_arithmetic(inst);
-            }
-            for (int i = 0; i < LLVMGetNumOperands(inst); ++i)
-                compare_shape(LLVMTypeOf(LLVMGetOperand(inst, i)));
-            ++instructions;
-        }
-    }
-    return instructions;
+void pectin_test_specialization(LLVMModuleRef module) {
+    compare_specialization(module);
 }
 
-int main(int argc, char **argv) {
-    unsigned lookups = 0, instructions = 0, globals = 0;
-    assert(argc > 1);
-    glsl_type_singleton_init_or_ref();
-    for (int i = 1; i < argc; ++i) {
-        LLVMMemoryBufferRef buffer = NULL;
-        char *error = NULL;
-        if (LLVMCreateMemoryBufferWithContentsOfFile(argv[i], &buffer, &error)) {
-            fprintf(stderr, "%s: %s\n", argv[i], error);
-            LLVMDisposeMessage(error);
-            return 1;
-        }
-        LLVMContextRef context = LLVMContextCreate();
-        LLVMModuleRef module = NULL;
-        assert(!LLVMParseBitcodeInContext2(context, buffer, &module));
-        const char *bytes = LLVMGetBufferStart(buffer);
-        size_t length = LLVMGetBufferSize(buffer);
-        compare_specialization(module);
-        compare_reflection(bytes, length, NULL, 128);
-        compare_reflection(bytes, length, "missing", 128);
-        lookups += 2;
-        for (LLVMValueRef g = LLVMGetFirstGlobal(module); g; g = LLVMGetNextGlobal(g)) {
-            assert(global_is_fixed_table(g) == mf_air_global_is_fixed_table(g));
-            ++globals;
-        }
-        for (LLVMValueRef f = LLVMGetFirstFunction(module); f; f = LLVMGetNextFunction(f)) {
-            if (LLVMIsDeclaration(f))
-                continue;
-            instructions += compare_function(f);
-            size_t size = 0;
-            const char *name = LLVMGetValueName2(f, &size);
-            char *copy = malloc(size + 1);
-            assert(copy);
-            memcpy(copy, name, size);
-            copy[size] = 0;
-            compare_reflection(bytes, length, copy, 128);
-            free(copy);
-            ++lookups;
-        }
-        LLVMDisposeModule(module);
-        LLVMDisposeMemoryBuffer(buffer);
-        LLVMContextDispose(context);
-    }
-    glsl_type_singleton_decref();
-    printf("PASS AIR function constant specialization matched for %u cases\n", specialization_checks);
-    printf("PASS AIR SIMD lowering matched for %u calls\n", simd_checks);
-    printf("PASS AIR imageblock lowering matched for %u calls\n", imageblock_checks);
-    printf("PASS AIR arithmetic dispatch matched for %u calls\n", call_checks);
-    printf("PASS AIR texture lowering matched for %u calls\n", texture_checks);
-    printf("PASS AIR reflection matched for %u lookups in %d modules\n", lookups, argc - 1);
-    printf("PASS AIR analysis matched for %u instructions and %u globals\n", instructions, globals);
-    printf("PASS AIR pointer analysis matched for %u walks\n", pointer_walks);
-    printf("PASS AIR control flow matched for %u block orders and %u uniformity checks\n",
-           block_orders, uniformity_checks);
-    return 0;
+void pectin_test_call(LLVMValueRef inst, bool arithmetic) {
+    /* The shape comparisons preceding every call finish in the wide mode. */
+    t_int64 = true;
+    compare_texture(inst);
+    compare_simd(inst);
+    compare_imageblock(inst);
+    if (arithmetic)
+        compare_arithmetic(inst);
+}
+
+void pectin_test_totals(uint32_t counts[8]) {
+    counts[0] = specialization_checks;
+    counts[1] = simd_checks;
+    counts[2] = imageblock_checks;
+    counts[3] = call_checks;
+    counts[4] = texture_checks;
+    counts[5] = pointer_walks;
+    counts[6] = block_orders;
+    counts[7] = uniformity_checks;
 }

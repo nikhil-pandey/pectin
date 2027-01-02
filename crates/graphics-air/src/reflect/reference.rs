@@ -311,7 +311,6 @@ fn expected(bytes: &[u8], name: Option<&CStr>, memory: &Storage) -> Result<Refle
     Err(Error::Metadata)
 }
 
-#[cfg(test)]
 pub(crate) use inspection::compare;
 
 fn diagnosis(tree: &Result<Reflection>, capacity: usize) -> [u8; 128] {

@@ -10,7 +10,7 @@ mod comparison;
 mod counters;
 mod draw;
 #[cfg(native_pipeline_test)]
-pub(crate) use draw::state::texture_draw;
+pub(crate) use draw::state::{FixtureInput, fixture_draw};
 mod finish;
 #[cfg(native_open_passes)]
 mod open_passes;
@@ -357,6 +357,7 @@ use core::mem::offset_of;
 
 // The native adapter retains ownership of upload bytes and mapped storage.
 #[repr(C)]
+#[cfg_attr(all(native_pipeline_test, feature = "comparison"), derive(Default))]
 pub(crate) struct Buffer {
     pub(crate) handle: u32,
     pub(crate) va: u32,
@@ -368,6 +369,18 @@ pub(crate) struct Buffer {
     pub(crate) surface_id: u32,
     pub(crate) owned_bo: u8,
     contents: *const c_void,
+}
+
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
+impl Buffer {
+    pub(crate) fn binding((handle, va, size): (u32, u32, u32)) -> Self {
+        Self {
+            handle,
+            va,
+            size,
+            ..Self::default()
+        }
+    }
 }
 
 const _: () = {

@@ -100,10 +100,11 @@ pub(crate) mod atomic;
     native_lower_test,
     native_math_test,
     native_module_test,
+    native_reflection_test,
     native_unordered_test,
     native_unroll_test,
 ))]
-fn with_glsl(compare: impl FnOnce() -> i32) -> i32 {
+pub(crate) fn with_glsl(compare: impl FnOnce() -> i32) -> i32 {
     unsafe extern "C" {
         fn glsl_type_singleton_init_or_ref();
         fn glsl_type_singleton_decref();

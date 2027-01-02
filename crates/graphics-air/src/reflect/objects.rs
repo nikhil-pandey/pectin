@@ -331,7 +331,7 @@ impl<'a> Metal<'a> {
 }
 
 /// # Safety
-/// Lend the named function's bitcode as for mf_air_reflect, a nullable render
+/// Lend the named function's bitcode as for read_tree, a nullable render
 /// descriptor and the unpublished mutable list. Use the synchronous, non-throwing
 /// callbacks in graphics/metal/reflection.h. Each constructor must transfer
 /// one owned reference or nil and copy or retain all inputs it keeps.

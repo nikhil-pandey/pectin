@@ -61,13 +61,20 @@ pub(super) struct Draw {
     pub(super) base_vertex: i32,
 }
 
-/// # Safety
-/// Supply a live matching pass, pipeline and texture for this one draw.
 #[cfg(native_pipeline_test)]
-pub(crate) unsafe fn texture_draw(
+pub(crate) enum FixtureInput<'a> {
+    Texture(&'a crate::pass::Texture),
+    #[cfg(feature = "comparison")]
+    Arguments(super::Buffer, &'a [super::Buffer]),
+}
+
+/// # Safety
+/// Supply a live matching pass, pipeline and resources for this one draw.
+#[cfg(native_pipeline_test)]
+pub(crate) unsafe fn fixture_draw(
     pass: *mut c_void,
     pipeline: *mut c_void,
-    texture: crate::pass::Texture,
+    input: FixtureInput<'_>,
     viewport: [f64; 6],
     error: &mut [u8],
 ) -> bool {
@@ -87,7 +94,17 @@ pub(crate) unsafe fn texture_draw(
     state.pipeline = pipeline;
     state.viewport = viewport;
     state.depth_compare = 7;
-    state.fs.textures[0].write(texture);
+    match input {
+        FixtureInput::Texture(texture) => {
+            state.fs.textures[0].write(*texture);
+        }
+        #[cfg(feature = "comparison")]
+        FixtureInput::Arguments(buffer, used) => {
+            state.vs.buffers[0].write(buffer);
+            state.used = used.as_ptr();
+            state.used_count = used.len() as u32;
+        }
+    }
     draw.primitive = 3;
     draw.vertex_count = 3;
     draw.instance_count = 1;

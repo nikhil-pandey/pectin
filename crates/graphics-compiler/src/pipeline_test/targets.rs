@@ -1,29 +1,15 @@
 //! RG11B10Float targets, sampling and the single view available to V3D.
 
-use super::{Fixture, diagnostic, nir};
+use super::{
+    Fixture, diagnostic, mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create,
+    mfrp_pipeline_destroy, nir,
+};
 use crate::pass::{Texture, creation::Descriptor as Pass};
-use crate::pass_ffi::texture_draw;
+use crate::pass_ffi::{FixtureInput, fixture_draw};
 use crate::render::target_factor;
 use crate::render_ffi::Descriptor;
-use core::ffi::{c_int, c_void};
 use core::ptr::NonNull;
 use pectin_graphics_layout::image::format::{RG11B10F, RGBA16F};
-
-type Error = [u8; 512];
-
-// SAFETY: mfcs.h borrows the descriptors and writes to the supplied
-// diagnostic buffer. Every successful create and begin yields one handle.
-unsafe extern "C" {
-    fn mfrp_pipeline_create(desc: &Descriptor, error: &mut Error, capacity: usize) -> *mut c_void;
-    fn mfrp_pipeline_destroy(pipeline: *mut c_void);
-    fn mfrp_pass_begin(desc: &Pass, error: &mut Error, capacity: usize) -> *mut c_void;
-    fn mfrp_pass_end(
-        pass: *mut c_void,
-        gpu_us: &mut u64,
-        error: &mut Error,
-        capacity: usize,
-    ) -> c_int;
-}
 
 pub(super) fn run(fixture: &Fixture) -> bool {
     let mut failures = 0;
@@ -42,10 +28,11 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         c"amplified_vertex",
         c"texture_fragment",
         92,
-        [8, 9, 10],
+        Some([8, 9, 10]),
     );
     // SAFETY: Both stages borrow the same live module and static entry names.
-    let pipeline = NonNull::new(unsafe { mfrp_pipeline_create(&descriptor, &mut error, 512) });
+    let pipeline =
+        NonNull::new(unsafe { mfrp_pipeline_create(&descriptor, error.as_mut_ptr(), 512) });
     check!(pipeline.is_some(), "{}", diagnostic(&error));
     if let Some(pipeline) = pipeline {
         // SAFETY: Synchronous creation has published the vertex template.
@@ -58,7 +45,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         let (handle, va, _) = fixture.buffer(64 * 64 * 4, c"texture");
         let desc = Pass::color_fixture(target, target_va, 92, 64, 256, 0);
         // SAFETY: The device retains the target until all pass work ends.
-        let pass = unsafe { mfrp_pass_begin(&desc, &mut error, 512) };
+        let pass = unsafe { mfrp_pass_begin(&desc, error.as_mut_ptr(), 512) };
         check!(!pass.is_null(), "{}", diagnostic(&error));
         let texture = Texture {
             pixel_format: 92,
@@ -73,10 +60,10 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         // target and texture remain live through the subsequent end.
         let drawn = !pass.is_null()
             && unsafe {
-                texture_draw(
+                fixture_draw(
                     pass,
                     pipeline.as_ptr(),
-                    texture,
+                    FixtureInput::Texture(&texture),
                     [0., 0., 64., 64., 0., 1.],
                     &mut error,
                 )
@@ -85,8 +72,8 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         let mut us = 0;
         // SAFETY: Consume each successful begin once, including after a
         // failed draw, with an exclusive slot for the returned timing.
-        let ended =
-            !pass.is_null() && unsafe { mfrp_pass_end(pass, &mut us, &mut error, 512) != 0 };
+        let ended = !pass.is_null()
+            && unsafe { mfrp_pass_end(pass, &mut us, error.as_mut_ptr(), 512) != 0 };
         check!(ended, "pass: {}", diagnostic(&error));
         // SAFETY: All operations borrowing this pipeline have returned.
         unsafe { mfrp_pipeline_destroy(pipeline.as_ptr()) };

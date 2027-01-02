@@ -311,7 +311,7 @@ pub(crate) struct Descriptor {
     vs_name: *const c_char,
     fs_bitcode: *const c_void,
     fs_size: usize,
-    fs_name: *const c_char,
+    pub(crate) fs_name: *const c_char,
     linked: MaybeUninit<[*const c_void; 2]>,
     vs_linked_count: u32,
     fs_linked_count: u32,
@@ -320,7 +320,7 @@ pub(crate) struct Descriptor {
     fs_constants: *const Constants,
     fs_config: u8,
     topology_class: u8,
-    defer_translation: u8,
+    pub(crate) defer_translation: u8,
 }
 
 #[cfg(native_pipeline_test)]
@@ -330,7 +330,7 @@ impl Descriptor {
         vertex: &CStr,
         fragment: &CStr,
         pixel_format: u32,
-        factors: [u8; 3],
+        factors: Option<[u8; 3]>,
     ) -> Self {
         // SAFETY: The descriptor stores raw pointers, numbers and a pair of
         // optional linked arrays. Zero selects no links, constants or flags.
@@ -341,7 +341,7 @@ impl Descriptor {
         descriptor.fs_bitcode = module.as_ptr().cast();
         descriptor.fs_size = module.len();
         descriptor.fs_name = fragment.as_ptr();
-        descriptor.state.set_blended_target(pixel_format, factors);
+        descriptor.state.set_target(pixel_format, factors);
         descriptor
     }
 }

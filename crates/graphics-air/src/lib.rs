@@ -11,6 +11,7 @@
     native_lower_test,
     native_math_test,
     native_module_test,
+    native_reflection_test,
     native_unordered_test,
     native_unroll_test,
     feature = "hosted",
@@ -24,6 +25,7 @@ extern crate std;
     not(native_lower_test),
     not(native_math_test),
     not(native_module_test),
+    not(native_reflection_test),
     not(native_unordered_test),
     not(native_unroll_test),
     not(native_bc_test),
@@ -57,7 +59,7 @@ mod math;
 mod metadata;
 #[cfg(any(not(test), feature = "compiler-test"))]
 mod nir;
-#[cfg(not(test))]
+#[cfg(all(not(test), any(feature = "hosted", native_reflection_test)))]
 mod reflect;
 #[cfg(not(test))]
 mod stitch;
@@ -73,4 +75,6 @@ pub mod compiler {
     pub use crate::llvm::translate::Stage;
     pub use crate::nir::block_texel;
     pub use crate::nir::interface::Info;
+    #[cfg(all(feature = "compiler-test", feature = "hosted"))]
+    pub use crate::reflect::argument_buffer::check_argument_buffer;
 }

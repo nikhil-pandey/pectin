@@ -920,11 +920,11 @@ pub(crate) struct PipelineState {
 
 #[cfg(native_pipeline_test)]
 impl PipelineState {
-    pub(crate) fn set_blended_target(&mut self, pixel_format: u32, factors: [u8; 3]) {
-        let [src_rgb, dst_rgb, src_a] = factors;
+    pub(crate) fn set_target(&mut self, pixel_format: u32, factors: Option<[u8; 3]>) {
+        let [src_rgb, dst_rgb, src_a] = factors.unwrap_or_default();
         self.color[0] = Color {
             pixel_format,
-            blend: 1,
+            blend: u8::from(factors.is_some()),
             factors: Blend {
                 src_rgb,
                 dst_rgb,

@@ -7,6 +7,7 @@ use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 use std::boxed::Box;
+use std::vec::Vec;
 
 fn backend() -> Box<MaybeUninit<Offline>> {
     let mut state = Box::<Offline>::new_uninit();
@@ -24,6 +25,36 @@ pub fn offline_backend() -> (*const c_void, *mut c_void) {
         (&raw const mf_offline_ops).cast(),
         state.as_mut_ptr().cast(),
     )
+}
+
+/// Read the initialized handle prefix and compute post-sync mask from the
+/// last matching submission. Leave unused slots and CL padding untouched.
+///
+/// # Safety
+/// Supply the backend from offline_backend after all writers have returned.
+/// Each recorded submission must initialize its count and selected handles.
+pub unsafe fn submitted_buffers(backend: *const c_void, compute: bool) -> Option<(Vec<u32>, u64)> {
+    // SAFETY: The offline log has process lifetime and no concurrent writer.
+    let log = unsafe { &*backend.cast::<Offline>() };
+    // SAFETY: Only entries below the published counts are readable. Do not
+    // create references to whole, potentially partly initialized records.
+    let (handles, count, mask) = unsafe {
+        if compute {
+            let job = log.csd[log.csd_count.checked_sub(1)? as usize].as_ptr();
+            (
+                &raw const (*job).bo_handles,
+                (*job).bo_handle_count,
+                (*job).bo_post_nosync_mask,
+            )
+        } else {
+            let job = log.cl[log.cl_count.checked_sub(1)? as usize].as_ptr();
+            (&raw const (*job).bo_handles, (*job).bo_handle_count, 0)
+        }
+    };
+    assert!(count as usize <= crate::abi::MAX_JOB_BOS);
+    // SAFETY: The live job supplies exactly this many initialized handles.
+    let used = unsafe { core::slice::from_raw_parts(handles.cast(), count as usize) };
+    Some((used.to_vec(), mask))
 }
 
 pub struct OfflineDevice {

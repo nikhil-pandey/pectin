@@ -111,16 +111,17 @@ send synchronous, non-throwing Objective-C messages. They must copy the names an
 Rust releases each local reference after its parent takes ownership. A failed member allocation produces a nil
 structure, as in the original. A failed AIR parse leaves the list untouched.
 
-The [argument buffer fixture](../../tests/graphics/test_argument_buffer.c) uses the compiler comparison
-archive. That archive and the standalone AIR builds keep `mf_air_reflect` and `mf_air_reflection_free` for native tree inspection. The production renderer
-uses `pectin_air_metal_reflect` and calls the Rust parser and destructor directly.
+The [argument buffer fixture](src/reflect/argument_buffer.rs) inspects the owned tree directly in the compiler
+comparison archive. The production renderer uses `pectin_air_metal_reflect` with the same parser and destructor.
 
 The [reflection workload](src/llvm/fixtures.rs) and [stitching workload](src/stitch/ffi/tests.rs) share a
 [scripted LLVM module](src/llvm/scripted.rs) in `:stitch_test`. The [reference reader](src/reflect/reference.rs)
 retains the field traversal, type numbers, stage selection, depth limit and diagnostics of `air_reflect.c` at
 `938813d3`. It shares the borrowed LLVM handles and allocation primitives with the production reader. The
-[assembled module fixture](../../tests/graphics/reflect/fixtures.c) also compares every function through real
-LLVM. The comparison follows all members, elements and names while ignoring owner addresses and padding.
+[assembled module fixture](src/llvm/ir/workload.rs) reads every module through LLVM, including globals and
+non-entry functions. It compares all members, elements and names while ignoring owner addresses and padding.
+The [analysis reference](src/llvm/ir/workload/analysis.rs) separately checks type widths, pointer uses,
+64-bit arithmetic, device stores and global initializers.
 
 The stitching workload checks [complete Metal replies](src/stitch/ffi/tests/reply.rs) against fixed lengths, offsets and fields,
 including the 64-member structure and final padding. The function-constant cases verify the records and
@@ -144,8 +145,8 @@ Both implementations share the Mesa inline builder adapter.
 
 Run `bazel test --config=ci //crates/graphics-air:tests` for Clippy, formatting, block compression,
 reflection and stitching. The [graphics suite](../../tests/graphics.sh) also compiles shader fixtures,
-compares NIR and exercises the V3D optimizer. It selects `//crates/graphics-air:comparison` when a test
-needs private lowering helpers. The production renderer exposes stitching reflection and constant resolution.
+compares NIR and exercises the V3D optimizer. The `//crates/graphics-air:comparison` archive supplies the
+reflection executable's entry point. The production renderer exposes stitching reflection and constant resolution.
 The compiler's sampling and texel fixtures use `:renderer_comparison` to call the C block-decoder entry.
 Production code calls the Rust block decoder directly.
 

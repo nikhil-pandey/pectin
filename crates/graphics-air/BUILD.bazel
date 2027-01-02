@@ -13,16 +13,19 @@ REFLECTION_CHECKS = [
     "src/reflect/reference/inspection.rs",
 ]
 
-REFLECT_SRCS = [
+STITCH_SRCS = [
     "src/llvm.rs",
     "src/metadata.rs",
-    "src/reflect.rs",
-    "src/reflect/ffi.rs",
     "src/stitch.rs",
     "src/stitch/constants.rs",
     "src/stitch/ffi.rs",
     "src/stitch/types.rs",
     "src/storage.rs",
+]
+
+REFLECT_SRCS = STITCH_SRCS + [
+    "src/reflect.rs",
+    "src/reflect/ffi.rs",
 ]
 
 AIR_SRCS = REFLECT_SRCS + [
@@ -119,7 +122,7 @@ rust_static_library(
     rust_library(
         name = name,
         testonly = comparison,
-        srcs = AIR_SRCS,
+        srcs = AIR_SRCS + (["src/reflect/argument_buffer.rs"] if comparison else []),
         crate_features = ["hosted"] + (["compiler-test"] if comparison else []),
         crate_name = "pectin_graphics_air",
         edition = "2024",
@@ -226,11 +229,14 @@ rust_static_library(
 rust_static_library(
     name = "comparison",
     testonly = True,
-    srcs = AIR_SRCS + REFLECTION_CHECKS,
+    srcs = AIR_SRCS + REFLECTION_CHECKS + [
+        "src/llvm/ir/workload.rs",
+        "src/llvm/ir/workload/analysis.rs",
+    ],
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_air_comparison",
     edition = "2024",
-    rustc_flags = AIR_FLAGS,
+    rustc_flags = ["--cfg=native_reflection_test"] + AIR_FLAGS,
 )
 
 # Link this command with the graphics build's local LLVM archives. The
@@ -238,7 +244,7 @@ rust_static_library(
 rust_static_library(
     name = "stitch_checker",
     testonly = True,
-    srcs = REFLECT_SRCS + [
+    srcs = STITCH_SRCS + [
         "src/reflect_test.rs",
         "src/stitch/ffi/inspection.rs",
         "src/test_air_stitch.rs",

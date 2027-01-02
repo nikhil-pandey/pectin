@@ -42,9 +42,6 @@ struct mf_air_constants;
 bool mf_air_specialize(LLVMModuleRef module, const struct mf_air_constants *values,
                        uint64_t declared[2], char *error, size_t size);
 bool mf_air_static_init_evaluated(LLVMModuleRef module);
-bool mf_air_uses_int64(LLVMValueRef fn);
-bool mf_air_stores_device_memory(LLVMValueRef fn);
-bool mf_air_global_is_fixed_table(LLVMValueRef global);
 /* An active predicate removes two metadata entries from the writable array.
  * Return 1 for present, 0 for absent, or -1 if the predicate did not fold. */
 int mf_air_fc_predicate(LLVMValueRef *ops, unsigned *count, unsigned at);
@@ -90,13 +87,6 @@ _Static_assert(sizeof(struct mf_air_io_plan) == 32 && _Alignof(struct mf_air_io_
                "AIR interface plan");
 
 #ifdef PECTIN_AIR_POINTER_TEST
-/* All handles borrow a live, immutable LLVM module for the call. The shape
- * query always writes the component count. For non-numeric types it leaves
- * the caller's bit width and floating-point flag untouched. */
-bool mf_air_type_shape(LLVMTypeRef t, bool int64, unsigned *ncomp, unsigned *bits, bool *is_float);
-unsigned mf_air_raw_bits(LLVMTypeRef t);
-/* A borrowed static string, or NULL for a plain address. */
-const char *mf_air_opaque_use(LLVMValueRef pointer);
 /* An integer attribute or the initializer left by a folded constructor. */
 bool mf_air_integer_expression(LLVMValueRef value, int64_t *out);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
