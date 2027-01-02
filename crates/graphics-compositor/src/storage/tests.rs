@@ -327,3 +327,38 @@ fn stream_buffer_budget() {
         }
     }
 }
+
+impl Buffer {
+    pub(crate) fn flight_target(step: u32, map: Handle) -> Self {
+        let mut name = [0; 32];
+        name[..6].copy_from_slice(b"flight");
+        Self {
+            handle: step % 40 + 1,
+            offset: step * 4096,
+            size: 256,
+            map,
+            no_post_sync: step & 1 != 0,
+            name,
+            surface_id: 100 + step,
+            ..Self::default()
+        }
+    }
+}
+
+impl Foreign {
+    pub(crate) fn flight_sources(count: u32) -> Self {
+        Self {
+            buffers: core::array::from_fn(|i| Buffer {
+                handle: i as u32 + 1,
+                size: if i % 5 == 0 {
+                    u32::MAX
+                } else {
+                    1023 * (i as u32 + 1)
+                },
+                ..Buffer::default()
+            }),
+            generations: [0; 40],
+            count,
+        }
+    }
+}

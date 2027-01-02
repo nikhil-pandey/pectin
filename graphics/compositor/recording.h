@@ -22,17 +22,11 @@ struct pectin_recording {
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 void pectin_begin_recording(struct pectin_recording *, struct pectin_target_key, uint32_t surface_id, uint64_t generation);
 void pectin_record_write(struct pectin_recording *, uint32_t handle, uint64_t generation);
-void pectin_record_upload(struct pectin_recording *, struct pectin_snapshot uploads[PECTIN_UPLOAD_SNAPSHOTS],
-                          struct pectin_snapshot entry, uint32_t bytes, bool large);
 bool pectin_can_share(const struct pectin_recording *, struct pectin_target_key, bool held, bool adding);
 /* After mf_job_call succeeds, lend the aligned receipt until its release store. */
 void pectin_record_part(struct pectin_recording *, uint64_t *receipt, uint32_t draws);
 void pectin_publish_parts(struct pectin_recording *, uint64_t value);
 void pectin_lose_recordings(struct pectin_recording *, struct pectin_recording *, struct pectin_slots *, struct drawn[256]);
-void pectin_transfer_recording(struct pectin_recording *source, struct pectin_slots *, bool restoring);
-bool pectin_close_recording(struct pectin_recording *, bool *cache_used);
-bool pectin_repeat_candidate(const struct pectin_recording *, bool clear, bool failed);
-bool pectin_remember_picture(const struct pectin_recording *, struct drawn[256], const float color[4]);
 #endif
 
 _Static_assert(PECTIN_UPLOAD_SNAPSHOTS == 32, "recording.rs upload capacity");

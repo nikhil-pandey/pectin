@@ -2,6 +2,9 @@
 //! but only one recording owns the receipts of the AIR passes it contains.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 use crate::batch::SyncHistory;
 use crate::display::Target;
 use crate::draw_plan::Progress;
@@ -17,6 +20,7 @@ pub const MAX_UPLOADS: usize = 32;
 pub type Receipt = NonNull<u64>;
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default, Clone))]
 pub struct Recording {
     pub(crate) progress: Progress,
     pub(crate) target: Target,

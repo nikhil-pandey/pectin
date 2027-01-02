@@ -43,6 +43,7 @@ mod pipeline;
 mod pipeline_ffi;
 mod pool;
 mod pool_ffi;
+mod receipt_ffi;
 mod recording;
 mod recording_ffi;
 mod rings;

@@ -6,6 +6,7 @@ mod tests;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Drawn {
     handle: u32,
     hash: u64,

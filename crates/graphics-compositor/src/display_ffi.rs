@@ -5,10 +5,10 @@
 )]
 
 use crate::display::{Displays, Pair};
-#[cfg(not(feature = "comparison"))]
-use crate::drawing_ffi::Source;
 #[cfg(feature = "comparison")]
 use crate::validation::Surface;
+#[cfg(not(feature = "comparison"))]
+use crate::{display::Scanout, drawing_ffi::Source, storage};
 #[cfg(feature = "comparison")]
 use crate::{
     display::{self, Conversion, Output, Presentation, Scanout, Target},
@@ -17,6 +17,20 @@ use crate::{
 };
 #[cfg(feature = "comparison")]
 use core::ffi::c_void;
+
+#[cfg(not(feature = "comparison"))]
+impl Scanout {
+    pub(crate) fn raster(&self, bo: *mut storage::Buffer) -> crate::v3d::Surface {
+        crate::v3d::raster(
+            bo.cast(),
+            self.offset,
+            self.width,
+            self.height,
+            self.pitch,
+            crate::v3d::BGRA8_UNORM,
+        )
+    }
+}
 
 #[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching display.h.

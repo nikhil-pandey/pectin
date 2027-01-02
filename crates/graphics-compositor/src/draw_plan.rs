@@ -303,6 +303,7 @@ impl Record {
 
 #[repr(C)]
 #[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Progress {
     vertex_bytes: u32,
     param_bytes: u32,

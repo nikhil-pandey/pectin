@@ -5,11 +5,6 @@
 #include "storage.h"
 #include "submission.h"
 
-struct pectin_publication {
-   uint64_t sequence, submitted, sync_bytes;
-   uint32_t draws, width, height, ops, small, large;
-   bool post, user_sync, big;
-};
 struct pectin_flight {
    struct mf_bo target;
    uint64_t sequence, submitted; /* submission timestamp in ns */
@@ -22,7 +17,6 @@ struct pectin_flights {
    bool pending[24], cache_readers[24];
    struct pectin_flight jobs[24];
 };
-enum { PECTIN_WAIT_IDLE, PECTIN_WAIT_SEQUENCE, PECTIN_WAIT_SKIP_SYNC, PECTIN_WAIT_CACHE_SYNC };
 struct pectin_timing { uint64_t total, submission, wait, batches; };
 
 /* Synchronous operations under g_lock. Rust snapshots the failure before
@@ -52,11 +46,6 @@ struct pectin_wait_ops {
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 void pectin_wait_slot(const struct pectin_wait_ops *, struct mf_iokit *, int index);
 void pectin_wait_all(const struct pectin_wait_ops *, struct mf_iokit *, bool traced);
-int pectin_publish_submission(struct pectin_flights *, struct mf_bo target, const struct pectin_foreign *,
-                              struct pectin_publication);
-uint32_t pectin_start_wait(struct pectin_flights *, int index);
-uint64_t pectin_latest_submission(const struct pectin_flights *, bool dead, bool held);
-struct pectin_timing pectin_job_time(struct pectin_timing, uint64_t start, uint64_t end, bool waiting);
 #endif
 
 /* The closed recording retains its clear color until destruction. The
@@ -98,19 +87,6 @@ void pectin_finish_batch(const struct pectin_order *, const struct pectin_finish
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
-CHECK_LAYOUT(pectin_publication, 56, 8);
-CHECK_FIELD(pectin_publication, sequence, 0);
-CHECK_FIELD(pectin_publication, submitted, 8);
-CHECK_FIELD(pectin_publication, sync_bytes, 16);
-CHECK_FIELD(pectin_publication, draws, 24);
-CHECK_FIELD(pectin_publication, width, 28);
-CHECK_FIELD(pectin_publication, height, 32);
-CHECK_FIELD(pectin_publication, ops, 36);
-CHECK_FIELD(pectin_publication, small, 40);
-CHECK_FIELD(pectin_publication, large, 44);
-CHECK_FIELD(pectin_publication, post, 48);
-CHECK_FIELD(pectin_publication, user_sync, 49);
-CHECK_FIELD(pectin_publication, big, 50);
 CHECK_LAYOUT(pectin_flight, 128, 8);
 CHECK_FIELD(pectin_flight, target, 0);
 CHECK_FIELD(pectin_flight, sequence, 72);

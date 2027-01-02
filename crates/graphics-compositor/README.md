@@ -233,6 +233,13 @@ slot zero and failed compilations in a full table. The [parameter workload](src/
 checks the entire reservation against the original byte offsets, including blur crop updates, unwritten
 program tails and a fourth guard block. For partially initialized draws it checks only defined words.
 
+The [recording workload](src/recording/tests.rs) checks picture hashes, upload accounting and all open
+and parked pass counts from zero through twelve. It uses the same [release store](src/receipt_ffi.rs)
+as the renderer and checks each receipt with an acquire load. The [flight workload](src/flight/tests.rs)
+checks every slot across 96 submissions with each possible parked slot or none. The
+[runtime workload](src/runtime/tests.rs) checks switch refresh boundaries, pause deadlines and the
+counters after each draw. It keeps recovery and accounting in one test because they share the failure count.
+
 The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
 `standalone` for the `mfws_init_backend` entry. The [shared-job fixture](../../tests/graphics/test_shared_jobs.c)
 uses `//crates/graphics-compiler:comparison`, which enables `compiler-test` on the full compositor for backend

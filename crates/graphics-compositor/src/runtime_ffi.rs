@@ -376,34 +376,6 @@ pub(crate) unsafe fn install_backend(
 
 #[cfg(feature = "comparison")]
 /// # Safety
-/// Supply synchronous callbacks that return the first environment byte
-/// (zero for an absent variable) and monotonic nanoseconds without unwinding.
-// SAFETY: Unique definition matching runtime.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ws_probe(
-    environment: unsafe extern "C" fn() -> u8,
-    clock: Clock,
-) -> Path {
-    // SAFETY: The script lends a synchronous monotonic clock during this probe.
-    let now = || unsafe { clock() };
-    // SAFETY: The environment callback stays valid throughout this probe.
-    runtime::probe(|| unsafe { environment() }, now)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend recovery exclusively under g_lock. The clock must return monotonic
-/// nanoseconds without unwinding or reentering the compositor.
-// SAFETY: Unique definition matching runtime.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ws_resume(recovery: &mut Recovery, clock: Clock) -> bool {
-    // SAFETY: The scripted clock cannot access the borrowed recovery.
-    let now = || unsafe { clock() };
-    runtime::resume(recovery, now)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
 /// Exclusively lend the disjoint recovery state and held clear under g_lock.
 // SAFETY: Unique definition matching runtime.h.
 #[unsafe(no_mangle)]
@@ -446,13 +418,6 @@ extern "C" fn pectin_ws_dead() -> bool {
 #[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition. All shared flags are atomic.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_ws_force_backend() {
-    runtime::force_backend()
-}
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique runtime.h definition. All shared flags are atomic.
-#[unsafe(no_mangle)]
 extern "C" fn pectin_ws_backend_ready(ready: bool) {
     runtime::backend_ready(ready)
 }
@@ -469,27 +434,6 @@ extern "C" fn pectin_ws_drawn(vertices: u32, clear: bool) {
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_end_encoding(status: Status) -> bool {
     runtime::end_encoding(status)
-}
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique runtime.h definition returning the diagnostic number by value.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_ws_log_decline() -> u32 {
-    runtime::log_decline()
-}
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique runtime.h definition. No borrowed state crosses the ABI.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_ws_declined() {
-    runtime::declined()
-}
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique runtime.h definition taking both timestamps by value.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_ws_elapsed(start: u64, end: u64, waiting: bool) {
-    runtime::elapsed(start, end, waiting)
 }
 
 #[cfg(feature = "comparison")]

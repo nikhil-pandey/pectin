@@ -2,6 +2,9 @@
 //! wait and any post-sync finish under g_lock. Slot-owned BOs remain native.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 use crate::order::Jobs;
 use crate::recording::Recording;
 use crate::runtime;
@@ -9,7 +12,6 @@ use crate::schedule::Pending;
 use crate::storage::{Buffer, Foreign};
 use crate::submission::{self, SLOTS, Slots};
 
-#[repr(C)]
 pub struct Publication {
     sequence: u64,
     submitted: u64,
@@ -26,6 +28,7 @@ pub struct Publication {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default, Debug, PartialEq))]
 struct Flight {
     target: Buffer,
     sequence: u64,
@@ -50,7 +53,7 @@ pub struct Queue {
     jobs: [Flight; SLOTS as usize],
 }
 
-#[repr(u32)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum Wait {
     Idle,
     Sequence,
@@ -375,13 +378,6 @@ impl Timing {
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Publication>() == 56 && align_of::<Publication>() == 8);
-    assert!(offset_of!(Publication, sequence) == 0 && offset_of!(Publication, submitted) == 8);
-    assert!(offset_of!(Publication, sync_bytes) == 16 && offset_of!(Publication, draws) == 24);
-    assert!(offset_of!(Publication, width) == 28 && offset_of!(Publication, height) == 32);
-    assert!(offset_of!(Publication, ops) == 36 && offset_of!(Publication, small) == 40);
-    assert!(offset_of!(Publication, large) == 44 && offset_of!(Publication, post) == 48);
-    assert!(offset_of!(Publication, user_sync) == 49 && offset_of!(Publication, big) == 50);
     assert!(size_of::<Flight>() == 128 && align_of::<Flight>() == 8);
     assert!(offset_of!(Flight, target) == 0 && offset_of!(Flight, sequence) == 72);
     assert!(offset_of!(Flight, submitted) == 80 && offset_of!(Flight, draws) == 88);
@@ -393,7 +389,6 @@ const _: () = {
     assert!(size_of::<Queue>() == 3136 && align_of::<Queue>() == 8);
     assert!(offset_of!(Queue, slots) == 0 && offset_of!(Queue, pending) == 16);
     assert!(offset_of!(Queue, cache_readers) == 40 && offset_of!(Queue, jobs) == 64);
-    assert!(size_of::<Wait>() == 4 && align_of::<Wait>() == 4);
     assert!(size_of::<Timing>() == 32 && align_of::<Timing>() == 8);
     assert!(offset_of!(Timing, total) == 0 && offset_of!(Timing, submission) == 8);
     assert!(offset_of!(Timing, wait) == 16 && offset_of!(Timing, batches) == 24);

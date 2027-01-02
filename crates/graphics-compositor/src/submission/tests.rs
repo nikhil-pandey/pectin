@@ -141,3 +141,29 @@ fn failure_recovery() {
         }
     }
 }
+
+impl Slots {
+    pub(crate) fn indices(current: i32, next: i32, last: i32, parked: i32) -> Self {
+        Self {
+            current,
+            next,
+            last,
+            parked,
+        }
+    }
+}
+
+impl Recovery {
+    pub(crate) fn fresh() -> Self {
+        Self {
+            last_failure: 0,
+            next_pause: 1_000_000_000,
+            delay: 0,
+            failures: 0,
+        }
+    }
+
+    pub(crate) fn pause_state(&self) -> (u64, u32) {
+        (self.next_pause, self.failures)
+    }
+}

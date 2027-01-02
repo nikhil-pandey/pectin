@@ -20,6 +20,7 @@ pub(crate) type Handle = Option<NonNull<c_void>>;
 // their addresses, so update an existing entry in place and never reorder it.
 #[repr(C)]
 #[derive(Clone, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Buffer {
     pub(crate) handle: u32,
     offset: u32,

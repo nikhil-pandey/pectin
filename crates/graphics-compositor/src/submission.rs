@@ -8,6 +8,7 @@ pub(crate) const SLOTS: i32 = 24;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Slots {
     pub(crate) current: i32,
     next: i32,

@@ -18,6 +18,18 @@ mod damage;
 mod damage_ffi;
 #[path = "drawing_ffi/descriptor.rs"]
 mod descriptor;
+#[allow(
+    dead_code,
+    reason = "the renderer consumes display pairing and conversion plans"
+)]
+mod display;
+#[allow(dead_code, reason = "recording uses the portable progress counters")]
+mod draw_plan;
+#[allow(
+    dead_code,
+    reason = "device submission and waits require the native backend"
+)]
+mod flight;
 #[path = "geometry/primitives.rs"]
 mod geometry;
 #[allow(
@@ -26,16 +38,31 @@ mod geometry;
 )]
 #[path = "drawing_ffi/inputs.rs"]
 mod inputs;
+#[allow(
+    dead_code,
+    reason = "native job operations consume the order controller"
+)]
+mod order;
 #[path = "drawing_ffi/parameters.rs"]
 mod parameters;
 mod params;
 mod params_ffi;
-#[allow(dead_code, reason = "the recording workload checks picture hashing")]
 mod picture;
 mod pipeline;
 #[path = "upload_ffi/planes.rs"]
 mod planes;
+mod receipt_ffi;
+#[allow(
+    dead_code,
+    reason = "the controller owns submission and failure callbacks"
+)]
+mod recording;
 mod rings;
+#[allow(
+    dead_code,
+    reason = "startup and diagnostics require the native backend"
+)]
+mod runtime;
 mod schedule;
 #[allow(
     dead_code,

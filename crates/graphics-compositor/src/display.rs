@@ -13,6 +13,7 @@ use crate::validation::presentation::MAX_RECTS;
 // without changing which raster an open job renders into.
 #[repr(C)]
 #[derive(Default, PartialEq)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Target {
     pub(crate) handle: u32,
     pub(crate) va: u32,
@@ -58,20 +59,6 @@ pub struct Scanout {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pitch: u32,
-}
-
-#[cfg(not(feature = "comparison"))]
-impl Scanout {
-    pub(crate) fn raster(&self, bo: *mut storage::Buffer) -> crate::v3d::Surface {
-        crate::v3d::raster(
-            bo.cast(),
-            self.offset,
-            self.width,
-            self.height,
-            self.pitch,
-            crate::v3d::BGRA8_UNORM,
-        )
-    }
 }
 
 #[repr(C)]

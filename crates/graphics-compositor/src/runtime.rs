@@ -1,6 +1,9 @@
 //! Compositor availability, diagnostic switches and accounting.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(not(feature = "comparison"))]
 pub(crate) mod report;
 
@@ -17,7 +20,6 @@ static ENVIRONMENT: AtomicU8 = AtomicU8::new(UNREAD);
 static DEAD: AtomicBool = AtomicBool::new(false);
 static RESUME_NS: AtomicU64 = AtomicU64::new(0);
 
-#[repr(u32)]
 pub enum Path {
     Off,
     On,
@@ -30,6 +32,7 @@ pub fn dead() -> bool {
 
 // A test backend bypasses PECTIN_WS_GPU from the start of device setup.
 #[cfg(any(
+    test,
     feature = "standalone",
     feature = "comparison",
     feature = "compiler-test"

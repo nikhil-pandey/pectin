@@ -60,3 +60,13 @@ fn repeated_pictures_and_colliding_handles() {
         }
     }
 }
+
+impl Drawn {
+    pub(crate) fn expected(handle: u32, hash: u64, generation: u64) -> Self {
+        Self {
+            handle,
+            hash,
+            generation,
+        }
+    }
+}
