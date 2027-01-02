@@ -4,6 +4,7 @@ use super::{Alu, Builder, Def, Ptr};
 use core::ffi::{CStr, c_char, c_void};
 use pectin_graphics_v3d::compiler::OfflineDevice;
 
+mod flush;
 mod sample;
 mod texel;
 mod tmu;
@@ -148,6 +149,7 @@ unsafe extern "C" fn run(argc: i32, argv: *const *const c_char) -> i32 {
         return 1;
     };
     match name {
+        b"imageblock_flush_nir" => flush::run(device),
         b"sampling_nir" => sample::run(device),
         b"texel_nir" => texel::run(device),
         b"tmu_nir" => tmu::run(device),

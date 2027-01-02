@@ -12,6 +12,9 @@ use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 
+#[cfg(native_texture_test)]
+pub(crate) mod workload;
+
 type Job = *mut c_void;
 type Store = NonNull<c_void>;
 
@@ -59,6 +62,30 @@ const _: () = {
     assert!(offset_of!(Ops, input) == 80 && offset_of!(Ops, remove) == 88);
     assert!(offset_of!(Ops, finish_flushes) == 96);
 };
+
+#[cfg(native_texture_test)]
+impl Ops {
+    pub(crate) fn fixture() -> &'static Self {
+        // SAFETY: The comparison adapter shares the production pass
+        // table. Its immutable operation pointers live for the process.
+        unsafe extern "C" {
+            safe fn pectin_fixture_passes() -> &'static Ops;
+        }
+        pectin_fixture_passes()
+    }
+
+    /// # Safety
+    /// Supply one private shader. No original instructions or definitions
+    /// may remain borrowed across a cleanup that can replace them.
+    pub(crate) unsafe fn cleanup(shader: Job, pass: CleanupPass) -> bool {
+        // SAFETY: compute_pass.h supplies these exact Mesa pass tags.
+        unsafe extern "C" {
+            fn pectin_fixture_cleanup(shader: Job, pass: CleanupPass) -> bool;
+        }
+        // SAFETY: Run synchronously during the exclusive shader borrow.
+        unsafe { pectin_fixture_cleanup(shader, pass) }
+    }
+}
 
 impl Ops {
     /// # Safety

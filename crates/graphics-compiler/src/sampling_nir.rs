@@ -311,33 +311,3 @@ impl<'a> Builder<'a> {
 }
 
 type SampleReader<'a> = unsafe extern "C" fn(Ptr, Ptr, bool, bool, bool) -> SampleSources<'a>;
-
-/// # Safety
-/// Supply an exclusive shader builder with live native callbacks and
-/// an optional scalar level from the same shader. The render mip mask
-/// must stay writable for the duration of the call.
-// SAFETY: Sole implementation of pectin_texel_mip in mfcs_sample.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_texel_mip<'a>(b: Builder<'a>, lod: Option<Def<'a>>) -> Def<'a> {
-    b.mip(lod)
-}
-
-/// # Safety
-/// Supply a compute texture builder, format and four-component 32-bit value
-/// with scalar SSBO index and byte address definitions in that shader.
-/// Native builder results may be null on allocation failure.
-// SAFETY: Sole implementation of pectin_texel_write_at in mfcs_sample.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_texel_write_at<'a>(
-    b: Builder<'a>,
-    index: Option<Def<'a>>,
-    address: Option<Def<'a>>,
-    value: Option<Def<'a>>,
-) {
-    let index = index.expect("Mesa returned null for the imageblock SSBO index");
-    let address = address.expect("Mesa returned null for the imageblock address");
-    let value = value.expect("Mesa returned null for the imageblock value");
-    b.write_at(index, address, value);
-}

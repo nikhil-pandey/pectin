@@ -155,12 +155,6 @@ fmt_lookup(uint32_t mtl)
 {
    return pectin_texture_format(mtl);
 }
-
-static bool
-fmt_is_tmu_only(const struct fmt_desc *f)
-{
-   return f && f->tmu_only;
-}
 #endif
 
 /* ---- pipelines and variants ------------------------------------------------ */
@@ -527,16 +521,6 @@ param(nir_builder *b, unsigned byte_off, unsigned ncomp)
                        .align_mul = 16, .align_offset = byte_off % 16, .range_base = 0, .range = ~0u);
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-static const struct fmt_desc *
-slot_fmt(const struct lower_ctx *lc, unsigned t)
-{
-   if (t >= MFCS_MAX_TEXTURES || !lc->tex_fmt[t])
-      return NULL;
-   return pectin_texture_slot(lc->tex_fmt[t]);
-}
-#endif
-
 static bool
 def_is_const_zero(const nir_def *d)
 {
@@ -740,7 +724,7 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
  *      imageblock and texture formats match bit-for-bit. */
 
 #ifdef PECTIN_COMPILER_COMPARISON
-/* Independent reference for the original imageblock hoist and flush fixtures. */
+/* Independent reference for the imageblock hoist fixture. */
 static inline bool
 extract_const_u32(nir_def *d, unsigned comp, uint32_t *out, int depth)
 {
@@ -841,6 +825,105 @@ struct variant_context {
 };
 
 #include "compute_pass.h"
+
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
+/* Retain native storage for the same private workgroup passes as the
+ * production compiler. The fixture owns its shader independently. */
+const struct pectin_cs_passes *
+pectin_fixture_passes(void)
+{
+   return &cs_passes;
+}
+
+bool
+pectin_fixture_cleanup(void *shader, uint8_t pass)
+{
+   return cs_cleanup_pass(shader, pass);
+}
+
+void *
+pectin_fixture_job(nir_shader *s)
+{
+   struct fixture_job {
+      struct variant_context context;
+      struct mfcs_pipeline pipeline;
+   } *job = calloc(1, sizeof(*job));
+   if (!job)
+      abort();
+   job->context.s = s;
+   job->context.p = &job->pipeline;
+   return &job->context;
+}
+
+void
+pectin_fixture_job_free(void *job)
+{
+   free(job);
+}
+#endif
+
+#ifdef PECTIN_TEXTURE_TEST
+struct pectin_nir_alu
+pectin_fixture_clone(nir_builder *source)
+{
+   struct pectin_texture_fixture *fixture = calloc(1, sizeof(*fixture));
+   if (!fixture)
+      abort();
+   nir_shader *s = nir_shader_clone(NULL, source->shader);
+   fixture->builder = nir_builder_create(nir_shader_get_entrypoint(s));
+   return nir_alu_builder(&fixture->builder);
+}
+
+const uint32_t *
+pectin_fixture_slices(uint32_t *formats)
+{
+   /* Project Mesa's named formats independently of the AIR producer table. */
+   static const uint32_t expected[] = {
+      PIPE_FORMAT_R16_UINT, PIPE_FORMAT_R16G16_UINT, PIPE_FORMAT_R16G16B16_UINT, PIPE_FORMAT_R16G16B16A16_UINT,
+      PIPE_FORMAT_R32_UINT, PIPE_FORMAT_R32G32_UINT, PIPE_FORMAT_R32G32B32_UINT, PIPE_FORMAT_R32G32B32A32_UINT,
+      PIPE_FORMAT_R16_FLOAT, PIPE_FORMAT_R16G16_FLOAT, PIPE_FORMAT_R16G16B16_FLOAT, PIPE_FORMAT_R16G16B16A16_FLOAT,
+      PIPE_FORMAT_R32_FLOAT, PIPE_FORMAT_R32G32_FLOAT, PIPE_FORMAT_R32G32B32_FLOAT, PIPE_FORMAT_R32G32B32A32_FLOAT,
+      PIPE_FORMAT_R8G8B8A8_UNORM,
+   };
+   _Static_assert(sizeof(ib_slice_formats) == 16 * sizeof(uint32_t) &&
+                  sizeof(expected) == 17 * sizeof(uint32_t), "imageblock fixture formats");
+   memcpy(formats, ib_slice_formats, sizeof(ib_slice_formats));
+   return expected;
+}
+
+nir_def *
+pectin_fixture_imageblock_setup(nir_builder *b, unsigned shared, unsigned physical)
+{
+   b->shader->info.shared_size = shared;
+   b->shader->info.workgroup_size[0] = physical;
+   b->shader->info.workgroup_size[1] = b->shader->info.workgroup_size[2] = 1;
+   return nir_load_workgroup_id(b);
+}
+
+void
+pectin_fixture_imageblock_store(nir_builder *b, nir_def *slot, nir_def *dst, nir_def *member,
+                                nir_def *origin, nir_def *lod, unsigned format, bool coherent)
+{
+   nir_image_store(b, slot, dst, member, origin, lod, .image_dim = GLSL_SAMPLER_DIM_SUBPASS,
+                   .format = format, .src_type = nir_type_uint32, .access = coherent ? ACCESS_COHERENT : 0);
+}
+
+void
+pectin_fixture_flush(void *job, const uint8_t *formats, unsigned width, unsigned base, unsigned pixel_bytes,
+                     char *error, size_t size)
+{
+   struct variant_context *ctx = job;
+   ctx->p->info.imageblock_shared_base = base;
+   ctx->p->info.imageblock_pixel_bytes = pixel_bytes;
+   ctx->lc = (struct lower_ctx){.tex_fmt = formats, .ib_w = width, .err = error, .err_size = size};
+}
+
+bool
+pectin_fixture_flush_failed(void *job)
+{
+   return ((struct variant_context *)job)->lc.failed;
+}
+#endif
 
 #ifdef PECTIN_COMPILER_COMPARISON
 void pectin_test_imageblock_hoist(const struct pectin_cs_passes *, void *, const uint32_t[3], uint32_t,

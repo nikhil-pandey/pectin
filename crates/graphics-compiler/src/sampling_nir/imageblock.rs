@@ -125,3 +125,12 @@ impl<'a> Flush<'a> {
         unsafe { (self.ops.end_loop)(b.nir, counter, next) }
     }
 }
+
+#[cfg(native_texture_test)]
+impl<'a> Flush<'a> {
+    pub(crate) fn reference_constant(&self, def: Def<'a>, channel: u32) -> Option<u32> {
+        // SAFETY: The store and its producers stay linked and unchanged
+        // throughout this read-only walk of the selected component.
+        unsafe { self.ops.scalars.fixture_constant(def, channel, 0) }
+    }
+}

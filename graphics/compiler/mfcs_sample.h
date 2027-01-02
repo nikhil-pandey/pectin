@@ -283,11 +283,6 @@ _Static_assert(sizeof(struct pectin_sample_sources) == 48 && _Alignof(struct pec
                offsetof(struct pectin_sample_sources, offset_channels) == 42 &&
                offsetof(struct pectin_sample_sources, fragment) == 43, "pectin_sample_sources");
 
-#ifdef PECTIN_COMPILER_COMPARISON
-nir_def *pectin_texel_mip(struct pectin_sample_builder, nir_def *lod);
-void pectin_texel_write_at(struct pectin_sample_builder, nir_def *idx, nir_def *addr, nir_def *value);
-#endif
-
 static struct pectin_sample_builder
 sample_builder(nir_builder *b, const struct lower_ctx *lc, const struct fmt_desc *f, unsigned slot)
 {

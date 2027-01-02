@@ -78,7 +78,7 @@ bazel-bin/crates/graphics-metal/device_unit
 
 # Exercise internal pass and cache operations with an offline GPU.
 for name in mip_cache depth_stencil open_passes sampling_nir \
-    attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
+    attributes_nir variant_nir coarsen_nir imageblock_hoist_nir; do
     case "$name" in
         mip_cache) fixture=PECTIN_MIP_CACHE_TEST ;;
         depth_stencil) fixture=PECTIN_DEPTH_STENCIL_TEST ;;
@@ -111,6 +111,8 @@ for name in mip_cache depth_stencil open_passes sampling_nir \
         done
     fi
 done
+ln -sf sampling_nir imageblock_flush_nir
+./imageblock_flush_nir
 
 # Exercise the stream with platform locks and the queue with scripted IOKit replies.
 (

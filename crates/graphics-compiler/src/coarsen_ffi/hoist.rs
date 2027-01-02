@@ -260,3 +260,41 @@ pub(super) unsafe fn apply<'a>(
     }
     plan.shared
 }
+
+#[cfg(native_texture_test)]
+impl<D: Copy> ScalarOps<D> {
+    /// # Safety
+    /// Keep the shader, its native scalar table and all source producers
+    /// unchanged throughout the independent constant walk.
+    pub(crate) unsafe fn fixture_constant(&self, value: D, channel: u32, depth: u8) -> Option<u32> {
+        if depth > 12 {
+            return None;
+        }
+        // SAFETY: The native reader rejects an out-of-range channel before
+        // inspecting a producer. Opcode names come from Mesa's static table.
+        let fields = unsafe { (self.inspect)(value, channel) };
+        if fields.ty == 5 {
+            return matches!(fields.bits, 1 | 8 | 16 | 32).then_some(fields.literal);
+        }
+        if fields.ty != 0 || fields.name.is_null() {
+            return None;
+        }
+        // SAFETY: The name points to a static, terminated Mesa ALU name.
+        let name = unsafe { core::ffi::CStr::from_ptr(fields.name) }.to_bytes();
+        let (index, component) = match name {
+            b"mov" | b"u2u8" | b"u2u16" | b"u2u32" | b"i2i8" | b"i2i16" | b"i2i32" => (0, channel),
+            b"vec2" | b"vec3" | b"vec4" => (channel, 0),
+            _ => return None,
+        };
+        let mut swizzle = 0;
+        let mut source = MaybeUninit::uninit();
+        // SAFETY: The selected operand matches the inspected ALU shape.
+        // On success Mesa supplies its swizzle and a live definition.
+        unsafe {
+            if !(self.input)(value, index, component, &mut swizzle, &mut source) {
+                return None;
+            }
+            self.fixture_constant(source.assume_init(), swizzle.into(), depth + 1)
+        }
+    }
+}

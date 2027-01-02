@@ -5,6 +5,7 @@ use super::{Format, Kind};
 use crate::sampling_nir::{Builder, Def};
 use core::cell::Cell;
 
+pub(crate) mod flush;
 mod read;
 pub(crate) mod sample;
 mod write;

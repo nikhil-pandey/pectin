@@ -78,6 +78,9 @@ operations select the swizzle on each input. The
 format or unsupported slice. Only a completed, nonempty flush invalidates metadata and runs final cleanup.
 Production and comparison callers use the same [Mesa callbacks](native/compute_pass.h). The driver runs
 each cleanup pass between walks so no instruction handles survive dead code elimination.
+The [flush workload](src/sampling_nir/lower/workload/flush.rs) compares cloned shaders with an
+[independent reference](src/texture/format/reference/flush.rs) for all sixteen slice formats. It checks
+partial replacements, failure flags and diagnostics as well as the serialized store and loop instructions.
 
 [Pipeline queries](src/compiler_ffi/metadata.rs) borrow the immutable prefix of the compute pipeline. Both
 native owners check its layout through the start of the sampling override. Rust reads the published
