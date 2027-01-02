@@ -77,6 +77,8 @@ mod vertex;
 pub mod compiler {
     pub use crate::batch::SurfaceRef;
     pub use crate::damage::Damage;
+    #[cfg(not(test))]
+    pub use crate::damage_ffi::DamageSink;
     #[cfg(native_shared_jobs)]
     pub use crate::drawing_ffi::shared;
     pub use crate::entry_ffi::{join, submit, submit_before, submit_others};

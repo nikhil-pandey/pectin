@@ -36,13 +36,7 @@ pub(super) fn window_server() -> bool {
 }
 
 #[cfg(not(native_mip_cache))]
-#[repr(C)]
-struct DamageSink {
-    table: *mut pectin_graphics_compositor::compiler::Damage,
-    lock: *mut c_void,
-    acquire: unsafe extern "C" fn(*mut c_void),
-    release: unsafe extern "C" fn(*mut c_void),
-}
+use pectin_graphics_compositor::compiler::DamageSink;
 
 #[cfg(native_mip_cache)]
 type DamageSink = [usize; 4];
@@ -57,13 +51,6 @@ pub(super) struct Output {
     pitch: u32,
     sink: Option<&'static DamageSink>,
 }
-
-#[cfg(not(native_mip_cache))]
-const _: () = {
-    assert!(size_of::<DamageSink>() == 32 && align_of::<DamageSink>() == 8);
-    assert!(offset_of!(DamageSink, table) == 0 && offset_of!(DamageSink, lock) == 8);
-    assert!(offset_of!(DamageSink, acquire) == 16 && offset_of!(DamageSink, release) == 24);
-};
 
 const _: () = {
     assert!(size_of::<Output>() == 32 && align_of::<Output>() == 8);
@@ -438,13 +425,11 @@ impl Pass<'_> {
             super::mip_cache::mark(output.sid, output.width, output.height, bounds);
         }
         #[cfg(not(native_mip_cache))]
-        // SAFETY: The native lock grants exclusive access to the
-        // initialized table. The borrow ends before releasing that lock.
+        // SAFETY: The recording retains this descriptor through retirement.
+        // We hold the compiler mutex and have not acquired the damage lock.
         unsafe {
-            (sink.acquire)(sink.lock);
-            (*sink.table).region(output.sid, [output.width, output.height], bounds);
-            (sink.release)(sink.lock);
-        }
+            sink.region(output.sid, [output.width, output.height], bounds)
+        };
     }
 
     // Snapshot one immutable chunk before a wait can retire an earlier

@@ -90,3 +90,14 @@ static inline PectinDisplayChange pectin_refresh_display(PectinDisplay *display,
     }
     return update.change;
 }
+
+// Metal and render-pass stores share the compositor's process-lifetime damage table.
+// Enter without its lock. A negative take requests conversion of the whole surface.
+#define RV_SD_MAX_RECTS 96
+_Static_assert(sizeof(int[4]) == 16 && _Alignof(int[4]) == 4, "damage rectangle layout");
+extern const struct mfrp_damage pectin_output_damage;
+void rv_sd_break(uint32_t id);
+void rv_sd_draw(uint32_t id, uint32_t width, uint32_t height, const float *xy, unsigned stride,
+                const uint8_t *valid, unsigned long count, int strip, int x0, int y0, int x1, int y1);
+int rv_sd_take(uint32_t id, uint32_t width, uint32_t height, uint32_t seed, int fresh,
+               int rects[RV_SD_MAX_RECTS][4]);

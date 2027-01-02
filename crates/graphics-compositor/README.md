@@ -72,7 +72,9 @@ take the mutex.
 The [render-pass compiler](../graphics-compiler/src/pass_ffi/finish.rs) calls the same attachment and
 submission functions directly. It enters with the compiler lock held and the compositor mutex free on that
 thread. The compositor must never re-enter the compiler while holding its mutex. Pass damage updates share
-the [Metal table and lock](native/damage.h) with draw recording and scanout conversion.
+the [damage table](src/damage_ffi.rs) with draw recording and scanout conversion. Its immutable descriptor
+holds the table address, the [SDK-initialized unfair lock](native/stream_abi.c) and Darwin's two lock operations.
+A conversion rejects untrackable sizes before locking. Every table update holds the lock until it finishes.
 
 The [damage tracker](src/damage.rs) records 128 × 64 cells and coalesces matching rows into rectangles.
 Untracked writes, a new IOSurface seed or a change in dimensions force a full conversion. The

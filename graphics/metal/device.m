@@ -662,18 +662,6 @@ _Static_assert(RV_MAX_LEVELS == MFCS_MAX_LEVELS &&
 
 static _Atomic uint64_t gPectinTexGen = 0;
 
-/* stagedamage: what changed in each scanout surface since its last conversion */
-typedef unsigned int rv_sd_lock_t;   /* os_unfair_lock: one 32-bit word, 0 = unlocked */
-extern void os_unfair_lock_lock(void *lock);
-extern void os_unfair_lock_unlock(void *lock);
-#define os_unfair_lock rv_sd_lock_t
-#define OS_UNFAIR_LOCK_INIT 0u
-#include "../../crates/graphics-compositor/native/damage.h"
-static const struct mfrp_damage gRvOutputDamage = {
-    &gRvSd, &gRvSdLock, os_unfair_lock_lock, os_unfair_lock_unlock
-};
-#undef os_unfair_lock
-#undef OS_UNFAIR_LOCK_INIT
 /* texture 't' is written in a way the record cannot place: its surface is converted in full next time */
 static inline void rv_tex_damage_all(PectinV3DTexture *t) {
     PectinV3DTexture *r = (t && t->_viewOf) ? t->_viewOf : t;
@@ -13236,7 +13224,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         if (gIsWindowServer && dst->_iosurface && !dst->_viewOf) {
             mfrp_track_output(e->_airPass, (struct mfrp_output){
                 IOSurfaceGetID(dst->_iosurface), dst->_boHandle, (uint32_t)dst->_width,
-                (uint32_t)dst->_height, (uint32_t)dst->_pitch, &gRvOutputDamage});
+                (uint32_t)dst->_height, (uint32_t)dst->_pitch, &pectin_output_damage});
         }
         if (!e->_airMir) e->_airMir = (struct rv_mirror_set *)calloc(1, sizeof(struct rv_mirror_set));
         if (e->_airMir) mfrp_pass_set_prepare_split(e->_airPass, rv_mirror_prepare_render, e->_airMir);

@@ -30,6 +30,8 @@ _Static_assert(sizeof(pthread_t) == 8 && _Alignof(pthread_t) == 8, "pthread hand
 _Static_assert(sizeof(pthread_attr_t) <= 64 && _Alignof(pthread_attr_t) <= 8, "pthread attributes");
 _Static_assert(sizeof(integer_t) == 4 && sizeof(mach_port_t) == 4, "Mach policy fields");
 #ifdef __APPLE__
+os_unfair_lock pectin_damage_lock = OS_UNFAIR_LOCK_INIT;
+
 _Static_assert(PTHREAD_CREATE_DETACHED == 2, "Darwin detached thread");
 _Static_assert(CLOCK_UPTIME_RAW == 8 && DISPATCH_TIME_FOREVER == UINT64_MAX, "stream wait");
 _Static_assert(sizeof(natural_t) == 4 && sizeof(mach_msg_type_number_t) == 4, "Mach counts");
