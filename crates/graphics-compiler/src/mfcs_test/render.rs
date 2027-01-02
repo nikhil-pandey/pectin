@@ -10,7 +10,6 @@ use core::ptr::NonNull;
 unsafe extern "C" {
     fn mfrp_pass_begin(desc: &Pass, error: *mut u8, capacity: usize) -> Ptr;
     fn mfrp_pass_abort(pass: Ptr);
-    fn mfrp_pass_end(pass: Ptr, gpu_us: &mut u64, error: *mut u8, capacity: usize) -> c_int;
 }
 
 pub(super) struct Pipeline(NonNull<core::ffi::c_void>);
@@ -70,8 +69,7 @@ pub(super) unsafe fn encode(
     }
     let mut us = 0;
     // SAFETY: End consumes the open pass, even if submission fails.
-    let ok = unsafe { mfrp_pass_end(pass, &mut us, error.as_mut_ptr(), error.len()) };
-    (ok != 0).then_some(us)
+    unsafe { crate::pass_ffi::end_pass(pass, &mut us, error) }.then_some(us)
 }
 
 pub(super) fn rg16(run: &Run) -> c_int {

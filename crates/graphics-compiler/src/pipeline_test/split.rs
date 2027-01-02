@@ -1,8 +1,8 @@
 //! Offline split-pass captures from tests/graphics/test_mfrp_split.c at
 //! 0a6d2191. Preserve the command and validation files for each submission.
 use super::{
-    Descriptor, Fixture, Pass, argument_buffer::pectin_fixture_stages, diagnostic, mfrp_pass_begin,
-    mfrp_pass_end, mfrp_pipeline_create, mfrp_pipeline_destroy, offline_backend,
+    Descriptor, Fixture, Pass, argument_buffer::pectin_fixture_stages, diagnostic, end_pass,
+    mfrp_pass_begin, mfrp_pipeline_create, mfrp_pipeline_destroy, offline_backend,
 };
 use crate::compiler::BUFFERS;
 use crate::pass::Texture;
@@ -17,7 +17,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 // SAFETY: The adapter samples the live job count and optional depth stride
-// before mfrp_pass_end consumes the recording.
+// before end_pass consumes the recording.
 unsafe extern "C" {
     fn pectin_split_job_count(pass: *mut c_void, depth_stride: *mut u32) -> u32;
 }
@@ -233,12 +233,12 @@ impl Case {
         // submission completes synchronously before capture releases the log.
         let (jobs, ok, captured) = unsafe {
             let jobs = pectin_split_job_count(pass, depth);
-            let ok = mfrp_pass_end(pass, &mut us, error.as_mut_ptr(), error.len());
+            let ok = end_pass(pass, &mut us, &mut error);
             let captured = capture::finish();
             mfrp_pipeline_destroy(pipeline);
             (jobs, ok, captured)
         };
-        if ok == 0 {
+        if !ok {
             eprintln!("FAIL pass end: {}", diagnostic(&error));
             failures += 1;
         }

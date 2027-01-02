@@ -3,8 +3,8 @@
 
 use super::{
     Descriptor, Fixture, KernelOptions, Pass, create_pipeline, destroy_pipeline, diagnostic,
-    dispatch_compute, mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create, mfrp_pipeline_destroy,
-    nir, pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock,
+    dispatch_compute, end_pass, mfrp_pass_begin, mfrp_pipeline_create, mfrp_pipeline_destroy, nir,
+    pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock,
     variant,
 };
 use crate::compiler_ffi::{Argument, Bindings};
@@ -190,8 +190,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         check!(drawn, "draw: {}", diagnostic(&error));
         let mut us = 0;
         // SAFETY: End each successful begin once, even on draw failure.
-        let ended = !pass.is_null()
-            && unsafe { mfrp_pass_end(pass, &mut us, error.as_mut_ptr(), error.len()) != 0 };
+        let ended = !pass.is_null() && unsafe { end_pass(pass, &mut us, &mut error) };
         check!(ended, "pass: {}", diagnostic(&error));
         // SAFETY: The offline job has finished writing the render log.
         if let Some((handles, _)) = unsafe { submitted_buffers(fixture.backend, false) } {

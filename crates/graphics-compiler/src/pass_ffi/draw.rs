@@ -98,17 +98,18 @@ struct Recording {
     stencil: *mut state::State,
     failed: *mut bool,
     writes: *mut bool,
+    pass: *mut c_void,
 }
 
 const _: () = {
-    assert!(size_of::<Recording>() == 104 && align_of::<Recording>() == 8);
+    assert!(size_of::<Recording>() == 112 && align_of::<Recording>() == 8);
     assert!(offset_of!(Recording, source) == 0 && offset_of!(Recording, job) == 8);
     assert!(offset_of!(Recording, draw) == 16 && offset_of!(Recording, jobs) == 24);
     assert!(offset_of!(Recording, name) == 32 && offset_of!(Recording, error) == 40);
     assert!(offset_of!(Recording, size) == 48 && offset_of!(Recording, pipeline) == 56);
     assert!(offset_of!(Recording, scratch) == 64 && offset_of!(Recording, state) == 72);
     assert!(offset_of!(Recording, stencil) == 80 && offset_of!(Recording, failed) == 88);
-    assert!(offset_of!(Recording, writes) == 96);
+    assert!(offset_of!(Recording, writes) == 96 && offset_of!(Recording, pass) == 104);
 };
 
 #[repr(C)]
@@ -132,8 +133,6 @@ struct Ops {
     raster: unsafe extern "C" fn(*mut c_void, raster::Raster, *mut Bo),
     slots: unsafe extern "C" fn(*mut c_void, &VertexSlots),
     fixed: unsafe extern "C" fn(*mut c_void, u32, FixedLayout),
-    split: unsafe extern "C" fn(*mut c_void, bool, &mut bool) -> *mut c_void,
-    completion: &'static finish::Ops,
     variants: &'static variants::Ops,
     selection: unsafe extern "C" fn(*mut c_void) -> variants::Draw,
     log: unsafe extern "C" fn(*const c_char, ...),
@@ -143,7 +142,7 @@ struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 176 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 160 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, batch) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, limits) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, tables) == 32 && offset_of!(Ops, arena) == 40);
@@ -151,11 +150,10 @@ const _: () = {
     assert!(offset_of!(Ops, targets) == 64 && offset_of!(Ops, viewport) == 72);
     assert!(offset_of!(Ops, counter) == 80 && offset_of!(Ops, raster) == 88);
     assert!(offset_of!(Ops, slots) == 96);
-    assert!(offset_of!(Ops, fixed) == 104 && offset_of!(Ops, split) == 112);
-    assert!(offset_of!(Ops, completion) == 120 && offset_of!(Ops, variants) == 128);
-    assert!(offset_of!(Ops, selection) == 136 && offset_of!(Ops, log) == 144);
-    assert!(offset_of!(Ops, bind_texture) == 152 && offset_of!(Ops, used) == 160);
-    assert!(offset_of!(Ops, release_tables) == 168);
+    assert!(offset_of!(Ops, fixed) == 104 && offset_of!(Ops, variants) == 112);
+    assert!(offset_of!(Ops, selection) == 120 && offset_of!(Ops, log) == 128);
+    assert!(offset_of!(Ops, bind_texture) == 136 && offset_of!(Ops, used) == 144);
+    assert!(offset_of!(Ops, release_tables) == 152);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -767,18 +765,15 @@ unsafe extern "C" fn pectin_render_encode(
                 }
                 Step::Lock => selection = None,
                 Step::SplitResources | Step::SplitList => {
-                    let mut prepare = false;
-                    // SAFETY: The draw owns a fresh completion context.
-                    // No job or target borrows survive across the split.
-                    let job = unsafe {
-                        let job = (ops.split)(
-                            context,
-                            matches!(step, Step::SplitResources),
-                            &mut prepare,
-                        );
-                        finish::Native::new(job, ops.completion)
+                    let reason = if matches!(step, Step::SplitResources) {
+                        finish::Reason::Resource
+                    } else {
+                        finish::Reason::List
                     };
-                    return job.split(prepare).into();
+                    let r = &native.recording;
+                    // SAFETY: The draw owns the locked pass and diagnostic.
+                    // No job or target borrows survive across the split.
+                    return unsafe { finish::split(r.pass, reason, r.error, r.size) }.into();
                 }
                 Step::Params => {
                     // Both allocation slots are initialized even on failure.

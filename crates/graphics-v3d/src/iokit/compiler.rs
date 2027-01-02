@@ -7,7 +7,7 @@
 
 use super::{Client, ffi};
 use crate::abi::{Buffer, Device, SubmitTfu};
-use crate::job_ffi;
+use crate::job_ffi::{self, finish::RenderCommands};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::sync::atomic::Ordering::Relaxed;
@@ -152,16 +152,16 @@ impl RenderQueue {
     /// # Safety
     /// Hold the compiler lock with a live device and a complete mf_submit_cl.
     /// Retain all BOs without conflicting access until this call returns.
-    pub unsafe fn submit(&self, commands: *const c_void) -> bool {
+    pub unsafe fn submit(&self, commands: &RenderCommands) -> bool {
         // SAFETY: Both the command descriptor and its device remain live.
-        unsafe { job_ffi::finish::submit(self.device, &*commands.cast()) }
+        unsafe { job_ffi::finish::submit(self.device, &commands.0) }
     }
 
     /// # Safety
     /// Hold the compiler lock with a connected client, an initialized
     /// mf_submit_cl and a separate writable post flag. Retain the buffers
     /// until retirement and any required cache maintenance finish.
-    pub unsafe fn enqueue(&self, commands: *const c_void, post: *mut bool) -> u64 {
+    pub unsafe fn enqueue(&self, commands: &RenderCommands, post: *mut bool) -> u64 {
         // SAFETY: The connection and command list are stable through submit.
         // Publish the post flag even when the returned receipt is zero.
         unsafe {
@@ -172,7 +172,7 @@ impl RenderQueue {
                 return result;
             }
             let mut required = false;
-            let sequence = (*client).submit_cl_async(&*commands.cast(), &mut required);
+            let sequence = (*client).submit_cl_async(&commands.0, &mut required);
             post.write(required);
             sequence
         }

@@ -1,5 +1,5 @@
 //! Pool exhaustion, reuse and recovery from tests/graphics/test_open_passes.c
-//! at 19b4ae67. Always enter the real native begin/end paths, including locks.
+//! at 19b4ae67. Always enter the real begin/end paths, including locks.
 use crate::pass::creation::Descriptor;
 use crate::resources;
 use core::ffi::{CStr, c_int, c_void};
@@ -17,12 +17,7 @@ unsafe extern "C" {
     fn pectin_fixture_device() -> *mut c_void;
     fn pectin_open_pass_pools() -> *const Pools;
     fn mfrp_pass_begin(desc: &Descriptor, error: &mut Message, capacity: usize) -> *mut c_void;
-    fn mfrp_pass_end(
-        pass: *mut c_void,
-        gpu_us: *mut u64,
-        error: &mut Message,
-        capacity: usize,
-    ) -> c_int;
+
 }
 
 struct Fixture {
@@ -60,8 +55,8 @@ impl Fixture {
         // SAFETY: Each successful begin transfers one handle. The private
         // loop below consumes those handles once in order on the same device.
         let result =
-            unsafe { mfrp_pass_end(pass.0.as_ptr(), ptr::null_mut(), &mut self.error, 256) };
-        assert_ne!(result, 0, "end pass: {:?}", self.diagnostic());
+            unsafe { super::finish::end_pass(pass.0.as_ptr(), ptr::null_mut(), &mut self.error) };
+        assert!(result, "end pass: {:?}", self.diagnostic());
     }
 
     fn run(&mut self) {

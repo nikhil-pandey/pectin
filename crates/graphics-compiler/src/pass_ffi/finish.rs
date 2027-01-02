@@ -1,8 +1,9 @@
 //! Submission, completion and continuation under the compiler lock.
-//! Native state remains opaque. Each projection observes the current pass
-//! after all earlier waits, preparation, copies and publication callbacks.
+//! A completion owns the temporary submission, counters and timing. Native
+//! projections borrow the live pass after earlier waits, copies and publication.
 
-use super::{Pass, pending, read_visibility};
+use super::{Pass, Texture, pending, read_visibility};
+use crate::compiler_ffi::startup;
 use crate::pass::{
     self,
     targets::{self, Aspect, Color},
@@ -10,9 +11,9 @@ use crate::pass::{
 use crate::render::draw::trace;
 use crate::resources::{self, Binding, FinishStep, Job, Step};
 use crate::shadow_ffi::{CopyOps, storage::Mip};
-use core::cell::Cell;
-use core::ffi::{c_char, c_void};
+use core::ffi::{c_char, c_int, c_void};
 use core::mem::offset_of;
+use core::ptr;
 use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler as v3d;
 use std::io::Write;
@@ -35,25 +36,17 @@ struct Queue {
 
 #[repr(C)]
 struct Recording {
-    pass: *mut c_void,
     job: *mut c_void,
-    commands: *mut c_void,
     gpu_us: *mut u64,
-    output: *mut u64,
     draws_done: *mut u32,
     receipt: *mut u64,
     shared: *mut bool,
-    draws: *mut u32,
-    reason: u32,
     post: *mut bool,
     width: u32,
     height: u32,
-    target: *const *mut pectin_graphics_layout::transfer::Buffer,
-    buffers: *mut u32,
+    target: *const *mut Buffer,
     job_buffers: *const u32,
     jobs: *const u32,
-    error: *mut c_char,
-    size: usize,
 }
 
 #[repr(C)]
@@ -68,7 +61,6 @@ struct Preserve {
 #[repr(C)]
 struct Colors {
     job: Job,
-    root: bool,
     failed: bool,
     targets: *const [Color; 8],
     sid: u32,
@@ -89,7 +81,7 @@ struct Visibility {
 }
 
 #[repr(C)]
-pub(super) struct Ops {
+struct Ops {
     prepare: unsafe extern "C" fn(*mut c_void),
     submit: unsafe extern "C" fn(*mut c_void),
     copies: CopyOps,
@@ -97,16 +89,14 @@ pub(super) struct Ops {
     queue: unsafe extern "C" fn(*mut c_void) -> Queue,
     pending: &'static pending::Ops,
     recording: unsafe extern "C" fn(*mut c_void) -> Recording,
-    publish: unsafe extern "C" fn(*mut c_void),
+    publish: unsafe extern "C" fn(*mut c_void, &v3d::RenderCommands),
     preserve: unsafe extern "C" fn(*mut c_void) -> Preserve,
     targets: unsafe extern "C" fn(*mut c_void) -> super::start::Targets,
     colors: unsafe extern "C" fn(*mut c_void) -> Colors,
-    mip: unsafe extern "C" fn(*mut c_void, u32) -> Mip,
+    mip: unsafe extern "C" fn(*mut c_void, u32, *const Texture, u64) -> Mip,
     depth: unsafe extern "C" fn(*mut c_void) -> Depth,
     visibility: unsafe extern "C" fn(*mut c_void) -> Visibility,
     fail_ticket: Option<unsafe extern "C" fn(*mut c_void)>,
-    last_us: unsafe extern "C" fn() -> u64,
-    last_status: unsafe extern "C" fn() -> u32,
     log: unsafe extern "C" fn(*const c_char, ...),
 }
 
@@ -118,24 +108,21 @@ const _: () = {
     assert!(offset_of!(Queue, job) == 0 && offset_of!(Queue, ticket) == 20);
     assert!(offset_of!(Queue, queued_compute) == 21 && offset_of!(Queue, output) == 24);
     assert!(offset_of!(Queue, target) == 32);
-    assert!(size_of::<Recording>() == 144 && align_of::<Recording>() == 8);
-    assert!(offset_of!(Recording, pass) == 0 && offset_of!(Recording, job) == 8);
-    assert!(offset_of!(Recording, commands) == 16 && offset_of!(Recording, gpu_us) == 24);
-    assert!(offset_of!(Recording, output) == 32 && offset_of!(Recording, draws_done) == 40);
-    assert!(offset_of!(Recording, receipt) == 48 && offset_of!(Recording, shared) == 56);
-    assert!(offset_of!(Recording, draws) == 64 && offset_of!(Recording, reason) == 72);
-    assert!(offset_of!(Recording, post) == 80 && offset_of!(Recording, width) == 88);
-    assert!(offset_of!(Recording, height) == 92 && offset_of!(Recording, target) == 96);
-    assert!(offset_of!(Recording, buffers) == 104 && offset_of!(Recording, job_buffers) == 112);
-    assert!(offset_of!(Recording, jobs) == 120 && offset_of!(Recording, error) == 128);
-    assert!(offset_of!(Recording, size) == 136);
+    assert!(size_of::<Recording>() == 80 && align_of::<Recording>() == 8);
+    assert!(offset_of!(Recording, job) == 0 && offset_of!(Recording, gpu_us) == 8);
+    assert!(offset_of!(Recording, draws_done) == 16 && offset_of!(Recording, receipt) == 24);
+    assert!(offset_of!(Recording, shared) == 32 && offset_of!(Recording, post) == 40);
+    assert!(offset_of!(Recording, width) == 48 && offset_of!(Recording, height) == 52);
+    assert!(offset_of!(Recording, target) == 56 && offset_of!(Recording, job_buffers) == 64);
+    assert!(offset_of!(Recording, jobs) == 72);
+    assert!(size_of::<v3d::RenderCommands>() == 568 && align_of::<v3d::RenderCommands>() == 8);
     assert!(size_of::<Preserve>() == 56 && align_of::<Preserve>() == 8);
     assert!(offset_of!(Preserve, scratch) == 48 && offset_of!(Preserve, count) == 24);
     assert!(offset_of!(Preserve, colors) == 32 && offset_of!(Preserve, next) == 40);
     assert!(
         size_of::<Colors>() == 40
             && align_of::<Colors>() == 8
-            && offset_of!(Colors, root) == 20
+            && offset_of!(Colors, failed) == 20
             && offset_of!(Colors, targets) == 24
             && offset_of!(Colors, sid) == 32
     );
@@ -144,7 +131,7 @@ const _: () = {
     assert!(size_of::<Visibility>() == 32 && align_of::<Visibility>() == 8);
     assert!(offset_of!(Visibility, modes) == 0 && offset_of!(Visibility, buffers) == 8);
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
-    assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 136 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, prepare) == 0 && offset_of!(Ops, submit) == 8);
     assert!(offset_of!(Ops, copies) == 16);
     assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
@@ -154,9 +141,25 @@ const _: () = {
     assert!(offset_of!(Ops, colors) == 88 && offset_of!(Ops, mip) == 96);
     assert!(offset_of!(Ops, depth) == 104);
     assert!(offset_of!(Ops, visibility) == 112);
-    assert!(offset_of!(Ops, fail_ticket) == 120 && offset_of!(Ops, last_us) == 128);
-    assert!(offset_of!(Ops, last_status) == 136 && offset_of!(Ops, log) == 144);
+    assert!(offset_of!(Ops, fail_ticket) == 120 && offset_of!(Ops, log) == 128);
 };
+
+// SAFETY: compiler_abi.c owns this immutable set of projections into a
+// locked mfrp_pass. mfcs_pass.h checks their layouts and the barrier fields.
+unsafe extern "C" {
+    static pectin_completion_ops: Ops;
+    fn pectin_barrier_state(pass: *mut c_void) -> Barrier;
+}
+
+// mfv3d_device_abi.c checks the four frame counter reasons against mfv3d.h.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reason {
+    Final = 0,
+    List = 1,
+    Resource = 2,
+    Barrier = 3,
+}
 
 enum Failure {
     Scratch,
@@ -166,42 +169,55 @@ enum Failure {
     Visibility,
 }
 
-pub(super) struct Native<'a> {
+struct Completion {
     context: *mut c_void,
-    ops: &'a Ops,
-    pending: pending::Pending<'a>,
-    pass: pending::Pass<'a>,
+    ops: &'static Ops,
+    pending: pending::Pending<'static>,
+    pass: pending::Pass<'static>,
     recording: Recording,
-    start: Cell<u64>,
+    reason: Reason,
+    error: *mut c_char,
+    size: usize,
+    commands: v3d::RenderCommands,
+    draws: u32,
+    buffers: u32,
+    start: u64,
+    root: *const Texture,
+    next_gen: u64,
+    output: *mut u64,
 }
 
-impl<'a> Native<'a> {
+impl Completion {
     /// # Safety
-    /// All operations require a live locked completion context satisfying
-    /// mfcs_pass.h and mfcs_shadow.h. Keep the pass, any split preparation,
-    /// and the final root alive through every synchronous, non-unwinding call.
-    /// Exclusively lend the stationary recording, command lists, disjoint
-    /// submission, diagnostic and timing outputs. Hold all GPU references through
-    /// completion. Only a finished split may destroy the current job.
-    pub(super) unsafe fn new(context: *mut c_void, ops: &'a Ops) -> Self {
+    /// Keep the recording pass and split preparation live under the compiler
+    /// lock. Lend an exclusive diagnostic and retain all GPU resources through
+    /// completion. The pass can be released only after its last operation.
+    unsafe fn new(context: *mut c_void, reason: Reason, error: *mut c_char, size: usize) -> Self {
+        // SAFETY: The table and its pending queue have process lifetime.
+        let ops = unsafe { &pectin_completion_ops };
         // SAFETY: The recording pass outlives each wait on earlier jobs.
         let pending = unsafe { pending::Pending::locked(ops.pending) };
-        // SAFETY: The native context owns this recording throughout completion.
+        // SAFETY: The caller owns this pass throughout completion.
         let recording = unsafe { (ops.recording)(context) };
         // SAFETY: The recording pass is distinct from every earlier job.
-        let pass = unsafe { pending.recording(recording.pass) };
+        let pass = unsafe { pending.recording(context) };
         Self {
             context,
             ops,
             pending,
             pass,
             recording,
-            start: Cell::new(0),
+            reason,
+            error,
+            size,
+            commands: v3d::RenderCommands::default(),
+            draws: 0,
+            buffers: 0,
+            start: 0,
+            root: ptr::null(),
+            next_gen: 0,
+            output: ptr::null_mut(),
         }
-    }
-
-    pub(super) fn split(&self, prepare: bool) -> bool {
-        resources::split(prepare, |step| self.step(step))
     }
 
     fn report(&self, failure: Failure) -> bool {
@@ -213,35 +229,35 @@ impl<'a> Native<'a> {
         unsafe {
             match failure {
                 Failure::Scratch => snprintf(
-                    r.error,
-                    r.size,
+                    self.error,
+                    self.size,
                     c"out of GPU memory for depth/stencil between jobs (%ux%u)".as_ptr(),
                     r.width,
                     r.height,
                 ),
                 Failure::Restart(count) => snprintf(
-                    r.error,
-                    r.size,
+                    self.error,
+                    self.size,
                     c"render job set-up failed (%ux%u, %u targets)".as_ptr(),
                     r.width,
                     r.height,
                     count,
                 ),
                 Failure::Encoding => snprintf(
-                    r.error,
-                    r.size,
+                    self.error,
+                    self.size,
                     c"render job encoding failed (%u BOs)".as_ptr(),
-                    *r.buffers,
+                    self.buffers,
                 ),
                 Failure::Submission => snprintf(
-                    r.error,
-                    r.size,
+                    self.error,
+                    self.size,
                     c"render job submit failed (kr 0x%x)".as_ptr(),
-                    (self.ops.last_status)(),
+                    self.pending.queue().last_status(),
                 ),
                 Failure::Visibility => snprintf(
-                    r.error,
-                    r.size,
+                    self.error,
+                    self.size,
                     c"visibility results could not be read back".as_ptr(),
                 ),
             };
@@ -257,14 +273,14 @@ impl<'a> Native<'a> {
 
     fn add_gpu_time(&self) {
         // SAFETY: The compiler lock keeps the IOKit backend stable.
-        let us = unsafe { (self.ops.last_us)() };
+        let us = unsafe { self.pending.queue().last_job_us() };
         let total = self.recording.gpu_us;
         // SAFETY: No other thread updates this locked pass's accumulated time.
         unsafe { total.write(total.read().wrapping_add(us)) };
     }
 
     fn record(&self, step: FinishStep) {
-        let ns = v3d::now_ns().wrapping_sub(self.start.get());
+        let ns = v3d::now_ns().wrapping_sub(self.start);
         let r = &self.recording;
         let split = matches!(step, FinishStep::RecordSplit);
         let pending = if !split && self.queued() {
@@ -279,14 +295,14 @@ impl<'a> Native<'a> {
         };
         // SAFETY: Until retirement or restart the job keeps both command
         // list metadata and the pending pass's first target live.
-        unsafe { v3d::record_render_pass(ns, job, r.reason, pending) };
+        unsafe { v3d::record_render_pass(ns, job, self.reason as u32, pending) };
         if split {
             self.add_gpu_time();
             // SAFETY: PreserveTargets saved the draw count before preparation.
             // The prior jobs' total is a separate, exclusive pass field.
             unsafe {
                 r.draws_done
-                    .write(r.draws_done.read().wrapping_add(*r.draws))
+                    .write(r.draws_done.read().wrapping_add(self.draws))
             };
         } else if v3d::tracing() {
             // SAFETY: The pass and first target slot remain live until
@@ -322,13 +338,18 @@ impl<'a> Native<'a> {
         }
     }
 
-    pub(super) fn copy(&self) -> bool {
+    fn copy(&self) -> bool {
         // SAFETY: The caller lends the current copied cursor exclusively.
         // Only older passes can retire while this pass's slots are pinned.
         unsafe {
-            let r = &self.recording;
-            let shadows = (self.ops.pending.storage.shadows)(r.pass);
-            shadows.copy(r.pass, &self.ops.copies, self.pending, r.error, r.size)
+            let shadows = (self.ops.pending.storage.shadows)(self.context);
+            shadows.copy(
+                self.context,
+                &self.ops.copies,
+                self.pending,
+                self.error,
+                self.size,
+            )
         }
     }
 
@@ -363,7 +384,7 @@ impl<'a> Native<'a> {
             }
             // SAFETY: The job copies the pair. As before, attachment errors
             // mark the job failed and are reported at submission.
-            unsafe { (self.ops.targets)(self.recording.pass).install(&intermediate) };
+            unsafe { (self.ops.targets)(self.context).install(&intermediate) };
         }
         // SAFETY: The job's eight targets remain live through aspect setup.
         targets::preserve_colors(unsafe { &mut *state.colors }, state.count);
@@ -405,7 +426,7 @@ impl<'a> Native<'a> {
         true
     }
 
-    fn step(&self, step: FinishStep) -> bool {
+    fn step(&mut self, step: FinishStep) -> bool {
         use FinishStep::*;
         match step {
             PreserveTargets => {
@@ -416,8 +437,8 @@ impl<'a> Native<'a> {
                 // SAFETY: Split diagnostics use the locked job counts before
                 // preparing mirrors, encoding or starting a new job.
                 unsafe {
-                    *r.draws = v3d::job_draw_count(r.job);
-                    *r.buffers = *r.job_buffers;
+                    self.draws = v3d::job_draw_count(r.job);
+                    self.buffers = *r.job_buffers;
                 }
                 true
             }
@@ -428,25 +449,25 @@ impl<'a> Native<'a> {
             PrepareMirrors => {
                 // SAFETY: Only a split with a registered hook reaches this
                 // step. The native pass still owns its preparation context.
-                unsafe { (self.ops.prepare)(self.recording.pass) };
+                unsafe { (self.ops.prepare)(self.context) };
                 true
             }
             CopyShadows => {
                 if !self.copy() {
                     return false;
                 }
-                self.start.set(v3d::now_ns());
+                self.start = v3d::now_ns();
                 true
             }
             Encode => {
                 let r = &self.recording;
                 // SAFETY: This exclusive recording owns current command
                 // mappings. Split failures leave submission storage untouched.
-                let ok = unsafe { v3d::finish_compiler_job(r.job, r.commands, r.reason != 0) };
-                if !ok && r.reason == 0 {
+                let ok = unsafe { self.commands.finish(r.job, self.reason != Reason::Final) };
+                if !ok && self.reason == Reason::Final {
                     // SAFETY: A final encode failure reports the current count.
                     // Split failures retain the earlier diagnostic snapshot.
-                    unsafe { *r.buffers = *r.job_buffers };
+                    unsafe { self.buffers = *r.job_buffers };
                 }
                 ok || self.report(Failure::Encoding)
             }
@@ -459,9 +480,9 @@ impl<'a> Native<'a> {
                     self.add_gpu_time();
                 }
                 let r = &self.recording;
-                if !r.output.is_null() {
+                if !self.output.is_null() {
                     // SAFETY: The optional caller slot stays writable through completion.
-                    unsafe { r.output.write(*r.gpu_us) };
+                    unsafe { self.output.write(*r.gpu_us) };
                 }
                 true
             }
@@ -496,13 +517,22 @@ impl<'a> Native<'a> {
                     // SAFETY: The pass owns eight initialized color slots.
                     let target = unsafe { &(*state.targets)[index as usize] };
                     if target.stored() {
-                        let keep = state
-                            .job
-                            .keep_mip(state.root, state.failed, target.resolves());
+                        let keep = state.job.keep_mip(
+                            !self.root.is_null(),
+                            state.failed,
+                            target.resolves(),
+                        );
                         let cache = self.pending.cache();
                         if keep {
                             // SAFETY: A retained mip has a live root and a single stored BO.
-                            unsafe { cache.store_mip((self.ops.mip)(self.context, index)) };
+                            unsafe {
+                                cache.store_mip((self.ops.mip)(
+                                    self.context,
+                                    index,
+                                    self.root,
+                                    self.next_gen,
+                                ))
+                            };
                         } else {
                             // SAFETY: This selected color target has a live BO.
                             let handle = unsafe { (*target.buffer()).handle };
@@ -523,8 +553,8 @@ impl<'a> Native<'a> {
                         r.width,
                         r.height,
                         *r.jobs,
-                        *r.draws,
-                        *r.buffers,
+                        self.draws,
+                        self.buffers,
                     );
                 }
                 // SAFETY: The submitted split is complete. Its storage can
@@ -537,13 +567,13 @@ impl<'a> Native<'a> {
                 let mut colors = unsafe { *state.targets };
                 targets::load_colors(&mut colors, state.job.targets, state.job.jobs);
                 // SAFETY: The new job copies all selected targets in this call.
-                let ok = unsafe { (self.ops.targets)(self.recording.pass).begin(&colors, true) };
+                let ok = unsafe { (self.ops.targets)(self.context).begin(&colors, true) };
                 ok || self.report(Failure::Restart(state.job.targets))
             }
         }
     }
 
-    pub(super) fn submit(&self, share: bool) -> bool {
+    fn submit(&self, share: bool) -> bool {
         // SAFETY: The encoder keeps this surface until pass end. Waiting
         // for earlier jobs cannot replace the recording's destination.
         let s = unsafe { (self.ops.share)(self.context) };
@@ -576,7 +606,7 @@ impl<'a> Native<'a> {
                 Step::TrackShared => {
                     // SAFETY: MakeRoom reserved capacity. Publish the ticket
                     // and queue entry after marking the accepted part's output.
-                    unsafe { (self.ops.submit)(self.recording.pass) };
+                    unsafe { (self.ops.submit)(self.context) };
                     true
                 }
                 Step::CanQueue => {
@@ -606,7 +636,7 @@ impl<'a> Native<'a> {
                 Step::SubmitSync => {
                     // SAFETY: The locked pass owns the completed submission
                     // and retains its buffers through this synchronous call.
-                    unsafe { self.pending.queue().submit(self.recording.commands) }
+                    unsafe { self.pending.queue().submit(&self.commands) }
                 }
                 Step::SubmitAsync => {
                     let timing = self.ops.fail_ticket.and_then(|fail_ticket| {
@@ -631,7 +661,7 @@ impl<'a> Native<'a> {
                     // SAFETY: This unshared pass owns its post-sync and
                     // receipt slots until publication, including on failure.
                     let receipt = unsafe {
-                        let receipt = queue.enqueue(r.commands, r.post);
+                        let receipt = queue.enqueue(&self.commands, r.post);
                         r.receipt.write(receipt);
                         receipt
                     };
@@ -644,7 +674,7 @@ impl<'a> Native<'a> {
                         true
                     });
                     // SAFETY: All writes are now recorded. Publish once.
-                    unsafe { (self.ops.publish)(self.context) };
+                    unsafe { (self.ops.publish)(self.context, &self.commands) };
                     if let Some((copies, start)) = timing {
                         // SAFETY: The published receipt stays live under the lock.
                         unsafe { queue.wait(receipt) };
@@ -668,42 +698,127 @@ impl<'a> Native<'a> {
 }
 
 /// # Safety
-/// Transfer a locked job as for Native::new, including a live root for mip.
-/// The native caller retains the NUL-terminated diagnostic even on failure.
-/// Only a successful enqueue keeps the pass alive beyond this call.
-// SAFETY: Sole production completion entry in mfcs_pass.h.
+/// Own the locked pass and all its resources through this split. The error
+/// buffer stays writable and disjoint from the pass, even across preparation.
+pub(super) unsafe fn split(
+    pass: *mut c_void,
+    reason: Reason,
+    error: *mut c_char,
+    size: usize,
+) -> bool {
+    // SAFETY: Snapshot the registered hook before replacing the current job.
+    let prepare = unsafe { pectin_barrier_state(pass) }.prepare;
+    // SAFETY: The draw retains this recording through the synchronous restart.
+    let mut job = unsafe { Completion::new(pass, reason, error, size) };
+    resources::split(prepare, |step| job.step(step))
+}
+
+/// # Safety
+/// Enter unlocked. Consume the open pass, retaining its resources and any
+/// supplied root through submission. Lend a disjoint timing slot or null and
+/// an exclusive error span with a writable first byte even at zero capacity.
+// SAFETY: Metal's render encoder uses the signature in mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_complete_pass(mip: bool, context: *mut c_void, ops: &Ops) -> bool {
-    // SAFETY: Native state is retained through the final timing record.
-    let job = unsafe { Native::new(context, ops) };
-    let ok = resources::finish(mip, |step| job.step(step));
-    let queued = job.queued();
-    let r = &job.recording;
-    let result = if ok {
-        c"done".as_ptr()
-    } else {
-        r.error.cast_const()
-    };
-    // SAFETY: Even a failed final job retains the draw and buffer counts.
-    // The logger consumes unsigned counts, a terminated status and a 64-bit
-    // duration before any unqueued pass is released under the same lock.
+unsafe extern "C" fn mfrp_pass_end_mip(
+    pass: *mut c_void,
+    root: *const Texture,
+    next_gen: u64,
+    gpu_us: *mut u64,
+    error: *mut u8,
+    size: usize,
+) -> c_int {
+    // SAFETY: Forward the open pass and its original output spans.
+    unsafe { end(pass, root, next_gen, gpu_us, error, size) }.into()
+}
+
+/// # Safety
+/// Transfer a live pass as for mfrp_pass_end_mip without a mip chain.
+/// Supply a nonempty diagnostic and an optional disjoint timing slot.
+#[cfg(any(
+    native_pipeline_test,
+    native_mfcs_test,
+    native_depth_stencil,
+    native_open_passes
+))]
+pub(crate) unsafe fn end_pass(pass: *mut c_void, gpu_us: *mut u64, error: &mut [u8]) -> bool {
+    // SAFETY: Each fixture supplies a nonempty exclusive diagnostic.
     unsafe {
-        let draws = (*r.draws_done).wrapping_add(v3d::job_draw_count(r.job));
-        (ops.log)(
-            c"mfrp: pass %ux%u, %u draws in %u job(s), %u BOs in the last: %s (%llu us)".as_ptr(),
-            r.width,
-            r.height,
-            draws,
-            *r.jobs,
-            *r.job_buffers,
-            result,
-            *r.gpu_us,
-        );
-        if !queued {
-            ops.pending.storage.release(r.pass);
+        end(
+            pass,
+            ptr::null(),
+            0,
+            gpu_us,
+            error.as_mut_ptr(),
+            error.len(),
+        )
+    }
+}
+
+/// # Safety
+/// The pass, root and outputs must meet mfrp_pass_end_mip's contract.
+unsafe fn end(
+    pass: *mut c_void,
+    root: *const Texture,
+    next_gen: u64,
+    gpu_us: *mut u64,
+    error: *mut u8,
+    size: usize,
+) -> bool {
+    // SAFETY: Both outputs are initialized before checking the pass or locking.
+    unsafe {
+        error.write(0);
+        if !gpu_us.is_null() {
+            gpu_us.write(0);
         }
     }
-    ok
+    if pass.is_null() {
+        return false;
+    }
+    // SAFETY: The caller enters unlocked, retains the mip and both outputs
+    // and transfers exclusive access to this pass until publication or release.
+    unsafe {
+        startup::locked(|_| {
+            let mut job = Completion::new(pass, Reason::Final, error.cast(), size);
+            job.root = root;
+            job.next_gen = next_gen;
+            job.output = gpu_us;
+            job.finish()
+        })
+    }
+}
+
+impl Completion {
+    fn finish(mut self) -> bool {
+        let ok = resources::finish(!self.root.is_null(), |step| self.step(step));
+        let queued = self.queued();
+        let r = &self.recording;
+        let result = if ok {
+            c"done".as_ptr()
+        } else {
+            self.error.cast_const()
+        };
+        // SAFETY: Even a failed final job retains the draw and buffer counts.
+        // The logger consumes unsigned counts, a terminated status and a 64-bit
+        // duration before any unqueued pass is released under the same lock.
+        unsafe {
+            let draws = (*r.draws_done).wrapping_add(v3d::job_draw_count(r.job));
+            (self.ops.log)(
+                c"mfrp: pass %ux%u, %u draws in %u job(s), %u BOs in the last: %s (%llu us)"
+                    .as_ptr(),
+                r.width,
+                r.height,
+                draws,
+                *r.jobs,
+                *r.job_buffers,
+                result,
+                *r.gpu_us,
+            );
+            if !queued {
+                self.ops.pending.storage.release(self.context);
+            }
+        }
+        ok
+    }
 }
 
 #[repr(C)]
@@ -721,21 +836,19 @@ const _: () = {
 };
 
 /// # Safety
-/// For a live pass, lock must acquire the compiler mutex and lend the
-/// disjoint pass flags and job count. The job then meets Native::new's
-/// requirements. The pass survives any restart. Unlock releases the mutex.
-/// Supply a separate error span with a writable first byte even at size zero.
-// SAFETY: Sole production barrier entry in mfcs_pass.h.
+/// Enter unlocked with a live pass or null. Retain all pass storage across
+/// preparation and restart. Supply an exclusive diagnostic with a writable
+/// first byte even at zero capacity.
+// SAFETY: Metal's barrier entry is declared in mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_complete_barrier(
-    pass: *mut c_void,
-    context: *mut c_void,
-    ops: &Ops,
-    lock: unsafe extern "C" fn(*mut c_void) -> Barrier,
-    unlock: unsafe extern "C" fn(),
-    error: *mut u8,
-    size: usize,
-) -> bool {
+unsafe extern "C" fn mfrp_pass_barrier(pass: *mut c_void, error: *mut u8, size: usize) -> c_int {
+    // SAFETY: The encoder lends this recording and the diagnostic span.
+    unsafe { barrier(pass, error, size) }.into()
+}
+
+/// # Safety
+/// Meet the recording and diagnostic requirements of mfrp_pass_barrier.
+pub(crate) unsafe fn barrier(pass: *mut c_void, error: *mut u8, size: usize) -> bool {
     // SAFETY: The native entry always requires a writable first byte.
     unsafe { error.write(0) };
     if pass.is_null() {
@@ -743,13 +856,21 @@ unsafe extern "C" fn pectin_complete_barrier(
         unsafe { super::report(error, size, format_args!("barrier outside a render pass")) };
         return false;
     }
-    // SAFETY: A non-null pass stays live through unlock.
+    // SAFETY: Enter unlocked and hold the pass through publication of the
+    // failure flag and barrier count, including a possible job restart.
+    unsafe { startup::locked(|_| locked_barrier(pass, error, size)) }
+}
+
+/// # Safety
+/// The live pass and diagnostic must stay exclusive under the compiler lock.
+unsafe fn locked_barrier(pass: *mut c_void, error: *mut u8, size: usize) -> bool {
+    // SAFETY: The pass stays live until the barrier flags are published.
     let Barrier {
         failed,
         barriers,
         draws,
         prepare,
-    } = unsafe { lock(pass) };
+    } = unsafe { pectin_barrier_state(pass) };
     // SAFETY: Snapshot the prior job before any callback may replace it.
     let prior_failure = unsafe { *failed };
     let count = if prior_failure {
@@ -759,7 +880,7 @@ unsafe extern "C" fn pectin_complete_barrier(
         unsafe { *draws }
     };
     // SAFETY: The barrier holds the lock through any split and restart.
-    let job = unsafe { Native::new(context, ops) };
+    let mut job = unsafe { Completion::new(pass, Reason::Barrier, error.cast(), size) };
     let result = resources::barrier(prior_failure, count, prepare, |step| job.step(step));
     if matches!(result, resources::Barrier::Failed) {
         // SAFETY: The caller supplied this capacity. A rejected split
@@ -774,8 +895,22 @@ unsafe extern "C" fn pectin_complete_barrier(
     }
     // SAFETY: All callbacks have returned. No references to these pass
     // fields are held across any call that could read or replace them.
-    let ok = unsafe { result.record(&mut *failed, &mut *barriers) };
-    // SAFETY: The pass flags have been published and all borrows ended.
-    unsafe { unlock() };
-    ok
+    unsafe { result.record(&mut *failed, &mut *barriers) }
+}
+
+/// # Safety
+/// Own the open pass, shadow buffers and compiler queue through this
+/// synchronous copy or submission. Only earlier passes may retire.
+#[cfg(any(native_mip_cache, native_shared_jobs))]
+pub(crate) unsafe fn fixture_complete(pass: *mut c_void, error: Option<&mut [u8]>) -> bool {
+    let (message, capacity) = error.map_or((ptr::null_mut(), 0), |buf| {
+        (buf.as_mut_ptr().cast(), buf.len())
+    });
+    // SAFETY: The pass and optional diagnostic outlive both operations.
+    let job = unsafe { Completion::new(pass, Reason::Final, message, capacity) };
+    if message.is_null() {
+        job.submit(false)
+    } else {
+        job.copy()
+    }
 }

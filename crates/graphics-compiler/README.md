@@ -449,8 +449,10 @@ including space for the terminating NUL. Both operations publish any state chang
 [Pass completion](src/pass_ffi/finish.rs) runs final jobs, barriers and draw-triggered splits through the same
 submission and shadow-copy code. A split preserves targets before mirror preparation and reloads the retained
 colors only after the previous job has been destroyed. A final job checks visibility after successful submission
-and publishes timing and cache updates only after readback. The native adapter retains the compiler lock,
-command storage, GPU mappings, timestamp queries and backend calls throughout these operations.
+and publishes timing and cache updates only after readback. Rust holds the compiler lock and owns the
+[V3D submission](../graphics-v3d/src/job_ffi/finish.rs) while encoding. The
+[queue](../graphics-v3d/src/iokit/compiler.rs) reads the active client's timings and status directly.
+The native adapter lends the pass fields and retains a copy of each accepted asynchronous submission.
 Split diagnostics use the draw and buffer counts saved before mirror preparation. Final encoding failures
 use the current buffer count. Only a failed submission reads the backend status for its error message.
 Rust logs the final job with the pass still live, then releases an unqueued pass under the lock. A shared pass

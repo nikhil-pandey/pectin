@@ -856,9 +856,6 @@ struct pectin_draw_ops {
    void (*raster)(void *, struct pectin_metal_raster, struct mf_bo *index);
    void (*slots)(void *, const struct pectin_vertex_slots *);
    void (*fixed)(void *, uint32_t slot, struct pectin_fixed_layout);
-   /* Each draw split lends a fresh locked job until the split returns. */
-   void *(*split)(void *, bool resources, bool *prepare);
-   const struct pectin_completion_ops *completion;
    const struct pectin_variant_ops *variants;
    struct pectin_variant_draw (*selection)(void *);
    void (*log)(const char *, ...);
@@ -868,7 +865,7 @@ struct pectin_draw_ops {
    struct mf_bo **(*used)(void *, uint32_t count);
    void (*release_tables)(void *);
 };
-_Static_assert(sizeof(struct pectin_draw_ops) == 176 && _Alignof(struct pectin_draw_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_ops) == 160 && _Alignof(struct pectin_draw_ops) == 8 &&
                offsetof(struct pectin_draw_ops, batch) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
                offsetof(struct pectin_draw_ops, limits) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
                offsetof(struct pectin_draw_ops, tables) == 32 &&
@@ -877,11 +874,10 @@ _Static_assert(sizeof(struct pectin_draw_ops) == 176 && _Alignof(struct pectin_d
                offsetof(struct pectin_draw_ops, viewport) == 72 && offsetof(struct pectin_draw_ops, counter) == 80 &&
                offsetof(struct pectin_draw_ops, raster) == 88 &&
                offsetof(struct pectin_draw_ops, slots) == 96 && offsetof(struct pectin_draw_ops, fixed) == 104 &&
-               offsetof(struct pectin_draw_ops, split) == 112 && offsetof(struct pectin_draw_ops, completion) == 120 &&
-               offsetof(struct pectin_draw_ops, variants) == 128 && offsetof(struct pectin_draw_ops, selection) == 136 &&
-               offsetof(struct pectin_draw_ops, log) == 144 &&
-               offsetof(struct pectin_draw_ops, bind_texture) == 152 && offsetof(struct pectin_draw_ops, used) == 160 &&
-               offsetof(struct pectin_draw_ops, release_tables) == 168,
+               offsetof(struct pectin_draw_ops, variants) == 112 && offsetof(struct pectin_draw_ops, selection) == 120 &&
+               offsetof(struct pectin_draw_ops, log) == 128 &&
+               offsetof(struct pectin_draw_ops, bind_texture) == 136 && offsetof(struct pectin_draw_ops, used) == 144 &&
+               offsetof(struct pectin_draw_ops, release_tables) == 152,
                "pectin_draw_ops");
 /* The pass's job can be replaced in place during a split. The compiler
  * accesses job, draw and jobs only while locked. The name and writable
@@ -901,16 +897,17 @@ struct pectin_draw_recording {
    const struct mfrp_draw_state **state;
    struct mfrp_draw_state *stencil;
    bool *failed, *writes;
+   struct mfrp_pass *pass;
 };
-_Static_assert(sizeof(struct pectin_draw_recording) == 104 && _Alignof(struct pectin_draw_recording) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_recording) == 112 && _Alignof(struct pectin_draw_recording) == 8 &&
                offsetof(struct pectin_draw_recording, source) == 0 && offsetof(struct pectin_draw_recording, job) == 8 &&
                offsetof(struct pectin_draw_recording, draw) == 16 && offsetof(struct pectin_draw_recording, jobs) == 24 &&
                offsetof(struct pectin_draw_recording, name) == 32 &&
                offsetof(struct pectin_draw_recording, error) == 40 && offsetof(struct pectin_draw_recording, size) == 48 &&
                offsetof(struct pectin_draw_recording, pipeline) == 56 && offsetof(struct pectin_draw_recording, scratch) == 64 &&
                offsetof(struct pectin_draw_recording, state) == 72 && offsetof(struct pectin_draw_recording, stencil) == 80 &&
-               offsetof(struct pectin_draw_recording, failed) == 88 && offsetof(struct pectin_draw_recording, writes) == 96,
-               "pectin_draw_recording");
+               offsetof(struct pectin_draw_recording, failed) == 88 && offsetof(struct pectin_draw_recording, writes) == 96 &&
+               offsetof(struct pectin_draw_recording, pass) == 104, "pectin_draw_recording");
 bool pectin_render_encode(struct pectin_draw_recording recording,
                           void *context, const struct pectin_draw_ops *ops,
                           void *request, const struct pectin_shadow_ops *);

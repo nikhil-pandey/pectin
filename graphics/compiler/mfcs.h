@@ -190,7 +190,7 @@ int mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind,
  * buffer (TLB) with framebuffer fetch, hardware blending and stencil.
  *
  * A pass records draws into one V3D render job and runs it (synchronously)
- * at mfrp_pass_end.
+ * at mfrp_pass_end_mip.
  * ------------------------------------------------------------------------ */
 #define MFRP_MAX_RTS 8
 #define MFRP_MAX_ATTRS 16
@@ -489,16 +489,15 @@ void mfrp_wait_surface(uint32_t handle, uint32_t sid);
 void mfrp_wait_writes(uint32_t handle, uint32_t va);
 /* Cross from tracked desktop passes to an engine without resource bindings. */
 void mfrp_desktop_barrier(void);
-/* Finish encoding. A queued pass owns all its scratch until retirement. */
-int mfrp_pass_end(struct mfrp_pass *pass, uint64_t *gpu_us, char *err, size_t err_size);
-/* As above, for a single image of a private 2D mip chain. The caller publishes
- * next_gen on the root texture only if the pass succeeds. */
+/* Finish encoding. A queued pass owns all its scratch until retirement.
+ * For a single image of a private 2D mip chain, supply the root and publish
+ * next_gen only if the pass succeeds. Otherwise supply a null root. */
 int mfrp_pass_end_mip(struct mfrp_pass *pass, const struct mfcs_texture *root, uint64_t next_gen,
                       uint64_t *gpu_us, char *err, size_t err_size);
-/* Drop a pass without running it. */
 /* Whether a draw so far used a pipeline that stores to memory other than the attachments. */
 int mfrp_pass_writes_memory(const struct mfrp_pass *pass);
 int mfrp_pipeline_writes_memory(const struct mfrp_pipeline *p);   /* its shaders store to buffers or textures */
+/* Drop a pass without running it. */
 void mfrp_pass_abort(struct mfrp_pass *pass);
 
 /* Evict any cached UIF shadow copies referencing 'handle' (call before freeing a BO

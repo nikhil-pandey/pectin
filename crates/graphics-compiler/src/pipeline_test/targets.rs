@@ -1,8 +1,8 @@
 //! RG11B10Float targets, sampling and the single view available to V3D.
 
 use super::{
-    Fixture, diagnostic, mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create,
-    mfrp_pipeline_destroy, nir,
+    Fixture, diagnostic, end_pass, mfrp_pass_begin, mfrp_pipeline_create, mfrp_pipeline_destroy,
+    nir,
 };
 use crate::pass::{Texture, creation::Descriptor as Pass};
 use crate::pass_ffi::{FixtureInput, fixture_draw};
@@ -72,8 +72,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         let mut us = 0;
         // SAFETY: Consume each successful begin once, including after a
         // failed draw, with an exclusive slot for the returned timing.
-        let ended = !pass.is_null()
-            && unsafe { mfrp_pass_end(pass, &mut us, error.as_mut_ptr(), 512) != 0 };
+        let ended = !pass.is_null() && unsafe { end_pass(pass, &mut us, &mut error) };
         check!(ended, "pass: {}", diagnostic(&error));
         // SAFETY: All operations borrowing this pipeline have returned.
         unsafe { mfrp_pipeline_destroy(pipeline.as_ptr()) };

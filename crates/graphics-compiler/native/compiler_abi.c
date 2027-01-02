@@ -82,15 +82,6 @@ static const struct pectin_pending_ops rp_pending_ops;
 static void rp_drain_locked(void);
 static void rp_wait_handle_locked(uint32_t handle);
 static void rp_wait_access_locked(uint32_t handle, uint32_t va, bool shared_read);
-/* The IOKit backend can serve shader workers while the renderer holds g_lock. */
-static inline uint32_t rp_last_kr(void)
-{
-   return g_kio_used ? __atomic_load_n(&g_kio_used->last_kr, __ATOMIC_RELAXED) : 0u;
-}
-static inline uint64_t rp_last_job_us(void)
-{
-   return g_kio_used ? __atomic_load_n(&g_kio_used->last_job_us, __ATOMIC_RELAXED) : 0u;
-}
 static struct mf_device g_dev;
 static const struct pectin_render_queue rp_queue = { .device = &g_dev, .client = &g_kio_used };
 static bool g_inited, g_ok;
@@ -3522,19 +3513,6 @@ rp_job_targets(void *data)
    };
 }
 
-struct rp_completion {
-   struct mfrp_pass *pass;
-   enum mf_rp_end reason;
-   char *err;
-   size_t err_size;
-   struct mf_submit_cl commands;
-   uint32_t draws, bos;
-   const struct mfcs_texture *root;
-   uint64_t next_gen, *gpu_us;
-};
-
-static const struct pectin_completion_ops rp_completion_ops;
-
 static struct pectin_copy_status
 rp_copy_status(void *data)
 {
@@ -3562,8 +3540,7 @@ mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
 static struct pectin_share
 rp_share_state(void *data)
 {
-   const struct rp_completion *job = data;
-   const struct mfrp_pass *ps = job->pass;
+   const struct mfrp_pass *ps = data;
    return (struct pectin_share){
       .surface = ps->share, .writes_memory = ps->writes_memory, .failed = ps->failed,
    };
@@ -3572,8 +3549,7 @@ rp_share_state(void *data)
 static struct pectin_queue
 rp_queue_state(void *data)
 {
-   const struct rp_completion *job = data;
-   const struct mfrp_pass *ps = job->pass;
+   const struct mfrp_pass *ps = data;
    return (struct pectin_queue){
       .job = rp_job_shape(ps), .ticket = ps->ticket != NULL, .queued_compute = g_kio_used && g_kio_used->queued_compute,
       .output = &ps->output, .target = ps->job.rt[0].surf.bo,
@@ -3583,15 +3559,11 @@ rp_queue_state(void *data)
 static struct pectin_recording
 rp_recording(void *data)
 {
-   struct rp_completion *job = data;
-   struct mfrp_pass *ps = job->pass;
-   _Static_assert(MF_RP_FINAL == 0, "Rust final pass reason");
+   struct mfrp_pass *ps = data;
    return (struct pectin_recording){
-      .pass = ps, .job = &ps->job, .commands = &job->commands, .gpu_us = &ps->gpu_us, .output = job->gpu_us,
-      .draws_done = &ps->draws_done, .receipt = &ps->receipt, .shared = &ps->shared,
-      .draws = &job->draws, .reason = job->reason, .post = &ps->post_sync,
-      .buffers = &job->bos, .job_buffers = &ps->job.bo_count,
-      .jobs = &ps->njobs, .error = job->err, .size = job->err_size,
+      .job = &ps->job, .gpu_us = &ps->gpu_us, .draws_done = &ps->draws_done,
+      .receipt = &ps->receipt, .shared = &ps->shared, .post = &ps->post_sync,
+      .job_buffers = &ps->job.bo_count, .jobs = &ps->njobs,
       .width = ps->width, .height = ps->height, .target = &ps->rts[0].surf.bo,
    };
 }
@@ -3609,18 +3581,17 @@ rp_in_flight(struct mfrp_pass *ps)
 static void
 rp_fail_ticket(void *data)
 {
-   const struct rp_completion *job = data;
-   __atomic_store_n(&job->pass->ticket->failed, 1, __ATOMIC_RELEASE);
+   const struct mfrp_pass *ps = data;
+   __atomic_store_n(&ps->ticket->failed, 1, __ATOMIC_RELEASE);
 }
 
 #endif
 
 static void
-rp_publish_submission(void *data)
+rp_publish_submission(void *data, const struct mf_submit_cl *commands)
 {
-   const struct rp_completion *job = data;
-   struct mfrp_pass *ps = job->pass;
-   ps->submitted = job->commands;
+   struct mfrp_pass *ps = data;
+   ps->submitted = *commands;
    rp_in_flight(ps);
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    if (g_log) logf_("mfrp: submitted with %u pending renders", (unsigned)in_flight_count);
@@ -3637,8 +3608,7 @@ mfrp_pass_set_prepare_split(struct mfrp_pass *ps, void (*prepare)(void *), void 
 static struct pectin_preserve
 rp_preserve(void *data)
 {
-   const struct rp_completion *job = data;
-   struct mfrp_pass *ps = job->pass;
+   struct mfrp_pass *ps = data;
    struct pectin_preserve state = {.colors = ps->job.rt, .count = ps->job.nrt};
    if (ps->zs_on) {
       state.next = ps->zs;
@@ -3652,8 +3622,6 @@ rp_preserve(void *data)
 }
 
 #ifdef PECTIN_DEPTH_STENCIL_TEST
-_Static_assert(sizeof(struct rp_completion) == 632 && _Alignof(struct rp_completion) == 8,
-               "render split frame");
 _Static_assert(MF_FORMAT_D16 == 7 && MF_TILING_UIF_NO_XOR == 1 && MFCS_TEX_2D_ARRAY == 3,
                "depth and stencil formats");
 
@@ -3673,14 +3641,6 @@ pectin_depth_state(const struct mfrp_pass *ps, struct mf_bo **scratch, const uin
    *capacity = ps->job.indirect.size;
    *format = ps->zs_fmt;
    return ps->job.zs;
-}
-
-const struct pectin_completion_ops *
-pectin_depth_split(struct rp_completion *job, struct mfrp_pass *ps, char *err, size_t size, bool *prepare)
-{
-   *job = (struct rp_completion){.pass = ps, .reason = MF_RP_BARRIER, .err = err, .err_size = size};
-   *prepare = ps->prepare_split != NULL;
-   return &rp_completion_ops;
 }
 #endif
 
@@ -3836,8 +3796,7 @@ mfrp_pass_count_at(struct mfrp_pass *ps, uint32_t offset, int boolean, char *err
 static struct pectin_visibility
 rp_visibility(void *data)
 {
-   const struct rp_completion *job = data;
-   const struct mfrp_pass *ps = job->pass;
+   const struct mfrp_pass *ps = data;
    _Static_assert(RP_MAX_COUNTERS == 32768 && RP_BO_COUNTERS == 1024 && RP_COUNTER_BYTES == 65536,
                   "Rust visibility block layout");
    return (struct pectin_visibility){ps->vis_mode, ps->vis_bo, ps->vis_results, ps->vis_add};
@@ -3847,7 +3806,6 @@ rp_visibility(void *data)
  * upload table and V3D record. No native pointer escapes through Rust. */
 struct rp_draw_context {
    struct rp_compile_job work;
-   struct rp_completion split;
    struct mfrp_pass *ps;
    const struct mfrp_draw_state *st;
    const struct mfrp_draw *dr;
@@ -3864,17 +3822,6 @@ struct rp_draw_context {
    struct mf_draw draw;
    struct mf_draw_rt rts[MF_MAX_RTS];
 };
-
-static void *
-rp_draw_split(void *data, bool resources, bool *prepare)
-{
-   struct rp_draw_context *ctx = data;
-   ctx->split = (struct rp_completion){
-      .pass = ctx->ps, .reason = resources ? MF_RP_RESOURCE : MF_RP_LIST, .err = ctx->err, .err_size = ctx->err_size,
-   };
-   *prepare = ctx->ps->prepare_split != NULL;
-   return &ctx->split;
-}
 
 static struct pectin_draw_batch
 rp_draw_batch(const void *data)
@@ -4207,14 +4154,13 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .attach = rp_draw_attach, .bindings = rp_draw_bindings, .targets = rp_draw_targets,
       .viewport = rp_draw_viewport, .counter = rp_draw_counter, .raster = rp_draw_raster,
       .slots = rp_draw_slots, .fixed = rp_draw_fixed,
-      .split = rp_draw_split, .completion = &rp_completion_ops,
       .variants = &rp_variant_ops, .selection = rp_draw_selection,
       .log = logf_, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
       .release_tables = rp_release_draw_tables,
    };
    struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
    const struct pectin_draw_recording recording = {
-      .source = dr, .job = ps ? &ps->job : NULL, .draw = &ctx.draw, .jobs = ps ? &ps->njobs : NULL,
+      .pass = ps, .source = dr, .job = ps ? &ps->job : NULL, .draw = &ctx.draw, .jobs = ps ? &ps->njobs : NULL,
       .name = p ? p->name : NULL, .error = err, .size = err_size,
       .pipeline = p, .scratch = &ctx.work, .state = &ctx.st, .stencil = &step,
       .failed = ps ? &ps->failed : NULL, .writes = ps ? &ps->writes_memory : NULL,
@@ -4245,19 +4191,11 @@ mfrp_debug_pass_barriers(const struct mfrp_pass *ps)
 }
 #endif
 
-static struct pectin_barrier
-rp_lock_barrier(void *pass)
+struct pectin_barrier
+pectin_barrier_state(void *pass)
 {
    struct mfrp_pass *ps = pass;
-   pthread_mutex_lock(&g_lock);
    return (struct pectin_barrier){&ps->failed, &ps->barriers, &ps->job.draw_count, ps->prepare_split != NULL};
-}
-
-int
-mfrp_pass_barrier(struct mfrp_pass *ps, char *err, size_t err_size)
-{
-   struct rp_completion job = {.pass = ps, .reason = MF_RP_BARRIER, .err = err, .err_size = err_size};
-   return pectin_complete_barrier(ps, &job, &rp_completion_ops, rp_lock_barrier, compiler_unlock, err, err_size);
 }
 
 int
@@ -4286,23 +4224,21 @@ mfrp_pass_set_color_store(struct mfrp_pass *ps, unsigned index, uint8_t store, u
 static struct pectin_colors
 rp_color_state(void *data)
 {
-   const struct rp_completion *job = data;
-   const struct mfrp_pass *ps = job->pass;
-   return (struct pectin_colors){rp_job_shape(ps), job->root != NULL, ps->failed, ps->rts, ps->output.sid};
+   const struct mfrp_pass *ps = data;
+   return (struct pectin_colors){rp_job_shape(ps), ps->failed, ps->rts, ps->output.sid};
 }
 
 static struct pectin_cache_mip
-rp_cache_mip(void *data, uint32_t index)
+rp_cache_mip(void *data, uint32_t index, const struct mfcs_texture *root, uint64_t next_gen)
 {
-   const struct rp_completion *job = data;
-   return shadow_cache_mip(&job->pass->rts[index].surf, job->root, job->next_gen);
+   const struct mfrp_pass *ps = data;
+   return shadow_cache_mip(&ps->rts[index].surf, root, next_gen);
 }
 
 static struct pectin_depth
 rp_depth_state(void *data)
 {
-   const struct rp_completion *job = data;
-   const struct mfrp_pass *ps = job->pass;
+   const struct mfrp_pass *ps = data;
    return (struct pectin_depth){ps->job.zs, ps->zs_scratch};
 }
 
@@ -4312,8 +4248,8 @@ rp_prepare_mirrors(struct mfrp_pass *ps)
    ps->prepare_split(ps->prepare_ctx);
 }
 
-static const struct pectin_completion_ops rp_completion_ops = {
-   .last_us = rp_last_job_us, .last_status = rp_last_kr, .log = logf_,
+const struct pectin_completion_ops pectin_completion_ops = {
+   .log = logf_,
    .prepare = rp_prepare_mirrors, .copies = { .status = rp_copy_status, .reader = rp_copy_reader },
    .submit = rp_in_flight,
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
@@ -4325,31 +4261,6 @@ static const struct pectin_completion_ops rp_completion_ops = {
    .fail_ticket = rp_fail_ticket,
 #endif
 };
-
-int
-mfrp_pass_end(struct mfrp_pass *ps, uint64_t *gpu_us, char *err, size_t err_size)
-{
-   return mfrp_pass_end_mip(ps, NULL, 0, gpu_us, err, err_size);
-}
-
-int
-mfrp_pass_end_mip(struct mfrp_pass *ps, const struct mfcs_texture *root, uint64_t next_gen,
-                  uint64_t *gpu_us, char *err, size_t err_size)
-{
-   err[0] = 0;
-   if (gpu_us)
-      *gpu_us = 0;
-   if (!ps)
-      return 0;
-   pthread_mutex_lock(&g_lock);
-   struct rp_completion job = {
-      .pass = ps, .reason = MF_RP_FINAL, .err = err, .err_size = err_size,
-      .root = root, .next_gen = next_gen, .gpu_us = gpu_us,
-   };
-   const int ok = pectin_complete_pass(root != NULL, &job, &rp_completion_ops);
-   pthread_mutex_unlock(&g_lock);
-   return ok;
-}
 
 #ifdef PECTIN_DEPTH_STENCIL_TEST
 /* Decode the independent Mesa 7.1 specification after the encoder finishes.
@@ -4398,14 +4309,6 @@ pectin_depth_unpack(const uint8_t *bytes, bool store)
 #if defined(PECTIN_MIP_CACHE_TEST) || defined(PECTIN_SHARED_JOBS_TEST)
 _Static_assert(sizeof(struct mfrp_ticket) == 12 && offsetof(struct mfrp_ticket, failed) == 4 &&
                offsetof(struct mfrp_ticket, fault) == 8, "render ticket");
-_Static_assert(sizeof(struct rp_completion) == 632 && _Alignof(struct rp_completion) == 8, "render completion");
-
-const struct pectin_completion_ops *
-pectin_fixture_completion(struct rp_completion *job, struct mfrp_pass *ps, char *err, size_t size)
-{
-   *job = (struct rp_completion){.pass = ps, .err = err, .err_size = size};
-   return &rp_completion_ops;
-}
 #endif
 
 #ifdef PECTIN_SHARED_JOBS_TEST

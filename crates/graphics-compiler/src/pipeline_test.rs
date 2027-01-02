@@ -27,6 +27,7 @@ use crate::compiler_ffi::{
     startup::initialize_backend,
 };
 use crate::pass::creation::Descriptor as Pass;
+use crate::pass_ffi::end_pass;
 use crate::render_ffi::Descriptor;
 #[cfg(feature = "comparison")]
 use crate::render_ffi::variants::fixture::variant;
@@ -62,8 +63,7 @@ unsafe extern "C" {
     fn mfrp_pipeline_create(desc: &Descriptor, error: *mut u8, capacity: usize) -> *mut c_void;
     fn mfrp_pipeline_destroy(pipeline: *mut c_void);
     fn mfrp_pass_begin(desc: &Pass, error: *mut u8, capacity: usize) -> *mut c_void;
-    fn mfrp_pass_end(pass: *mut c_void, gpu_us: *mut u64, error: *mut u8, capacity: usize)
-    -> c_int;
+
 }
 
 fn diagnostic(error: &[u8]) -> std::borrow::Cow<'_, str> {

@@ -4,8 +4,8 @@
 mod cases;
 
 use super::{
-    Buffer, Descriptor, File, Fixture, Pass, Read, create_buffer, diagnostic, mfrp_pass_begin,
-    mfrp_pass_end, mfrp_pipeline_create,
+    Buffer, Descriptor, File, Fixture, Pass, Read, create_buffer, diagnostic, end_pass,
+    mfrp_pass_begin, mfrp_pipeline_create,
 };
 use crate::pass_ffi::{FixtureInput, fixture_complete, fixture_draw};
 use crate::shadow_ffi::Shadows;
@@ -131,9 +131,8 @@ impl OpenPass<'_> {
         let mut error = [0; 256];
         let mut us = 0;
         // SAFETY: Transfer the open pass exactly once with disjoint outputs.
-        let ok =
-            unsafe { mfrp_pass_end(self.raw.as_ptr(), &mut us, error.as_mut_ptr(), error.len()) };
-        assert_ne!(ok, 0, "{}", diagnostic(&error));
+        let ok = unsafe { end_pass(self.raw.as_ptr(), &mut us, &mut error) };
+        assert!(ok, "{}", diagnostic(&error));
     }
 }
 

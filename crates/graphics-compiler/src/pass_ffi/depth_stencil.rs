@@ -7,7 +7,6 @@ use crate::pass::targets::Aspect;
 use crate::pass::{Formats, Texture, V3d};
 use core::ffi::{CStr, c_int, c_void};
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
 use core::ptr::{self, NonNull};
 use pectin_graphics_layout::binding::Texture as TextureBinding;
 use pectin_graphics_layout::transfer::Buffer;
@@ -15,9 +14,6 @@ use pectin_graphics_v3d::compiler::OfflineDevice;
 
 type Ptr = *mut c_void;
 type Error = [u8; 256];
-
-#[repr(C, align(8))]
-struct Completion([MaybeUninit<u8>; 632]);
 
 #[repr(C)]
 #[derive(Debug, Eq, PartialEq)]
@@ -32,11 +28,10 @@ pub(crate) struct Transfer {
 
 const _: () = {
     assert!(size_of::<Transfer>() == 24 && align_of::<Transfer>() == 4);
-    assert!(size_of::<Completion>() == 632 && align_of::<Completion>() == 8);
 };
 
-// SAFETY: compiler_abi.c lends its actual global device, initializes the
-// completion frame and checks the packet sizes against the Mesa headers.
+// SAFETY: compiler_abi.c lends its global device and checks the packet
+// sizes against the Mesa headers.
 // mfcs.h declares the pass lifetime and tiled row operations.
 unsafe extern "C" {
     fn pectin_fixture_device() -> Ptr;
@@ -48,17 +43,9 @@ unsafe extern "C" {
         capacity: &mut u32,
         format: &mut u32,
     ) -> *const [Aspect; 2];
-    fn pectin_depth_split(
-        job: *mut Completion,
-        pass: Ptr,
-        error: &mut Error,
-        size: usize,
-        prepare: &mut bool,
-    ) -> *const finish::Ops;
     fn pectin_depth_unpack(bytes: *const u8, store: bool) -> Transfer;
     fn mfrp_pass_begin(desc: &Descriptor, error: &mut Error, capacity: usize) -> Ptr;
     fn mfrp_pass_set_zs_store(pass: Ptr, stencil: u8, store: u8) -> c_int;
-    fn mfrp_pass_end(pass: Ptr, gpu_us: *mut u64, error: &mut Error, capacity: usize) -> c_int;
     fn mfrp_s8_move(
         image: *mut u8,
         width: u32,
@@ -185,19 +172,15 @@ impl<'a> Pass<'a, '_> {
     }
 
     pub(crate) fn split(&mut self) {
-        let mut job = MaybeUninit::<Completion>::uninit();
-        let mut prepare = false;
         // SAFETY: The sole thread has exclusive compiler access. Native
         // storage and callbacks stay live through completion and restart.
         let ok = unsafe {
-            let ops = pectin_depth_split(
-                job.as_mut_ptr(),
+            finish::split(
                 self.raw.as_ptr(),
-                &mut self.fixture.error,
-                256,
-                &mut prepare,
-            );
-            finish::Native::new(job.as_mut_ptr().cast(), &*ops).split(prepare)
+                finish::Reason::Barrier,
+                self.fixture.error.as_mut_ptr().cast(),
+                self.fixture.error.len(),
+            )
         };
         assert!(ok, "split: {:?}", self.fixture.diagnostic());
     }
@@ -206,14 +189,9 @@ impl<'a> Pass<'a, '_> {
         let state = self.state();
         // SAFETY: This consumes the sole live pass and declines timing data.
         let ok = unsafe {
-            mfrp_pass_end(
-                self.raw.as_ptr(),
-                ptr::null_mut(),
-                &mut self.fixture.error,
-                256,
-            )
+            finish::end_pass(self.raw.as_ptr(), ptr::null_mut(), &mut self.fixture.error)
         };
-        assert_ne!(ok, 0, "end: {:?}", self.fixture.diagnostic());
+        assert!(ok, "end: {:?}", self.fixture.diagnostic());
         if validate {
             // SAFETY: The device retains the finished job's command pool
             // and buffers. The original fixture sends diagnostics to stderr.

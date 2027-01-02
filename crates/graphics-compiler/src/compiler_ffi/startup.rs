@@ -9,7 +9,7 @@ use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler as v3d;
 
 #[repr(C)]
-pub(super) struct State {
+pub(crate) struct State {
     lock: *mut c_void,
     pub(super) device: *mut c_void,
     pub(super) scratch: *mut *mut Buffer,
@@ -47,7 +47,7 @@ pub(super) fn state() -> &'static State {
 /// # Safety
 /// Enter without the compiler lock. Do not unwind, reenter the lock or
 /// retain an exclusive borrow of compiler state beyond the closure.
-pub(super) unsafe fn locked<T>(work: impl FnOnce(&State) -> T) -> T {
+pub(crate) unsafe fn locked<T>(work: impl FnOnce(&State) -> T) -> T {
     let state = state();
     // SAFETY: The mutex is statically initialized and the caller enters unlocked.
     unsafe { pthread_mutex_lock(state.lock) };

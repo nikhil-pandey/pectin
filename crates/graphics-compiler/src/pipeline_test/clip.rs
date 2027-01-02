@@ -2,8 +2,8 @@
 //! at b86840be. Stages compiled separately would miss generated clip inputs.
 
 use super::{
-    Buffer, Descriptor, Fixture, Pass, diagnostic, mfrp_pass_begin, mfrp_pass_end,
-    mfrp_pipeline_create, mfrp_pipeline_destroy, pthread_mutex_lock, pthread_mutex_unlock, variant,
+    Buffer, Descriptor, Fixture, Pass, diagnostic, end_pass, mfrp_pass_begin, mfrp_pipeline_create,
+    mfrp_pipeline_destroy, pthread_mutex_lock, pthread_mutex_unlock, variant,
 };
 use crate::pass_ffi::{FixtureInput, fixture_draw};
 use crate::render::stage::VariantKey;
@@ -195,14 +195,7 @@ impl CountingPass {
 
     fn end(self, error: &mut Error) -> bool {
         // SAFETY: End consumes one pass and releases its result array.
-        unsafe {
-            mfrp_pass_end(
-                self.0.as_ptr(),
-                ptr::null_mut(),
-                error.as_mut_ptr(),
-                error.len(),
-            ) != 0
-        }
+        unsafe { end_pass(self.0.as_ptr(), ptr::null_mut(), error) }
     }
 
     fn check_tiles(self, counted: bool) -> bool {

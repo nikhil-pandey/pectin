@@ -26,19 +26,31 @@ fn xr_scale(value: f64) -> f64 {
     value * 510.0 + 384.0
 }
 
-/// # Safety
-/// Exclusively lend a stationary, initialized mf_job, its CPU-owned command
-/// mappings and a separate writable mf_submit_cl. Retain all buffers through
-/// GPU completion. A failed intermediate job does not write the output.
+/// A render pass owns its submission descriptor until the queue copies it.
+/// The native owner of a pending pass retains the same mf_submit_cl layout.
 #[cfg(not(test))]
-pub unsafe fn finish_compiler_job(
-    job: *mut core::ffi::c_void,
-    commands: *mut core::ffi::c_void,
-    split: bool,
-) -> bool {
-    let job = job.cast::<Job>();
-    // SAFETY: Both pointers denote the distinct records lent by the caller.
-    unsafe { !(split && (*job).failed) && end(job, commands.cast()) }
+#[repr(transparent)]
+pub struct RenderCommands(pub(crate) SubmitCl);
+
+#[cfg(not(test))]
+impl Default for RenderCommands {
+    fn default() -> Self {
+        // SAFETY: SubmitCl consists of integers, integer arrays and a bool.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+#[cfg(not(test))]
+impl RenderCommands {
+    /// # Safety
+    /// Exclusively lend a stationary, initialized mf_job and its CPU-owned
+    /// command mappings. Retain all buffers through GPU completion. A failed
+    /// intermediate job does not write the output.
+    pub unsafe fn finish(&mut self, job: *mut core::ffi::c_void, split: bool) -> bool {
+        let job = job.cast::<Job>();
+        // SAFETY: The caller exclusively lends the job for this encoding.
+        unsafe { !(split && (*job).failed) && end(job, &mut self.0) }
+    }
 }
 
 /// # Safety

@@ -2,15 +2,15 @@
 //! do not have the render-pass barriers under test here.
 use super::*;
 use crate::pass::Texture;
+use crate::pass_ffi::barrier;
 use crate::render::Color;
-use core::ffi::{c_int, c_void};
+use core::ffi::c_void;
 
 type Ptr = *mut c_void;
 
 // SAFETY: Only the active pass owner calls these native operations. The
 // counter is part of the native pass and is inspected between draws.
 unsafe extern "C" {
-    fn mfrp_pass_barrier(pass: Ptr, error: *mut u8, size: usize) -> c_int;
     fn mfrp_debug_pass_barriers(pass: Ptr) -> u32;
 }
 
@@ -104,8 +104,7 @@ pub(super) fn run(run: &mut Run, section: Section<'_>) {
             // synchronous draw and barrier. No CPU mapping is borrowed.
             let result = unsafe {
                 render::encode(&pass, &mut error, |pass, error| {
-                    if !draw.submit(pass, error)
-                        || mfrp_pass_barrier(pass, error.as_mut_ptr(), error.len()) == 0
+                    if !draw.submit(pass, error) || !barrier(pass, error.as_mut_ptr(), error.len())
                     {
                         return false;
                     }
@@ -140,8 +139,8 @@ pub(super) fn run(run: &mut Run, section: Section<'_>) {
                     }
                     // The final barrier has no intervening draw and must
                     // leave the completed job count unchanged.
-                    if mfrp_pass_barrier(pass, error.as_mut_ptr(), error.len()) == 0
-                        || mfrp_pass_barrier(pass, error.as_mut_ptr(), error.len()) == 0
+                    if !barrier(pass, error.as_mut_ptr(), error.len())
+                        || !barrier(pass, error.as_mut_ptr(), error.len())
                     {
                         return false;
                     }
