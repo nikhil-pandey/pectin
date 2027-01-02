@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -5,16 +6,32 @@ SRCS = [
     "src/clock.rs",
     "src/decoder.rs",
     "src/ffi.rs",
+    "src/ffi/hevc.rs",
     "src/lib.rs",
     "src/telemetry.rs",
 ]
 
-rust_static_library(
-    name = "platform-mailbox",
+rust_library(
+    name = "startup",
     srcs = SRCS,
     crate_name = "pectin_platform_mailbox",
     edition = "2024",
+    visibility = ["//crates/kernel-runtime:__pkg__"],
     deps = [
+        "//crates/kernel-iokit:registration",
+        "//crates/platform-firmware",
+        "//crates/platform-mailbox-channel",
+    ],
+)
+
+rust_static_library(
+    name = "platform-mailbox",
+    srcs = SRCS,
+    crate_features = ["native"],
+    crate_name = "pectin_platform_mailbox",
+    edition = "2024",
+    deps = [
+        "//crates/kernel-iokit:registration",
         "//crates/platform-firmware",
         "//crates/platform-mailbox-channel",
     ],
@@ -27,6 +44,7 @@ rust_test(
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = [
+        "//crates/kernel-iokit:registration",
         "//crates/platform-firmware",
         "//crates/platform-mailbox-channel:for_tests",
     ],
@@ -36,6 +54,7 @@ rust_clippy_test(
     name = "clippy",
     targets = [
         ":platform-mailbox",
+        ":startup",
         ":unit",
     ],
 )
@@ -44,6 +63,7 @@ rustfmt_test(
     name = "rustfmt",
     targets = [
         ":platform-mailbox",
+        ":startup",
         ":unit",
     ],
 )

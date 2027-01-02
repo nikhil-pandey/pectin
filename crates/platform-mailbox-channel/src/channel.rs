@@ -1,4 +1,4 @@
-//! The native owner lends one channel for the duration of each synchronous
+//! The startup owner lends one channel for the duration of each synchronous
 //! operation. Only the mailbox lock protects the DMA buffer and late replies.
 
 mod device;

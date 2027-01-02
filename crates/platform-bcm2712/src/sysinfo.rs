@@ -239,8 +239,8 @@ fn product(tree: &Tree, revision: u32, board: &BoardRevision) {
 
 /// # Safety
 /// Run during serialized board discovery with XNU's device registry and
-/// unlocked mailbox channel available. The callback reads the firmware cache.
-pub unsafe fn publish(channel: &Channel, revision: extern "C" fn() -> u32) {
+/// unlocked mailbox channel and its firmware revision cache available.
+pub unsafe fn publish(channel: &Channel) {
     if DONE.load(Ordering::Relaxed) || !channel.ready() {
         return;
     }
@@ -269,7 +269,7 @@ pub unsafe fn publish(channel: &Channel, revision: extern "C" fn() -> u32) {
     // query_telemetry captured the revision before six unlocked reads.
     // Preserve all six requests, including when only the revision is used.
     let ready = channel.ready();
-    let revision = revision();
+    let revision = channel.revision();
     readings(
         |words| matches!(channel.exchange(words), Reply::Received),
         ready,

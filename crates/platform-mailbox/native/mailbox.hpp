@@ -6,8 +6,8 @@ namespace pectin::mbox::clock_policy { struct Range; }
 
 namespace pectin::mbox::property {
 
-extern "C" bool pectin_mailbox_prepare(const Channel *) noexcept;
-extern "C" void pectin_mailbox_interrupts(const Channel *) noexcept;
+extern "C" bool pectin_mailbox_prepare() noexcept;
+extern "C" void pectin_mailbox_interrupts() noexcept;
 
 // A locked sender borrows a ready mailbox whose lock is already held by
 // this thread. An ordinary sender takes the lock separately for each request.
@@ -21,14 +21,6 @@ static_assert(offsetof(Sender, channel) == 0 && offsetof(Sender, locked) == 8);
 static_assert(kClkM2mc == 13 && kClkPixelBvb == 14 && kClkDisp == 16);
 
 static_assert(sizeof(bool) == 1 && alignof(bool) == 1);
-struct DecoderClocks {
-    uint32_t clock, result, initial, enabled, last, initial_rate, last_rate, measured;
-};
-static_assert(sizeof(DecoderClocks) == 32 && alignof(DecoderClocks) == 4);
-static_assert(offsetof(DecoderClocks, clock) == 0 && offsetof(DecoderClocks, result) == 4);
-static_assert(offsetof(DecoderClocks, initial) == 8 && offsetof(DecoderClocks, enabled) == 12);
-static_assert(offsetof(DecoderClocks, last) == 16 && offsetof(DecoderClocks, initial_rate) == 20);
-static_assert(offsetof(DecoderClocks, last_rate) == 24 && offsetof(DecoderClocks, measured) == 28);
 
 struct Startup {
     uint32_t arm, measured, v3d, core, emmc, temperature, maximum, throttled;
@@ -53,10 +45,8 @@ void pectin_mailbox_telemetry(Sender, bool ready, uint32_t revision, uint32_t ar
 bool pectin_mailbox_clock(Sender, uint32_t tag, uint32_t id, uint32_t value,
                           uint32_t skip_turbo, uint32_t *out) noexcept;
 bool pectin_mailbox_temperature(Sender, uint32_t avs, uint32_t *out) noexcept;
-bool pectin_mailbox_thermal_transition(Sender, uint32_t avs, bool *thermal,
+bool pectin_mailbox_thermal_transition(Sender, uint32_t avs,
                                        uint32_t *temperature, bool *hot) noexcept;
-bool pectin_mailbox_decoder_clocks(const Channel *, bool *thermal,
-                                   void (*log)(const DecoderClocks *) noexcept) noexcept;
 bool pectin_mailbox_board_mac(Sender, uint8_t address[6], uint32_t *response) noexcept;
 }
 

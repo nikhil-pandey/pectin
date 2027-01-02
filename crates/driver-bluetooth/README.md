@@ -2,7 +2,7 @@
 
 The [startup path](../kernel-runtime/src/discovery.rs) probes Wi-Fi before enabling Bluetooth. It supplies
 the [Rust service](src/ffi/register.rs) with the release's serial method slots, mailbox channel and native
-accessors for the cached board revision and Ethernet address. Class registration runs synchronously under
+Ethernet address getter. The channel supplies the cached board revision. Class registration runs synchronously under
 the host module's load scope. The 1,048-byte service, serial vtable and rings live for the boot. A separate
 thread runs the [Rust firmware loader](src/ffi/boot.rs) before enabling UART interrupts. It checks the retained
 [HCD property](src/hcd.rs), releases it and maps only the fixed Stage 1 reservation with the

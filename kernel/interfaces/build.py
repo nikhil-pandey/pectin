@@ -898,7 +898,8 @@ KERNEL_IMPORTS = {
 # their Rust APIs, while native callers can still select their other methods.
 STARTUP_OWNERS = (
     "driver-bluetooth", "driver-ethernet", "driver-gpio", "driver-nvram", "driver-power",
-    "driver-rtc", "driver-sensors", "driver-serial", "driver-storage", "driver-wifi", "kernel-keystore", "platform-bcm2712", "platform-rp1",
+    "driver-rtc", "driver-sensors", "driver-serial", "driver-storage", "driver-wifi", "kernel-keystore",
+    "platform-bcm2712", "platform-mailbox", "platform-rp1",
 )
 
 
@@ -962,7 +963,7 @@ def build_rust_objects(
     crates = (
         "driver-audio", "driver-camera", "driver-display", "driver-gpu",
         "driver-nvme", "driver-sdhci",
-        "driver-usb", "kernel-iokit", "kernel-runtime", "platform-mailbox",
+        "driver-usb", "kernel-iokit", "kernel-runtime",
     )
     # The native Wi-Fi and diagnostic builds use different subsets of the ABI.
     # Keep host-only exports out of both. Never select a compiler helper as a root.

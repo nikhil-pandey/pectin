@@ -10,7 +10,7 @@ use crate::transport;
 use core::cell::UnsafeCell;
 use core::ffi::{CStr, c_void};
 use core::mem::offset_of;
-use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use pectin_kernel_iokit::{Mapping, delay_us};
 
 type Object = *mut c_void;
@@ -47,6 +47,7 @@ pub struct Channel {
     ready: AtomicBool,
     hevc_claimed: AtomicBool,
     irq_enabled: AtomicBool,
+    thermal_throttled: AtomicBool,
     lock: UnsafeCell<Object>,
     registers: UnsafeCell<Mapping>,
     dma: UnsafeCell<Mapping>,
@@ -54,12 +55,14 @@ pub struct Channel {
     event: UnsafeCell<u32>,
     owed: UnsafeCell<u32>,
     failures: UnsafeCell<u32>,
+    revision: AtomicU32,
 }
 
 const _: () = {
     assert!(size_of::<Channel>() == 72 && align_of::<Channel>() == 8);
     assert!(offset_of!(Channel, ready) == 0 && offset_of!(Channel, hevc_claimed) == 1);
     assert!(offset_of!(Channel, irq_enabled) == 2 && offset_of!(Channel, lock) == 8);
+    assert!(offset_of!(Channel, thermal_throttled) == 3 && offset_of!(Channel, revision) == 68);
     assert!(offset_of!(Channel, registers) == 16 && offset_of!(Channel, dma) == 32);
     assert!(offset_of!(Channel, irq_lock) == 48 && offset_of!(Channel, event) == 56);
     assert!(offset_of!(Channel, owed) == 60 && offset_of!(Channel, failures) == 64);
@@ -78,6 +81,54 @@ impl Drop for Guard {
 }
 
 impl Channel {
+    /// Initial storage for the one boot-lifetime channel. Only unsafe
+    /// startup can attach the physical mailbox and its DMA arena.
+    pub const fn unprepared() -> Self {
+        Self {
+            ready: AtomicBool::new(false),
+            hevc_claimed: AtomicBool::new(false),
+            irq_enabled: AtomicBool::new(false),
+            thermal_throttled: AtomicBool::new(false),
+            lock: UnsafeCell::new(core::ptr::null_mut()),
+            registers: UnsafeCell::new(Mapping::EMPTY),
+            dma: UnsafeCell::new(Mapping::EMPTY),
+            irq_lock: AtomicPtr::new(core::ptr::null_mut()),
+            event: UnsafeCell::new(0),
+            owed: UnsafeCell::new(0),
+            failures: UnsafeCell::new(0),
+            revision: AtomicU32::new(0),
+        }
+    }
+
+    /// Only serialized board discovery may write through this pointer,
+    /// before any readers can observe the cached revision.
+    pub fn revision_slot(&self) -> *mut u32 {
+        self.revision.as_ptr()
+    }
+
+    pub fn revision(&self) -> u32 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    pub fn thermal_throttled(&self) -> &AtomicBool {
+        &self.thermal_throttled
+    }
+
+    /// Serialize the first claim with generic setters. As in the original
+    /// driver, even a failed clock vote leaves both clocks reserved.
+    pub fn claim_decoder(&self) -> bool {
+        if !self.ready() {
+            return false;
+        }
+        let guard = self.acquire();
+        self.hevc_claimed.store(true, Ordering::Release);
+        !guard.claimed
+    }
+
+    pub fn decoder_claimed(&self) -> bool {
+        self.hevc_claimed.load(Ordering::Acquire)
+    }
+
     pub fn ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
     }
@@ -102,7 +153,7 @@ impl Channel {
     }
 
     fn frame(&self) -> *mut u32 {
-        // SAFETY: The native owner maps the complete, word-aligned 4 KiB
+        // SAFETY: The boot thread maps the complete, word-aligned 4 KiB
         // DMA arena before publication and never remaps it afterward.
         unsafe { (*self.dma.get()).raw().cast() }
     }

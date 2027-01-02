@@ -54,7 +54,6 @@ static mut BOARD: MaybeUninit<Board> = MaybeUninit::uninit();
 
 struct Board {
     channel: &'static Channel,
-    revision: extern "C" fn() -> u32,
     ethernet: unsafe extern "C" fn(*mut u8) -> bool,
 }
 
@@ -259,7 +258,7 @@ unsafe extern "C" fn bring_up(context: Object) {
         }
         let board = ptr::addr_of!(BOARD).read().assume_init();
         let ready = board.channel.ready();
-        let revision = (board.revision)();
+        let revision = board.channel.revision();
         // The previous query_telemetry sampled all six properties even
         // though startup uses only the cached board revision.
         readings(|w| board.exchange(w), ready);
@@ -303,10 +302,9 @@ unsafe extern "C" fn bring_up(context: Object) {
 
 /// # Safety
 /// The one-time discovery path supplies the boot-lifetime channel,
-/// native board callbacks and the selected release's checked slot sequence.
+/// the native Ethernet getter and the selected release's checked slot sequence.
 pub unsafe fn register(
     channel: &'static Channel,
-    revision: extern "C" fn() -> u32,
     ethernet: unsafe extern "C" fn(*mut u8) -> bool,
     slots: &[u32; 16],
 ) -> bool {
@@ -343,11 +341,7 @@ pub unsafe fn register(
         if !install(s, slots) {
             return false;
         }
-        ptr::addr_of_mut!(BOARD).write(MaybeUninit::new(Board {
-            channel,
-            revision,
-            ethernet,
-        }));
+        ptr::addr_of_mut!(BOARD).write(MaybeUninit::new(Board { channel, ethernet }));
         INSTANCE = s.cast();
         kpi_IOCreateThread(bring_up, INSTANCE);
         true

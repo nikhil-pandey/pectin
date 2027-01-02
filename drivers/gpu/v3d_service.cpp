@@ -647,7 +647,7 @@ bool register_service() noexcept {
     sources.service = pectin_gpu_current_service();
     sources.lock = g_client_lock;
     sources.clients = g_client_usage;
-    sources.mailbox = mbox::board_channel();
+    sources.mailbox = &mbox::pectin_mailbox_channel;
     sources.counters = v3d::query_perf_stats;
     sources.scanout = display::scanout_counters;
 #if PECTIN_EL2_DIAGNOSTICS

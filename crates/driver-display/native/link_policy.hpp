@@ -105,7 +105,7 @@ struct Device {
     Engine *engine;
     const Apertures *apertures;
     const hdmi_access::Mutex *mutex;
-    const mbox::property::Channel *(*mailbox)() noexcept;
+    const mbox::property::Channel *mailbox;
 };
 struct Request {
     const mbox::EdidTiming *timing;

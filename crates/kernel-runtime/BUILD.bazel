@@ -36,6 +36,7 @@ rust_static_library(
             "//crates/kernel-iokit:registration",
             "//crates/kernel-keystore:startup",
             "//crates/platform-bcm2712:startup",
+            "//crates/platform-mailbox:startup",
             "//crates/platform-mailbox-channel",
             "//crates/platform-rp1:startup",
         ],

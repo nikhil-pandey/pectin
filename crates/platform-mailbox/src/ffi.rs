@@ -5,24 +5,45 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::sync::atomic::AtomicBool;
 
 use crate::clock::{Range, Rates};
-use crate::decoder::{self, Report};
+use crate::decoder::Report;
 use crate::telemetry::{self, Startup, Telemetry};
 use pectin_platform_mailbox_channel::{Channel, Sender, clock};
+
+mod hevc;
+
+#[repr(transparent)]
+struct Shared(Channel);
+
+// SAFETY: The boot thread publishes the permanent lock and mappings with
+// ready, and the interrupt lock with irq_enabled. It alone writes the board
+// revision before concurrent readers. The IOLock serializes DMA and counters,
+// and all later flag access is atomic. Channel and Sender stay thread-local
+// so a locked sender cannot migrate to a different thread.
+unsafe impl Sync for Shared {}
+
+// SAFETY: The startup archive owns this sole boot-lifetime record. Native
+// clients use the checked layout in platform-mailbox-channel/native/channel.hpp.
+#[unsafe(no_mangle)]
+static pectin_mailbox_channel: Shared = Shared(Channel::unprepared());
+
+pub fn channel() -> &'static Channel {
+    &pectin_mailbox_channel.0
+}
 
 // SAFETY: Native startup serializes the first preparation and retains
 // the same channel and both successful mappings for the entire boot.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_mailbox_prepare(channel: &Channel) -> bool {
+unsafe extern "C" fn pectin_mailbox_prepare() -> bool {
     // SAFETY: The serialized startup caller meets the mapping contract.
-    unsafe { channel.prepare() }
+    unsafe { channel().prepare() }
 }
 
 // SAFETY: The native governor starts on the boot thread after the clock
 // probe. It installs the interrupt only on this permanent channel.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_mailbox_interrupts(channel: &'static Channel) {
+unsafe extern "C" fn pectin_mailbox_interrupts() {
     // SAFETY: Initialization completed before the governor call.
-    unsafe { channel.enable_interrupts() }
+    unsafe { channel().enable_interrupts() }
 }
 
 const _: () = {
@@ -131,42 +152,22 @@ pub unsafe extern "C" fn pectin_mailbox_temperature(
 }
 
 /// # Safety
-/// Supply an unlocked sender, a live aligned thermal byte accessed only
-/// atomically, and two disjoint exclusively writable outputs.
+/// Supply an unlocked sender and two disjoint exclusively writable outputs.
 // SAFETY: Only the watchdog owns both outputs and changes the thermal flag.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_mailbox_thermal_transition(
     sender: Sender<'_>,
     avs: u32,
-    thermal: *mut bool,
     temperature: &mut MaybeUninit<u32>,
     hot: &mut MaybeUninit<bool>,
 ) -> bool {
-    // SAFETY: The watchdog publishes this same byte with release stores.
-    let current = unsafe { AtomicBool::from_ptr(thermal) };
+    let current = channel().thermal_throttled();
     let Some((temp, next)) = telemetry::transition(avs, current, |w| sender.send(w)) else {
         return false;
     };
     temperature.write(temp);
     hot.write(next);
     true
-}
-
-/// # Safety
-/// Supply a ready channel after the decoder's exclusive claim. Hold no
-/// mailbox lock. The thermal flag must be a live aligned byte accessed
-/// atomically. The logger may only read its record until return.
-// SAFETY: Sole mailbox.hpp entry for the decoder's boot-time clock request.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_decoder_clocks(
-    channel: &Channel,
-    thermal: *mut bool,
-    log: extern "C" fn(&Report),
-) -> bool {
-    // SAFETY: The watchdog updates this byte with atomic release stores
-    // and every reader uses the matching acquire operation.
-    let thermal = unsafe { AtomicBool::from_ptr(thermal) };
-    decoder::hold(channel, thermal, |report| log(report))
 }
 
 /// # Safety
@@ -215,7 +216,7 @@ pub extern "C" fn pectin_mailbox_rates(
     rates.writes(hot, governed, arm, v3d)
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: Never unwind through native code. The driver build rejects

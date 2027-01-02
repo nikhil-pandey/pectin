@@ -6,7 +6,6 @@
 #include "../../crates/platform-mailbox/native/mailbox.hpp"
 #include "../../crates/platform-mailbox/native/clock_policy.hpp"
 #include "platform.hpp"
-#include "identity_guard.hpp"
 #include "../../crates/driver-power/native/dvfs_policy.hpp"
 #include "../../crates/driver-power/native/pmic_policy.hpp"
 #include "vma2_kpi.hpp"
@@ -18,11 +17,8 @@ namespace {
 inline constexpr uint32_t kTagGetBoardRev      = 0x00010002u;
 inline constexpr uint32_t kTagGetBoardMac      = 0x00010003u;
 inline constexpr uint32_t kTagGetClockRate     = 0x00030002u;
-inline constexpr uint32_t kTagGetMaxClockRate  = 0x00030004u;
-inline constexpr uint32_t kTagGetTemperature   = 0x00030006u;
 inline constexpr uint32_t kTagGetMinClockRate  = 0x00030007u;
 inline constexpr uint32_t kTagGetMaxTemp       = 0x0003000au;
-inline constexpr uint32_t kTagGetThrottled     = 0x00030046u;
 inline constexpr uint32_t kTagGetClockMeasured = 0x00030047u;
 inline constexpr uint32_t kTagSetClockState    = 0x00038001u;
 inline constexpr uint32_t kTagSetClockRate     = 0x00038002u;
@@ -31,28 +27,19 @@ inline constexpr uint32_t kTagSetClockRate     = 0x00038002u;
 inline constexpr uint32_t kTagGetGencmdResult  = 0x00030080u;
 inline constexpr uint32_t kGencmdMaxString     = 1024u;   /* vcgencmd's MAX_STRING */
 
-// The HEVC decoder and the ISP of the camera share an IOMMU, and the ISP must be
-// idle while the decoder runs. Registers answer only with a running clock and
-// firmware leaves these two on or off depending on the board, so the decoder
-// votes for both itself.
-inline constexpr uint32_t kClkIsp = 7u, kClkHevc = 11u;
-
 struct State {
     bool initialized;
     MmioRegion avs_tmon;
-    uint32_t board_rev;
     clock_policy::Policy clocks; // channel.lock covers a policy change and both firmware calls
     uint32_t arm_ceiling;        // read by governor and diagnostics without the mailbox
     uint32_t core_max_hz;
-    bool thermal_throttled;
     bool arm_governed;
 };
 
 State g{};
 
-constinit property::Channel channel{};
+constexpr auto &channel = pectin_mailbox_channel;
 
-static_assert(kClkIsp == 7 && kClkHevc == 11);
 static_assert(kTagSetClockState == 0x38001 && kTagSetClockRate == 0x38002);
 constexpr property::Sender call_property{&channel, false};
 constexpr property::Sender call_property_locked{&channel, true};
@@ -74,7 +61,7 @@ uint32_t clock_locked(uint32_t hz, uint32_t turbo = 0) noexcept {
 }
 
 bool clock_limited() noexcept {
-    return __atomic_load_n(&g.thermal_throttled, __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&channel.thermal_throttled, __ATOMIC_ACQUIRE);
 }
 
 Rates apply_locked(bool arm, bool v3d, bool read_back) noexcept {
@@ -114,10 +101,10 @@ void thermal_watchdog_thread(void *) {
         if (pm_wdt.valid()) pm_wdt.wr32(kPmWdog, kPmPassword | (wdt_sec << 16));
         uint32_t temp = 0;
         bool hot;
-        if (!property::pectin_mailbox_thermal_transition(call_property, avs_sample(), &g.thermal_throttled,
+        if (!property::pectin_mailbox_thermal_transition(call_property, avs_sample(),
                                                         &temp, &hot)) continue;
         kpi_IOLockLock(channel.lock);
-        __atomic_store_n(&g.thermal_throttled, hot, __ATOMIC_RELEASE);
+        __atomic_store_n(&channel.thermal_throttled, hot, __ATOMIC_RELEASE);
         const Rates cap = g.clocks.limits(hot);
         apply_locked(true, true, false);
         kpi_IOLockUnlock(channel.lock);
@@ -129,7 +116,7 @@ void thermal_watchdog_thread(void *) {
 }  // namespace
 
 bool prepare() noexcept {
-    return property::pectin_mailbox_prepare(&channel);
+    return property::pectin_mailbox_prepare();
 }
 
 bool init() noexcept {
@@ -140,10 +127,10 @@ bool init() noexcept {
     static_assert(kTagGetBoardRev == 0x10002 && kTagGetMinClockRate == 0x30007);
     static_assert(kTagGetMaxTemp == 0x3000a && kTagGetClockMeasured == 0x30047);
     const auto [arm_cur, arm_meas, v3d_cur, core_cur, emmc_cur, temp, max_temp, throttled] =
-        property::pectin_mailbox_probe(call_property, &g.board_rev, &g.clocks.arm, &g.clocks.v3d, &g.core_max_hz);
+        property::pectin_mailbox_probe(call_property, &channel.revision, &g.clocks.arm, &g.clocks.v3d, &g.core_max_hz);
 
     klog("[pectin:mailbox] BCM2712 rev=0x%x temp=%u.%u C (max=%u.%u C) throttled=0x%x\n",
-              g.board_rev, temp / 1000u, (temp % 1000u) / 100u,
+              channel.revision, temp / 1000u, (temp % 1000u) / 100u,
               max_temp / 1000u, (max_temp % 1000u) / 100u, throttled);
     klog("[pectin:mailbox] CLOCKS ARM=%u/%u MHz (meas=%u) V3D=%u/%u MHz CORE=%u/%u MHz EMMC2=%u MHz\n",
               arm_cur / 1000000u, g.clocks.arm.high / 1000000u, arm_meas / 1000000u,
@@ -171,38 +158,6 @@ bool init() noexcept {
 }
 
 bool is_ready() noexcept { return __atomic_load_n(&channel.ready, __ATOMIC_ACQUIRE); }
-uint32_t cached_board_revision() noexcept { return g.board_rev; }
-uint32_t *board_revision_slot() noexcept { return &g.board_rev; }
-
-bool hevc_clocks_owned() noexcept {
-    const bool is_bcm2712 = ((g.board_rev & (1u << 23)) != 0u) && (((g.board_rev >> 12) & 0xfu) == 4u);
-    return is_ready() && is_bcm2712 && __atomic_load_n(&channel.hevc_claimed,__ATOMIC_ACQUIRE);
-}
-bool hevc_clocks_live() noexcept {
-    return hevc_clocks_owned() && !__atomic_load_n(&g.thermal_throttled,__ATOMIC_ACQUIRE);
-}
-bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept {
-    if (!is_ready()) return false;
-    // Serialize ownership with any generic setter already on the mailbox.
-    kpi_IOLockLock(channel.lock);
-    const bool taken=__atomic_load_n(&channel.hevc_claimed, __ATOMIC_RELAXED);
-    __atomic_store_n(&channel.hevc_claimed,true,__ATOMIC_RELEASE);
-    kpi_IOLockUnlock(channel.lock);
-    MmioRegion regs;
-    if (taken || !hevc_clocks_live() || !regs.map(hevc::codec_base,65536u)) return false;
-    static_assert(kTagGetClockRate == 0x30002 && kTagGetMaxClockRate == 0x30004);
-    static_assert(kTagGetTemperature == 0x30006 && kTagGetThrottled == 0x30046);
-    static_assert(kTagGetGencmdResult == 0x30080 && kGencmdMaxString == 1024);
-    const auto report = [](const property::DecoderClocks *r) noexcept {
-        klog("[pectin:hevc] clock %u result=%u state=%u/%u/%u rate=%u/%u hz=%u\n", r->clock, r->result,
-             r->initial, r->enabled, r->last, r->initial_rate, r->last_rate, r->measured);
-    };
-    if (!property::pectin_mailbox_decoder_clocks(&channel, &g.thermal_throttled, report)) return false;
-    version=regs.rd32(hevc::version_offset);
-    mapping=reinterpret_cast<volatile uint32_t *>(regs.raw());
-    return true;
-}
-
 bool set_clock_state(uint32_t clk_id, uint32_t state) noexcept {
     return property::pectin_mailbox_clock(call_property, kTagSetClockState, clk_id, state, 0, nullptr);
 }
@@ -226,7 +181,6 @@ bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept {
     return property::pectin_mailbox_board_mac(call_property, out_mac, tag_response);
 }
 
-const property::Channel *board_channel() noexcept { return &channel; }
 const IoMapping *avs_mapping() noexcept { return &g.avs_tmon.mapping(); }
 
 uint32_t restore_v3d_clock() noexcept {
@@ -238,7 +192,7 @@ uint32_t restore_v3d_clock() noexcept {
 }
 
 void query_telemetry(Telemetry &out) noexcept {
-    property::pectin_mailbox_telemetry(call_property, is_ready(), g.board_rev, g.clocks.arm.high,
+    property::pectin_mailbox_telemetry(call_property, is_ready(), channel.revision, g.clocks.arm.high,
                                        g.clocks.v3d.high, &out);
 }
 
@@ -575,7 +529,7 @@ void cpu_dvfs_thread(void *) {
 }  // namespace
 
 void cpu_dvfs_start() noexcept {
-    if (g.initialized) property::pectin_mailbox_interrupts(&channel);
+    if (g.initialized) property::pectin_mailbox_interrupts();
     uint32_t on = 1u, ms = dv::kDefaultSampleMs, up = dv::kDefaultUpPermille / 10u;
     uint32_t down = dv::kDefaultDownFactor;
     kpi_PE_parse_boot_argn("pi5_dvfs", &on, sizeof(on));
@@ -639,6 +593,6 @@ bool latest_pmic(uint64_t *out_uv, uint64_t *out_ua) noexcept {
 
 namespace pectin::keystore {
 const BoardKeys &init() noexcept {
-    return *pectin_keystore_init(&mbox::channel, &mbox::g.board_rev, eth::get_mac_address);
+    return *pectin_keystore_init(&mbox::channel, &mbox::channel.revision, eth::get_mac_address);
 }
 } // namespace pectin::keystore

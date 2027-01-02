@@ -97,20 +97,20 @@ struct EdidMode {
 bool prepare() noexcept;
 bool init() noexcept;
 bool is_ready() noexcept;
-uint32_t cached_board_revision() noexcept;
-uint32_t *board_revision_slot() noexcept;
 // Switches the HEVC and ISP clocks on, once per start, after the caller has
 // validated the device tree. Then the decoder's version and registers are valid.
-[[nodiscard]] bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept;
-bool hevc_clocks_live() noexcept;
-bool hevc_clocks_owned() noexcept;  // the same without the momentary thermal limit
+extern "C" {
+[[nodiscard]] bool pectin_mailbox_hevc_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept;
+bool pectin_mailbox_hevc_live() noexcept;
+bool pectin_mailbox_hevc_owned() noexcept;  // the same without the momentary thermal limit
+}
 bool set_clock_state(uint32_t clk_id, uint32_t state) noexcept;
 bool get_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_temperature(uint32_t *out_millic) noexcept;
 bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept;
 namespace property { struct Channel; }
-const property::Channel *board_channel() noexcept;
+extern "C" property::Channel pectin_mailbox_channel;
 const IoMapping *avs_mapping() noexcept;
 
 uint32_t restore_v3d_clock() noexcept;

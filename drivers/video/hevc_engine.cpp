@@ -244,9 +244,9 @@ bool start() noexcept {
         (!isp.valid() && !isp.map(0x1000880000ull,0x18u)) || !hw::bus::pectin_hevc_map(kpi_ml_io_map)) return false;
     // Both clocks are requested once per boot. From here every failure is final.
     uint32_t version=0;
-    MUST(mbox::hevc_clocks_hold(version,apb));
+    MUST(mbox::pectin_mailbox_hevc_hold(version,apb));
     MUST(version==0x202u && apb);
-    MUST(mbox::hevc_clocks_live() && peaceful());
+    MUST(mbox::pectin_mailbox_hevc_live() && peaceful());
     // The exact disabled C0 state, so nobody else has ever set up IOMMU2.
     MUST(pectin_hevc_read(Reg::debug)==debug_c0 && pectin_hevc_read(Reg::misc)==misc_c0 && !pectin_hevc_read(Reg::control) && !pectin_hevc_read(Reg::shoot));
     MUST(!pectin_hevc_read(Reg::root) && !pectin_hevc_read(Reg::illegal) && !pectin_hevc_read(Reg::start));
@@ -286,7 +286,7 @@ Ran run(Space &s,const hfe_write (&one)[HFE_PHASE1_WRITES],const hfe_write (&two
     t={0,0,0,0};
     if (__atomic_load_n(&life,__ATOMIC_ACQUIRE)!=running) return Ran::dead;
     // Heat, under-voltage or throttling only refuse this job. A lost clock is final.
-    if (!mbox::hevc_clocks_live() || !fit()) { MUST(mbox::hevc_clocks_owned()); return Ran::refused; }
+    if (!mbox::pectin_mailbox_hevc_live() || !fit()) { MUST(mbox::pectin_mailbox_hevc_owned()); return Ran::refused; }
     MUST(peaceful() && translating());
     MUST(select(s));
     MUST(read_apb(60)==0x202u);
@@ -298,11 +298,11 @@ Ran run(Space &s,const hfe_write (&one)[HFE_PHASE1_WRITES],const hfe_write (&two
     MUST(peaceful() && translating() && clean());
     // The vendor driver treats this as a failed picture on a healthy decoder.
     if (line.consumed!=commands) return Ran::stream;
-    if (!mbox::hevc_clocks_live()) { MUST(mbox::hevc_clocks_owned()); return Ran::refused; }
+    if (!mbox::pectin_mailbox_hevc_live()) { MUST(mbox::pectin_mailbox_hevc_owned()); return Ran::refused; }
     MUST(phase(two,HFE_PHASE2_WRITES,0x54u));
     t.rebuild=micros(line.began,line.ended);
     t.total=micros(began,line.ended);
-    MUST(mbox::hevc_clocks_owned() && peaceful() && translating() && clean());
+    MUST(mbox::pectin_mailbox_hevc_owned() && peaceful() && translating() && clean());
     return Ran::done;
 }
 #undef MUST

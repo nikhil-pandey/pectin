@@ -10,8 +10,10 @@ extern crate std;
 mod clock;
 mod decoder;
 mod ffi;
-use pectin_platform_mailbox_channel::property;
 mod telemetry;
+
+pub use ffi::channel;
+use pectin_platform_mailbox_channel::property;
 
 #[cfg(test)]
 mod tests;

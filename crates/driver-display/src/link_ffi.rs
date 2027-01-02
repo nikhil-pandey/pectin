@@ -26,7 +26,7 @@ pub struct Device {
     engine: *mut Engine,
     apertures: &'static Apertures,
     mutex: &'static LifetimeMutex,
-    mailbox: extern "C" fn() -> &'static Mailbox,
+    mailbox: &'static Mailbox,
 }
 
 impl Device {
@@ -273,7 +273,7 @@ pub unsafe extern "C" fn pectin_display_program(
     notify: Option<&Notification>,
 ) -> bool {
     device.locked(|engine| {
-        let mailbox = (device.mailbox)();
+        let mailbox = device.mailbox;
         let first_io = Phy::new(device, primary);
         let peer_io = second.as_ref().and_then(|_| Phy::new(device, primary ^ 1));
         transaction::program(

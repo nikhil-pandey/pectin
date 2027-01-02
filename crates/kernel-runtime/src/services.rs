@@ -12,7 +12,8 @@ pub(super) use pectin_driver_storage::startup::{
     initialize as boot, publish_boot_uuid as uuid, root_resolved as resolved,
 };
 use pectin_kernel_iokit::Mapping;
-use pectin_platform_mailbox_channel::{Channel, Mailbox, Reply, readings};
+use pectin_platform_mailbox::channel;
+use pectin_platform_mailbox_channel::{Mailbox, Reply, readings};
 
 pub(super) use pectin_kernel_iokit::log_words as log;
 
@@ -54,16 +55,8 @@ unsafe extern "C" {
     pub(super) fn camera() -> bool;
     #[link_name = "_ZN6pectin3led8hardwareE"]
     static mut HARDWARE: LedHardware;
-    #[link_name = "_ZN6pectin4mbox8is_readyEv"]
-    fn ready() -> bool;
-    #[link_name = "_ZN6pectin4mbox13board_channelEv"]
-    fn channel() -> &'static Channel;
     #[link_name = "_ZN6pectin4mbox11avs_mappingEv"]
     fn avs() -> &'static Mapping;
-    #[link_name = "_ZN6pectin4mbox21cached_board_revisionEv"]
-    safe fn revision() -> u32;
-    #[link_name = "_ZN6pectin4mbox19board_revision_slotEv"]
-    fn revision_slot() -> *mut u32;
     #[link_name = "_ZN6pectin3eth15get_mac_addressEPh"]
     fn address(output: *mut u8) -> bool;
     static pectin_ethernet_hooks: EthernetHooks;
@@ -170,7 +163,7 @@ pub(super) unsafe fn keys() {
     // SAFETY: This is the initial, serialized acquisition. AES and journal
     // readers reach the same cache only after this operation has returned.
     unsafe {
-        pectin_kernel_keystore::init(channel(), revision_slot(), address, log);
+        pectin_kernel_keystore::init(channel(), channel().revision_slot(), address, log);
     }
 }
 
@@ -187,7 +180,7 @@ pub(super) unsafe fn store() {
 pub(super) unsafe fn board() {
     // SAFETY: Serialized discovery has prepared the permanent mailbox.
     // Publication checks readiness before reading or modifying the registry.
-    unsafe { pectin_platform_bcm2712::publish(channel(), revision) }
+    unsafe { pectin_platform_bcm2712::publish(channel()) }
 }
 
 pub(super) unsafe fn led() {
@@ -220,7 +213,8 @@ pub(super) unsafe fn rtc() -> bool {
     // SAFETY: The board channel is permanent. The optional charge is
     // consumed synchronously and the linker checks the IORTC slots.
     unsafe {
-        let channel = if ready() { Some(channel()) } else { None };
+        let channel = channel();
+        let channel = channel.ready().then_some(channel);
         let setting = channel.and_then(|_| charge());
         pectin_driver_rtc::register(channel, setting, &pectin_startup_rtc)
     }
@@ -256,10 +250,9 @@ pub(super) unsafe fn wifi() {
         return;
     }
 
-    // SAFETY: Root discovery has initialized the permanent board channel.
-    let channel = unsafe { channel() };
+    let channel = channel();
     let ready = channel.ready();
-    let revision = revision();
+    let revision = channel.revision();
     // query_telemetry sampled all six properties before checking the model.
     readings(
         |words| matches!(channel.exchange(words), Reply::Received),
@@ -277,9 +270,7 @@ pub(super) unsafe fn wifi() {
 }
 
 pub(super) unsafe fn bluetooth() -> bool {
-    // SAFETY: WLAN probing finished. The shared channel and callbacks
+    // SAFETY: WLAN probing finished. The shared channel and MAC getter
     // are permanent and the linker validates the selected UART slots.
-    unsafe {
-        pectin_driver_bluetooth::register(channel(), revision, address, &pectin_startup_serial)
-    }
+    unsafe { pectin_driver_bluetooth::register(channel(), address, &pectin_startup_serial) }
 }

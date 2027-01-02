@@ -1,4 +1,6 @@
-//! The HEVC decoder claims both clocks once per boot. A failed vote leaves
+//! HEVC and the camera ISP share an IOMMU. The ISP must be idle during
+//! decode, but both clocks must run for register reads. Firmware can leave
+//! either clock off. The decoder claims both once per boot. A failed vote leaves
 //! the claim in place. Never retry or turn either clock off here.
 #![forbid(unsafe_code)]
 
@@ -18,6 +20,16 @@ const SET_RATE: u32 = 0x38002;
 const REPLY: u32 = 0x8000_0000;
 const ONE_WORD: u32 = REPLY | 4;
 const TWO_WORDS: u32 = REPLY | 8;
+
+pub(crate) fn owned(channel: &Channel) -> bool {
+    let revision = channel.revision();
+    let bcm2712 = revision & (1 << 23) != 0 && ((revision >> 12) & 15) == 4;
+    channel.ready() && bcm2712 && channel.decoder_claimed()
+}
+
+pub(crate) fn live(channel: &Channel) -> bool {
+    owned(channel) && !channel.thermal_throttled().load(Acquire)
+}
 
 // Preserve the result numbers and partial observations in the native log.
 #[repr(u32)]

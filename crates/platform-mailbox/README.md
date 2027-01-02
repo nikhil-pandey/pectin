@@ -5,7 +5,9 @@
 and [clock policy](src/clock.rs)
 serve the [native mailbox adapter](../../platform/bcm2712/vc_mailbox.cpp). Single tags, framebuffer negotiation,
 display selection and caller-built frames use the same [Rust property channel](../platform-mailbox-channel/README.md)
-as the RTC driver. The native caller passes a channel and specifies whether this thread already owns its lock.
+as the RTC driver. The [startup archive](../kernel-runtime/README.md) contains the sole [channel](src/ffi.rs).
+The native caller passes that channel and specifies whether this thread already owns its lock. The standalone
+archive remains available for independent builds.
 
 Display count and ID queries require a complete reply with exactly one payload word. Clock and EDID replies
 have separate length and identity rules. Ordinary single tags and framebuffer attempts still expose partial
@@ -26,11 +28,15 @@ the mailbox lock. The [clock request](../platform-mailbox-channel/src/clock.rs) 
 calls. It checks display
 clock identities and replies before returning an acknowledged rate to the caller.
 
-The [decoder clock request](src/decoder.rs) runs after the native owner claims both clocks and maps
-the registers. It checks health, requests the maximum HEVC rate and keeps the ISP at its initial rate.
+The [decoder handoff](src/ffi/hevc.rs) replaces the HEVC path in `vc_mailbox.cpp` and the APB constants in
+`identity_guard.hpp` at `0e48919d`. It claims both clocks under the mailbox lock before checking the board and
+thermal state and mapping the registers. The [clock request](src/decoder.rs) checks health, requests the
+maximum HEVC rate and keeps the ISP at its initial rate.
 Each clock must report an enabled state and a nonzero measured frequency before the final state and
-thermal checks. The native logger receives partial observations even on failure. The claim remains in
-place for this boot. Clock changes and thermal transitions still need verification on the Pi.
+thermal checks. Only then does Rust read the version word and hand the mapping to the
+[native engine](../../drivers/video/hevc_engine.cpp), which still checks ISP inactivity. The logger receives
+partial observations even on failure. The claim remains in place for this boot. Clock changes and thermal
+transitions still need verification on the Pi.
 
 The [Rust workloads](src/tests.rs) exercise the same fixed encoders, firmware reply checks, clock requests and
 temperature transitions used by the driver. They replace the [mailbox and display property fixtures at
