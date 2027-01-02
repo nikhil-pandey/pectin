@@ -43,6 +43,20 @@ struct Light;
 struct DisplayTint;
 struct Displays;
 struct Again;
+enum class Wait : uint32_t { found, closed, interrupted };
+struct WaitCallbacks {
+    bool (*owned)(void *) noexcept;
+    bool (*on)(uint32_t) noexcept;
+    uint64_t (*activity)(uint32_t, uint32_t *) noexcept;
+    uint64_t (*now)() noexcept;
+    bool (*sleep)(bool) noexcept;
+};
+static_assert(sizeof(Wait) == 4 && alignof(Wait) == 4);
+static_assert(uint32_t(Wait::found) == 0 && uint32_t(Wait::closed) == 1 && uint32_t(Wait::interrupted) == 2);
+static_assert(sizeof(WaitCallbacks) == 40 && alignof(WaitCallbacks) == 8);
+static_assert(offsetof(WaitCallbacks, owned) == 0 && offsetof(WaitCallbacks, on) == 8);
+static_assert(offsetof(WaitCallbacks, activity) == 16 && offsetof(WaitCallbacks, now) == 24);
+static_assert(offsetof(WaitCallbacks, sleep) == 32);
 }
 
 struct RowAccess {
@@ -94,7 +108,6 @@ void pectin_scanout_complete(SwapReceipts *receipts, uint32_t ticket) noexcept;
 bool pectin_scanout_ready(const SwapReceipts *receipts, uint64_t ticket, uint64_t mode) noexcept;
 uint32_t pectin_scanout_open(AwaitedSwaps *swaps, uint32_t surface) noexcept;
 bool pectin_scanout_defer(AwaitedSwaps *swaps, uint32_t surface, uint32_t display) noexcept;
-bool pectin_scanout_drawing(const AwaitedSwaps *swaps, uint32_t surface) noexcept;
 uint32_t pectin_scanout_displays(const AwaitedSwaps *swaps, uint32_t surface) noexcept;
 bool pectin_scanout_waiting(const AwaitedSwaps *swaps, uint32_t ticket) noexcept;
 bool pectin_scanout_close(AwaitedSwaps *swaps, uint32_t ticket, uint32_t *displays) noexcept;
@@ -118,7 +131,9 @@ void pectin_scanout_drawn(tint::Displays *displays, uint32_t surface) noexcept;
 bool pectin_scanout_may_draw_again(const tint::DisplayTint *display, const AwaitedSwaps *swaps,
                                    uint32_t surface) noexcept;
 bool pectin_scanout_waiting_for_job(uint32_t state, uint64_t sequence, const uint64_t *waited) noexcept;
-uint32_t pectin_scanout_candidate(const tint::DisplayTint *display, uint32_t given_up, uint64_t now) noexcept;
+tint::Wait pectin_scanout_tint_wait(const tint::Displays *displays, const AwaitedSwaps *swaps,
+                                   const uint32_t (*given_up)[2], uint32_t *which, void *task,
+                                   const tint::WaitCallbacks *callbacks) noexcept;
 bool pectin_scanout_free(uint32_t state, uint64_t age) noexcept;
 bool pectin_scanout_waits(const tint::Again *again, uint32_t state, uint64_t age) noexcept;
 void pectin_scanout_swap(tint::Again *again, uint32_t surface, uint32_t own) noexcept;

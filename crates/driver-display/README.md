@@ -35,6 +35,11 @@ and `drivers/display/sampling_grid.hpp` at that revision.
 The [native fixture](../../tests/drivers/scanout_host_test.cpp) checks wire offsets, input lengths, null buffers,
 unchanged outputs on rejection, volatile cursor uploads, framebuffer writes, atomic counters and wait callbacks.
 
+The [redraw cases](src/scanout/tests.rs) from `tests/drivers/scanout_host_test.cpp` at `3a0fe65a` check the
+10 ms grace period, mirrored display selection, a six-wake redraw, client closure and interrupted sleep.
+The [native callbacks](../../drivers/display/display_bcm2712.cpp) sample display activity and sleep with the
+swaps lock. Rust borrows the display and swap records only while polling under that lock.
+
 The [text console](src/scanout.rs) releases and reacquires XNU's screen when a verbose boot moves to another
 framebuffer. The first desktop presentation releases it once. The [console case](src/scanout/tests.rs) preserves
 the 240, 320 and 135-column screen changes from `tests/drivers/scanout_host_test.cpp` at `11c64203`.

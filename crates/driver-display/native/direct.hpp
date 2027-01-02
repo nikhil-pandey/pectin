@@ -51,8 +51,8 @@ extern "C" bool pectin_scanout_direct(const uint64_t *, uint32_t, uint32_t, Dire
 extern "C" void pectin_scanout_tint_reply(const tint::Colors *, uint32_t, uint32_t, uint64_t *) noexcept;
 extern "C" void pectin_scanout_direct_reply(const ScanoutBuffer *, bool, uint32_t, uint32_t, uint64_t *) noexcept;
 
-// The validated request is a copy. No Rust borrow spans a wait, display
-// operation or mapping, and only the native service handles task references.
+// The validated request is a copy. Rust releases all borrows of shared display
+// and swap records before sleeping. The native service owns task references.
 inline IOReturn dispatch_direct(const DirectCommand &cmd, task_t task, uintptr_t owner,
                                IOExternalMethodArguments &args) noexcept {
     using Action = DirectAction;

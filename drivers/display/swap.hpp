@@ -130,10 +130,6 @@ struct AwaitedSwaps {
         return pectin_scanout_defer(this, surface, display);
     }
 
-    bool drawing(uint32_t surface) const noexcept {
-        return pectin_scanout_drawing(this, surface);
-    }
-
     // The displays whose swap waits for the oldest picture of a surface, which is drawn next.
     uint32_t displays(uint32_t surface) const noexcept {
         return pectin_scanout_displays(this, surface);

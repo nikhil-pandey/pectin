@@ -100,7 +100,6 @@ struct DisplayTint {
 // matrix with its contrast and inversion. Displays with the same ones share it, as a mirrored picture is converted once.
 // 0 changes nothing.
 struct Displays {
-    static constexpr uint32_t none = 2;
     enum Source { night_shift, filter, contrast, inversion, gone };
 
     DisplayTint display[2];
@@ -130,20 +129,6 @@ struct Displays {
     void drawn(uint32_t surface) noexcept {
         pectin_scanout_drawn(this, surface);
     }
-
-    // The next display to draw again. `soon`: one that has to wait for macOS. One that is off waits for the event that
-    // turns it on. A caller that could not draw a display after some change passes that as `given_up`.
-    template<class On, class Busy>
-    uint32_t next(const uint32_t (&given_up)[2], uint64_t now, bool &soon, On on, Busy busy) const noexcept {
-        soon = false;
-        for (uint32_t i = 0; i < 2; ++i) {
-            const auto candidate = pectin_scanout_candidate(&display[i], given_up[i], now);
-            if (!candidate || !on(i)) continue;
-            if (candidate == 2 && !busy(i)) return i;
-            soon = true;
-        }
-        return none;
-    }
 };
 
 // May the back buffer be taken for that? Never from a picture that macOS draws or has prepared.
@@ -164,21 +149,6 @@ struct Again {
     void swap(uint32_t surface, uint32_t own) noexcept { pectin_scanout_swap(this, surface, own); }
     uint32_t end() noexcept { return pectin_scanout_end(this); }
 };
-
-enum class Wait { found, closed, interrupted };
-
-// The caller holds the lock that sleep() gives up. sleep(soon) returns false if the thread was interrupted.
-template<class Owned, class On, class Busy, class Now, class Sleep>
-Wait wait(const Displays &displays, const uint32_t (&given_up)[2], uint32_t &which, Owned owned, On on, Busy busy,
-          Now now, Sleep sleep) noexcept {
-    for (;;) {
-        if (!owned()) return Wait::closed;
-        bool soon;
-        which = displays.next(given_up, now(), soon, on, busy);
-        if (which != Displays::none) return Wait::found;
-        if (!sleep(soon)) return Wait::interrupted;
-    }
-}
 
 static_assert(sizeof(Matrix) == 72 && alignof(Matrix) == 8 && alignof(Filter) == 8);
 static_assert(sizeof(Colors) == 80 && alignof(Colors) == 8);

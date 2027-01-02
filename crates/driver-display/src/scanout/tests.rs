@@ -199,18 +199,19 @@ fn receipts() {
     assert_eq!(overlap.accepted, 2);
 }
 
+const EMPTY_SWAPS: Awaited = Awaited {
+    pictures: [Picture {
+        ticket: 0,
+        surface: 0,
+        displays: 0,
+    }; 8],
+    count: 0,
+    issued: 0,
+};
+
 #[test]
 fn awaited_swaps() {
-    const EMPTY: Awaited = Awaited {
-        pictures: [Picture {
-            ticket: 0,
-            surface: 0,
-            displays: 0,
-        }; 8],
-        count: 0,
-        issued: 0,
-    };
-    let mut swaps = EMPTY;
+    let mut swaps = EMPTY_SWAPS;
     assert_eq!(swaps.open(0), 0);
     assert!(!swaps.defer(7, 0));
     assert_eq!(swaps.close(1), None);
@@ -242,7 +243,7 @@ fn awaited_swaps() {
     assert_eq!(swaps.open(5), 1);
 
     // Each display remembers its own swap, even when the surface is mirrored.
-    let mut two = EMPTY;
+    let mut two = EMPTY_SWAPS;
     let one = two.open(3);
     let other = two.open(4);
     let mirrored = two.open(5);
@@ -317,8 +318,7 @@ fn surface_displays() {
     }
 }
 
-#[test]
-fn display_tint() {
+fn displays() -> super::Displays {
     use super::{Colors, Display, Displays, Matrix};
 
     let fresh = || Display {
@@ -331,14 +331,145 @@ fn display_tint() {
         change: 0,
         since: 0,
     };
+    Displays {
+        display: [fresh(), fresh()],
+        issued: 0,
+    }
+}
+
+// Paired redraw cases in tests/drivers/scanout_host_test.cpp at 3a0fe65a.
+#[test]
+fn display_redraws() {
+    use super::{Displays, Matrix, TintWait, wait_for_tint};
+    use core::cell::{Cell, RefCell};
+
+    let shade = |blue| {
+        let mut matrix = Matrix::IDENTITY;
+        matrix.m[8] = blue;
+        matrix
+    };
+    // Only Night Shift changes. The filter is identity, contrast and inversion are off.
+    let set_matrix =
+        |pair: &mut Displays, i, matrix: &Matrix, now| pair.give_matrix(i, 0, matrix, 0, now);
+    let any = [u32::MAX; 2];
+    let on = |_| true;
+    let idle = |_| (0, 0);
+    let swaps = EMPTY_SWAPS;
+    let next = |pair: &Displays, now| pair.next(&swaps, &any, now, on, idle);
+
+    let mut pair = displays();
+    assert!(!set_matrix(&mut pair, 0, &Matrix::IDENTITY, 0));
+    assert_eq!(next(&pair, 1_000_000), (2, false));
+    pair.display[0].show(7, 0, 0);
+    assert!(set_matrix(&mut pair, 0, &shade(10), 1000));
+    assert!(!set_matrix(&mut pair, 0, &shade(10), 2000));
+    // Give macOS time to draw with the new matrix.
+    assert_eq!(next(&pair, 10_999), (2, true));
+    assert_eq!(next(&pair, 11_000).0, 0);
+    pair.display[0].show(8, pair.display[0].id, 5000);
+    assert_eq!(next(&pair, 1_000_000), (2, false));
+
+    // A slow driver gets only the newest matrix. A change during drawing needs another redraw.
+    for step in 20..30 {
+        assert!(set_matrix(&mut pair, 0, &shade(step), 1_000_000));
+    }
+    assert_eq!(next(&pair, 2_000_000).0, 0);
+    let drawn = pair.display[0].id;
+    assert!(set_matrix(&mut pair, 0, &shade(30), 2_000_000));
+    pair.display[0].show(8, drawn, 2_000_100);
+    assert_eq!(next(&pair, 2_100_000).0, 0);
+    pair.display[0].show(8, pair.display[0].id, 2_100_100);
+    assert_eq!(next(&pair, 3_000_000).0, 2);
+
+    // A failed redraw applies only to this change, even if the next one restores the identity.
+    assert!(set_matrix(&mut pair, 0, &Matrix::IDENTITY, 3_000_000));
+    assert_eq!(pair.display[0].id, 0);
+    assert_eq!(next(&pair, 4_000_000).0, 0);
+    let gave_up = [pair.display[0].change, u32::MAX];
+    assert_eq!(pair.next(&swaps, &gave_up, 4_000_000, on, idle), (2, false));
+    set_matrix(&mut pair, 0, &shade(2), 4_000_000);
+    pair.display[0].show(8, pair.display[0].id, 4_000_000);
+    set_matrix(&mut pair, 0, &Matrix::IDENTITY, 4_000_000);
+    assert_eq!(pair.next(&swaps, &gave_up, 4_100_000, on, idle).0, 0);
+
+    // Mirrored displays share the matrix identifier until one changes.
+    let mut pair = displays();
+    pair.display[0].show(1, 0, 0);
+    pair.display[1].show(2, 0, 0);
+    set_matrix(&mut pair, 0, &shade(5), 0);
+    set_matrix(&mut pair, 1, &shade(5), 0);
+    assert_ne!(pair.display[0].id, 0);
+    assert_eq!(pair.display[0].id, pair.display[1].id);
+    set_matrix(&mut pair, 1, &shade(6), 0);
+    assert_ne!(pair.display[0].id, pair.display[1].id);
+    let busy = |i| (u32::from(i == 0), 0);
+    assert_eq!(pair.next(&swaps, &any, 100_000, on, busy), (1, true));
+    assert_eq!(
+        pair.next(&swaps, &any, 100_000, |i| i == 1, idle),
+        (1, false)
+    );
+    pair.display[1].show(2, pair.display[1].id, 100_000);
+    assert_eq!(next(&pair, 100_000).0, 0);
+    assert_eq!(
+        pair.next(&swaps, &any, 100_000, |_| false, idle),
+        (2, false)
+    );
+
+    // During sleep macOS may change the matrix, start drawing or close the client.
+    let pair = RefCell::new(displays());
+    pair.borrow_mut().display[0].show(3, 0, 0);
+    let now = Cell::new(1000);
+    let owner = Cell::new(true);
+    let drawing = Cell::new(false);
+    let mut which = 0;
+    let mut sleeps = 0;
+    let owned = || owner.get();
+    let poll = || {
+        pair.borrow().next(&swaps, &any, now.get(), on, |_| {
+            (u32::from(drawing.get()), 0)
+        })
+    };
+    let result = wait_for_tint(&mut which, owned, poll, |timer| {
+        now.set(now.get() + 4000);
+        sleeps += 1;
+        if sleeps == 1 {
+            assert!(!timer);
+            set_matrix(&mut pair.borrow_mut(), 0, &shade(1), now.get());
+            drawing.set(true);
+        } else {
+            assert!(timer);
+        }
+        if sleeps == 6 {
+            drawing.set(false);
+        }
+        true
+    });
+    assert_eq!(result, TintWait::Found);
+    assert_eq!(which, 0);
+    assert_eq!(sleeps, 6);
+    let id = pair.borrow().display[0].id;
+    pair.borrow_mut().display[0].show(3, id, now.get());
+    let result = wait_for_tint(&mut which, owned, poll, |timer| {
+        assert!(!timer);
+        owner.set(false);
+        true
+    });
+    assert_eq!(result, TintWait::Closed);
+    owner.set(true);
+    assert_eq!(
+        wait_for_tint(&mut which, owned, poll, |_| false),
+        TintWait::Interrupted
+    );
+}
+
+#[test]
+fn display_tint() {
+    use super::{Colors, Matrix};
+
     let shade = |blue| {
         let mut colors = Colors::DEFAULT;
         colors.matrix.m[8] = blue;
         colors
-    };
-    let displays = || Displays {
-        display: [fresh(), fresh()],
-        issued: 0,
     };
     let mut pair = displays();
     let any = u32::MAX;

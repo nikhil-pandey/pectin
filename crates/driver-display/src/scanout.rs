@@ -1330,7 +1330,67 @@ pub struct Displays {
     pub issued: u32,
 }
 
+// Paired-display redraws from drivers/display/tint.hpp at 3a0fe65a.
+const NO_DISPLAY: u32 = 2;
+
+#[derive(Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum TintWait {
+    Found,
+    Closed,
+    Interrupted,
+}
+
+pub fn wait_for_tint(
+    which: &mut u32,
+    mut owned: impl FnMut() -> bool,
+    mut poll: impl FnMut() -> (u32, bool),
+    mut sleep: impl FnMut(bool) -> bool,
+) -> TintWait {
+    loop {
+        if !owned() {
+            return TintWait::Closed;
+        }
+        let (display, soon) = poll();
+        *which = display;
+        if display != NO_DISPLAY {
+            return TintWait::Found;
+        }
+        if !sleep(soon) {
+            return TintWait::Interrupted;
+        }
+    }
+}
+
 impl Displays {
+    // A powered-off display waits for an event. A powered display blocked
+    // by macOS needs a timer, even if the other display can redraw now.
+    pub fn next(
+        &self,
+        swaps: &Awaited,
+        given_up: &[u32; 2],
+        now: u64,
+        mut on: impl FnMut(u32) -> bool,
+        mut activity: impl FnMut(u32) -> (u32, u64),
+    ) -> (u32, bool) {
+        let mut soon = false;
+        for (i, (display, &change)) in self.display.iter().zip(given_up).enumerate() {
+            let which = i as u32;
+            let candidate = display.candidate(change, now);
+            if candidate == 0 || !on(which) {
+                continue;
+            }
+            if candidate == 2 && swaps.displays(display.surface).is_none() {
+                let (state, age) = activity(which);
+                if free(state, age) {
+                    return (which, soon);
+                }
+            }
+            soon = true;
+        }
+        (NO_DISPLAY, soon)
+    }
+
     fn changed(&mut self, which: u32, now: u64) {
         let [a, b] = &mut self.display;
         let (d, other) = if which == 0 { (a, b) } else { (b, a) };

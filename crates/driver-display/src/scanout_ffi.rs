@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Synchronous calls from native/scanout_policy.hpp. Native ownership and
-//! locking extend across each call. No mapping or state borrow is retained.
+//! Synchronous calls from native/scanout_policy.hpp. Native code owns the
+//! locks. No mapping or shared state borrow survives a sleep or return.
 #![allow(
     unsafe_code,
     reason = "C linkage, console requests and scoped IOSurface row access"
@@ -545,14 +545,6 @@ pub unsafe extern "C" fn pectin_scanout_defer(
 
 /// # Safety
 /// Supply initialized immutable state for the call.
-// SAFETY: The caller holds the swap lock while querying pictures.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_drawing(swaps: &Awaited, surface: u32) -> bool {
-    swaps.displays(surface).is_some()
-}
-
-/// # Safety
-/// Supply initialized immutable state for the call.
 // SAFETY: The caller holds the swap lock while reading display masks.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_displays(swaps: &Awaited, surface: u32) -> u32 {
@@ -757,16 +749,68 @@ pub unsafe extern "C" fn pectin_scanout_waiting_for_job(
     scanout::waiting_for_job(state, sequence, waited.copied())
 }
 
+#[repr(C)]
+pub struct TintCallbacks {
+    owned: unsafe extern "C" fn(*mut c_void) -> bool,
+    on: unsafe extern "C" fn(u32) -> bool,
+    activity: unsafe extern "C" fn(u32, &mut u32) -> u64,
+    now: unsafe extern "C" fn() -> u64,
+    sleep: unsafe extern "C" fn(bool) -> bool,
+}
+
+const _: () = {
+    assert!(size_of::<TintWait>() == 4 && align_of::<TintWait>() == 4);
+    assert!(TintWait::Found as u32 == 0 && TintWait::Closed as u32 == 1);
+    assert!(TintWait::Interrupted as u32 == 2);
+    assert!(size_of::<TintCallbacks>() == 40 && align_of::<TintCallbacks>() == 8);
+    assert!(offset_of!(TintCallbacks, owned) == 0 && offset_of!(TintCallbacks, on) == 8);
+    assert!(offset_of!(TintCallbacks, activity) == 16 && offset_of!(TintCallbacks, now) == 24);
+    assert!(offset_of!(TintCallbacks, sleep) == 32);
+};
+
 /// # Safety
-/// Supply initialized immutable state for the call.
-// SAFETY: The borrow ends before any power, busy or sleep callback.
+/// Hold the swap lock. Keep both global records initialized and at fixed
+/// addresses. Only sleep may release the lock, and must reacquire it before
+/// returning. Supply synchronous, non-throwing callbacks and distinct local
+/// input and output records that stay private across the wait.
+// SAFETY: tint_wait supplies its task and the two native globals under g_swaps_lock.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_candidate(
-    display: &Display,
-    given_up: u32,
-    now: u64,
-) -> u32 {
-    display.candidate(given_up, now)
+pub unsafe extern "C" fn pectin_scanout_tint_wait(
+    displays: *const Displays,
+    swaps: *const Awaited,
+    given_up: &[u32; 2],
+    which: &mut u32,
+    task: *mut c_void,
+    callbacks: &TintCallbacks,
+) -> TintWait {
+    wait_for_tint(
+        which,
+        // SAFETY: The callback only compares the task with the current owner.
+        || unsafe { (callbacks.owned)(task) },
+        || {
+            // SAFETY: The monotonic clock is callable under the swap lock.
+            let now = unsafe { (callbacks.now)() };
+            // SAFETY: The caller owns the lock for this poll. Both references
+            // end here before sleep lets another thread modify the records.
+            let (displays, swaps) = unsafe { (&*displays, &*swaps) };
+            displays.next(
+                swaps,
+                given_up,
+                now,
+                // SAFETY: Only indices of the two displays can reach this callback.
+                |i| unsafe { (callbacks.on)(i) },
+                |i| {
+                    let mut state = 0;
+                    // SAFETY: The native callback samples one valid display
+                    // and fills the local state without retaining its address.
+                    let age = unsafe { (callbacks.activity)(i, &mut state) };
+                    (state, age)
+                },
+            )
+        },
+        // SAFETY: No reference to either shared record survives into sleep.
+        |soon| unsafe { (callbacks.sleep)(soon) },
+    )
 }
 
 // SAFETY: Only the direct state and its age are passed.

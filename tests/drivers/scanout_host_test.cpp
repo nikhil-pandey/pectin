@@ -224,88 +224,8 @@ static void color_buffers() {
     assert(shown == 0xffffffbc);
 }
 
-static void display_tints() {
-    using namespace pectin::display::tint;
-    const auto shade = [](int64_t blue) { auto m = Matrix::identity(); m.m[8] = blue; return m; };
-    // These redraw cases start with an identity filter and no contrast or inversion.
-    const auto set_matrix = [](Displays &d, uint32_t which, const Matrix &matrix, uint64_t now) {
-        return d.give(which, Displays::night_shift, matrix, 0, now);
-    };
-    constexpr uint32_t any[2] = {~0u, ~0u};
-    const auto on = [](uint32_t) { return true; };
-    const auto idle = [](uint32_t) { return false; };
-    bool soon;
-    {
-        Displays d;
-        assert(!set_matrix(d, 0, Matrix::identity(), 0) && d.next(any, 1000000, soon, on, idle) == Displays::none && !soon);
-        d.show(0, 7, 0, 0);
-        assert(set_matrix(d, 0, shade(10), 1000) && !set_matrix(d, 0, shade(10), 2000));
-        // macOS gets a moment to draw by itself. Its picture then has the new matrix, and nothing is left to do.
-        assert(d.next(any, 1000 + 10000 - 1, soon, on, idle) == Displays::none && soon);
-        assert(d.next(any, 1000 + 10000, soon, on, idle) == 0);
-        d.show(0, 8, d.display[0].id, 5000);
-        assert(d.next(any, 1000000, soon, on, idle) == Displays::none && !soon);
-
-        // A slow driver gets only the newest matrix. If that one changed while it was drawing, it has to draw again.
-        for (int64_t step = 20; step < 30; ++step) assert(set_matrix(d, 0, shade(step), 1000000));
-        assert(d.next(any, 2000000, soon, on, idle) == 0);
-        const uint32_t drawn = d.display[0].id;
-        assert(set_matrix(d, 0, shade(30), 2000000));
-        d.show(0, 8, drawn, 2000100);
-        assert(d.next(any, 2100000, soon, on, idle) == 0);
-        d.show(0, 8, d.display[0].id, 2100100);
-        assert(d.next(any, 3000000, soon, on, idle) == Displays::none);
-
-        // Off: exactly the identity again, which every picture without a conversion has.
-        assert(set_matrix(d, 0, Matrix::identity(), 3000000) && d.display[0].id == 0);
-        assert(d.next(any, 4000000, soon, on, idle) == 0);
-        // It could not be drawn. That holds for this time only: macOS draws the next matrix itself and Night Shift is
-        // turned off again.
-        const uint32_t gave_up[2] = {d.display[0].change, ~0u};
-        assert(d.next(gave_up, 4000000, soon, on, idle) == Displays::none && !soon);
-        set_matrix(d, 0, shade(2), 4000000);
-        d.show(0, 8, d.display[0].id, 4000000);
-        set_matrix(d, 0, Matrix::identity(), 4000000);
-        assert(d.next(gave_up, 4100000, soon, on, idle) == 0);
-    }
-    {   // Two displays: the same matrix has one number, another one its own.
-        Displays d;
-        d.show(0, 1, 0, 0);
-        d.show(1, 2, 0, 0);
-        set_matrix(d, 0, shade(5), 0);
-        set_matrix(d, 1, shade(5), 0);
-        assert(d.display[0].id && d.display[0].id == d.display[1].id);
-        set_matrix(d, 1, shade(6), 0);
-        assert(d.display[0].id != d.display[1].id);
-        assert(d.next(any, 100000, soon, on, [](uint32_t i) { return i == 0; }) == 1 && soon);
-        assert(d.next(any, 100000, soon, [](uint32_t i) { return i == 1; }, idle) == 1 && !soon);
-        d.show(1, 2, d.display[1].id, 100000);
-        assert(d.next(any, 100000, soon, on, idle) == 0);
-        // One that is off waits for the event that turns it on, without a timer.
-        assert(d.next(any, 100000, soon, [](uint32_t) { return false; }, idle) == Displays::none && !soon);
-    }
-    {   // The waiting thread: woken by a change, kept off by a picture of macOS, sent home by a closed client.
-        Displays d;
-        d.show(0, 3, 0, 0);
-        uint64_t now = 1000;
-        unsigned sleeps = 0;
-        bool owner = true, drawing = false;
-        uint32_t which = 0;
-        const auto clock = [&] { return now; };
-        const auto owned = [&] { return owner; };
-        const auto busy = [&](uint32_t) { return drawing; };
-        assert(wait(d, any, which, owned, on, busy, clock, [&](bool timer) {
-            now += 4000;
-            if (!sleeps++) { assert(!timer); set_matrix(d, 0, shade(1), now); drawing = true; }
-            else assert(timer);
-            if (sleeps == 6) drawing = false;
-            return true;
-        }) == Wait::found && which == 0 && sleeps == 6);
-        d.show(0, 3, d.display[0].id, now);
-        assert(wait(d, any, which, owned, on, busy, clock, [&](bool timer) { assert(!timer); owner = false; return true; }) == Wait::closed);
-        owner = true;
-        assert(wait(d, any, which, owned, on, busy, clock, [](bool) { return false; }) == Wait::interrupted);
-    }
+static void pending_redraw_swap() {
+    using pectin::display::tint::Again;
     // C++ initializes the state before Rust records and returns a pending swap.
     Again again;
     again.begin(true);
@@ -315,7 +235,7 @@ static void display_tints() {
     assert(again.end() == 5 && !again.drawing && again.end() == 0);
     again.begin(false);
     assert(!again.drawing && !again.waits(1, 0) && again.end() == 0);
-    puts("PASS color matrices of two displays and pictures drawn again for them");
+    puts("PASS pending swap while redrawing a picture");
 }
 
 static void conversion_history() {
@@ -474,7 +394,7 @@ int main() {
     observations();
     conversion_history();
     color_buffers();
-    display_tints();
+    pending_redraw_swap();
     receipts();
     awaited_swaps();
     Framebuffer<16> framebuffer;

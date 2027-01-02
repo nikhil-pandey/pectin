@@ -3574,19 +3574,22 @@ int32_t tint_wait(task_t task, uintptr_t owner, const uint32_t (&given_up)[2], u
                   uint32_t &change) noexcept {
     // macOS locks a connection during each call. On the one that draws, this sleep would block every new mapping.
     if (owns_dual_presentation(owner) || !g_swaps_lock) return kIOReturnUnsupported;
-    const DisplayState *const displays[2] = {&g_primary, &g_secondary};
-    kpi_IOLockLock(g_swaps_lock);
-    const auto result = tint::wait(g_tints, given_up, display,
-        [=] { return owns_dual_presentation(task, __atomic_load_n(&g_dual_owner, __ATOMIC_ACQUIRE)); },
-        [&](uint32_t i) { return connected(*displays[i]) && !__atomic_load_n(&displays[i]->blanked, __ATOMIC_RELAXED); },
-        [&](uint32_t i) {
-            const auto &d = *displays[i];
-            return g_awaited.drawing(g_tints.display[i].surface) ||
-                   !tint::free(__atomic_load_n(&d.direct_state, __ATOMIC_RELAXED),
-                               now_usec() - __atomic_load_n(&d.direct_time, __ATOMIC_RELAXED));
+    static constexpr tint::WaitCallbacks callbacks{
+        [](void *client) noexcept {
+            return owns_dual_presentation(client, __atomic_load_n(&g_dual_owner, __ATOMIC_ACQUIRE));
+        },
+        [](uint32_t i) noexcept {
+            const auto &d = i ? g_secondary : g_primary;
+            return connected(d) && !__atomic_load_n(&d.blanked, __ATOMIC_RELAXED);
+        },
+        [](uint32_t i, uint32_t *state) noexcept {
+            const auto &d = i ? g_secondary : g_primary;
+            *state = __atomic_load_n(&d.direct_state, __ATOMIC_RELAXED);
+            const auto now = now_usec();
+            return now - __atomic_load_n(&d.direct_time, __ATOMIC_RELAXED);
         },
         now_usec,
-        [](bool soon) {
+        [](bool soon) noexcept {
             constexpr uint32_t abort_safe = 2u;   // THREAD_ABORTSAFE: a killed WindowServer leaves
             if (!soon) return kpi_IOLockSleep(g_swaps_lock, &g_tints, abort_safe) == kThreadAwakened;
             uint64_t now = 0, delta = 0;
@@ -3594,7 +3597,10 @@ int32_t tint_wait(task_t task, uintptr_t owner, const uint32_t (&given_up)[2], u
             kpi_nanoseconds_to_absolutetime(4000000ull, &delta);
             const int woken = kpi_IOLockSleepDeadline(g_swaps_lock, &g_tints, now + delta, abort_safe);
             return woken == kThreadAwakened || woken == kThreadTimedOut;
-        });
+        },
+    };
+    kpi_IOLockLock(g_swaps_lock);
+    const auto result = pectin_scanout_tint_wait(&g_tints, &g_awaited, &given_up, &display, task, &callbacks);
     if (result == tint::Wait::found) {
         sid = g_tints.display[display].surface;
         change = g_tints.display[display].change;
