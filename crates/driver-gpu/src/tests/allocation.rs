@@ -368,8 +368,8 @@ fn displays() {
 #[test]
 fn jobs() {
     // PectinClBatch and PectinQueuedTfu wire sizes from drivers/gpu/jobs.h.
-    const BATCH: u64 = 180;
-    const QUEUED: u64 = 312;
+    const BATCH: usize = 180;
+    const QUEUED: usize = 312;
     assert!(!submit_valid(false, BATCH, BATCH, false, false));
     assert!(!submit_valid(true, BATCH - 1, BATCH, false, false));
     assert!(submit_valid(true, BATCH, BATCH, false, false));
@@ -384,4 +384,5 @@ fn jobs() {
     assert_eq!(completion(4) as u32, 0xe000_02d8);
     assert_eq!(completion(1) as u32, 0xe000_02c2);
     assert_eq!(completion(0), 0);
+    super::jobs::replies();
 }

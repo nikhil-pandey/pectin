@@ -1,13 +1,6 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    [
-        "native/submission.hpp",
-    ],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 GPU_SRCS = [
     "src/ffi.rs",
     "src/lib.rs",
@@ -23,7 +16,6 @@ rust_static_library(
     srcs = GPU_SRCS,
     crate_name = "pectin_driver_gpu",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
 )
 
 rust_test(
@@ -33,6 +25,7 @@ rust_test(
         "src/tests.rs",
         "src/tests/allocation.rs",
         "src/tests/diagnostics.rs",
+        "src/tests/jobs.rs",
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
@@ -54,7 +47,6 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:gpu_host_native",
         "//tests/drivers:gpu_service",
     ],
 )

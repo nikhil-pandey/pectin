@@ -1,4 +1,5 @@
 #include "service_class.hpp"
+#include "v3d71_hw.hpp"
 #include <initializer_list>
 #include <cassert>
 #include <cstdio>
@@ -6,6 +7,42 @@
 
 using namespace pectin;
 using namespace pectin::v3d_svc;
+
+// The Rust diagnostic cases emit the complete word arrays. Keep verifying
+// the native TFU and CSD wire layouts against those offsets.
+static_assert(offsetof(PectinTfuJob, icfg) == 0 && offsetof(PectinTfuJob, iia) == 4);
+static_assert(offsetof(PectinTfuJob, iis) == 8 && offsetof(PectinTfuJob, ica) == 12);
+static_assert(offsetof(PectinTfuJob, iua) == 16 && offsetof(PectinTfuJob, ioa) == 20);
+static_assert(offsetof(PectinTfuJob, ios) == 24 && offsetof(PectinTfuJob, ioc) == 28);
+static_assert(offsetof(PectinTfuJob, coef) == 32 && sizeof(PectinTfuJob) == 48);
+static_assert(offsetof(PectinCsdJob, cfg) == 0 && offsetof(PectinCsdJob, cfg7) == 28 && sizeof(PectinCsdJob) == 32);
+
+// The hardware driver still checks membership when authorizing a buffer
+// and recording TFU presents. Preserve its exact address boundaries.
+namespace {
+using pectin::v3d::DisplayMapping;
+constexpr DisplayMapping empty{};
+constexpr DisplayMapping front{1, {1, 0xffffe000, 4096}};
+constexpr DisplayMapping back{2, {2, 0xffffe000, 8192}};
+constexpr DisplayMapping larger{1, {4, 0xffffe000, 8192}};
+constexpr DisplayMapping replaced{3, {5, 0xffffe000, 4096}};
+static_assert(!empty.owns(0) && !empty.contains(0));
+static_assert(front.contains(0xffffe000) && front.contains(0xffffefff));
+static_assert(!front.contains(0xffffdfff) && !front.contains(0xfffff000));
+static_assert(back.contains(0xffffffff) && front.owns(1));
+static_assert(larger.owns(4) && !larger.owns(1));
+static_assert(replaced.owns(5) && back.owns(2));
+}
+
+// The Rust reply cases use independent numeric engine and Darwin values.
+using Result = v3d::V2Result;
+static_assert(uint32_t(Result::kOk) == 0 && uint32_t(Result::kBadArgs) == 1);
+static_assert(uint32_t(Result::kRejected) == 2 && uint32_t(Result::kQueueFull) == 3);
+static_assert(uint32_t(Result::kOffline) == 4);
+static_assert(kIOReturnSuccess == 0 && uint32_t(kIOReturnIOError) == 0xe00002ca);
+static_assert(uint32_t(kIOReturnBadArgument) == 0xe00002c2 && uint32_t(kIOReturnBusy) == 0xe00002d5);
+static_assert(uint32_t(kIOReturnNotReady) == 0xe00002d8 && uint32_t(kIOReturnNoMemory) == 0xe00002bd);
+static_assert(uint32_t(kIOReturnNotFound) == 0xe00002f0);
 
 namespace {
 enum class Fail { Table, Object, Initialize, Attach, Start, None };

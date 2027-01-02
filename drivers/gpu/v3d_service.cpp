@@ -20,7 +20,8 @@
 
 #include "v3d_service.hpp"
 #include "display_bcm2712.hpp"
-#include "submission.hpp"
+#include "v3d71_hw.hpp"
+#include "../../crates/driver-gpu/native/submission.hpp"
 #include "service_class.hpp"
 #include "vc_mailbox.hpp"
 #include "hevc_guard.hpp"
@@ -247,6 +248,33 @@ IOReturn uc_clientMemoryForType(void *self, uint32_t type, IOOptionBits *options
     return kIOReturnSuccess;
 }
 
+
+// The native engine signature selects the wire record and completion type.
+// Keep the actual device call between request validation and reply publication.
+template<class Result, class Job>
+IOReturn submit(IOExternalMethodArguments &request, uintptr_t owner,
+                Result (*run)(const Job &, uintptr_t, uint64_t *) noexcept) noexcept {
+    constexpr bool queued = __is_same(Result, v3d::V2Result);
+    static_assert(queued || __is_same(Result, bool));
+    const bool output = request.scalarOutput && request.scalarOutputCount;
+    Job copy;
+    if (!pectin_gpu_prepare_job(request.structureInput, request.structureInputSize, &copy, sizeof copy,
+                                queued, output)) return kIOReturnBadArgument;
+    uint64_t value = 0;
+    const auto result = run(copy, owner, &value);
+    return pectin_gpu_job_reply(queued, static_cast<uint32_t>(result), value,
+                                output ? request.scalarOutput : nullptr, &request.scalarOutputCount);
+}
+
+template<class Acquire>
+IOReturn publish_buffer(IOExternalMethodArguments &request, IOReturn failure, Acquire acquire) noexcept {
+    const auto capacity = request.scalarOutput ? request.scalarOutputCount : 0u;
+    if (!pectin_gpu_can_publish(capacity)) return kIOReturnBadArgument;
+    v3d::BoCreateResult result{};
+    const bool acquired = acquire(result);
+    return pectin_gpu_buffer_reply(acquired ? &result : nullptr, failure,
+                                   request.scalarOutput, &request.scalarOutputCount);
+}
 
 IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArguments *args,
                            IOExternalMethodDispatch *, OSObject *, void *) noexcept {

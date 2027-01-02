@@ -52,8 +52,12 @@ static_assert(offsetof(Utilization, device) == 0 && offsetof(Utilization, render
 static_assert(offsetof(Utilization, tiler) == 2);
 
 extern "C" Utilization pectin_gpu_utilization(BusyTime current, BusyTime previous, uint64_t elapsed_us) noexcept;
-extern "C" bool pectin_gpu_submit_valid(bool input, uint64_t size, uint64_t required,
-                                        bool queued, bool output) noexcept;
-extern "C" int32_t pectin_gpu_completion(uint32_t result) noexcept;
+extern "C" bool pectin_gpu_prepare_job(const void *input, size_t size, void *job, size_t required,
+                                       bool queued, bool output) noexcept;
+extern "C" int32_t pectin_gpu_job_reply(bool queued, uint32_t result, uint64_t value,
+                                        uint64_t *output, uint32_t *count) noexcept;
+extern "C" bool pectin_gpu_can_publish(uint32_t capacity) noexcept;
+extern "C" int32_t pectin_gpu_buffer_reply(const v3d::BoCreateResult *buffer, int32_t failure,
+                                           uint64_t *output, uint32_t *count) noexcept;
 
 } // namespace pectin::v3d_svc

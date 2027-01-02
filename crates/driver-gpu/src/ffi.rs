@@ -668,22 +668,108 @@ unsafe extern "C" fn pectin_gpu_find_conversion(
     .unwrap_or(end)
 }
 
-// SAFETY: The native adapter keeps all pointers and passes sizes and flags.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_gpu_submit_valid(
-    input: bool,
-    size: u64,
-    required: u64,
+/// # Safety
+/// For a valid request, lend the readable wire prefix and a disjoint,
+/// writable local job of the requested size. Input may be unaligned.
+unsafe fn prepare_job(
+    input: *const u8,
+    size: usize,
+    job: *mut u8,
+    required: usize,
     queued: bool,
     output: bool,
 ) -> bool {
-    submission::submit_valid(input, size, required, queued, output)
+    if !submission::submit_valid(!input.is_null(), size, required, queued, output) {
+        return false;
+    }
+    // Keep the byte copy local. The freestanding memcpy can use x18.
+    for offset in 0..required {
+        // SAFETY: The checked input covers the job. Both byte pointers
+        // are in bounds and the native local does not alias the request.
+        unsafe { job.add(offset).write(input.add(offset).read()) };
+    }
+    true
 }
 
-// SAFETY: The V2Result and Darwin status cross as 32-bit scalar values.
+/// # Safety
+/// Supply the IOKit request and a local job as specified by prepare_job.
+/// The wire job must consist of initialized integer fields without padding.
+// SAFETY: The typed engine adapter supplies sizeof(Job) and distinct storage.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_gpu_completion(result: u32) -> i32 {
-    submission::completion(result)
+unsafe extern "C" fn pectin_gpu_prepare_job(
+    input: *const u8,
+    size: usize,
+    job: *mut u8,
+    required: usize,
+    queued: bool,
+    output: bool,
+) -> bool {
+    // SAFETY: The request and local storage remain live until return.
+    unsafe { prepare_job(input, size, job, required, queued, output) }
+}
+
+#[cfg(test)]
+pub fn prepare_fixture_job(
+    input: Option<&[u8]>,
+    job: &mut [u8],
+    queued: bool,
+    output: bool,
+) -> bool {
+    let (bytes, size) = input.map_or((core::ptr::null(), job.len()), |input| {
+        (input.as_ptr(), input.len())
+    });
+    // SAFETY: The distinct slices back both byte ranges, including the
+    // one-byte offset input. The null input fails before the first read.
+    unsafe { prepare_job(bytes, size, job.as_mut_ptr(), job.len(), queued, output) }
+}
+
+/// # Safety
+/// Pass the local engine result and the exclusive scalar count. Lend one
+/// separate writable scalar when available, otherwise pass null.
+// SAFETY: The service checks both the output pointer and its capacity.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpu_job_reply(
+    queued: bool,
+    result: u32,
+    value: u64,
+    output: Option<&mut MaybeUninit<u64>>,
+    count: &mut u32,
+) -> i32 {
+    submission::job_reply(
+        queued,
+        result,
+        value,
+        count,
+        output.map(|slot| {
+            move |word| {
+                slot.write(word);
+            }
+        }),
+    )
+}
+
+// SAFETY: The native adapter supplies zero capacity for an absent buffer.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_gpu_can_publish(capacity: u32) -> bool {
+    submission::can_publish(capacity)
+}
+
+/// # Safety
+/// After can_publish succeeds, lend three writable scalar words and their
+/// distinct count. Supply the local result only if acquisition succeeded.
+// SAFETY: The service retains the checked IOKit storage across acquisition.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpu_buffer_reply(
+    buffer: Option<&ScreenBuffer>,
+    failure: i32,
+    output: &mut [MaybeUninit<u64>; 3],
+    count: &mut u32,
+) -> i32 {
+    submission::buffer_reply(buffer, failure, count, |words| {
+        output[0].write(words[0]);
+        output[1].write(words[1]);
+        output[2].write(words[2]);
+    })
 }
 
 #[cfg(target_os = "none")]

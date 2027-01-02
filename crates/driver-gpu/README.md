@@ -62,6 +62,13 @@ charges time and collects dirty counters. The service holds the lock through the
 the retained snapshots and releases each client after unlocking. [Queue replies](src/queue.rs) report only
 the requested prefix of the seven status words, with the wait result taken from the original queue snapshot.
 
+Each [engine entry point](../../drivers/gpu/v3d_service.cpp) supplies its wire size and result type.
+Rust validates the request and copies exactly that many bytes into an aligned native job, including
+when the source is unaligned. The service submits that local record with the original owner.
+Successful synchronous jobs may return a duration. Queued jobs require room for a sequence number.
+Creation, surface import and framebuffer mapping check for three output words before acquiring a buffer.
+Failures preserve the caller's output and capacity.
+
 [Direct display requests](../driver-display/src/scanout/direct.rs) decode the first six scalar inputs before
 any mapping or wait. The [native adapter](../driver-display/native/direct.hpp) owns the task references,
 mapping, rollback and calls into the display. Rust packs the returned buffer and tint records.
@@ -82,13 +89,15 @@ The [Rust host workloads](src/tests.rs) cover memory, job validation, queue pair
 The address reuse case retains the 24,000 operations over 91 slots from `gpu_host_test.cpp` at `58379719`.
 The same case exercises endpoint selection and ownership for slots 0, 8191 and 42. The display cases
 preserve the six conversion slots and both distinct source pointers from `9d15ab38`.
+[Job replies](src/tests/jobs.rs) preserve the unaligned batches, call counts, queue failures and
+buffer publication cases from `gpu_host_test.cpp` at `d41d0f87`.
 [Diagnostics](src/tests/diagnostics.rs) build the copy and compute requests and check timing, data patterns
 and QPU instructions. The production driver does not run these diagnostics.
 
 The [Rust page table cases](src/tests.rs) use the production volatile stores for all 4,096 split
 positions, rollback, guard and cleanup. Completion cases exercise the full batch and snapshot path.
-Run `bazelisk test //crates/driver-gpu:tests` on Apple silicon. The [native host fixture](../../tests/drivers/gpu_host_test.cpp)
-checks submission callbacks and job layouts. The
-[service fixture](../../tests/drivers/gpu_service_test.cpp) checks IOKit construction, release and publication.
-Both use synthetic KPI slots. Buffer reuse, cache visibility, live statistics and [recovery](src/recovery.rs) await the
+Run `bazelisk test //crates/driver-gpu:tests` on Apple silicon. The
+[service fixture](../../tests/drivers/gpu_service_test.cpp) checks IOKit construction, release and publication
+with synthetic KPI slots. Its compile-time assertions cover job layouts, reply codes and screen membership.
+Buffer reuse, cache visibility, live statistics and [recovery](src/recovery.rs) await the
 [final Pi pass](../../docs/rust-retirement.md#display-gpu-and-media).

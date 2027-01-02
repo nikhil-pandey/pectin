@@ -296,7 +296,7 @@ pub fn find_conversion(
     })
 }
 
-pub fn submit_valid(input: bool, size: u64, required: u64, queued: bool, output: bool) -> bool {
+pub fn submit_valid(input: bool, size: usize, required: usize, queued: bool, output: bool) -> bool {
     input && size >= required && (!queued || output)
 }
 
@@ -310,4 +310,49 @@ pub fn completion(result: u32) -> i32 {
         _ => 0xe000_02c2, // Bad argument
     };
     code as i32
+}
+
+// Queued jobs return a sequence number. Synchronous submissions may omit
+// their elapsed time. On failure leave both the words and capacity intact.
+pub fn job_reply(
+    queued: bool,
+    result: u32,
+    value: u64,
+    count: &mut u32,
+    output: Option<impl FnOnce(u64)>,
+) -> i32 {
+    let status = if queued {
+        completion(result)
+    } else if result != 0 {
+        0
+    } else {
+        0xe000_02cau32 as i32 // kIOReturnIOError
+    };
+    if status == 0
+        && let Some(write) = output
+    {
+        write(value);
+        *count = 1;
+    }
+    status
+}
+
+pub fn can_publish(capacity: u32) -> bool {
+    capacity >= 3
+}
+
+pub fn buffer_reply(
+    buffer: Option<&ScreenBuffer>,
+    failure: i32,
+    count: &mut u32,
+    write: impl FnOnce([u64; 3]),
+) -> i32 {
+    let Some(buffer) = buffer else { return failure };
+    write([
+        u64::from(buffer.handle),
+        u64::from(buffer.gpu_va),
+        buffer.aligned_size,
+    ]);
+    *count = 3;
+    0
 }

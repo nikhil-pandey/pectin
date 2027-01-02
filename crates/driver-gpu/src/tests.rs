@@ -3,6 +3,7 @@
 
 mod allocation;
 mod diagnostics;
+mod jobs;
 
 use crate::ffi::write_fixture_page;
 use crate::memory::{self, Bounds, BufferUse, PageRange, PhysicalRun, TOKENS, populate, resolve};
