@@ -5,7 +5,6 @@
 struct IO80211CommandGate;
 
 namespace pectin::wifi {
-class ControlLink;
 struct StationBss;
 }
 
@@ -17,11 +16,6 @@ inline constexpr size_t kWclAssociateBytes = 0x6fc;
 enum class PersonalAuthentication { Open, Wpa2Psk, Wpa3Sae };
 enum class JoinRequestResult { Valid, Invalid, UnsupportedAuthentication };
 
-struct WclJoinCandidate {
-    uint8_t bssid[6];
-    uint16_t chanspec;
-};
-
 struct WclJoinRequest {
     PersonalAuthentication authentication;
     ByteView ssid;
@@ -31,17 +25,27 @@ struct WclJoinRequest {
     ByteView association_ies;
 };
 
-// Runs on the radio worker. Success means the firmware accepted the join
-// command. Association and authorization arrive separately.
-bool begin_wcl_native_join(ControlLink &radio, ByteView wire, const uint8_t *pmk, unsigned pmk_len,
-                           bool pmk_passphrase, StationBss &selected,
-                           uint8_t *beacon_out = nullptr, size_t *beacon_len = nullptr) noexcept;
-
 inline constexpr uint32_t kWclScanRequest = 441;
 inline constexpr size_t kWclScanRequestBytes = 0x1550;
 inline constexpr size_t kWclBeaconHeaderBytes = 0x44;
 inline constexpr size_t kWclBeaconIeMax = 2048;
 inline constexpr size_t kWclBeaconBytesMax = kWclBeaconHeaderBytes + kWclBeaconIeMax;
+
+// One per synchronous submission. The views borrow the worker message.
+// Rust writes only the winning beacon prefix, leaving the tail uninitialized.
+struct WclJoinPlan {
+    ByteView ssid{};
+    ByteView rsn{};
+    ByteView candidates{};
+    unsigned candidate_count{};
+    unsigned channel_count{};
+    uint16_t channels[10]{};
+    bool open{};
+    bool sae{};
+    uint8_t first_bssid[6]{};
+    size_t beacon_len{};
+    uint8_t beacon[kWclBeaconBytesMax];
+};
 
 struct WclScanRequest {
     bool private_address;
@@ -83,8 +87,13 @@ static_assert(offsetof(WclScanRequest, private_address) == 0 && offsetof(WclScan
 static_assert(offsetof(WclScanRequest, bssid) == 8 && offsetof(WclScanRequest, channel_count) == 16);
 static_assert(offsetof(WclScanRequest, ssid_count) == 20 && offsetof(WclScanRequest, name) == 24);
 static_assert(offsetof(WclScanRequest, channels) == 40 && offsetof(WclScanRequest, ssids) == 56);
-static_assert(sizeof(WclJoinCandidate) == 8 && alignof(WclJoinCandidate) == 2);
-static_assert(offsetof(WclJoinCandidate, bssid) == 0 && offsetof(WclJoinCandidate, chanspec) == 6);
+static_assert(sizeof(WclJoinPlan) == 2216 && alignof(WclJoinPlan) == 8);
+static_assert(offsetof(WclJoinPlan, ssid) == 0 && offsetof(WclJoinPlan, rsn) == 16);
+static_assert(offsetof(WclJoinPlan, candidates) == 32 && offsetof(WclJoinPlan, candidate_count) == 48);
+static_assert(offsetof(WclJoinPlan, channel_count) == 52 && offsetof(WclJoinPlan, channels) == 56);
+static_assert(offsetof(WclJoinPlan, open) == 76 && offsetof(WclJoinPlan, sae) == 77);
+static_assert(offsetof(WclJoinPlan, first_bssid) == 78 && offsetof(WclJoinPlan, beacon_len) == 88);
+static_assert(offsetof(WclJoinPlan, beacon) == 96);
 static_assert(sizeof(WclJoinRequest) == 64 && alignof(WclJoinRequest) == 8);
 static_assert(offsetof(WclJoinRequest, authentication) == 0 && offsetof(WclJoinRequest, ssid) == 8);
 static_assert(offsetof(WclJoinRequest, candidate_count) == 24 && offsetof(WclJoinRequest, candidates) == 32);
@@ -105,14 +114,12 @@ bool pectin_wifi_read_wcl_scan_request(ByteView, WclScanRequest *) noexcept;
 bool pectin_wifi_build_scan_target(const WclScanRequest *, const FirmwareScanChannels *, EscanTarget *,
                                    uint16_t *, ByteView *) noexcept;
 bool pectin_wifi_matches_scan(const uint8_t *, ByteView, const EscanTarget *, const ScanBss *) noexcept;
-size_t pectin_wifi_write_wcl_beacon(const ScanBss *, uint8_t *, size_t) noexcept;
 uint32_t pectin_wifi_wcl_scan_status(uint32_t) noexcept;
 void pectin_wifi_post_scan(const WclKernelTarget *, bool *, const ScanBss *, uint32_t, uint8_t *) noexcept;
 void pectin_wifi_notify(const WclKernelTarget *, WclNotice, const uint8_t *, uint16_t) noexcept;
 void pectin_wifi_post_quality(const WclKernelTarget *, const LinkQuality *) noexcept;
-bool pectin_wifi_wcl_candidate(ByteView, unsigned, WclJoinCandidate *) noexcept;
-unsigned pectin_wifi_candidate_channels(ByteView, uint16_t (*)[10]) noexcept;
-uint32_t pectin_wifi_wcl_candidate_rank(ByteView, unsigned, const uint8_t *, uint16_t) noexcept;
+bool pectin_wifi_prepare_wcl_join(ByteView, WclJoinPlan *) noexcept;
+uint32_t pectin_wifi_select_wcl_join(WclJoinPlan *, const ScanBss *, uint32_t, StationBss *) noexcept;
 JoinRequestResult pectin_wifi_read_wcl_join_request(ByteView, WclJoinRequest *) noexcept;
 }
 

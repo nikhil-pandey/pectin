@@ -52,10 +52,12 @@ The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint f
 link down before submission. Only a failed association can retry, at most twice. Once associated, a failure
 before connect completion must reach macOS immediately. Later failures report link loss.
 
-The [WCL reader](src/apple.rs) uses the same channel decoder for [join candidates](../../drivers/wifi/wifi_native_join_worker.cpp)
-and received scan records. A join scans each valid primary channel once in request order. Scan delivery
-honors the original BSSID and SSID list. A single directed name changes probing only. The worker retains
-the request bytes and channel array until the final synchronous callback returns.
+The [WCL reader](src/apple.rs) uses the same channel decoder for join candidates and received scan records.
+The [join plan](src/apple_ffi.rs) lists each valid primary channel once in request order. Rust ranks
+matching BSSIDs, restores a hidden network's name for the selected beacon and keeps the first candidate
+for a failed submission. The worker holds the request and plan throughout the synchronous scan. Custom
+rank and report callbacks belong to the hosted radio fixture. Scan delivery honors the original BSSID
+and SSID list. A single directed name changes probing only.
 
 The [schedule](src/worker.rs) selects the telemetry interval and the next wait. With DAT1 enabled, queued
 receive work, more transmit work or a pending join retry takes another pass before interrupt rearming.

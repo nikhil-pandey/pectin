@@ -90,7 +90,6 @@ SOURCES = [
 NATIVE_WIFI_SOURCES = (
     "wifi_native_registry.cpp",
     "wifi_native_boot.cpp",
-    "wifi_native_join_worker.cpp",
     "wifi_native_wpa2.cpp",
 )
 
@@ -746,7 +745,7 @@ def main() -> None:
     size_opt_sources = {
         "v3d_service.cpp", "v3d71_hw.cpp",
         "cyw43455_firmware.cpp", "wifi_native_registry.cpp",
-        "wifi_native_join_worker.cpp", "wifi_native_wpa2.cpp",
+        "wifi_native_wpa2.cpp",
         "hevc_engine.cpp", "hevc_service.cpp",
     }
     active_sources = [s for s in SOURCES if not (native_wifi and s == "cyw43455_debug.cpp")]

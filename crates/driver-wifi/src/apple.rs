@@ -461,7 +461,6 @@ pub fn scan_event(
     }
 }
 
-#[repr(C)]
 pub struct Candidate {
     pub bssid: [u8; 6],
     pub chanspec: u16,
@@ -482,7 +481,7 @@ pub fn candidate_at(records: &[u8], index: u32) -> Option<Candidate> {
     })
 }
 
-// wifi_native_join_worker.cpp scans unique primary channels in candidate order.
+// Scan unique primary channels in candidate order.
 pub fn candidate_channels(records: &[u8], channels: &mut [u16; 10]) -> u32 {
     let mut count = 0;
     for record in records.as_chunks::<CANDIDATE_STRIDE>().0.iter().take(10) {

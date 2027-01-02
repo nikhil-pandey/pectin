@@ -8,11 +8,11 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
 
 use crate::apple::{
-    self, Authentication, Candidate, FIRMWARE_CHANNELS, FirmwareChannel, Inventory, JoinResult,
+    self, Authentication, FIRMWARE_CHANNELS, FirmwareChannel, Inventory, JoinResult,
     SUPPORTED_BYTES,
 };
 use crate::skywalk::{self, Cursor};
-use crate::station::{MAX_SSIDS, copy_field};
+use crate::station::{self, MAX_SSIDS, StationBss, copy_field};
 use crate::station_ffi::{ByteView, EscanTarget, ScanBss};
 use crate::worker::{self, FailedJoin, Failure, JoinSource, WorkerSchedule};
 
@@ -67,8 +67,6 @@ const _: () = {
     assert!(offset_of!(ScanRequest, bssid) == 8 && offset_of!(ScanRequest, channel_count) == 16);
     assert!(offset_of!(ScanRequest, ssid_count) == 20 && offset_of!(ScanRequest, name) == 24);
     assert!(offset_of!(ScanRequest, channels) == 40 && offset_of!(ScanRequest, ssids) == 56);
-    assert!(size_of::<Candidate>() == 8 && align_of::<Candidate>() == 2);
-    assert!(offset_of!(Candidate, bssid) == 0 && offset_of!(Candidate, chanspec) == 6);
     assert!(size_of::<JoinRequest>() == 64 && align_of::<JoinRequest>() == 8);
     assert!(offset_of!(JoinRequest, authentication) == 0 && offset_of!(JoinRequest, ssid) == 8);
     assert!(
@@ -260,87 +258,121 @@ pub unsafe extern "C" fn pectin_wifi_matches_scan(
     apple::matches_scan(wanted, ssids, channels, record)
 }
 
-/// # Safety
-/// Lend the scan record and its two initialized byte ranges immutably.
-/// A non-null destination must exclusively lend capacity writable bytes in
-/// one allocation disjoint from the scan record and its views.
-// SAFETY: The scan worker and join capture supply their own beacon buffers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_write_wcl_beacon(
-    bss: &ScanBss,
-    destination: *mut MaybeUninit<u8>,
-    capacity: usize,
-) -> usize {
-    if destination.is_null()
-        || capacity < apple::BEACON_HEADER
-        || bss.ssid.count > 32
-        || bss.information_elements.count > apple::BEACON_IE_MAX
-        || bss.information_elements.count > capacity - apple::BEACON_HEADER
-    {
-        return 0;
-    }
-    // SAFETY: The callback holds the firmware record for the entire call.
-    let Some(ref record) = (unsafe { bss.as_bss() }) else {
-        return 0;
-    };
-    let length = apple::BEACON_HEADER + record.information_elements.len();
-    // SAFETY: The native output is exclusive, byte aligned and large enough
-    // for this bounded prefix. No prior contents are required.
-    let out = unsafe { slice::from_raw_parts_mut(destination, length) };
-    apple::write_beacon(record, out)
-}
-
 // SAFETY: apple_wcl.hpp supplies the firmware status by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_wifi_wcl_scan_status(status: u32) -> u32 {
     apple::scan_status(status)
 }
 
+// Worker-local state from wifi_native_join_worker.cpp at e15c9aa1. Only
+// the views borrow the immutable WCL message. The station owns the beacon.
+#[repr(C)]
+pub struct JoinPlan {
+    ssid: ByteView,
+    rsn: ByteView,
+    candidates: ByteView,
+    candidate_count: u32,
+    channel_count: u32,
+    channels: [u16; 10],
+    open: bool,
+    sae: bool,
+    first_bssid: [u8; 6],
+    beacon_len: usize,
+    beacon: [MaybeUninit<u8>; apple::BEACON_HEADER + apple::BEACON_IE_MAX],
+}
+
+const _: () = {
+    assert!(size_of::<JoinPlan>() == 2216 && align_of::<JoinPlan>() == 8);
+    assert!(offset_of!(JoinPlan, ssid) == 0 && offset_of!(JoinPlan, rsn) == 16);
+    assert!(offset_of!(JoinPlan, candidates) == 32 && offset_of!(JoinPlan, candidate_count) == 48);
+    assert!(offset_of!(JoinPlan, channel_count) == 52 && offset_of!(JoinPlan, channels) == 56);
+    assert!(offset_of!(JoinPlan, open) == 76 && offset_of!(JoinPlan, sae) == 77);
+    assert!(offset_of!(JoinPlan, first_bssid) == 78);
+    assert!(offset_of!(JoinPlan, beacon_len) == 88 && offset_of!(JoinPlan, beacon) == 96);
+};
+
 /// # Safety
-/// Lend immutable candidate bytes and a separate aligned output slot exclusively.
-// SAFETY: WclJoinRequest::candidate_at retains its message during this call.
+/// Lend the association message through the last scan and a separate initialized
+/// plan. Beacon storage can be uninitialized until a candidate is selected.
+// SAFETY: The worker keeps both allocations live throughout the synchronous join.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_wcl_candidate(
-    records: ByteView,
-    index: u32,
-    out: &mut MaybeUninit<Candidate>,
-) -> bool {
-    // SAFETY: All candidate records occupy a subrange of the live join request.
-    let Some(candidate) =
-        unsafe { records.as_slice() }.and_then(|data| apple::candidate_at(data, index))
-    else {
+pub unsafe extern "C" fn pectin_wifi_prepare_wcl_join(wire: ByteView, plan: &mut JoinPlan) -> bool {
+    plan.first_bssid = [0; 6];
+    plan.beacon_len = 0;
+    if wire.count != apple::JOIN_BYTES {
+        return false;
+    }
+    // SAFETY: The worker holds the complete request, including candidate records.
+    let Some(bytes) = (unsafe { wire.as_slice() }) else {
         return false;
     };
-    out.write(candidate);
+    let Ok(request) = apple::join_request(bytes) else {
+        return false;
+    };
+    let Some(first) = apple::candidate_at(request.candidates, 0) else {
+        return false;
+    };
+    station::write_field(&mut plan.first_bssid, &first.bssid);
+    plan.ssid = request.ssid.into();
+    plan.candidates = request.candidates.into();
+    plan.candidate_count = request.candidate_count;
+    plan.channel_count = apple::candidate_channels(request.candidates, &mut plan.channels);
+    plan.open = matches!(request.authentication, Authentication::Open);
+    plan.sae = matches!(request.authentication, Authentication::Wpa3Sae);
+    plan.rsn = if plan.open {
+        None
+    } else {
+        station::find_ie(request.association_ies, 48)
+    }
+    .map(ByteView::from)
+    .unwrap_or(ByteView::new(core::ptr::null(), 0));
     true
 }
 
 /// # Safety
-/// Lend the candidate records immutably and a separate zeroed channel array exclusively.
-// SAFETY: begin_wcl_native_join retains the message and owns all ten slots.
+/// Retain the prepared plan's borrowed request and the firmware record.
+/// Exclusively lend separate station and plan outputs during selection.
+// SAFETY: The worker never retains scan views beyond this synchronous step.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_candidate_channels(
-    records: ByteView,
-    channels: &mut [u16; 10],
+pub unsafe extern "C" fn pectin_wifi_select_wcl_join(
+    plan: &mut JoinPlan,
+    bss: &ScanBss,
+    previous: u32,
+    selected: &mut StationBss,
 ) -> u32 {
-    // SAFETY: The records occupy the validated prefix of the WCL candidate list.
-    let records = unsafe { records.as_slice() }.unwrap_or_default();
-    apple::candidate_channels(records, channels)
-}
-
-/// # Safety
-/// Supply a stable candidate list and the six-byte BSSID from the scan result.
-// SAFETY: The radio worker compares the live join message and scan record synchronously.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_wcl_candidate_rank(
-    records: ByteView,
-    count: u32,
-    bssid: &[u8; 6],
-    chanspec: u16,
-) -> u32 {
-    // SAFETY: The candidate records remain in the immutable join message.
-    let candidates = unsafe { records.as_slice() }.unwrap_or_default();
-    apple::candidate_rank(candidates, count, bssid, chanspec)
+    // SAFETY: Both views refer to the original association request, and
+    // the firmware result remains live until the scan callback returns.
+    let (Some(ssid), Some(candidates), Some(ref mut record)) = (
+        unsafe { plan.ssid.as_slice() },
+        unsafe { plan.candidates.as_slice() },
+        unsafe { bss.as_bss() },
+    ) else {
+        return u32::MAX;
+    };
+    // Only an AP selected by macOS may supply a missing beacon name.
+    if station::hidden_ssid(record.ssid) {
+        record.ssid = ssid;
+    }
+    if !station::matches_personal_network(record, ssid, &[0; 6], None) {
+        return u32::MAX;
+    }
+    let rank = apple::candidate_rank(
+        candidates,
+        plan.candidate_count,
+        record.bssid,
+        record.chanspec,
+    );
+    if !selected.select_personal(
+        record,
+        rank,
+        (previous != u32::MAX).then_some(previous),
+        plan.open,
+        plan.sae,
+    ) {
+        return u32::MAX;
+    }
+    plan.beacon_len = apple::write_beacon(record, &mut plan.beacon);
+    rank
 }
 
 /// # Safety

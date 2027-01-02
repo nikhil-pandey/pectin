@@ -243,9 +243,9 @@ Result join(unsigned visible_from_scan, uint64_t channel_us, unsigned candidates
     for (unsigned i = 0; i < candidates; ++i) channels[i] = static_cast<uint16_t>(kChannel100 + 4 * i);
     const uint8_t pmk[32]{};
     StationBss selected;
+    ControlLink::JoinTarget target{channels, candidates};
     const bool joined = link.join_native({kSsid, sizeof(kSsid)}, {}, kAnyBssid, selected, false, false,
-                                         pmk, sizeof(pmk), false, nullptr, nullptr, nullptr, nullptr,
-                                         channels, candidates);
+                                         pmk, sizeof(pmk), false, &target);
     CHECK(!joined || same_bytes(selected.bssid, kBssid, sizeof(kBssid)));
     const bool alive = link.service();
     return {joined, alive, radio.scans, radio.joins};
@@ -294,9 +294,9 @@ void test_hidden_network() {
         const auto report = [](void *context, const ScanBss &bss) {
             static_cast<Name *>(context)->assign(bss.ssid.bytes, bss.ssid.bytes + bss.ssid.count);
         };
+        ControlLink::JoinTarget target{&kChannel100, 1, rank, report, &reported};
         const bool joined = link.join_native({kSsid, sizeof(kSsid)}, {}, kAnyBssid, selected, false, false,
-                                             pmk, sizeof(pmk), false, rank, nullptr, report, &reported,
-                                             &kChannel100, 1);
+                                             pmk, sizeof(pmk), false, &target);
         CHECK(!joined || reported == Name(kSsid, kSsid + sizeof(kSsid)));
         return joined;
     };

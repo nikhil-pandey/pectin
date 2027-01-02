@@ -465,11 +465,10 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
         pectin_wifi_notify(&endpoint.wcl, WclNotice::LinkDown, old_bssid, 0);
     }
     StationBss selected{};
-    uint8_t beacon[kWclBeaconBytesMax];
-    size_t beacon_len = 0;
-    const bool submitted = begin_wcl_native_join(station.radio, {request, sizeof(request)},
-                                                 pmk_len ? pmk : nullptr, pmk_len, pmk_pass, selected,
-                                                 beacon, &beacon_len);
+    WclJoinPlan plan;
+    const bool submitted = pectin_wifi_prepare_wcl_join({request, sizeof(request)}, &plan) &&
+        station.radio.join_native(plan.ssid, plan.rsn, kAnyBssid, selected, plan.sae, plan.open,
+                                  pmk_len ? pmk : nullptr, pmk_len, pmk_pass, &plan);
     if (submitted && station.radio.fw_supplicant() && pmk_len == 32u) {
         uint8_t active_mac[6];
         kpi_IOLockLock(endpoint.lock);
@@ -479,17 +478,11 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
     }
     erase_secret(pmk, sizeof(pmk));
     if (!submitted) {
-        WclJoinRequest parsed{};
-        WclJoinCandidate cand{};
-        const auto result = pectin_wifi_read_wcl_join_request({request, sizeof(request)}, &parsed);
-        const bool found = result == JoinRequestResult::Valid && parsed.candidate_count &&
-                           pectin_wifi_wcl_candidate(parsed.candidates, 0, &cand);
-        const uint8_t *fail_bssid = found ? cand.bssid : kAnyBssid;
         klog("[pectin:wifi] native WCL join submit failed\n");
         erase_secret(station.last_join_request, sizeof(station.last_join_request));
         station.have_last_join = false;
         station.join_retries = 0;
-        pectin_wifi_notify(&endpoint.wcl, WclNotice::AssociationFailed, fail_bssid, 1);
+        pectin_wifi_notify(&endpoint.wcl, WclNotice::AssociationFailed, plan.first_bssid, 1);
         prev_state = ControlLink::Station::Idle;
         return;
     }
@@ -501,15 +494,15 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
     if (got_noise) endpoint.cached_noise = live_noise;
     const int16_t noise = endpoint.cached_noise;
     mem_copy(&endpoint.active_bss, &selected, sizeof(selected));
-    if (beacon_len && beacon_len <= sizeof(endpoint.active_beacon)) {
-        mem_copy(endpoint.active_beacon, beacon, beacon_len);
+    if (plan.beacon_len && plan.beacon_len <= sizeof(endpoint.active_beacon)) {
+        mem_copy(endpoint.active_beacon, plan.beacon, plan.beacon_len);
         if (load_le16(endpoint.active_beacon + 0x34) == 0 && noise < 0 && noise >= -127) {
             store_le16(endpoint.active_beacon + 0x34, static_cast<uint16_t>(noise));
             if (selected.rssi < 0 && selected.rssi >= -127)
                 store_le16(endpoint.active_beacon + 0x36,
                            static_cast<uint16_t>(selected.rssi > noise ? selected.rssi - noise : 0));
         }
-        endpoint.active_beacon_len = beacon_len;
+        endpoint.active_beacon_len = plan.beacon_len;
     } else {
         endpoint.active_beacon_len = 0;
     }

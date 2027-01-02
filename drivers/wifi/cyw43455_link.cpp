@@ -1,5 +1,8 @@
 #include "cyw43455_link.hpp"
 #include "cyw43455_station.hpp"
+#if PECTIN_WIFI_NATIVE_RUNTIME
+#include "apple_wcl.hpp"
+#endif
 
 namespace pectin::wifi {
 using sdio::Direction;
@@ -326,10 +329,7 @@ struct PersonalScan {
     StationBss &selected;
     bool sae;
     bool open;
-    ControlLink::CandidateRank rank;
-    void *rank_context;
-    ControlLink::ScanReport on_selected = nullptr;
-    void *selected_context = nullptr;
+    ControlLink::JoinTarget *target;
     uint32_t selected_rank = UINT32_MAX;
     bool found = false;
 };
@@ -367,11 +367,26 @@ void copy_personal_bss(const ScanBss &bss, ByteView rsn, StationBss &selected) n
 void select_personal_bss(void *context, const ScanBss &bss) noexcept {
     auto &selection = *static_cast<PersonalScan *>(context);
     auto &selected = selection.selected;
-    // The rank accepts only access points that macOS chose for this network, so they need no name in the beacon.
+#if PECTIN_WIFI_NATIVE_RUNTIME
+    if (selection.target) {
+        const auto rank = native::pectin_wifi_select_wcl_join(selection.target, &bss, selection.selected_rank, &selected);
+        if (rank != UINT32_MAX) {
+            selection.selected_rank = rank;
+            selection.found = true;
+        }
+        return;
+    }
+#endif
+    uint32_t rank = 0;
     ScanBss named = bss;
-    if (selection.rank && hidden_ssid(bss.ssid)) named.ssid = selection.ssid;
+#if !defined(PECTIN_WIFI_NATIVE_RUNTIME)
+    auto *target = selection.target;
+    if (target && target->rank && hidden_ssid(bss.ssid)) named.ssid = selection.ssid;
+#endif
     if (!matches_personal_network(named, selection.ssid, selection.bssid)) return;
-    const uint32_t rank = selection.rank ? selection.rank(selection.rank_context, bss) : 0;
+#if !defined(PECTIN_WIFI_NATIVE_RUNTIME)
+    if (target && target->rank) rank = target->rank(nullptr, bss);
+#endif
 #if defined(PECTIN_RUST_WIFI)
     if (!pectin_wifi_select_personal_bss(&bss, rank, selection.found, selection.selected_rank,
                                          selection.open, selection.sae, &selected)) return;
@@ -382,7 +397,9 @@ void select_personal_bss(void *context, const ScanBss &bss) noexcept {
     if (!selection.open && !rsn_personal(rsn, selection.sae)) return;
     copy_personal_bss(bss, selection.open ? ByteView{} : rsn, selected);
 #endif
-    if (selection.on_selected) selection.on_selected(selection.selected_context, named);
+#if !defined(PECTIN_WIFI_NATIVE_RUNTIME)
+    if (target && target->report) target->report(target->context, named);
+#endif
     selection.selected_rank = rank;
     selection.found = true;
 }
@@ -510,15 +527,13 @@ bool ControlLink::set_pmk(const uint8_t *pmk, unsigned len, bool passphrase) noe
 }
 
 bool ControlLink::join_personal(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid,
-                                StationBss &bss, bool sae, CandidateRank rank, void *rank_context) noexcept {
-    return join_native(ssid, rsn, wanted_bssid, bss, sae, false, nullptr, 0, false, rank, rank_context);
+                                StationBss &bss, bool sae) noexcept {
+    return join_native(ssid, rsn, wanted_bssid, bss, sae, false, nullptr, 0, false);
 }
 
 bool ControlLink::join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid,
                               StationBss &bss, bool sae, bool open, const uint8_t *pmk, unsigned pmk_len,
-                              bool /*pmk_passphrase*/, CandidateRank rank, void *rank_context,
-                              ScanReport on_selected, void *selected_context,
-                              const uint16_t *scan_channels, unsigned scan_channel_count) noexcept {
+                              bool /*pmk_passphrase*/, JoinTarget *target) noexcept {
     last_join_fail_step_ = 0;
     if (!ssid.count || ssid.count > 32 || !ssid.bytes) { last_join_fail_step_ = 1; return false; }
     constexpr uint8_t kDefaultWpa2Rsn[]{
@@ -534,9 +549,9 @@ bool ControlLink::join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted
     sae_event_logs_ = 0;
     last_disconnect_reason_ = 0;
     last_disconnect_deauth_ = true;
-    PersonalScan scan_state{ssid, wanted_bssid, bss, sae_, open_, rank, rank_context, on_selected, selected_context};
-    if (scan_channels && scan_channel_count > 0) {
-        const EscanTarget targeted{false, scan_channels, scan_channel_count, nullptr, 0};
+    PersonalScan scan_state{ssid, wanted_bssid, bss, sae_, open_, target};
+    if (target && target->channel_count > 0) {
+        const EscanTarget targeted{false, target->channels, target->channel_count, nullptr, 0};
         for (unsigned attempt = 0; attempt < 2 && !scan_state.found; ++attempt)
             (void)scan(nullptr, select_personal_bss, &scan_state, nullptr, &targeted);
     }

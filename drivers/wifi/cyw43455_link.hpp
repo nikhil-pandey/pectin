@@ -6,6 +6,7 @@
 #include "sdio_bcm2712_dat1.hpp"
 
 namespace pectin::wifi {
+namespace native { struct WclJoinPlan; }
 
 class ControlLink {
 public:
@@ -25,8 +26,20 @@ public:
     using RoamStarted = void (*)(void *);
     // Called on the radio worker. ScanBss views borrow the receive buffer until callback return.
     using ScanReport = void (*)(void *, const ScanBss &);
-    // Lower ranks win. UINT32_MAX excludes the BSS.
+#if PECTIN_WIFI_NATIVE_RUNTIME
+    using JoinTarget = native::WclJoinPlan;
+#else
+    // The diagnostic station joins without a target. The hosted link
+    // model supplies synthetic channels and independent ranking hooks.
     using CandidateRank = uint32_t (*)(void *, const ScanBss &) noexcept;
+    struct JoinTarget {
+        const uint16_t *channels;
+        unsigned channel_count;
+        CandidateRank rank = nullptr;
+        ScanReport report = nullptr;
+        void *context = nullptr;
+    };
+#endif
     struct ScanCompletion {
         bool received;
         uint32_t firmware_status;
@@ -35,13 +48,10 @@ public:
     bool read_channel_info(uint16_t chanspec, uint32_t &info) noexcept;
     bool prepare_station(ReceiveData receive, ExternalAuth auth, RoamStarted roam, void *context) noexcept;
     void send_during_scans(ServiceTxRing service) noexcept { service_tx_ring_ = service; }
-    bool join_personal(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae,
-                       CandidateRank rank = nullptr, void *rank_context = nullptr) noexcept;
+    bool join_personal(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae) noexcept;
     bool join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae,
                      bool open, const uint8_t *pmk, unsigned pmk_len, bool pmk_passphrase,
-                     CandidateRank rank = nullptr, void *rank_context = nullptr,
-                     ScanReport on_selected = nullptr, void *selected_context = nullptr,
-                     const uint16_t *scan_channels = nullptr, unsigned scan_channel_count = 0) noexcept;
+                     JoinTarget *target = nullptr) noexcept;
     bool set_cur_etheraddr(const uint8_t mac[6]) noexcept;
     bool set_pmk(const uint8_t *pmk, unsigned len, bool passphrase) noexcept;
     bool send_sae(ByteView frame, const StationBss &bss) noexcept;
