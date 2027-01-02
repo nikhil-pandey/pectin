@@ -72,6 +72,7 @@ pub fn permits(op: u32, local_user: bool, uid: u32) -> bool {
 
 /// The ten words before RP1Request::bytes. Validation never reads the payload.
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct RequestHeader {
     pub version: u32,
     pub target: u32,

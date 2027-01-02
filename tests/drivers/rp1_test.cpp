@@ -1,10 +1,5 @@
 #include "rp1_endpoint.hpp"
 #include "rp1_msi.hpp"
-#ifdef PECTIN_RUST_HEADER
-#include "../../crates/driver-gpio/native/requests.hpp"
-#else
-#include "requests.hpp"
-#endif
 #include <initializer_list>
 #include <cassert>
 #include <cstdio>
@@ -141,13 +136,5 @@ int main() {
     }
     h.at(0x8014) = 0x81000000;
     assert(!h.inspect().base);
-    using namespace header;
-    for (unsigned op = 0; op <= RP1Watch + 1; ++op) {
-        assert(accepts(Interface::i2c, op) == (op == RP1Inventory || op == RP1I2CTransfer));
-        assert(accepts(Interface::spi, op) == (op == RP1Inventory || op == RP1SPITransfer));
-        assert(accepts(Interface::gpio, op) == (op <= RP1Edges || op == RP1Watch));
-        assert(permits(op, true, 501) && permits(op, false, 0));
-        assert(permits(op, false, 501) == (op == RP1Inventory));
-    }
-    puts("PASS RP1 discovery, bus restoration, ranges and controller isolation");
+    puts("PASS RP1 discovery, bus restoration and ranges");
 }

@@ -9,9 +9,6 @@ struct Transfer {
     Result status;
     uint32_t hz, count;
 };
-struct NoWait {
-    void operator()(uint32_t, uint64_t) const noexcept {}
-};
 
 struct Callbacks {
     void *context;
@@ -59,14 +56,6 @@ Transfer transferResult(IO &io, Time now, uint32_t clock, uint32_t rate,
         },
     };
     return pectin_i2c_transfer(&callbacks, clock, rate, address, tx, writes, rx, reads);
-}
-
-// The original transaction comparison observes only the status.
-template<class IO, class Time, class Wait = NoWait>
-Result transfer(IO &io, Time now, uint32_t clock, uint32_t rate,
-                uint32_t address, const uint8_t *tx, unsigned writes,
-                uint8_t *rx, unsigned reads, Wait wait = Wait{}) {
-    return transferResult(io, now, clock, rate, address, tx, writes, rx, reads, wait).status;
 }
 
 } // namespace pectin::i2c

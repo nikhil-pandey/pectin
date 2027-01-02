@@ -1,5 +1,4 @@
 #include "console.hpp"
-#include "header_config.hpp"
 #include "dwc3_tree.hpp"
 #include "rp1_interrupts.hpp"
 #include <cassert>
@@ -60,26 +59,10 @@ int main(int argc,char **argv) {
         size_t len=fread(bytes.data(),1,bytes.size(),f);
         fclose(f);
         firmware::Tree t(bytes.data(),len);
-        assert(rp1::usbInterrupts(t)==3);
-        assert(rp1::ethInterrupt(t) && rp1::pcie1Msi(t));
         for (auto *node : rp1::usbNodes) {
             const auto u=xhci::tuning(t,node);
             assert(u.pipe_limit==8 && u.tx_burst==8 && u.tx_packets==2);
             assert(u.rx_detect_p3_off && u.nak_fs && u.park_ss && !u.park_hs && u.park_fsls);
-        }
-        if (i==1) {
-            const auto irq=t.get("/axi/pcie@1000120000/rp1/usb@200000","interrupts");
-            assert(irq.size==8);
-            auto &type=bytes[irq.bytes-bytes.data()+7];
-            type=4;
-            assert(rp1::usbInterrupts(t)==2);
-            type=1;
-            const auto map=t.get("/axi/msi-controller@1000130000","msi-ranges");
-            assert(map.size==20);
-            auto &vectors=bytes[map.bytes-bytes.data()+19];
-            vectors=32;
-            assert(!rp1::usbInterrupts(t) && !rp1::ethInterrupt(t));
-            vectors=64;
         }
         const auto route=console::select(t);
         if (i==6) {
@@ -88,19 +71,6 @@ int main(int argc,char **argv) {
             continue;
         }
         if (i==2 || i==3) check_console(bytes.data(),len,route);
-        const auto c=header::discover(t,route==console::Route::header);
-        assert(c.valid && c.busClock==200000000 && c.interruptMap);
-        assert(route==(i==3 ? console::Route::header : console::Route::debug));
-        if (i==1) {
-            assert(!c.uarts && !c.i2cHz && !c.spiHz[0] && c.reserved==3);
-        } else {
-            assert(c.i2cHz==100000);
-            if (i==4) {
-                assert(c.conflict==(3u<<8) && !c.spiHz[0] && !c.spiHz[1] && c.uarts==1);
-            } else {
-                assert(c.spiHz[0]==125000000 && c.spiHz[1]==125000000);
-                assert(!c.conflict && c.reserved==0xcf8f && c.uarts==(i==2 ? 1 : 0));
-            }
-        }
+        assert(route==(i==3 ? Route::header : Route::debug));
     }
 }

@@ -12,3 +12,6 @@ mod line;
 mod port;
 mod pump;
 mod queue;
+
+#[cfg(test)]
+mod tests;

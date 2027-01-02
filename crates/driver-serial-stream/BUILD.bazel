@@ -29,7 +29,6 @@ test_suite(
         ":rustfmt",
         "//tests/drivers:bluetooth_port_cpp",
         "//tests/drivers:bluetooth_port_rust",
-        "//tests/drivers:header_cpp",
-        "//tests/drivers:header_rust",
+        "//crates/driver-serial:unit",
     ],
 )

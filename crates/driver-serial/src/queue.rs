@@ -74,6 +74,7 @@ impl Queue {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct Flow {
     pub flags: u32,
     pub wired: bool,

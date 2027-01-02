@@ -1,28 +1,35 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(["native/ssi.hpp"], visibility = ["//tests/drivers:__pkg__"])
+SPI_SRCS = [
+    "src/ffi.rs",
+    "src/lib.rs",
+    "src/ssi.rs",
+]
 
 rust_static_library(
     name = "driver-spi",
-    srcs = [
-        "src/ffi.rs",
-        "src/lib.rs",
-        "src/ssi.rs",
-    ],
+    srcs = SPI_SRCS,
     crate_name = "pectin_driver_spi",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = SPI_SRCS + ["src/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-spi"],
+    targets = [":driver-spi", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-spi"],
+    targets = [":driver-spi", ":unit"],
 )
 
 test_suite(
@@ -30,7 +37,6 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        "//tests/drivers:header_cpp",
-        "//tests/drivers:header_rust",
+        ":unit",
     ],
 )

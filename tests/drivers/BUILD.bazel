@@ -3,62 +3,24 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-_HEADER_DRIVERS = [
-    "//crates/driver-gpio",
-    "//crates/driver-i2c",
-    "//crates/driver-serial",
-    "//crates/driver-spi",
-]
-
-[
-    cc_test(
-        name = "header_" + implementation,
-        size = "small",
-        srcs = [
-            "header_test.cpp",
-            "//:drivers/gpio/RP1IO.h",
-            "//:drivers/gpio/pins.hpp",
-            "//:drivers/i2c/designware.hpp",
-            "//:drivers/serial/stream.hpp",
-        ] + headers,
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/gpio",
-            "-Idrivers/i2c",
-            "-Idrivers/serial",
-            "-Idrivers/spi",
-        ],
-        local_defines = ["PECTIN_RUST_HEADER"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
-        visibility = [driver + ":__pkg__" for driver in _HEADER_DRIVERS] + [
-            "//crates/driver-i2c-timing:__pkg__",
-            "//crates/driver-serial-stream:__pkg__",
-        ],
-        deps = _HEADER_DRIVERS if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        (
-            "cpp",
-            [
-                "//:drivers/gpio/requests.hpp",
-                "//:drivers/i2c/transaction.hpp",
-                "//:drivers/serial/line.hpp",
-                "//:drivers/serial/queue.hpp",
-                "//:drivers/spi/ssi.hpp",
-            ],
-        ),
-        (
-            "rust",
-            [
-                "//crates/driver-gpio:native/pin_policy.hpp",
-                "//crates/driver-gpio:native/requests.hpp",
-                "//crates/driver-i2c:native/transaction.hpp",
-                "//crates/driver-serial:native/line.hpp",
-                "//crates/driver-spi:native/ssi.hpp",
-            ],
-        ),
-    ]
-]
+cc_test(
+    name = "header_pins",
+    size = "small",
+    srcs = [
+        "header_pins.cpp",
+        "//:drivers/gpio/RP1IO.h",
+        "//:drivers/gpio/pins.hpp",
+        "//crates/driver-gpio:native/pin_policy.hpp",
+        "//crates/driver-gpio:native/requests.hpp",
+    ],
+    copts = [
+        "-std=c++20",
+        "-UNDEBUG",
+        "-Idrivers/gpio",
+    ],
+    visibility = ["//crates/driver-gpio:__pkg__"],
+    deps = ["//crates/driver-gpio"],
+)
 
 [
     cc_test(
@@ -66,8 +28,6 @@ _HEADER_DRIVERS = [
         size = "small",
         srcs = [
             "rp1_test.cpp",
-            "//:drivers/gpio/RP1IO.h",
-            "//:drivers/gpio/pins.hpp",
             "//:platform/bcm2712/pcie.hpp",
             "//:platform/bcm2712/rp1_endpoint.hpp",
             "//:platform/bcm2712/rp1_msi.hpp",
@@ -75,67 +35,42 @@ _HEADER_DRIVERS = [
         copts = [
             "-std=c++20",
             "-UNDEBUG",
-            "-Idrivers/gpio",
             "-Iplatform/bcm2712",
         ],
-        local_defines = ["PECTIN_RUST_HEADER", "PECTIN_RUST_RP1"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
-        visibility = ["//crates/driver-gpio:__pkg__", "//crates/platform-rp1:__pkg__"],
-        deps = ["//crates/driver-gpio", "//crates/platform-rp1"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        ("cpp", ["//:drivers/gpio/requests.hpp"]),
-        (
-            "rust",
-            [
-                "//crates/driver-gpio:native/pin_policy.hpp",
-                "//crates/driver-gpio:native/requests.hpp",
-                "//crates/platform-rp1:native/registers.hpp",
-            ],
-        ),
-    ]
-]
-
-# The local header suite supplies each board's firmware and modified fixtures.
-[
-    cc_binary(
-        name = "header_tree_" + implementation,
-        testonly = True,
-        srcs = [
-            "header_tree_test.cpp",
-            "//:drivers/usb/dwc3_tree.hpp",
-            "//:drivers/wifi/wifi_board_fdt.hpp",
-            "//:platform/bcm2712/console.hpp",
-            "//:platform/bcm2712/firmware_tree.hpp",
-            "//:platform/bcm2712/header_config.hpp",
-            "//:platform/bcm2712/pcie.hpp",
-            "//:platform/bcm2712/rp1_interrupts.hpp",
-            "//:platform/bcm2712/rp1_msi.hpp",
-            "//:platform/bcm2712/rp1_targets.hpp",
-            "//crates/driver-usb:native/usb.hpp",
-            "//kernel/shim:console.cpp",
-        ] + headers,
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/usb",
-            "-Idrivers/wifi",
-            "-Iplatform/bcm2712",
-        ],
-        local_defines = ["PECTIN_RUST_RP1"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
+        local_defines = ["PECTIN_RUST_RP1"] if implementation == "rust" else [],
+        visibility = ["//crates/platform-rp1:__pkg__"],
         deps = ["//crates/platform-rp1"] if implementation == "rust" else [],
     )
     for implementation, headers in [
         ("cpp", []),
-        (
-            "rust",
-            [
-                "//crates/platform-firmware:native/tree.hpp",
-                "//crates/platform-rp1:native/firmware.hpp",
-                "//crates/platform-rp1:native/registers.hpp",
-            ],
-        ),
+        ("rust", ["//crates/platform-rp1:native/registers.hpp"]),
     ]
 ]
+
+# The local suite supplies each board's private tree to the native console and DWC3 probes.
+cc_binary(
+    name = "header_tree_native",
+    testonly = True,
+    srcs = [
+        "header_tree_native.cpp",
+        "//:drivers/usb/dwc3_tree.hpp",
+        "//:drivers/wifi/wifi_board_fdt.hpp",
+        "//:platform/bcm2712/console.hpp",
+        "//:platform/bcm2712/firmware_tree.hpp",
+        "//:platform/bcm2712/pcie.hpp",
+        "//:platform/bcm2712/rp1_interrupts.hpp",
+        "//:platform/bcm2712/rp1_msi.hpp",
+        "//crates/driver-usb:native/usb.hpp",
+        "//kernel/shim:console.cpp",
+    ],
+    copts = [
+        "-std=c++20",
+        "-UNDEBUG",
+        "-Idrivers/usb",
+        "-Idrivers/wifi",
+        "-Iplatform/bcm2712",
+    ],
+)
 
 # The host workloads need the release's slot constants, never its kernel
 # addresses. Generate them from the checked-in profile without a kernel image.

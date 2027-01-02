@@ -11,3 +11,6 @@ mod events;
 mod ffi;
 mod pins;
 mod requests;
+
+#[cfg(test)]
+mod tests;

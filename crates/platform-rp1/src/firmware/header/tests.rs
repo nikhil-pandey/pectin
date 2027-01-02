@@ -1,12 +1,15 @@
-//! RP1 cases from tests/drivers/header_tree_test.cpp and run_header_tests.sh.
-//! Supply the properties read from bcm2712-rpi-5-b.dtb. The native fixture
-//! also exercises the firmware parser, console selection and DWC3 tuning.
+//! RP1 cases from tests/drivers/header_tree_test.cpp at 92d42049.
+//! The local runner supplies each board's private firmware alongside the portable fixtures.
+//! Its native probe checks console routes, boot arguments and DWC3 tuning.
 
 use super::Config;
 use crate::firmware::{eth_interrupt, pcie1_msi, usb_interrupts};
 use core::ffi::CStr;
-use pectin_platform_firmware::Properties;
+use pectin_platform_firmware::{Properties, Tree};
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::PathBuf;
 use std::vec::Vec;
 
 const PCIE: &CStr = c"/axi/pcie@1000120000";
@@ -204,7 +207,7 @@ fn header() -> Fixture {
     tree
 }
 
-fn discover(tree: &Fixture, console: bool) -> Config {
+fn discover(tree: &impl Properties, console: bool) -> Config {
     let mut config = Config::default();
     config.discover(tree, console, core::iter::empty());
     assert!(config.valid && config.interrupt_map);
@@ -214,7 +217,11 @@ fn discover(tree: &Fixture, console: bool) -> Config {
 
 #[test]
 fn default_header() {
-    let config = discover(&header(), false);
+    check_default(&header());
+}
+
+fn check_default(tree: &impl Properties) {
+    let config = discover(tree, false);
     assert_eq!((config.uarts, config.i2c_hz, config.spi_hz[0]), (0, 0, 0));
     assert_eq!(config.reserved, 3);
 }
@@ -234,23 +241,90 @@ fn enabled_buses_and_console() {
         if miswired {
             tree.set_cells(UART0, c"pinctrl-0", &[0]);
         }
-        let config = discover(&tree, console);
-        assert_eq!(config.i2c_hz, 100_000);
-        assert_eq!(config.spi_hz, [125_000_000; 2]);
-        assert_eq!(
-            (config.conflict, config.reserved, config.uarts),
-            (0, 0xcf8f, uarts)
-        );
+        check_enabled(&tree, console, uarts);
     }
+}
+
+fn check_enabled(tree: &impl Properties, console: bool, uarts: u8) {
+    let config = discover(tree, console);
+    assert_eq!(config.i2c_hz, 100_000);
+    assert_eq!(config.spi_hz, [125_000_000; 2]);
+    assert_eq!(
+        (config.conflict, config.reserved, config.uarts),
+        (0, 0xcf8f, uarts)
+    );
 }
 
 #[test]
 fn uart3_conflicts_with_spi() {
     let mut tree = enabled_header();
     tree.set(UART3, c"status", b"okay\0");
-    let config = discover(&tree, false);
+    check_conflict(&tree);
+}
+
+fn check_conflict(tree: &impl Properties) {
+    let config = discover(tree, false);
     assert_eq!(config.i2c_hz, 100_000);
     assert_eq!(config.conflict, 3 << 8);
     assert_eq!(config.spi_hz, [0; 2]);
     assert_eq!(config.uarts, 1);
+}
+
+fn check_invalid_interrupts(bytes: &mut [u8]) {
+    // The property slices borrow the original allocation. Drop each view before editing its last byte.
+    let tree = Tree::from_bytes(bytes).unwrap();
+    let irq = tree.get(USB0, c"interrupts").expect("USB0 interrupts");
+    assert_eq!(irq.len(), 8);
+    let kind = irq.as_ptr().addr() - bytes.as_ptr().addr() + 7;
+    bytes[kind] = 4;
+    assert_eq!(usb_interrupts(&Tree::from_bytes(bytes).unwrap()), 2);
+    bytes[kind] = 1;
+
+    let tree = Tree::from_bytes(bytes).unwrap();
+    let map = tree.get(MIP, c"msi-ranges").expect("MIP0 MSI ranges");
+    assert_eq!(map.len(), 20);
+    let vectors = map.as_ptr().addr() - bytes.as_ptr().addr() + 19;
+    bytes[vectors] = 32;
+    let tree = Tree::from_bytes(bytes).unwrap();
+    assert_eq!(usb_interrupts(&tree), 0);
+    assert!(!eth_interrupt(&tree));
+    bytes[vectors] = 64;
+}
+
+#[test]
+#[ignore = "requires local Pi firmware via tests/drivers/run_header_tests.sh"]
+fn firmware_tree() {
+    let source = PathBuf::from(std::env::var_os("PECTIN_HEADER_DTB").expect("board firmware path"));
+    let work =
+        PathBuf::from(std::env::var_os("PECTIN_HEADER_FIXTURES").expect("fixture directory"));
+    for case in ["default", "on", "debug", "conflict", "miswired", "disabled"] {
+        let path = if case == "default" {
+            source.clone()
+        } else {
+            work.join(case)
+        };
+        let mut bytes = Vec::new();
+        File::open(&path)
+            .expect("open firmware tree")
+            .take(1 << 20)
+            .read_to_end(&mut bytes)
+            .expect("read firmware tree");
+        let tree = Tree::from_bytes(&bytes).expect("bounded firmware tree");
+        assert_eq!(usb_interrupts(&tree), 3, "{path:?}");
+        assert!(eth_interrupt(&tree) && pcie1_msi(&tree), "{path:?}");
+
+        // The native console probe verifies the route for these same inputs.
+        match case {
+            "default" => {
+                check_invalid_interrupts(&mut bytes);
+                check_default(&Tree::from_bytes(&bytes).unwrap());
+            }
+            "on" => check_enabled(&tree, false, 1),
+            "debug" => check_enabled(&tree, true, 0),
+            "conflict" => check_conflict(&tree),
+            "miswired" => check_enabled(&tree, false, 0),
+            "disabled" => {} // Only the silent console and interrupt routes are checked.
+            _ => unreachable!(),
+        }
+    }
 }

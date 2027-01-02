@@ -13,10 +13,6 @@ struct Transfer {
     uint32_t hz, count;
 };
 
-struct NoWait {
-    void operator()(uint32_t, uint64_t) const noexcept {}
-};
-
 struct Callbacks {
     void *context;
     uint32_t (*read)(void *, uint32_t) noexcept;
@@ -69,15 +65,6 @@ Transfer exchangeResult(IO &io, Time now, Select select, Rates rates, unsigned m
         [](void *ctx, bool on) noexcept { static_cast<Context *>(ctx)->select(on); },
     };
     return pectin_spi_exchange(&callbacks, rates, mode, cs, tx, rx, count);
-}
-
-// The standalone SSI comparison has no firmware limit and checks only success.
-template<class IO, class Time, class Select, class Wait = NoWait>
-bool exchange(IO &io, Time now, Select select, uint32_t source, uint32_t limit,
-              unsigned mode, unsigned cs, const uint8_t *tx, uint8_t *rx, unsigned count,
-              Wait wait = Wait{}) {
-    const auto result = exchangeResult(io, now, select, {source, limit, limit}, mode, cs, tx, rx, count, wait);
-    return result.status == StatusCode::success;
 }
 
 } // namespace pectin::spi

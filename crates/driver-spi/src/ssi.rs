@@ -59,7 +59,7 @@ pub trait Bus {
     fn select(&self, on: bool);
 }
 
-fn divisor(source: u32, limit: u32) -> u32 {
+pub(super) fn divisor(source: u32, limit: u32) -> u32 {
     if limit == 0 || source == 0 {
         return 0;
     }

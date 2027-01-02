@@ -7,11 +7,12 @@ mkdir -p build/tests
 bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
     --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
     --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
-    //tests/drivers:header_cpp //tests/drivers:header_rust //tests/drivers:rp1_cpp //tests/drivers:rp1_rust
+    //crates/driver-gpio:unit //crates/driver-i2c:unit //crates/driver-serial:unit //crates/driver-spi:unit \
+    //tests/drivers:header_pins //tests/drivers:rp1_cpp //tests/drivers:rp1_rust
 bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
     --symlink_prefix=build/tests/header-bazel- --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
     --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
-    //tests/drivers:header_tree_cpp //tests/drivers:header_tree_rust //crates/driver-power:unit
+    //tests/drivers:header_tree_native //crates/platform-rp1:unit //crates/driver-power:unit
 drivers=build/tests/header-bazel-bin/tests/drivers
 firmware=${2:-inputs/firmware/bcm2712-rpi-5-b.dtb}
 # Pass the private tree directly to the Rust workload outside the build graph.
@@ -57,8 +58,8 @@ for source in "${firmware%/*}"/bcm2712*.dtb; do
     for target in on debug disabled; do
         fdtput -t s "$work/$target" /chosen bootargs "console=serial0,115200 quiet root=PARTUUID=11111111-2222-3333-4444-555555555555"
     done
-    for tree in "$drivers/header_tree_cpp" "$drivers/header_tree_rust"; do
-        "$tree" "$source" "$work/on" "$work/debug" "$work/conflict" "$work/miswired" "$work/disabled"
-    done
+    "$drivers/header_tree_native" "$source" "$work/on" "$work/debug" "$work/conflict" "$work/miswired" "$work/disabled"
+    PECTIN_HEADER_DTB="$source" PECTIN_HEADER_FIXTURES="$work" \
+        build/tests/header-bazel-bin/crates/platform-rp1/unit --ignored --exact firmware::header::tests::firmware_tree
     echo "PASS ${source##*/} header configuration"
 done

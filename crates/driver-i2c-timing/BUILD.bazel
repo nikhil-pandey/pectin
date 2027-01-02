@@ -29,7 +29,6 @@ test_suite(
         ":rustfmt",
         "//tests/drivers:camera_host_cpp",
         "//tests/drivers:camera_host_rust",
-        "//tests/drivers:header_cpp",
-        "//tests/drivers:header_rust",
+        "//crates/driver-i2c:unit",
     ],
 )

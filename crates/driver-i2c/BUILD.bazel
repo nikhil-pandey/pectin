@@ -1,29 +1,38 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(["native/transaction.hpp"], visibility = ["//tests/drivers:__pkg__"])
+I2C_SRCS = [
+    "src/ffi.rs",
+    "src/lib.rs",
+    "src/transaction.rs",
+]
 
 rust_static_library(
     name = "driver-i2c",
-    srcs = [
-        "src/ffi.rs",
-        "src/lib.rs",
-        "src/transaction.rs",
-    ],
+    srcs = I2C_SRCS,
     crate_name = "pectin_driver_i2c",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
+    deps = ["//crates/driver-i2c-timing"],
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = I2C_SRCS + ["src/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    visibility = ["//crates/driver-i2c-timing:__pkg__"],
     deps = ["//crates/driver-i2c-timing"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-i2c"],
+    targets = [":driver-i2c", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-i2c"],
+    targets = [":driver-i2c", ":unit"],
 )
 
 test_suite(
@@ -31,7 +40,6 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        "//tests/drivers:header_cpp",
-        "//tests/drivers:header_rust",
+        ":unit",
     ],
 )
