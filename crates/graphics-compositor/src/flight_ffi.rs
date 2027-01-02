@@ -76,7 +76,7 @@ impl Device for Backend<'_> {
             (self.ops.now_ns)()
         }
         #[cfg(not(feature = "comparison"))]
-        v3d::now_ns()
+        crate::now_ns()
     }
 
     fn latency(&self, ns: u64) {

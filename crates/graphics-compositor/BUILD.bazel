@@ -142,7 +142,19 @@ rust_static_library(
     for name, comparison in [("renderer", False), ("renderer_comparison", True)]
 ]
 
-# The native fixtures compare individual state transitions and shader expressions.
+# The local graphics runner supplies the real Mesa, platform and storage adapters.
+rust_static_library(
+    name = "failure_test",
+    testonly = True,
+    srcs = COMPOSITOR_SRCS + ["src/drawing_ffi/failure_test.rs"],
+    crate_features = ["standalone"],
+    crate_name = "pectin_graphics_compositor_failures",
+    edition = "2024",
+    deps = ["//crates/graphics-v3d:failure_backend"],
+    rustc_flags = ["--cfg=native_failure_test"],
+)
+
+# The native shader fixture compares unoptimized NIR.
 rust_static_library(
     name = "comparison",
     testonly = True,
@@ -254,12 +266,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":comparison", ":graphics-compositor", ":renderer", ":renderer_comparison", ":stream_test", ":unit"],
+    targets = [":comparison", ":failure_test", ":graphics-compositor", ":renderer", ":renderer_comparison", ":stream_test", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":comparison", ":graphics-compositor", ":stream_test", ":unit"],
+    targets = [":comparison", ":failure_test", ":graphics-compositor", ":stream_test", ":unit"],
 )
 
 test_suite(

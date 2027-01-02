@@ -281,6 +281,9 @@ pub(crate) unsafe fn initialize(state: *mut Offline) {
     }
 }
 
+#[cfg(native_failure_test)]
+pub mod failures;
+
 #[cfg(native_device_test)]
 #[path = "device_test.rs"]
 mod device_test;

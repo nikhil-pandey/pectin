@@ -64,6 +64,8 @@ mod job;
 mod job_ffi;
 mod offline;
 mod offline_ffi;
+#[cfg(native_failure_test)]
+pub use offline_ffi::failures;
 #[cfg_attr(
     test,
     allow(
@@ -74,7 +76,10 @@ mod offline_ffi;
 mod shader;
 
 const BACKENDS: &[abi::Builtin] = &[
+    #[cfg(not(native_failure_test))]
     offline_ffi::OFFLINE,
+    #[cfg(native_failure_test)]
+    failures::BACKEND,
     #[cfg(not(test))]
     iokit::ffi::IOKIT,
 ];

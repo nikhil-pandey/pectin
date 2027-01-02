@@ -212,7 +212,7 @@ Run `bazel test --config=ci //crates/graphics-compositor:tests` for the Rust and
 `testonly` target `//crates/graphics-compositor:comparison` enables the `comparison` feature for standalone C
 workloads that inspect intermediate results. Compile those callers with `PECTIN_COMPOSITOR_COMPARISON` so the
 operation tables include the scripted clocks, job capacity and allocator callbacks. Both variants check their
-native and Rust layouts. The native `mfws.c` fixtures still use the geometry callbacks in this archive.
+native and Rust layouts. The native shader comparison still includes `mfws.c`.
 
 Run `bazel test //crates/graphics-compositor:unit` for the portable Rust workloads. Alongside scanout damage,
 they check [picture history](src/picture/tests.rs) across colliding handles, [ring reservations](src/rings/tests.rs)
@@ -266,18 +266,23 @@ counters after each draw. It keeps recovery and accounting in one test because t
 The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
 `standalone` for the `mfws_init_backend` entry. The [shared-job fixture](../../tests/graphics/test_shared_jobs.c)
 uses `//crates/graphics-compiler:comparison`, which enables `compiler-test` on the full compositor for backend
-replacement and the native `mfws_call` registration hook. The
-[failure fixture](../../tests/graphics/test_compositor_failures.c) keeps its own C entry in `mfws.c` and
-calls `pectin_ws_install_backend` in the compositor comparison archive. The production renderer embeds the
-compositor without these features.
+replacement and the native `mfws_call` registration hook. The production renderer embeds the compositor
+without these features.
+
+The [failure workload](src/drawing_ffi/failure_test.rs) links the production compositor adapter with the
+[offline V3D submission hook](../graphics-v3d/src/offline_ffi/failures.rs). The
+[graphics runner](../../tests/graphics.sh) links `//crates/graphics-compositor:failure_test` against the same
+Mesa libraries as the end-to-end workload. Each picture draws a four-vertex strip to a mapped target and
+flushes the job. The workload checks the submission count, isolated and consecutive failures, the nanosecond
+before each retry, the one-minute cap and cancellation of a held clear. Only this executable supplies the
+scripted clock and command-list failures.
 
 ## Comparison sources
 
-The production library and shared-job workload compile [`compositor_abi.c`](native/compositor_abi.c).
-The [failure](../../tests/graphics/test_compositor_failures.c) and [shader](../../tests/graphics/test_color_nir.c)
-fixtures still include the original [`mfws.c`](../../graphics/compositor/mfws.c) with
-`PECTIN_COMPOSITOR_COMPARISON`. The Metal freshness check and installer source key follow the production
-adapter.
+The production library, shared-job and failure workloads compile [`compositor_abi.c`](native/compositor_abi.c).
+The [shader fixture](../../tests/graphics/test_color_nir.c) still includes the original
+[`mfws.c`](../../graphics/compositor/mfws.c) with `PECTIN_COMPOSITOR_COMPARISON`.
+The Metal freshness check and installer source key follow the production adapter.
 
 The native raster callback lives in [comparison/stage_ffi.rs](comparison/stage_ffi.rs). In files shared
 with production, the comparison entries are feature gated.

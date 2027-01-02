@@ -112,7 +112,7 @@ impl Session {
             (self.clock)()
         }
         #[cfg(not(feature = "comparison"))]
-        crate::v3d::now_ns()
+        crate::now_ns()
     }
 
     /// # Safety

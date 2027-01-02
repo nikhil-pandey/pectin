@@ -8,6 +8,8 @@
 mod blur;
 mod client;
 mod descriptor;
+#[cfg(native_failure_test)]
+pub(crate) mod failure_test;
 #[cfg(not(feature = "comparison"))]
 mod frame;
 #[cfg(not(feature = "comparison"))]

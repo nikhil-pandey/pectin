@@ -11,6 +11,11 @@ extern crate std;
 // The embedded V3D backend owns the abort handler for the ARM64e slice.
 use pectin_graphics_v3d::compositor as v3d;
 
+#[cfg(native_failure_test)]
+use drawing_ffi::failure_test::now_ns;
+#[cfg(all(not(native_failure_test), not(feature = "comparison")))]
+use v3d::now_ns;
+
 mod batch;
 mod color;
 mod color_ffi;

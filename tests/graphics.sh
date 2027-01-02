@@ -25,7 +25,8 @@ done
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
         //crates/graphics-air:comparison //crates/graphics-air:stitch_checker //crates/graphics-compiler:comparison \
         //crates/graphics-compiler:texture_access \
-        //crates/graphics-compositor //crates/graphics-compositor:comparison //crates/graphics-compositor:unit \
+        //crates/graphics-compositor //crates/graphics-compositor:comparison \
+        //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
         //crates/graphics-metal:comparison //crates/graphics-metal:device_unit \
         //crates/graphics-v3d:prepared_test
 )
@@ -104,17 +105,22 @@ done
         //crates/graphics-compositor:stream_test //crates/graphics-v3d:iokit_test
 )
 
-# Both fixtures include mfws.c. Keep the recovery clock and shader expression
-# checks private, with one V3D backend and the same native adapters.
-for name in compositor_failures color_nir; do
-    xcrun clang $CFLAGS -DPECTIN_COMPOSITOR_COMPARISON -Wl,-dead_strip \
-        -fsanitize=address,undefined -fno-sanitize-recover=all \
-        "$root/tests/graphics/test_$name.c" -o "$name" \
-        bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
-        "${v3d_native[@]}" "$out/obj/stream_abi.o" \
-        libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
-    "./$name"
-done
+# The failure workload uses the production compositor storage and one offline
+# V3D backend. Its clock and failed command submissions are private to this link.
+xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
+    "$root/crates/graphics-compositor/native/compositor_abi.c" -o compositor_failures \
+    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_failures.a \
+    "${v3d_native[@]}" "$out/obj/stream_abi.o" \
+    libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+./compositor_failures
+
+xcrun clang $CFLAGS -DPECTIN_COMPOSITOR_COMPARISON -Wl,-dead_strip \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    "$root/tests/graphics/test_color_nir.c" -o color_nir \
+    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
+    "${v3d_native[@]}" "$out/obj/stream_abi.o" \
+    libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+./color_nir
 
 # Compare serialized NIR before optimization can erase differences.
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"

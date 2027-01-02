@@ -18,3 +18,6 @@ standalone = []
 comparison = ["pectin-graphics-v3d/compositor-test"]
 # The shared-job fixture uses the complete renderer.
 compiler-test = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_failure_test)'] }

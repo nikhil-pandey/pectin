@@ -45,6 +45,17 @@ fn context() -> &'static Context<'static> {
     unsafe { &pectin_ws_context }
 }
 
+#[cfg(native_failure_test)]
+// SAFETY: The graphics runner links this as the executable's sole entry point.
+#[unsafe(export_name = "main")]
+extern "C" fn compositor_failures() -> i32 {
+    let ctx = context();
+    // SAFETY: The new process owns an uninitialized compositor and has no
+    // concurrent clients. Both native tables remain stationary for its life.
+    unsafe { drawing_ffi::failure_test::run(ctx.draw, ctx.pool.order) };
+    0
+}
+
 impl Context<'_> {
     /// # Safety
     /// Enter unlocked with the process-wide runtime.h tables. The operation

@@ -270,7 +270,7 @@ impl Jobs for Driver<'_> {
             (self.0.clock)()
         }
         #[cfg(not(feature = "comparison"))]
-        crate::v3d::now_ns()
+        crate::now_ns()
     }
 
     fn elapsed(&self, ns: u64) {

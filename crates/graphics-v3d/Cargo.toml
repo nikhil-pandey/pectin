@@ -23,4 +23,4 @@ compiler-test = []
 prepared-test = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_device_test)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_device_test)', 'cfg(native_failure_test)'] }
