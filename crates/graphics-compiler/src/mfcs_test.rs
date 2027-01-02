@@ -32,7 +32,7 @@ mod threadgroup;
 mod tile;
 
 use core::ffi::{CStr, c_char, c_int, c_void};
-use pectin_graphics_v3d::compiler::mfcs;
+use pectin_graphics_v3d::compiler::{mfcs, monotonic};
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -79,20 +79,6 @@ fn records<const N: usize>(data: &[u8]) -> impl Iterator<Item = CString> {
     data.split_inclusive(|&b| b == b'\n')
         .flat_map(|line| line.chunks(N - 1))
         .map(|line| CString::new(line.split(|&b| b == 0).next().unwrap()).unwrap())
-}
-
-// Use the same LP64 time.h layout and CLOCK_MONOTONIC selector as the
-// V3D user client. CLOCK_UPTIME_RAW has different sleep accounting.
-fn monotonic() -> [i64; 2] {
-    // SAFETY: The native adapter supplies the immutable clock identifier.
-    unsafe extern "C" {
-        static pectin_v3d_monotonic: c_int;
-        fn clock_gettime(clock: c_int, ts: *mut [i64; 2]) -> c_int;
-    }
-    let mut ts = [0; 2];
-    // SAFETY: Darwin and the host expose two longs in a timespec.
-    unsafe { clock_gettime(pectin_v3d_monotonic, &raw mut ts) };
-    ts
 }
 
 fn now_us() -> u64 {

@@ -42,26 +42,20 @@ unsafe extern "C" {
     pub(crate) static mut STDERR: *mut c_void;
 }
 
-// SAFETY: libSystem/libc stdlib.h and pthread.h, and the constants and
-// wrappers in mfv3d_device_abi.c. Only the addresses of the opaque,
-// statically initialized pthread mutexes are used in Rust.
+// SAFETY: LP64 libSystem and libc. The adapter verifies the mutex
+// storage, clock identifiers, errno constants and Mesa ioctl value.
 unsafe extern "C" {
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
     safe fn abort() -> !;
     fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
     fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
-    static mut pectin_v3d_probe_lock: c_void;
-    static mut pectin_v3d_bo_lock: c_void;
-    static mut pectin_v3d_perf_lock: c_void;
-    static mut pectin_v3d_report_lock: c_void;
     pub(crate) static pectin_v3d_get_param: c_ulong;
-    safe fn pectin_v3d_ioctl_error(unsupported: bool) -> c_int;
-    static pectin_v3d_clock: c_int;
+    #[cfg_attr(target_os = "macos", link_name = "__error")]
+    #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
+    fn errno_slot() -> *mut c_int;
     #[cfg(target_os = "macos")]
     fn clock_gettime_nsec_np(clock: c_int) -> u64;
-    #[cfg(not(target_os = "macos"))]
-    fn clock_gettime(clock: c_int, ts: *mut Timespec) -> c_int;
 }
 
 // SAFETY: Mesa 26.3.2 broadcom/{common/v3d_device_info,compiler/v3d_compiler}.h,
@@ -86,23 +80,44 @@ use compiler::{
     v3d_compiler_init,
 };
 
-enum Lock {
+// Darwin's PTHREAD_MUTEX_INITIALIZER stores the signature followed by
+// 56 zero bytes. The Linux default mutex starts entirely zeroed. Allow
+// room for every host and never copy a mutex after construction.
+type Mutex = [u64; 8];
+#[cfg(target_os = "macos")]
+const INITIAL_LOCK: Mutex = [0x32aaaba7, 0, 0, 0, 0, 0, 0, 0];
+#[cfg(not(target_os = "macos"))]
+const INITIAL_LOCK: Mutex = [0; 8];
+
+pub(crate) enum Lock {
     Probe,
     Buffers,
     Performance,
     Report,
+    #[cfg(not(native_device_test))]
+    Writers,
 }
 
 impl Lock {
-    fn with<R>(self, run: impl FnOnce() -> R) -> R {
+    pub(crate) fn with<R>(self, run: impl FnOnce() -> R) -> R {
+        static mut PROBE: Mutex = INITIAL_LOCK;
+        static mut BUFFERS: Mutex = INITIAL_LOCK;
+        static mut PERFORMANCE: Mutex = INITIAL_LOCK;
+        static mut REPORT: Mutex = INITIAL_LOCK;
+        #[cfg(not(native_device_test))]
+        static mut WRITERS: Mutex = INITIAL_LOCK;
+
         let mutex = match self {
-            Self::Probe => &raw mut pectin_v3d_probe_lock,
-            Self::Buffers => &raw mut pectin_v3d_bo_lock,
-            Self::Performance => &raw mut pectin_v3d_perf_lock,
-            Self::Report => &raw mut pectin_v3d_report_lock,
-        };
-        // SAFETY: These process-lifetime mutexes are initialized by C. Never
-        // enter a critical section without exclusive access to its state.
+            Self::Probe => &raw mut PROBE,
+            Self::Buffers => &raw mut BUFFERS,
+            Self::Performance => &raw mut PERFORMANCE,
+            Self::Report => &raw mut REPORT,
+            #[cfg(not(native_device_test))]
+            Self::Writers => &raw mut WRITERS,
+        }
+        .cast();
+        // SAFETY: Only pthreads reads or writes these stationary mutexes.
+        // Never enter a critical section without exclusive access to its state.
         if unsafe { pthread_mutex_lock(mutex) } != 0 {
             abort();
         }
@@ -129,13 +144,21 @@ unsafe extern "C" fn pectin_drm_ioctl(fd: c_int, request: c_ulong, arg: *mut c_v
     unsafe { device_ioctl(fd, request, arg) }
 }
 
+fn ioctl_error(unsupported: bool) -> c_int {
+    const ENOTTY: c_int = 25;
+    const EINVAL: c_int = 22;
+    // SAFETY: The writable errno slot belongs to this thread alone.
+    unsafe { *errno_slot() = if unsupported { ENOTTY } else { EINVAL } };
+    -1
+}
+
 /// # Safety
 /// During a probe, GET_PARAM needs the exclusive, initialized Mesa request.
 pub(crate) unsafe fn device_ioctl(_fd: c_int, request: c_ulong, arg: *mut c_void) -> c_int {
     let dev = INITIALIZING.load(Ordering::Relaxed);
     // SAFETY: This constant is initialized by the platform's DRM_IOWR macro.
     if request != unsafe { pectin_v3d_get_param } || dev.is_null() {
-        return pectin_v3d_ioctl_error(true);
+        return ioctl_error(true);
     }
     // SAFETY: Device initialization keeps the table and backend alive during the probe.
     let (ops, backend) = unsafe { (&*(*dev).ops, (*dev).backend) };
@@ -143,18 +166,18 @@ pub(crate) unsafe fn device_ioctl(_fd: c_int, request: c_ulong, arg: *mut c_void
     let value = if let Some(builtin) = ops.builtin() {
         // SAFETY: The static table identifies the immutable backend registers.
         let Some(value) = (unsafe { (builtin.param)(backend, (*query).param) }) else {
-            return pectin_v3d_ioctl_error(false);
+            return ioctl_error(false);
         };
         value
     } else {
         let Some(get_param) = ops.get_param else {
-            return pectin_v3d_ioctl_error(true);
+            return ioctl_error(true);
         };
         let mut value = 0;
         // SAFETY: The request determines the arg layout. The native backend
         // borrows a separate writable slot and may leave it untouched on error.
         if !unsafe { get_param(backend, (*query).param, &mut value) } {
-            return pectin_v3d_ioctl_error(false);
+            return ioctl_error(false);
         }
         value
     };
@@ -320,30 +343,44 @@ pub(crate) unsafe fn release_buffer(dev: *mut Device, bo: *mut Buffer) {
     unsafe { free(bo.cast()) };
 }
 
-#[cfg(not(target_os = "macos"))]
-#[repr(C)]
-#[derive(Default)]
-struct Timespec {
-    sec: core::ffi::c_long,
-    nsec: core::ffi::c_long,
+/// Seconds and nanoseconds from CLOCK_MONOTONIC. Keep the full pair for
+/// signed elapsed-time differences and fractional millisecond measurements.
+#[cfg(any(not(native_device_test), not(target_os = "macos")))]
+pub fn monotonic() -> [i64; 2] {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Timespec {
+        sec: i64,
+        nsec: i64,
+    }
+    #[cfg(target_os = "macos")]
+    const CLOCK_MONOTONIC: c_int = 6;
+    #[cfg(not(target_os = "macos"))]
+    const CLOCK_MONOTONIC: c_int = 1;
+    // SAFETY: The adapter checks LP64 timespec as two consecutive longs.
+    unsafe extern "C" {
+        fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
+    }
+    let mut time = Timespec::default();
+    // SAFETY: The output remains exclusive until the synchronous call returns.
+    unsafe { clock_gettime(CLOCK_MONOTONIC, &raw mut time) };
+    [time.sec, time.nsec]
 }
 
 pub fn now_ns() -> u64 {
     #[cfg(target_os = "macos")]
-    // SAFETY: time.h supplies the CLOCK_UPTIME_RAW constant and libSystem
-    // returns the nanosecond count directly.
-    unsafe {
-        clock_gettime_nsec_np(pectin_v3d_clock)
+    {
+        const CLOCK_UPTIME_RAW: c_int = 8;
+        // SAFETY: Darwin reports uptime directly in nanoseconds. Uptime
+        // and the monotonic queue clock account for sleep differently.
+        unsafe { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let mut ts = Timespec::default();
-        // SAFETY: Linux LP64 time.h declares two longs. The native clock
-        // constant is CLOCK_MONOTONIC and ts is an exclusive output.
-        unsafe { clock_gettime(pectin_v3d_clock, &mut ts) };
-        (ts.sec as u64)
+        let [sec, nsec] = monotonic();
+        (sec as u64)
             .wrapping_mul(1_000_000_000)
-            .wrapping_add(ts.nsec as u64)
+            .wrapping_add(nsec as u64)
     }
 }
 

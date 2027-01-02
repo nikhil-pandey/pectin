@@ -7,18 +7,13 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 cc_library(
     name = "device_abi",
     srcs = ["native/mfv3d_device_abi.c"],
+    copts = ["-Igraphics/v3d"],
     deps = [
+        "//graphics/v3d:iokit_headers",
         "//graphics/v3d:offline_headers",
         "@mesa//:device_info",
         "@mesa//:drm_headers",
     ],
-)
-
-cc_library(
-    name = "iokit_abi",
-    srcs = ["native/mfv3d_iokit_abi.c"],
-    copts = ["-Igraphics/v3d"],
-    deps = ["//graphics/v3d:iokit_headers"],
 )
 
 exports_files(
@@ -344,7 +339,7 @@ rust_test(
     crate_root = "src/lib.rs",
     edition = "2024",
     rustc_flags = ["--cfg=native_device_test"] + select({
-        # The pinned Mesa probe and the native locks remain instrumented.
+        # The pinned Mesa probe and native trace formatter remain instrumented.
         ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
         "//conditions:default": [],
     }),
@@ -364,7 +359,7 @@ rust_test(
     ],
     crate_root = "src/iokit_test.rs",
     edition = "2024",
-    # The instrumented native clock and lock objects need the C compiler
+    # The instrumented native device object needs the C compiler
     # driver's sanitizer runtimes. rustc otherwise passes -nodefaultlibs.
     rustc_flags = select({
         ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
@@ -372,7 +367,6 @@ rust_test(
     }),
     deps = [
         ":device_abi",
-        ":iokit_abi",
         "//crates/graphics-layout",
     ],
 )

@@ -24,7 +24,7 @@ The [launcher](native/build.sh) builds the ARM64 workload library and the
 and both the 4.2 and 7.1 CLIF dumpers. It archives them with the
 [packet and QPU adapter](../graphics-v3d/native/decoder_abi.c) for reuse by the
 [offline suite](../../tests/graphics.sh). The diagnostic already owns its Rust backend. The final link
-uses the four native V3D adapter objects from the renderer build and the Mesa and IOKit libraries.
+uses the renderer’s V3D device and shader objects and the Mesa and IOKit libraries.
 
 The [shader programs](src/ffi/nir/stages.rs) choose all stages, attributes, varyings and compute operations.
 Each [Rust builder](src/ffi/nir.rs) borrows one stack slot for the lifetime of its shader handles.

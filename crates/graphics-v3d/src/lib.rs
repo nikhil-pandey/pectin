@@ -36,6 +36,8 @@ pub mod compiler {
         initialize_iokit, set_cache_directory, use_user_cache,
     };
     pub use crate::compute_ffi::{Dispatch as ComputeDispatch, run_slice};
+    #[cfg(native_mfcs_test)]
+    pub use crate::device_ffi::monotonic;
     pub use crate::device_ffi::record_compute;
     pub use crate::device_ffi::{
         append_trace, job_aspects, job_bbox_only, job_bounds, job_buffer_count, job_draw_count,

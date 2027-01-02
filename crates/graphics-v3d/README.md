@@ -123,8 +123,11 @@ all 568 submission bytes, including the zeroed output on failure.
 The [queue workload](src/iokit/sys/tests.rs) in `//crates/graphics-v3d:iokit_test` ports the
 [scripted kernel](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_queue.c).
 The test calls the [Rust client](src/iokit.rs) directly and intercepts the two IOKit methods after
-the client selects a method and packs its arguments. It retains the native locks, clock and performance
-counters. The [IOKit adapter](native/mfv3d_iokit_abi.c) checks the selectors, fault codes and native layouts.
+the client selects a method and packs its arguments. It retains the pthread locks, clocks and performance
+counters. The [device adapter](native/mfv3d_device_abi.c) checks the selectors, fault codes, native layouts,
+clock identifiers and mutex storage. [Rust](src/device_ffi.rs) supplies the process-lifetime locks and
+reads the monotonic clock for the client and MFCS workload. The Darwin device timer still uses raw uptime
+because the two clocks account for sleep differently.
 
 The script checks render and copy ordering, CPU synchronization, writer eviction, queue retries, timeouts
 and fault reporting. A second thread completes a display timeout during a writer's fault lookup. The

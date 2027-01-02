@@ -1,6 +1,7 @@
 /* Native declarations for the Rust V3D device and job encoder.
  * Keep platform macros, SDK checks and printf varargs in C. */
 #include "mfv3d_offline.h"
+#include "mfv3d_iokit.h"
 #include "broadcom/common/v3d_device_info.h"
 #include "drm-uapi/v3d_drm.h"
 
@@ -25,6 +26,48 @@ FIELD(mf_bo, no_sync, 24);
 LAYOUT(mf_submit_cl, 568, 8);
 LAYOUT(mf_submit_tfu, 72, 4);
 LAYOUT(mf_submit_csd, 312, 8);
+FIELD(mf_submit_cl, bo_handles, 32);
+FIELD(mf_submit_cl, bo_handle_count, 288);
+FIELD(mf_submit_cl, bo_nosync_mask, 296);
+FIELD(mf_submit_cl, bo_upload_bytes, 304);
+FIELD(mf_submit_cl, prefer_userspace_sync, 560);
+FIELD(mf_submit_tfu, coef, 28);
+FIELD(mf_submit_tfu, v71_ioc, 44);
+FIELD(mf_submit_tfu, bo_handles, 48);
+FIELD(mf_submit_tfu, bo_pre_nosync_mask, 64);
+FIELD(mf_submit_tfu, bo_post_nosync_mask, 68);
+FIELD(mf_submit_csd, cfg7, 28);
+FIELD(mf_submit_csd, bo_handles, 32);
+FIELD(mf_submit_csd, bo_handle_count, 288);
+FIELD(mf_submit_csd, bo_pre_nosync_mask, 296);
+FIELD(mf_submit_csd, bo_post_nosync_mask, 304);
+
+/* The IOKit backend and the scripted kernel use the same selectors,
+ * connection fields and fault words as the driver. */
+LAYOUT(mf_iokit, 184, 8);
+FIELD(mf_iokit, service, 0);
+FIELD(mf_iokit, conn, 4);
+FIELD(mf_iokit, info, 8);
+FIELD(mf_iokit, last_job_us, 144);
+FIELD(mf_iokit, last_kr, 152);
+FIELD(mf_iokit, last_fault, 156);
+FIELD(mf_iokit, live_bos, 160);
+FIELD(mf_iokit, has_v2, 164);
+FIELD(mf_iokit, queued_compute, 165);
+FIELD(mf_iokit, render_pending, 168);
+FIELD(mf_iokit, borrowed, 172);
+FIELD(mf_iokit, wait_timeout_us, 176);
+_Static_assert(PECTIN_GPU_INFO == 0 && PECTIN_CREATE_BUFFER == 2 && PECTIN_RELEASE_BUFFER == 3 &&
+               PECTIN_SUBMIT_TFU == 4 && PECTIN_SUBMIT_CL == 5 && PECTIN_SUBMIT_CSD == 6 &&
+               PECTIN_SYNC_BUFFER == 7 && PECTIN_SUBMIT_CL2 == 12 && PECTIN_SUBMIT_TFU2 == 13 &&
+               PECTIN_WAIT_SEQNO == 14 && PECTIN_QUERY_QUEUE == 15 && PECTIN_SUBMIT_CSD2 == 22,
+               "queue selectors");
+_Static_assert(PECTIN_JOB_CACHE_SYNC == 1 && PECTIN_JOB_SYNC_WRITTEN == 2 &&
+               PECTIN_QUEUE_PAIRED == 5 && PECTIN_QUEUE_FAULT == 6 && PECTIN_QUEUE_WORDS == 7 &&
+               PECTIN_FAULT_PAGE == 2 && PECTIN_FAULT_OTHER == 4, "queue flags and faults");
+_Static_assert(offsetof(PectinTfuJob, iia) == 4 && offsetof(PectinTfuJob, ioa) == 20,
+               "TFU addresses");
+
 LAYOUT(mf_offline, 1957928, 8);
 FIELD(mf_offline, next_va, 0);
 FIELD(mf_offline, last_handle, 4);
@@ -96,10 +139,23 @@ _Static_assert(DRM_V3D_PARAM_V3D_HUB_IDENT3 == 3 &&
                DRM_V3D_PARAM_SUPPORTS_CACHE_FLUSH == 9 && DRM_V3D_PARAM_CONTEXT_RESET_COUNTER == 16,
                "offline V3D parameter IDs");
 
-pthread_mutex_t pectin_v3d_probe_lock = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t pectin_v3d_bo_lock = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t pectin_v3d_perf_lock = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t pectin_v3d_report_lock = PTHREAD_MUTEX_INITIALIZER;
+/* Rust owns stationary, process-lifetime mutexes and selects the two
+ * clock identifiers directly. Check the native headers on each target. */
+_Static_assert(sizeof(pthread_mutex_t) <= 64 && _Alignof(pthread_mutex_t) == 8, "mutex storage");
+_Static_assert(sizeof(struct timespec) == 16 && _Alignof(struct timespec) == 8 &&
+               offsetof(struct timespec, tv_sec) == 0 && offsetof(struct timespec, tv_nsec) == 8 &&
+               sizeof(time_t) == 8 && sizeof(long) == 8, "clock result");
+#ifdef __APPLE__
+_Static_assert(CLOCK_MONOTONIC == 6 && CLOCK_UPTIME_RAW == 8, "Darwin clock IDs");
+_Static_assert(sizeof(pthread_mutex_t) == 64 && offsetof(pthread_mutex_t, __sig) == 0 &&
+               offsetof(pthread_mutex_t, __opaque) == 8 &&
+               ((pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER).__sig == 0x32aaaba7 &&
+               ((pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER).__opaque[0] == 0, "Darwin mutex");
+#else
+_Static_assert(CLOCK_MONOTONIC == 1 && PTHREAD_MUTEX_DEFAULT == 0, "Linux clock and mutex");
+#endif
+_Static_assert(ENOTTY == 25 && EINVAL == 22, "ioctl error numbers");
+
 const unsigned long pectin_v3d_get_param = DRM_IOCTL_V3D_GET_PARAM;
 /* DeviceInfo in src/abi.rs reads only these fields. */
 _Static_assert(sizeof(struct v3d_device_info) == 36 && _Alignof(struct v3d_device_info) == 4, "device info");
@@ -113,19 +169,6 @@ CHECK_INFO(qpu_count, 8, int32_t);
 CHECK_INFO(clipper_xy_granularity, 16, float);
 CHECK_INFO(cle_readahead, 20, uint32_t);
 #undef CHECK_INFO
-
-int
-pectin_v3d_ioctl_error(bool unsupported)
-{
-   errno = unsupported ? ENOTTY : EINVAL;
-   return -1;
-}
-
-#ifdef CLOCK_UPTIME_RAW
-const int pectin_v3d_clock = CLOCK_UPTIME_RAW;
-#else
-const int pectin_v3d_clock = CLOCK_MONOTONIC;
-#endif
 
 extern void pectin_v3d_trace_append(const char *event, size_t length);
 

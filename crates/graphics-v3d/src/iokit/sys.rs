@@ -1,13 +1,13 @@
 //! Synchronous IOKit calls, Mach mappings and the shared writer table.
 #![allow(
     unsafe_code,
-    reason = "IOKitLib.h, pthread.h and time.h require native pointers and process-owned resources"
+    reason = "IOKitLib.h requires native pointers and process-owned resources"
 )]
 
 #[cfg(not(test))]
 use super::GpuInfo;
 use super::{Client, QUEUE_WORDS, Request, Writes};
-use core::ffi::{c_int, c_long, c_void};
+use core::ffi::{c_long, c_void};
 use core::ptr::{null, null_mut};
 
 #[cfg(native_shared_jobs)]
@@ -294,29 +294,14 @@ impl Client {
     }
 }
 
-#[repr(C)]
-#[derive(Default)]
 pub(super) struct Timespec {
     sec: c_long,
     nsec: c_long,
 }
 
-// SAFETY: LP64 time.h and pthread.h. mfv3d_iokit_abi.c supplies the native
-// clock constant and initializer. Only the mutex address crosses into Rust.
-unsafe extern "C" {
-    static pectin_v3d_monotonic: c_int;
-    fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
-    static mut pectin_v3d_writes_lock: c_void;
-    fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
-    fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
-    safe fn abort() -> !;
-}
-
 pub(super) fn monotonic() -> Timespec {
-    let mut time = Timespec::default();
-    // SAFETY: CLOCK_MONOTONIC writes two longs into the exclusive output.
-    unsafe { clock_gettime(pectin_v3d_monotonic, &mut time) };
-    time
+    let [sec, nsec] = crate::device_ffi::monotonic();
+    Timespec { sec, nsec }
 }
 
 /// Read CLOCK_MONOTONIC for compiler and compositor timings. Truncate
@@ -342,18 +327,10 @@ impl Timespec {
 static mut WRITES: Writes = Writes::EMPTY;
 
 pub(super) fn with_writes<R>(run: impl FnOnce(&mut Writes) -> R) -> R {
-    let lock = &raw mut pectin_v3d_writes_lock;
-    // SAFETY: This process-lifetime mutex has the native static initializer.
-    if unsafe { pthread_mutex_lock(lock) } != 0 {
-        abort();
-    }
-    let writes = &raw mut WRITES;
-    // SAFETY: All access is serialized by this mutex. The closure cannot
-    // return a borrow and never waits on a kernel job while holding the lock.
-    let result = run(unsafe { &mut *writes });
-    // SAFETY: This thread acquired the mutex and still owns it.
-    if unsafe { pthread_mutex_unlock(lock) } != 0 {
-        abort();
-    }
-    result
+    crate::device_ffi::Lock::Writers.with(|| {
+        let writes = &raw mut WRITES;
+        // SAFETY: All access is serialized by the writer mutex. The closure
+        // cannot return a borrow and never waits on a job while holding it.
+        run(unsafe { &mut *writes })
+    })
 }
