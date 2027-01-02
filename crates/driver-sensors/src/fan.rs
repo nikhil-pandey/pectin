@@ -5,7 +5,8 @@
 use crate::cooling::{CONNECTOR, DISABLED, OTHER};
 use core::ffi::CStr;
 use core::mem::{align_of, offset_of, size_of};
-use pectin_kernel_io_pages::IoPages;
+
+pub(crate) mod rp1;
 
 #[cfg(test)]
 mod tests;
@@ -179,9 +180,7 @@ impl Controller {
         config: &Config,
         mode: u32,
         open: impl FnOnce(&'static CStr, bool) -> Board,
-        connect: impl FnOnce(&IoPages, &IoPages, &IoPages, u32, u32) -> bool,
-        full: impl Fn(),
-        probe: impl FnOnce(&IoPages, &IoPages, u32, u32, u32) -> u32,
+        io: &impl rp1::Registers,
     ) -> Program {
         let route = match config.route {
             _ if mode == 0 => c"external",
@@ -191,45 +190,22 @@ impl Controller {
             _ => c"unknown",
         };
         let board = open(route, config.valid);
-        // RP1 bank 2 contains GPIO45. Map the larger RIO window for
-        // its atomic aliases. Native code stops on the first failed map.
-        const BANK: u32 = 0x100;
-        const RIO: u32 = 0x4000;
-        let pages = |offset, bytes: u32| {
-            IoPages::covering(
-                board.base.wrapping_add(offset),
-                bytes as usize,
-                board.page_mask,
-            )
-        };
         let mut pwm = false;
         if board.base != 0
             && config.route == CONNECTOR
             && (1..=3).contains(&mode)
-            && connect(
-                &pages(0xd8000, BANK),
-                &pages(0xe8000, RIO),
-                &pages(0xf8000, BANK),
-                BANK,
-                RIO,
-            )
+            && board.connect(io)
         {
-            full();
+            rp1::full_cooling(io);
             self.state.active = true;
             if board.has_lock && mode != 1 && config.valid {
                 let range = config.period_ns.wrapping_add(10) / 20;
-                let high = probe(
-                    &pages(0x9c000, BANK),
-                    &pages(0x18000, BANK),
-                    BANK,
-                    range,
-                    pwm_ticks(config.period_ns, 128),
-                );
+                let high = board.probe(io, range, pwm_ticks(config.period_ns, 128));
                 pwm = (150..=850).contains(&high);
             }
             self.state.automatic = pwm;
             if !pwm {
-                full();
+                rp1::full_cooling(io);
                 self.emergency(Condition::Emergency);
             }
         }
@@ -240,7 +216,8 @@ impl Controller {
         }
     }
 
-    pub(crate) fn worker_failed(&mut self, program: &mut Program) {
+    pub(crate) fn worker_failed(&mut self, program: &mut Program, io: &impl rp1::Registers) {
+        rp1::full_cooling(io);
         program.pwm = false;
         program.tach = false;
         self.state.automatic = false;
@@ -484,8 +461,7 @@ pub(crate) fn slew(current: u32, target: u32, snap: bool) -> u32 {
     if target == 0 && next < 40 { 0 } else { next }
 }
 
-#[repr(C)]
-pub(crate) struct PollSample {
+struct PollSample {
     temp: u32,
     rpm: u32,
     temp_ok: bool,
@@ -502,22 +478,44 @@ pub(crate) struct PollState {
     odd_tick: bool,
 }
 
-#[repr(C)]
-pub(crate) struct Drive {
+struct Drive {
     ticks: u32,
     write: bool,
     stats: bool,
 }
 
 impl PollState {
-    // The native worker writes the PWM duty while still locked. It samples
-    // V3D statistics after publication on every second non-initial poll.
-    pub(crate) fn update(
+    // The worker holds the same lock from tach sampling through duty application.
+    // It samples V3D statistics after publication on every second regular poll.
+    pub(crate) fn poll(
         &mut self,
         control: &mut Controller,
         config: &Config,
-        sample: PollSample,
-    ) -> Drive {
+        program: &Program,
+        io: &impl rp1::Registers,
+        temperature: Option<u32>,
+        initial: bool,
+    ) -> bool {
+        let rpm = if program.tach {
+            io.read(rp1::TACH)
+        } else {
+            u32::MAX
+        };
+        let sample = PollSample {
+            temp: temperature.unwrap_or(0),
+            rpm,
+            temp_ok: temperature.is_some(),
+            pwm_ok: program.pwm,
+            initial,
+        };
+        let drive = self.update(control, config, sample);
+        if drive.write {
+            rp1::set_ticks(io, drive.ticks);
+        }
+        drive.stats
+    }
+
+    fn update(&mut self, control: &mut Controller, config: &Config, sample: PollSample) -> Drive {
         let initial = sample.initial;
         let write = self.adjust(control, config, sample);
         if !initial {
@@ -577,10 +575,6 @@ const _: () = {
     assert!(offset_of!(Controller, policy) == 24 && offset_of!(Controller, range) == 28);
     assert!(offset_of!(Controller, condition) == 44 && offset_of!(Controller, owner) == 48);
     assert!(offset_of!(Controller, floor) == 56 && offset_of!(Controller, hot) == 88);
-    assert!(size_of::<PollSample>() == 12 && align_of::<PollSample>() == 4);
-    assert!(offset_of!(PollSample, temp) == 0 && offset_of!(PollSample, rpm) == 4);
-    assert!(offset_of!(PollSample, temp_ok) == 8 && offset_of!(PollSample, pwm_ok) == 9);
-    assert!(offset_of!(PollSample, initial) == 10);
     assert!(size_of::<PollState>() == 16 && align_of::<PollState>() == 4);
     assert!(offset_of!(PollState, filtered) == 0 && offset_of!(PollState, current) == 4);
     assert!(offset_of!(PollState, applied_duty) == 8 && offset_of!(PollState, odd_tick) == 12);
@@ -590,7 +584,4 @@ const _: () = {
     assert!(size_of::<Program>() == 8 && align_of::<Program>() == 4);
     assert!(offset_of!(Program, period_ms) == 0 && offset_of!(Program, pwm) == 4);
     assert!(offset_of!(Program, tach) == 5);
-    assert!(size_of::<Drive>() == 8 && align_of::<Drive>() == 4);
-    assert!(offset_of!(Drive, ticks) == 0 && offset_of!(Drive, write) == 4);
-    assert!(offset_of!(Drive, stats) == 5);
 };

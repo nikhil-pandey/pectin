@@ -9,6 +9,7 @@ exports_files(
 SENSOR_SRCS = [
     "src/cooling.rs",
     "src/fan.rs",
+    "src/fan/rp1.rs",
     "src/ffi.rs",
     "src/lib.rs",
     "src/smc.rs",
