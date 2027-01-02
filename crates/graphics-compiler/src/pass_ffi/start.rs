@@ -352,7 +352,7 @@ pub(crate) unsafe fn begin_pass(
     if refused {
         // SAFETY: Log only failures after allocation and after releasing the
         // mutex, using the caller's possibly truncated diagnostic.
-        unsafe { (state.log)(c"mfrp: pass refused: %s".as_ptr(), error) };
+        unsafe { startup::log!(c"mfrp: pass refused: %s", error) };
         return ptr::null_mut();
     }
     pass.cast()

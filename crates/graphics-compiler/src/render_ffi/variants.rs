@@ -17,7 +17,7 @@ use super::{
     pipeline::{PipelineStorage, Runner, VariantStorage, pthread_self},
     translation,
 };
-use crate::compiler_ffi::{calloc, free, snprintf};
+use crate::compiler_ffi::{calloc, free, snprintf, startup};
 use crate::pass::BindingStatus;
 use crate::pass::Texture;
 use crate::pass_ffi::{Buffer, DrawRecord, StageBindings, copy_fragment_value};
@@ -382,11 +382,11 @@ impl Context<'_> {
                 EndWait => {
                     let ms = pectin_graphics_v3d::compiler::monotonic_us().wrapping_sub(wait_start)
                         / 1000;
-                    // SAFETY: The pipeline retains its name. The native logger
+                    // SAFETY: The pipeline retains its name. fprintf
                     // consumes a terminated string and an unsigned long long.
                     unsafe {
-                        (jobs.log)(
-                            c"mfrp: %s: waited %llu ms for its compile".as_ptr(),
+                        startup::log!(
+                            c"mfrp: %s: waited %llu ms for its compile",
                             (*self.pipeline.cast::<PipelineStorage>())
                                 .prefix
                                 .name

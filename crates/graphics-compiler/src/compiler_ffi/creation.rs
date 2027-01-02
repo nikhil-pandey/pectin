@@ -186,14 +186,14 @@ pub(crate) unsafe fn create_pipeline(
                 // SAFETY: The log slot and shader stay live. Mesa consumes
                 // both synchronously and the environment value is not retained.
                 unsafe {
-                    let stream = *state.stream;
+                    let stream = startup::stream();
                     if !stream.is_null() && !getenv(c"MFCS_LOG_NIR".as_ptr()).is_null() {
                         nir_print_shader((*pipeline).metadata.template, stream);
                     }
                 }
             }
             Create::Log => {
-                // SAFETY: Scanning published the usage flags. The native logger
+                // SAFETY: Scanning published the usage flags. fprintf
                 // consumes terminated names and unsigned integer counts.
                 unsafe {
                     let usage = &(*pipeline).metadata.usage;
@@ -203,8 +203,7 @@ pub(crate) unsafe fn create_pipeline(
                     } else {
                         c"fixed threadgroup shape"
                     };
-                    (state.log)(
-                        c"mfcs: pipeline %s: %u LLVM instructions, buffers 0x%x textures r 0x%x w 0x%x q 0x%x, samplers 0x%x (+%u inline), %s".as_ptr(),
+                    startup::log!(c"mfcs: pipeline %s: %u LLVM instructions, buffers 0x%x textures r 0x%x w 0x%x q 0x%x, samplers 0x%x (+%u inline), %s",
                         name, info.instructions(), info.buffer_mask(), usage.tex_read_mask, usage.tex_write_mask,
                         usage.tex_query_mask, usage.smp_mask, info.inline_sampler_count(), shape.as_ptr(),
                     );

@@ -201,7 +201,7 @@ impl Request {
                     y,
                     z,
                 );
-                (startup::state().log)(c"mfcs: %s".as_ptr(), self.error);
+                startup::log!(c"mfcs: %s", self.error);
             }
             return false;
         }
@@ -216,8 +216,7 @@ impl Request {
         // are C unsigned ints and all strings remain terminated through logging.
         unsafe {
             let (shared, instructions) = (*node).program.counts();
-            (startup::state().log)(
-                c"mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s".as_ptr(),
+            startup::log!(c"mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s",
                 self.name, *self.count, x, y, z, bounded.as_ptr(), coarsened.as_ptr(),
                 u32::from(key.width), u32::from(key.height), shared, (*node).unit_count, instructions, loops.as_ptr(),
             );
@@ -323,9 +322,9 @@ impl Request {
                     unsafe {
                         crate::nir_ffi::ralloc_free((*cursor).shader);
                         if (*cursor).lower.failed() {
-                            (startup::state().log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
+                            startup::log!(c"mfcs: %s: %s", self.name, self.error);
                         } else {
-                            (startup::state().log)(c"mfcs: %s".as_ptr(), self.error);
+                            startup::log!(c"mfcs: %s", self.error);
                         }
                     }
                     true
@@ -359,7 +358,7 @@ impl Request {
                             state.device,
                             (*cursor).shader,
                             &raw mut (*node).program,
-                            *state.stream,
+                            startup::stream(),
                             wide.get(),
                         );
                         #[cfg(all(native_pipeline_test, feature = "comparison"))]

@@ -168,7 +168,7 @@ impl Context<'_> {
                 &raw mut coordinate_output,
                 &raw mut vertex_output,
                 &raw mut (*v).program,
-                *state.stream,
+                startup::stream(),
             );
             (options, stages)
         };
@@ -249,7 +249,7 @@ impl Context<'_> {
                                 formats: (*p).rt_fmt.as_ptr(),
                                 samples: samples.as_ptr().cast(),
                                 out: &raw mut (*v).program,
-                                log: *state.stream,
+                                log: startup::stream(),
                                 count: (*p).nattrs,
                                 n: (*p).nrt,
                                 mask: (*v).tex32,
@@ -313,8 +313,7 @@ impl Context<'_> {
                             return !lender.is_null();
                         }
                         VertexStep::DropVertex => vertex.discard_vertex(),
-                        VertexStep::ReportMismatch => (jobs.log)(
-                            c"mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again".as_ptr(),
+                        VertexStep::ReportMismatch => startup::log!(c"mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again",
                             (*self.pipeline.cast::<super::PipelineStorage>()).prefix.name.as_ptr(),
                             (*entry.cast::<VariantStorage>()).serial,
                         ),
@@ -352,7 +351,6 @@ impl Context<'_> {
         time: Timings,
     ) {
         use compile::Outcome::*;
-        let jobs = self.jobs;
         // SAFETY: The retained pipeline's name and the entry's serial
         // stay immutable. Only this thread writes the 256-byte diagnostic
         // before publication. Lowering has already terminated any error.
@@ -380,7 +378,7 @@ impl Context<'_> {
                     return;
                 }
                 LowerFailed => {
-                    (jobs.log)(c"mfrp: %s: %s".as_ptr(), name, error);
+                    startup::log!(c"mfrp: %s: %s", name, error);
                     return;
                 }
                 CompileFailed | LayerFailed => {
@@ -390,7 +388,7 @@ impl Context<'_> {
                         c"V3D compile failed"
                     };
                     snprintf(error, 256, c"%s: %s".as_ptr(), name, reason.as_ptr());
-                    (jobs.log)(c"mfrp: %s".as_ptr(), error);
+                    startup::log!(c"mfrp: %s", error);
                     return;
                 }
                 Layered | Borrowed | Parallel | Serial => {}
@@ -410,8 +408,7 @@ impl Context<'_> {
                     2 => c"lines",
                     _ => c"triangles",
                 };
-                (jobs.log)(
-                    c"mfrp: %s variant #%u%s: VS %u, layer GS %u (%s), FS %u QPU instructions (%llu ms: FS %llu)".as_ptr(),
+                startup::log!(c"mfrp: %s variant #%u%s: VS %u, layer GS %u (%s), FS %u QPU instructions (%llu ms: FS %llu)",
                     name, serial, points.as_ptr(), vs, gs, primitive.as_ptr(),
                     fs, ms, time.fragment / 1000,
                 );
@@ -427,8 +424,7 @@ impl Context<'_> {
             } else {
                 (time.serial, c"")
             };
-            (jobs.log)(
-                c"mfrp: %s variant #%u%s: VS %u%s, FS %u QPU instructions, spill %u bytes/thread, %u TMU units (%llu ms: FS %llu, CS %llu alongside, VS %llu%s)".as_ptr(),
+            startup::log!(c"mfrp: %s variant #%u%s: VS %u%s, FS %u QPU instructions, spill %u bytes/thread, %u TMU units (%llu ms: FS %llu, CS %llu alongside, VS %llu%s)",
                 name, serial, points.as_ptr(), vs, shared.as_ptr(), fs,
                 spill, units, ms, time.fragment / 1000, time.coordinate / 1000,
                 vertex / 1000, suffix.as_ptr(),

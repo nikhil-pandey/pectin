@@ -74,7 +74,7 @@ impl Submission {
                 width: key.width,
                 height: key.height,
                 writes_addresses: metadata.info.writes_addresses(),
-                logging: !(*state.stream).is_null(),
+                logging: !(startup::stream()).is_null(),
                 dispatch: self.dispatch,
                 scratch,
                 wrappers: (&raw mut WRAPPERS).cast(),

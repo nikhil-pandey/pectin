@@ -335,9 +335,8 @@ pub(crate) unsafe fn dispatch_compute(
                             // Use the dimensions published to the descriptor and
                             // the original unsigned long long timing argument.
                             unsafe {
-                                (state.log)(
-                                    c"mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s"
-                                        .as_ptr(),
+                                startup::log!(
+                                    c"mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s",
                                     name,
                                     x,
                                     y,
@@ -355,9 +354,7 @@ pub(crate) unsafe fn dispatch_compute(
                             // SAFETY: Successful submission retains the active
                             // texture prefix. No unused mip fields are read.
                             unsafe {
-                                (state.log)(
-                                c"mfcs:   texture %u: BO %u va 0x%x+%u %ux%u pitch %u format %u"
-                                    .as_ptr(),
+                                startup::log!(c"mfcs:   texture %u: BO %u va 0x%x+%u %ux%u pitch %u format %u",
                                 index,
                                 (*t).handle,
                                 (*t).va,
@@ -370,7 +367,7 @@ pub(crate) unsafe fn dispatch_compute(
                             }
                         }
                         // SAFETY: The diagnostic remains terminated through unlock.
-                        LogError => unsafe { (state.log)(c"mfcs: %s".as_ptr(), error) },
+                        LogError => unsafe { startup::log!(c"mfcs: %s", error) },
                     }
                 };
                 let driver = Driver {

@@ -194,8 +194,7 @@ impl Context {
             (*fs).tmu_tex_mask = tmu.tmu_textures;
             (*fs).tmu_smp_mask = tmu.tmu_samplers;
             (*fs).tmu_tex_smp = tmu.pairs;
-            (startup::state().log)(
-                c"mfrp: pipeline %s: VS %u / FS %u LLVM instructions, %u varyings, RTs %u, buffers vs 0x%x fs 0x%x, textures vs 0x%x fs 0x%x, fb fetch 0x%x, attributes %u (AIR translated in %llu ms)".as_ptr(),
+            startup::log!(c"mfrp: pipeline %s: VS %u / FS %u LLVM instructions, %u varyings, RTs %u, buffers vs 0x%x fs 0x%x, textures vs 0x%x fs 0x%x, fb fetch 0x%x, attributes %u (AIR translated in %llu ms)",
                 (*p).prefix.name.as_ptr(),
                 (*vs).info.instructions(), (*fs).info.instructions(), self.varyings.count(),
                 (*p).nrt, (*vs).info.buffer_mask(), (*fs).info.buffer_mask(),

@@ -5,6 +5,7 @@ use crate::compiler;
 use crate::pass_ffi::pending::{Ops, Pending};
 use core::ffi::{c_char, c_int, c_void};
 use core::mem::offset_of;
+use core::sync::atomic::{AtomicPtr, Ordering};
 use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler as v3d;
 
@@ -15,20 +16,17 @@ pub(crate) struct State {
     pub(super) scratch: *mut *mut Buffer,
     initialized: *mut bool,
     pub(crate) ready: *mut bool,
-    pub(crate) stream: *mut *mut c_void,
     pub(crate) client: *mut *mut c_void,
     pub(crate) iokit: *mut c_void,
     pub(crate) pending: &'static Ops,
-    pub(crate) log: unsafe extern "C" fn(*const c_char, ...),
 }
 
 const _: () = {
-    assert!(size_of::<State>() == 80 && align_of::<State>() == 8);
+    assert!(size_of::<State>() == 64 && align_of::<State>() == 8);
     assert!(offset_of!(State, lock) == 0 && offset_of!(State, device) == 8);
     assert!(offset_of!(State, scratch) == 16 && offset_of!(State, initialized) == 24);
-    assert!(offset_of!(State, ready) == 32 && offset_of!(State, stream) == 40);
-    assert!(offset_of!(State, client) == 48 && offset_of!(State, iokit) == 56);
-    assert!(offset_of!(State, pending) == 64 && offset_of!(State, log) == 72);
+    assert!(offset_of!(State, ready) == 32 && offset_of!(State, client) == 40);
+    assert!(offset_of!(State, iokit) == 48 && offset_of!(State, pending) == 56);
 };
 
 // SAFETY: compiler_abi.c initializes the immutable table, including the
@@ -37,6 +35,55 @@ unsafe extern "C" {
     static pectin_cs_state: State;
     pub(crate) fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
     pub(crate) fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
+}
+
+// MFCS_LOG is opened under the compiler lock and never closed. Workers
+// and Metal can report errors without taking that lock.
+static STREAM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+pub(crate) fn stream() -> *mut c_void {
+    STREAM.load(Ordering::Acquire)
+}
+
+// SAFETY: stdio.h uses a borrowed FILE pointer. Each caller must supply
+// the promoted arguments matching its literal format string.
+unsafe extern "C" {
+    pub(crate) fn fprintf(file: *mut c_void, format: *const c_char, ...) -> c_int;
+    fn fputc(byte: c_int, file: *mut c_void) -> c_int;
+    fn fflush(file: *mut c_void) -> c_int;
+}
+
+/// # Safety
+/// Use the live MFCS_LOG stream passed to fprintf for the current line.
+pub(crate) unsafe fn finish_line(file: *mut c_void) {
+    // SAFETY: The caller holds a process-lifetime stream. Preserve the
+    // separate newline and flush, including after a formatting failure.
+    unsafe {
+        fputc(b'\n'.into(), file);
+        fflush(file);
+    }
+}
+
+// Keep variadic formatting at each typed call site. The caller's unsafe
+// block covers the promoted arguments, borrowed names and error buffers.
+macro_rules! log {
+    ($format:literal $(, $arg:expr)* $(,)?) => {{
+        let file = $crate::compiler_ffi::startup::stream();
+        if !file.is_null() {
+            $crate::compiler_ffi::startup::fprintf(file, $format.as_ptr() $(, $arg)*);
+            $crate::compiler_ffi::startup::finish_line(file);
+        }
+    }};
+}
+pub(crate) use log;
+
+/// # Safety
+/// Metal lends a terminated diagnostic until the write completes.
+// SAFETY: Sole implementation of the failure logger in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfcs_log_failure(what: *const c_char) {
+    // SAFETY: The borrowed diagnostic matches the sole string conversion.
+    unsafe { log!(c"mfcs: FAILED: %s", what) };
 }
 
 pub(crate) fn state() -> &'static State {
@@ -127,7 +174,6 @@ unsafe fn initialize(
     connection: u32,
     supplied: Option<(*const c_void, *mut c_void)>,
 ) -> bool {
-    let log = setup.log;
     let iokit = v3d::iokit_operations();
     let (ops, backend) = supplied.unwrap_or((iokit, setup.iokit));
     // SAFETY: Both flags have static storage and are protected by the lock.
@@ -149,10 +195,10 @@ unsafe fn initialize(
             // The caller owns any explicitly supplied connection.
             let ok = unsafe {
                 *setup.initialized = true;
-                if (*setup.stream).is_null() {
+                if stream().is_null() {
                     let path = getenv(c"MFCS_LOG".as_ptr());
                     if !path.is_null() {
-                        *setup.stream = fopen(path, c"a".as_ptr());
+                        STREAM.store(fopen(path, c"a".as_ptr()), Ordering::Release);
                     }
                 }
                 *setup.client = if ops == iokit {
@@ -163,7 +209,7 @@ unsafe fn initialize(
                 if supplied.is_some() {
                     v3d::initialize(setup.device, ops, backend)
                 } else {
-                    v3d::initialize_iokit(setup.device, backend, connection, *setup.stream)
+                    v3d::initialize_iokit(setup.device, backend, connection, stream())
                 }
             };
             if !ok {
@@ -181,7 +227,7 @@ unsafe fn initialize(
                 .cast::<pectin_graphics_layout::transfer::Buffer>();
                 *setup.scratch = bo;
                 if bo.is_null() || (*bo).map.is_null() {
-                    log(c"mfcs: scratch BO allocation failed".as_ptr());
+                    log!(c"mfcs: scratch BO allocation failed");
                     return false;
                 }
             }
@@ -194,11 +240,7 @@ unsafe fn initialize(
                 *setup.ready = ok;
                 if supplied.is_none() {
                     let status = if ok { c"ready" } else { c"failed" };
-                    log(
-                        c"mfcs: init conn 0x%x -> %s".as_ptr(),
-                        connection,
-                        status.as_ptr(),
-                    );
+                    log!(c"mfcs: init conn 0x%x -> %s", connection, status.as_ptr(),);
                 }
             }
         },
@@ -211,7 +253,7 @@ unsafe fn initialize(
                 } else {
                     c"unavailable"
                 };
-                log(c"mfcs: disk cache %s".as_ptr(), status.as_ptr());
+                log!(c"mfcs: disk cache %s", status.as_ptr());
             }
         },
     )

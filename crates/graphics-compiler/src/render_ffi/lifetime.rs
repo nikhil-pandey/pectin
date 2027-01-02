@@ -62,7 +62,6 @@ pub(crate) fn set_thread_limit(limit: u32) {
 pub(super) struct Jobs {
     mutex: *mut c_void,
     condition: *mut c_void,
-    pub(super) log: unsafe extern "C" fn(*const c_char, ...),
 }
 
 #[repr(C)]
@@ -73,9 +72,8 @@ pub(super) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Jobs>() == 24 && align_of::<Jobs>() == 8);
+    assert!(size_of::<Jobs>() == 16 && align_of::<Jobs>() == 8);
     assert!(offset_of!(Jobs, mutex) == 0 && offset_of!(Jobs, condition) == 8);
-    assert!(offset_of!(Jobs, log) == 16);
     assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, registry_lock) == 8);
     assert!(offset_of!(Ops, registry) == 16);
@@ -280,8 +278,8 @@ impl Jobs {
                         // SAFETY: The caller retains the pipeline's terminated
                         // name independently of the job published above.
                         unsafe {
-                            (self.log)(
-                                c"mfrp: %s: no compile thread, %s at its first draw".as_ptr(),
+                            startup::log!(
+                                c"mfrp: %s: no compile thread, %s at its first draw",
                                 (*pipeline.cast::<PipelineStorage>()).prefix.name.as_ptr(),
                                 action.as_ptr(),
                             )
@@ -729,10 +727,10 @@ pub(crate) fn cancel_queued() -> u32 {
     // SAFETY: The shared queue holds every job and pipeline reference.
     let dropped = unsafe { cancel_background(ops) };
     if dropped != 0 {
-        // SAFETY: The native logger takes one unsigned count for %u.
+        // SAFETY: fprintf takes one unsigned count for %u.
         unsafe {
-            (ops.jobs.log)(
-                c"mfrp: %u background translations / compiles cancelled".as_ptr(),
+            startup::log!(
+                c"mfrp: %u background translations / compiles cancelled",
                 dropped,
             )
         };

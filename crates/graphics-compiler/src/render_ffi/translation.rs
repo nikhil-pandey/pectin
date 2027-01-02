@@ -46,12 +46,12 @@ unsafe extern "C" {
 /// # Safety
 /// Keep the failed pipeline and its terminated diagnostic live.
 pub(super) unsafe fn refused(pipeline: Pipeline, error: *const c_char) {
-    // SAFETY: Both arguments are retained C strings. The native logger
+    // SAFETY: Both arguments are retained C strings. fprintf
     // consumes them synchronously before either stage is released.
     unsafe {
         let p = pipeline.cast::<PipelineStorage>();
-        (startup::state().log)(
-            c"mfrp: pipeline %s refused: %s".as_ptr(),
+        startup::log!(
+            c"mfrp: pipeline %s refused: %s",
             (*p).prefix.name.as_ptr(),
             error,
         );
@@ -188,12 +188,7 @@ impl Context {
             }
             Step::Hit => {
                 // SAFETY: The pipeline retains its terminated name until release.
-                unsafe {
-                    (startup::state().log)(
-                        c"mfrp: AIR disk hit %s".as_ptr(),
-                        (*p).prefix.name.as_ptr(),
-                    )
-                };
+                unsafe { startup::log!(c"mfrp: AIR disk hit %s", (*p).prefix.name.as_ptr(),) };
                 true
             }
             Step::Lock => {

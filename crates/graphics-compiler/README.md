@@ -26,6 +26,8 @@ backend. The compiler fixtures install a backend and configure a private shader 
 A borrowed IOKit connection caches the first setup result. Under the compiler lock, Rust opens the
 optional append log, identifies the IOKit client by its native operations table and publishes the scratch buffer
 before reporting readiness. Only a successful borrowed connection setup enables the user cache.
+The compiler publishes the open stream atomically for background workers and Metal failure reports.
+Each log call uses stdio's original format, followed by a separate newline and flush.
 
 The [Metal renderer archive](../../graphics/build.sh) links AIR, the compiler, compositor and one shared V3D backend.
 The compiler already uses the hosted runtime. Its AIR and V3D dependencies use the same runtime to avoid a second
@@ -80,7 +82,7 @@ and compares the contents and write counts of each output vector against the req
 Rust keeps the planned grid and boxes through submission. Each selected program lends its two timing fields
 until the box finishes, including on failure. Rust reads the last device status and formats the failing slice
 and group estimate before stopping the timer. It releases the acquired texture pins and temporary arrays
-before sending dispatch, texture or failure details to the native log sink.
+before writing dispatch, texture or failure details to the compiler log.
 
 The [resource scan](src/coarsen_ffi/analysis.rs) reads Mesa opcodes and intrinsic names. The
 [classifier](src/compiler.rs) selects source one for an SSBO store and source zero for buffer reads,

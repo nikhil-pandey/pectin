@@ -359,7 +359,7 @@ impl Encoder<'_> {
                 vertex_read_only: prefix.vs.read_only.load(Ordering::SeqCst),
                 fragment_read_only: prefix.fs.read_only.load(Ordering::SeqCst),
                 tracing,
-                logging: !(*startup::state().stream).is_null(),
+                logging: !(startup::stream()).is_null(),
                 software: (*p).nrt != 0 && (*p).ms.software_blend,
                 has_zs,
                 has_depth: has_zs && (*pass).has_depth,
@@ -584,8 +584,8 @@ impl Inputs {
         unsafe {
             let r = &encoder.recording;
             if let Some(text) = log {
-                (startup::state().log)(
-                    c"mfrp:  draw %s v%u (%u vertices, %u instances) fs textures%s".as_ptr(),
+                startup::log!(
+                    c"mfrp:  draw %s v%u (%u vertices, %u instances) fs textures%s",
                     r.name,
                     (*encoder.variant()).serial,
                     (*self.draw).vertex_count,

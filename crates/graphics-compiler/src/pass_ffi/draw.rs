@@ -172,8 +172,7 @@ impl Encoder<'_> {
             // SAFETY: Log the selected descriptor before shadow acquisition.
             // Texture fields are unsigned ints and sampler fields are ints.
             unsafe {
-                (startup::state().log)(
-                    c"mfrp:   unit %u: tex %u fmt %u %ux%u pitch %u off %u handle %u, smp %d min %d mag %d addr %d/%d norm %d".as_ptr(),
+                startup::log!(c"mfrp:   unit %u: tex %u fmt %u %ux%u pitch %u off %u handle %u, smp %d min %d mag %d addr %d/%d norm %d",
                     index, u32::from(unit.texture), texture.pixel_format, texture.width,
                     texture.height, texture.pitch, texture.offset, texture.handle,
                     sampler, min, mag, s, t, normalized,
@@ -827,10 +826,7 @@ unsafe fn encode(
                         }
                         if arg == 0 {
                             (*encoder.recording.pass).failed = true;
-                            (startup::state().log)(
-                                c"mfrp: draw failed: %s".as_ptr(),
-                                encoder.recording.error,
-                            );
+                            startup::log!(c"mfrp: draw failed: %s", encoder.recording.error,);
                         }
                     }
                     drop(lock.take());

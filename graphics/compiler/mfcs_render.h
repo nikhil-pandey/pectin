@@ -23,13 +23,11 @@ _Static_assert(sizeof(int) == 4 && _Alignof(int) == 4, "compiler integer width")
 struct pectin_pipeline_jobs {
    pthread_mutex_t *mutex;
    pthread_cond_t *condition;
-   void (*log)(const char *, ...);
 };
 _Static_assert(sizeof(pthread_t) == sizeof(uintptr_t) && _Alignof(pthread_t) == _Alignof(uintptr_t),
                "compiler worker identifier");
-_Static_assert(sizeof(struct pectin_pipeline_jobs) == 24 && _Alignof(struct pectin_pipeline_jobs) == 8 &&
-               offsetof(struct pectin_pipeline_jobs, mutex) == 0 && offsetof(struct pectin_pipeline_jobs, condition) == 8 &&
-               offsetof(struct pectin_pipeline_jobs, log) == 16, "pectin_pipeline_jobs");
+_Static_assert(sizeof(struct pectin_pipeline_jobs) == 16 && _Alignof(struct pectin_pipeline_jobs) == 8 &&
+               offsetof(struct pectin_pipeline_jobs, mutex) == 0 && offsetof(struct pectin_pipeline_jobs, condition) == 8, "pectin_pipeline_jobs");
 
 /* The pipeline lock lends the reference counts exclusively through unlock.
  * The registry pins its list and immutable keys. Lock the device only after

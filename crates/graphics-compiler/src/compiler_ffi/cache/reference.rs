@@ -115,7 +115,7 @@ impl Request {
             };
             if !ok {
                 nir_ffi::ralloc_free(fields.shader);
-                (startup::state().log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
+                startup::log!(c"mfcs: %s: %s", self.name, self.error);
                 return ptr::null_mut();
             }
             fields
@@ -150,8 +150,7 @@ impl Request {
                 c""
             };
             let (shared, instructions) = (*node).program.counts();
-            (startup::state().log)(
-                c"mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s".as_ptr(),
+            startup::log!(c"mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s",
                 self.name, *self.count, x, y, z, bounded.as_ptr(), coarsened.as_ptr(),
                 u32::from(key.width), u32::from(key.height), shared, (*node).unit_count, instructions, loops.as_ptr(),
             );
@@ -211,7 +210,7 @@ impl Request {
                         y,
                         z,
                     );
-                    (startup::state().log)(c"mfcs: %s".as_ptr(), self.error);
+                    startup::log!(c"mfcs: %s", self.error);
                     return false;
                 }
                 *fields.physical = [256, 1, 1];
@@ -221,7 +220,7 @@ impl Request {
             if fields.flush {
                 let size = (*fields.physical).into_iter().map(u32::from).product();
                 if !passes::flush(context, size, cleanup) {
-                    (startup::state().log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
+                    startup::log!(c"mfcs: %s: %s", self.name, self.error);
                     return false;
                 }
             }
@@ -237,7 +236,7 @@ impl Request {
                         c"%s: a threadgroup buffer offset was not resolved".as_ptr(),
                         self.name,
                     );
-                    (startup::state().log)(c"mfcs: %s".as_ptr(), self.error);
+                    startup::log!(c"mfcs: %s", self.error);
                     return false;
                 }
             }

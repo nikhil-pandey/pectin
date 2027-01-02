@@ -439,8 +439,8 @@ impl Completion {
                 // while the pass is locked and before destroying this job.
                 // All five variadic arguments are C unsigned ints.
                 unsafe {
-                    (startup::state().log)(
-                        c"mfrp: pass %ux%u split: job %u ran %u draws, %u BOs".as_ptr(),
+                    startup::log!(
+                        c"mfrp: pass %ux%u split: job %u ran %u draws, %u BOs",
                         self.width,
                         self.height,
                         (*self.record).njobs,
@@ -588,10 +588,9 @@ impl Completion {
                     unsafe {
                         (*self.record).submitted = self.commands;
                         self.pending.publish(self.record);
-                        let state = startup::state();
-                        if self.pending.diagnostics() && !(*state.stream).is_null() {
-                            (state.log)(
-                                c"mfrp: submitted with %u pending renders".as_ptr(),
+                        if self.pending.diagnostics() && !startup::stream().is_null() {
+                            startup::log!(
+                                c"mfrp: submitted with %u pending renders",
                                 self.pending.count(),
                             );
                         }
@@ -725,9 +724,8 @@ impl Completion {
             let draws = (*self.record)
                 .draws_done
                 .wrapping_add(v3d::job_draw_count(self.job));
-            (startup::state().log)(
-                c"mfrp: pass %ux%u, %u draws in %u job(s), %u BOs in the last: %s (%llu us)"
-                    .as_ptr(),
+            startup::log!(
+                c"mfrp: pass %ux%u, %u draws in %u job(s), %u BOs in the last: %s (%llu us)",
                 self.width,
                 self.height,
                 draws,

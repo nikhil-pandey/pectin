@@ -17,7 +17,6 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <stdarg.h>
 #include <time.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -75,24 +74,10 @@ static struct mf_device g_dev;
 static const struct pectin_render_queue rp_queue = { .device = &g_dev, .client = &g_kio_used };
 static bool g_inited, g_ok;
 static struct mf_bo *g_scratch;
-static FILE *g_log;
-
-static void
-logf_(const char *fmt, ...)
-{
-   if (!g_log)
-      return;
-   va_list ap;
-   va_start(ap, fmt);
-   vfprintf(g_log, fmt, ap);
-   va_end(ap);
-   fputc('\n', g_log);
-   fflush(g_log);
-}
 
 const struct pectin_cs_state pectin_cs_state = {
    .lock = &g_lock, .device = &g_dev, .scratch = &g_scratch, .initialized = &g_inited, .ready = &g_ok,
-   .stream = &g_log, .client = &g_kio_used, .iokit = &g_kio, .pending = &rp_pending_ops, .log = logf_,
+   .client = &g_kio_used, .iokit = &g_kio, .pending = &rp_pending_ops,
 };
 
 /* ---- pipelines and variants ------------------------------------------------ */
@@ -602,12 +587,6 @@ _Static_assert(CS_PARAM_TG == 4384 && PIPE_FORMAT_R16G16_FLOAT == 54 && nir_type
 
 #endif
 
-void
-mfcs_log_failure(const char *what)
-{
-   logf_("mfcs: FAILED: %s", what);
-}
-
 _Static_assert(CS_PARAM_BYTES == 4512 && CS_PARAM_IB == 272 && CS_PARAM_TEX_MIP == 288 &&
                CS_PARAM_TEX_LAYERS == 4128 && PARAM_TEX == 16, "Rust compute parameter layout");
 _Static_assert(MFCS_MAX_BUFFERS == 31 && MFCS_MAX_TEXTURES == 16 && MFCS_TEX_SSBO_BASE == 32 &&
@@ -747,7 +726,6 @@ static pthread_cond_t g_rpq_cond = PTHREAD_COND_INITIALIZER;
 
 static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
    .mutex = &g_rpq_lock, .condition = &g_rpq_cond,
-   .log = logf_,
 };
 
 const struct pectin_lifetime_ops pectin_render_lifetime = {
