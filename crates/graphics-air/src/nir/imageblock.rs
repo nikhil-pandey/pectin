@@ -2,13 +2,11 @@
 
 use super::{Builder, Def};
 use crate::air2nir::imageblock::Pixel;
-use core::ffi::c_void;
 
-builders! {
-    "pectin_nir_math_";
-    workgroup_id() -> Def;
-    workgroup_size() -> Def;
-    trim_vector(x: Def<'a>, width: u32) -> Def if matches!(width, 1..=4) && width <= x.components();
+inline! {
+    workgroup_id => load_workgroup_id() -> Def;
+    workgroup_size => load_workgroup_size() -> Def;
+    trim_vector(x: Def<'a>, width: u32) -> Def where assert!(matches!(width, 1..=4) && width <= x.components());
 }
 
 // SAFETY: Both wrappers in air_math_abi.c insert a single store into the

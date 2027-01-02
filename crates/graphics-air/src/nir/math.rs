@@ -37,18 +37,28 @@ pub(super) fn int_width(bits: u32) -> bool {
     matches!(bits, 1 | 8 | 16 | 32 | 64)
 }
 
-builders! {
-    "pectin_nir_math_";
+inline! {
     imm_int(value: i32) -> Def;
-    imm_int_n(value: u64, bits: u32) -> Def if int_width(bits);
-    b2i(x: Pred<'a>, bits: u32) -> Def if int_width(bits);
-    b2i32(x: Pred<'a>) -> Def;
-    i2i(x: Def<'a>, bits: u32) -> Def if int_width(bits) && int_width(x.bits());
-    u2u(x: Def<'a>, bits: u32) -> Def if int_width(bits) && int_width(x.bits());
+    imm_int_n => imm_intN_t(value: u64, bits: u32) -> Def where assert!(int_width(bits));
+    b2i => b2iN(x: Pred<'a>, bits: u32) -> Def where assert!(int_width(bits));
+    i2i => i2iN(x: Def<'a>, bits: u32) -> Def where assert!(int_width(bits) && int_width(x.bits()));
+    u2u => u2uN(x: Def<'a>, bits: u32) -> Def where assert!(int_width(bits) && int_width(x.bits()));
     i2i32(x: Def<'a>) -> Def;
     u2u32(x: Def<'a>) -> Def;
     f2f16(x: Def<'a>) -> Def;
     f2f32(x: Def<'a>) -> Def;
+    fadd_imm(x: Def<'a>, value: f64) -> Def where assert!(x.float_width());
+    fsub_imm(value: f64, x: Def<'a>) -> Def where assert!(x.float_width());
+    ilt_imm(x: Def<'a>, value: u64) -> Pred;
+    ine_imm(x: Def<'a>, value: u64) -> Pred;
+    ior_imm(x: Def<'a>, value: u64) -> Def;
+    ishr_imm(x: Def<'a>, shift: u32) -> Def;
+    pred_channel => channel(x: Pred<'a>, index: u32) -> Pred where assert!(index < x.components());
+    load => load_var(var: Local<'a>) -> Def;
+}
+
+alu! { nir_build_alu1,
+    b2i32(x: Pred<'a>) -> Def;
     f2i32(x: Def<'a>) -> Def;
     f2i64(x: Def<'a>) -> Def;
     f2u32(x: Def<'a>) -> Def;
@@ -67,6 +77,10 @@ builders! {
     iabs(x: Def<'a>) -> Def;
     ineg(x: Def<'a>) -> Def;
     ufind_msb(x: Def<'a>) -> Def;
+    bit_not => inot(x: Def<'a>) -> Def;
+}
+
+alu! { nir_build_alu2,
     fadd(x: Def<'a>, y: Def<'a>) -> Def;
     fdiv(x: Def<'a>, y: Def<'a>) -> Def;
     feq(x: Def<'a>, y: Def<'a>) -> Pred;
@@ -89,26 +103,21 @@ builders! {
     umax(x: Def<'a>, y: Def<'a>) -> Def;
     umin(x: Def<'a>, y: Def<'a>) -> Def;
     umul_high(x: Def<'a>, y: Def<'a>) -> Def;
-    fadd_imm(x: Def<'a>, value: f64) -> Def if x.float_width();
-    fsub_imm(value: f64, x: Def<'a>) -> Def if x.float_width();
-    ilt_imm(x: Def<'a>, value: u64) -> Pred;
-    ine_imm(x: Def<'a>, value: u64) -> Pred;
-    ior_imm(x: Def<'a>, value: u64) -> Def;
-    ishr_imm(x: Def<'a>, shift: u32) -> Def;
-    bit_and(x: Def<'a>, y: Def<'a>) -> Def;
-    bit_not(x: Def<'a>) -> Def;
-    or(x: Pred<'a>, y: Pred<'a>) -> Pred;
-    xor(x: Pred<'a>, y: Pred<'a>) -> Pred;
-    equal_pred(x: Pred<'a>, y: Pred<'a>) -> Pred;
-    select_pred(cond: Pred<'a>, x: Pred<'a>, y: Pred<'a>) -> Pred;
-    pred_channel(x: Pred<'a>, index: u32) -> Pred if index < x.components();
-    load(var: Local<'a>) -> Def;
+    bit_and => iand(x: Def<'a>, y: Def<'a>) -> Def;
+    or => ior(x: Pred<'a>, y: Pred<'a>) -> Pred;
+    xor => ixor(x: Pred<'a>, y: Pred<'a>) -> Pred;
+    equal_pred => ieq(x: Pred<'a>, y: Pred<'a>) -> Pred;
+}
+
+alu! { nir_build_alu3,
+    select_pred => bcsel(cond: Pred<'a>, x: Pred<'a>, y: Pred<'a>) -> Pred;
 }
 
 // SAFETY: These declarations match air_math_abi.c and Mesa's nir_builder.h.
 // Builder, Def, Pred and Local are transparent wrappers for shader-owned pointers.
 unsafe extern "C" {
-    fn pectin_nir_math_vector<'a>(b: Builder<'a>, values: *const Def<'a>, n: u32) -> Def<'a>;
+    safe static pectin_air_inline_vec:
+        for<'a> unsafe extern "C" fn(Builder<'a>, *const Def<'a>, u32) -> Def<'a>;
     fn pectin_nir_local<'a>(
         b: Builder<'a>,
         kind: LocalType,
@@ -153,7 +162,7 @@ impl<'a> Builder<'a> {
         assert!(matches!(values.len(), 1..=5 | 8 | 16));
         // SAFETY: nir_vec reads the indicated number of definitions from the
         // slice synchronously. The widths are those of nir_num_components_valid.
-        let result = unsafe { pectin_nir_math_vector(self, values.as_ptr(), values.len() as u32) };
+        let result = unsafe { pectin_air_inline_vec(self, values.as_ptr(), values.len() as u32) };
         assert!(!result.0.is_null());
         result
     }

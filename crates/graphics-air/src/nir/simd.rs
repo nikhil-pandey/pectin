@@ -25,27 +25,30 @@ pub(crate) enum Reduction {
     Xor,
 }
 
-builders! {
-    "pectin_nir_math_";
-    subgroup_id() -> Def;
-    num_subgroups() -> Def;
-    subgroup_size() -> Def;
-    subgroup_lane() -> Def;
-    local_index() -> Def;
-    elect() -> Pred;
-    vote_any(x: Def<'a>) -> Pred;
-    vote_all(x: Def<'a>) -> Pred;
-    ballot(x: Def<'a>) -> Def;
+inline! {
+    subgroup_id => load_subgroup_id() -> Def;
+    num_subgroups => load_num_subgroups() -> Def;
+    subgroup_size => load_subgroup_size() -> Def;
+    subgroup_lane => load_subgroup_invocation() -> Def;
+    local_index => load_local_invocation_index() -> Def;
     read_first_invocation(x: Def<'a>) -> Def;
     shuffle(x: Def<'a>, lane: Def<'a>) -> Def;
     shuffle_xor(x: Def<'a>, mask: Def<'a>) -> Def;
     shuffle_down(x: Def<'a>, delta: Def<'a>) -> Def;
     shuffle_up(x: Def<'a>, delta: Def<'a>) -> Def;
+    replicate(x: Def<'a>, width: u32) -> Def where assert!(x.components() == 1 && matches!(width, 1..=5 | 8 | 16));
+}
+
+builders! {
+    "pectin_nir_math_";
+    elect() -> Pred;
+    vote_any(x: Def<'a>) -> Pred;
+    vote_all(x: Def<'a>) -> Pred;
+    ballot(x: Def<'a>) -> Def;
     reduce(x: Def<'a>, op: Reduction, cluster: u32) -> Def;
     inclusive_scan(x: Def<'a>, op: Reduction) -> Def;
     exclusive_scan(x: Def<'a>, op: Reduction) -> Def;
     combine(op: Reduction, left: Def<'a>, right: Def<'a>) -> Def;
-    replicate(x: Def<'a>, width: u32) -> Def if x.components() == 1 && matches!(width, 1..=5 | 8 | 16);
 }
 
 pub(crate) enum Barrier {

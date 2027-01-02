@@ -8,6 +8,9 @@ null and non-null inputs, including the wraparound and error ranges. Rebuild the
 a shared record or callback signature. An old object can link successfully even when it uses the wrong argument
 layout. The [Rust NIR primitives](src/nir/primitives.rs) use the build's generated arithmetic opcodes and
 inline helpers. Their component and bit range checks remain active when Mesa assertions are disabled.
+[Arithmetic](src/nir/math.rs) and [vector operations](src/nir/instruction.rs) call Mesa's ALU builders
+directly. Conversion, derivative and swizzle operations use the corresponding Mesa inline functions.
+[Rust](src/nir/air2nir.rs) supplies the channel widths for RGB565 and RGB10A2 packing and conversion.
 
 The [public entry points](src/llvm/translate.rs) clear the output record and reserve the first diagnostic before
 parsing. The [entry owner](src/llvm/ir/entry.rs) creates the target layout and keeps a [stack

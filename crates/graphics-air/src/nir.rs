@@ -42,6 +42,8 @@ macro_rules! builders {
     };
 }
 
+#[macro_use]
+mod primitives;
 #[cfg(not(test))]
 mod air2nir;
 #[cfg(not(test))]
@@ -111,7 +113,6 @@ pub(crate) mod offset;
 mod opencl;
 #[cfg(not(test))]
 pub(crate) mod passes;
-mod primitives;
 #[cfg(not(test))]
 pub(crate) mod simd;
 #[cfg(not(test))]

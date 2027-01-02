@@ -3,7 +3,6 @@
 use super::{Builder, Def, Pred, values::Values};
 use crate::air2nir::texture::Resource;
 use crate::llvm::{Value, ir::Instruction};
-use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
 
 // The linked Mesa headers check these values in air_math_abi.c.
@@ -101,10 +100,9 @@ unsafe extern "C" {
     );
 }
 
-builders! {
-    "pectin_nir_math_";
-    pad_vec4(x: Def<'a>) -> Def if x.components() <= 4;
-    raster_samples() -> Def;
+inline! {
+    pad_vec4(x: Def<'a>) -> Def where assert!(x.components() <= 4);
+    raster_samples => load_rasterization_samples_amd() -> Def;
 }
 
 impl<'a> Builder<'a> {

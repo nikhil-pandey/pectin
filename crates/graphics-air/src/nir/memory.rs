@@ -22,10 +22,6 @@ fn valid(width: u32, bits: u32, align: u32) -> bool {
 builders! {
     "pectin_nir_math_";
     private_word(array: PrivateArray<'a>, offset: Def<'a>) -> Word;
-    load_word(word: Word<'a>) -> Def;
-    channels(value: Def<'a>, mask: u32) -> Def if
-        mask != 0 && mask >> value.components() == 0 && mask.count_ones() <= 4;
-    pack_64_2x32_split(x: Def<'a>, y: Def<'a>) -> Def if x.bits() == 32 && y.bits() == 32;
     load_ubo(index: Def<'a>, off: Def<'a>, n: u32, bits: u32, align: u32) -> Def if valid(n, bits, align);
     load_ssbo(index: Def<'a>, off: Def<'a>, n: u32, bits: u32, align: u32) -> Def if valid(n, bits, align);
     load_shared(off: Def<'a>, n: u32, bits: u32, align: u32) -> Def if valid(n, bits, align);
@@ -33,9 +29,19 @@ builders! {
         valid(n, bits, align) || (bits == 1 && valid(n, 8, align));
 }
 
+inline! {
+    load_word => load_deref(word: Word<'a>) -> Def;
+}
+
+alu! { nir_build_alu2,
+    pack_64_2x32_split(x: Def<'a>, y: Def<'a>) -> Def where assert!(x.bits() == 32 && y.bits() == 32);
+}
+
 // SAFETY: Matches air_math_abi.c. Definitions and dereferences are borrowed
 // synchronously, and each store appends an instruction in the same shader.
 unsafe extern "C" {
+    safe static pectin_air_inline_channels:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Def<'a>, u16) -> Def<'a>;
     fn pectin_nir_compute(b: Builder<'_>) -> bool;
     fn pectin_nir_store_word<'a>(b: Builder<'a>, word: Word<'a>, value: Def<'a>);
     fn pectin_nir_store_ssbo<'a>(
@@ -50,6 +56,14 @@ unsafe extern "C" {
 }
 
 impl<'a> Builder<'a> {
+    pub(crate) fn channels(self, value: Def<'a>, mask: u32) -> Def<'a> {
+        assert!(mask != 0 && mask >> value.components() == 0 && mask.count_ones() <= 4);
+        // SAFETY: Only live lanes are selected. Mesa supports at most 16.
+        let result = unsafe { pectin_air_inline_channels(self, value, mask as u16) };
+        assert!(!result.0.is_null());
+        result
+    }
+
     pub(crate) fn compute(self) -> bool {
         // SAFETY: The builder keeps its shader and stage live.
         unsafe { pectin_nir_compute(self) }

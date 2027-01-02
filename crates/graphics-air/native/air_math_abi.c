@@ -2,7 +2,6 @@
 #include "air2nir.h"
 #include "util/half_float.h"
 #include "compiler/nir/nir_builder.h"
-#include "compiler/nir/nir_builtin_builder.h"
 #include "air_imageblock.h"
 #include "compiler/nir/nir_format_convert.h"
 #include "util/hash_table.h"
@@ -104,7 +103,7 @@ _Static_assert(NIR_MAX_VEC_COMPONENTS == 16, "update MAX_COMPONENTS in nir/math.
 _Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 &&
                offsetof(nir_def, num_components) == 20 && sizeof(((nir_def *)0)->num_components) == 1 &&
                offsetof(nir_def, bit_size) == 21 && sizeof(((nir_def *)0)->bit_size) == 1, "NIR definition");
-_Static_assert(sizeof(nir_op) == 4, "NIR opcode");
+_Static_assert(sizeof(nir_op) == 4 && sizeof(nir_component_mask_t) == 2, "NIR opcode and lane mask");
 #define ALU(name) const uint32_t pectin_air_op_##name = nir_op_##name
 ALU(b2f32);
 ALU(u2f32);
@@ -121,6 +120,77 @@ ALU(fmax);
 ALU(flrp);
 ALU(bcsel);
 ALU(vec4);
+ALU(b2i32);
+ALU(bit_count);
+ALU(bitfield_reverse);
+ALU(f2i32);
+ALU(f2i64);
+ALU(f2u32);
+ALU(f2u64);
+ALU(fabs);
+ALU(fadd);
+ALU(fceil);
+ALU(fcos);
+ALU(fdiv);
+ALU(feq);
+ALU(fexp2);
+ALU(ffloor);
+ALU(ffract);
+ALU(fge);
+ALU(find_lsb);
+ALU(flog2);
+ALU(flt);
+ALU(fmin);
+ALU(fneg);
+ALU(fneu);
+ALU(fpow);
+ALU(frcp);
+ALU(frem);
+ALU(fround_even);
+ALU(frsq);
+ALU(fsat);
+ALU(fsign);
+ALU(fsin);
+ALU(fsqrt);
+ALU(fsub);
+ALU(ftrunc);
+ALU(iabs);
+ALU(iadd);
+ALU(idiv);
+ALU(ieq);
+ALU(ige);
+ALU(imax);
+ALU(imin);
+ALU(imul);
+ALU(imul_high);
+ALU(ine);
+ALU(ineg);
+ALU(irem);
+ALU(ishr);
+ALU(isub);
+ALU(ixor);
+ALU(ldexp);
+ALU(pack_64_2x32_split);
+ALU(pack_snorm_2x16);
+ALU(pack_snorm_4x8);
+ALU(pack_unorm_2x16);
+ALU(pack_unorm_4x8);
+ALU(sge);
+ALU(ubitfield_extract);
+ALU(uclz);
+ALU(udiv);
+ALU(ufind_msb);
+ALU(ult);
+ALU(umax);
+ALU(umin);
+ALU(umod);
+ALU(umul_high);
+ALU(unpack_64_2x32_split_x);
+ALU(unpack_64_2x32_split_y);
+ALU(unpack_snorm_2x16);
+ALU(unpack_snorm_4x8);
+ALU(unpack_unorm_2x16);
+ALU(unpack_unorm_4x8);
 #undef ALU
 
 #define BUILDER(name) __typeof__(&nir_##name) const pectin_air_inline_##name = nir_##name
@@ -157,6 +227,64 @@ BUILDER(ushr_imm);
 BUILDER(channel);
 BUILDER(ubitfield_extract_imm);
 BUILDER(ibitfield_extract_imm);
+BUILDER(b2fN);
+BUILDER(b2iN);
+BUILDER(ball);
+BUILDER(bany);
+BUILDER(bitcast_vector);
+BUILDER(channels);
+BUILDER(ddx);
+BUILDER(ddy);
+BUILDER(f2f16);
+BUILDER(f2f32);
+BUILDER(f2fN);
+BUILDER(f2iN);
+BUILDER(f2uN);
+BUILDER(fadd_imm);
+BUILDER(fdot);
+BUILDER(format_unpack_uint);
+BUILDER(fsub_imm);
+BUILDER(i2fN);
+BUILDER(i2i32);
+BUILDER(i2iN);
+BUILDER(ilt_imm);
+BUILDER(imm_floatN_t);
+BUILDER(imm_int);
+BUILDER(imm_intN_t);
+BUILDER(imm_true);
+BUILDER(imm_zero);
+BUILDER(ine_imm);
+BUILDER(ior_imm);
+BUILDER(ishr_imm);
+BUILDER(load_deref);
+BUILDER(load_local_invocation_id);
+BUILDER(load_local_invocation_index);
+BUILDER(load_num_subgroups);
+BUILDER(load_num_workgroups);
+BUILDER(load_rasterization_samples_amd);
+BUILDER(load_subgroup_id);
+BUILDER(load_subgroup_invocation);
+BUILDER(load_subgroup_size);
+BUILDER(load_var);
+BUILDER(load_workgroup_id);
+BUILDER(load_workgroup_size);
+BUILDER(pad_vec4);
+BUILDER(read_first_invocation);
+BUILDER(replicate);
+BUILDER(shuffle);
+BUILDER(shuffle_down);
+BUILDER(shuffle_up);
+BUILDER(shuffle_xor);
+BUILDER(trim_vector);
+BUILDER(u2fN);
+BUILDER(u2u32);
+BUILDER(u2u64);
+BUILDER(u2uN);
+BUILDER(undef);
+BUILDER(vec);
+BUILDER(vector_extract);
+BUILDER(vector_insert);
+BUILDER(vector_insert_imm);
 #undef BUILDER
 
 __typeof__(&glsl_vector_type) const pectin_air_vector_type = glsl_vector_type;
@@ -228,145 +356,6 @@ pectin_nir_offset_term(nir_scalar s, uint32_t *constant, nir_scalar *left, nir_s
 
 typedef nir_def *value;
 #define OP(name) value pectin_nir_math_##name
-#define UNARY(name) OP(name)(nir_builder *b, value x) { return nir_##name(b, x); }
-#define BINARY(name) OP(name)(nir_builder *b, value x, value y) { return nir_##name(b, x, y); }
-#define IMM(name, T) OP(name)(nir_builder *b, value x, T y) { return nir_##name(b, x, y); }
-
-UNARY(atan)
-UNARY(b2i32)
-UNARY(ball)
-UNARY(bany)
-UNARY(bit_count)
-UNARY(bitfield_reverse)
-UNARY(ddx)
-UNARY(ddy)
-UNARY(f2f16)
-UNARY(f2f32)
-UNARY(f2i32)
-UNARY(f2i64)
-UNARY(f2u32)
-UNARY(f2u64)
-UNARY(fabs)
-UNARY(fceil)
-UNARY(fcos)
-UNARY(fexp2)
-UNARY(ffloor)
-UNARY(ffract)
-UNARY(find_lsb)
-UNARY(flog2)
-UNARY(fneg)
-UNARY(frcp)
-UNARY(fround_even)
-UNARY(frsq)
-UNARY(fsat)
-UNARY(fsign)
-UNARY(fsin)
-UNARY(fsqrt)
-UNARY(ftrunc)
-UNARY(i2i32)
-UNARY(iabs)
-UNARY(ineg)
-UNARY(pack_snorm_2x16)
-UNARY(pack_snorm_4x8)
-UNARY(pack_unorm_2x16)
-UNARY(pack_unorm_4x8)
-UNARY(u2u32)
-UNARY(u2u64)
-UNARY(uclz)
-UNARY(ufind_msb)
-UNARY(unpack_64_2x32_split_x)
-UNARY(unpack_64_2x32_split_y)
-UNARY(unpack_snorm_2x16)
-UNARY(unpack_snorm_4x8)
-UNARY(unpack_unorm_2x16)
-UNARY(unpack_unorm_4x8)
-BINARY(atan2)
-BINARY(fadd)
-BINARY(fdiv)
-BINARY(fdot)
-BINARY(feq)
-BINARY(fge)
-BINARY(flt)
-BINARY(fmin)
-BINARY(fneu)
-BINARY(fpow)
-BINARY(frem)
-BINARY(fsub)
-BINARY(iadd)
-BINARY(idiv)
-BINARY(ieq)
-BINARY(ige)
-BINARY(imax)
-BINARY(imin)
-BINARY(imul)
-BINARY(imul_high)
-BINARY(ine)
-BINARY(irem)
-BINARY(ishr)
-BINARY(isub)
-BINARY(ixor)
-BINARY(ldexp)
-BINARY(sge)
-BINARY(udiv)
-BINARY(ult)
-BINARY(umax)
-BINARY(umin)
-BINARY(umod)
-BINARY(umul_high)
-BINARY(vector_extract)
-IMM(bitcast_vector, uint32_t)
-IMM(fadd_imm, double)
-IMM(ilt_imm, uint64_t)
-IMM(ine_imm, uint64_t)
-IMM(ior_imm, uint64_t)
-IMM(ishr_imm, uint32_t)
-OP(fsub_imm)(nir_builder *b, double x, value y) { return nir_fsub_imm(b, x, y); }
-OP(imm_int)(nir_builder *b, int32_t x) { return nir_imm_int(b, x); }
-OP(imm_true)(nir_builder *b) { return nir_imm_true(b); }
-OP(imm_int_n)(nir_builder *b, uint64_t x, uint32_t bits) { return nir_imm_intN_t(b, x, bits); }
-OP(imm_float_n)(nir_builder *b, double x, uint32_t bits) { return nir_imm_floatN_t(b, x, bits); }
-OP(imm_zero)(nir_builder *b, uint32_t n, uint32_t bits) { return nir_imm_zero(b, n, bits); }
-OP(input_undef)(nir_builder *b, uint32_t n, uint32_t bits) { return nir_undef(b, n, bits); }
-OP(vector_insert)(nir_builder *b, value v, value x, value index) { return nir_vector_insert(b, v, x, index); }
-OP(vector_insert_imm)(nir_builder *b, value v, value x, uint32_t i) { return nir_vector_insert_imm(b, v, x, i); }
-OP(b2f)(nir_builder *b, value x, uint32_t bits) { return nir_b2fN(b, x, bits); }
-OP(b2i)(nir_builder *b, value x, uint32_t bits) { return nir_b2iN(b, x, bits); }
-OP(f2f)(nir_builder *b, value x, uint32_t bits) { return nir_f2fN(b, x, bits); }
-OP(f2i)(nir_builder *b, value x, uint32_t bits) { return nir_f2iN(b, x, bits); }
-OP(f2u)(nir_builder *b, value x, uint32_t bits) { return nir_f2uN(b, x, bits); }
-OP(i2f)(nir_builder *b, value x, uint32_t bits) { return nir_i2fN(b, x, bits); }
-OP(i2i)(nir_builder *b, value x, uint32_t bits) { return nir_i2iN(b, x, bits); }
-OP(u2f)(nir_builder *b, value x, uint32_t bits) { return nir_u2fN(b, x, bits); }
-OP(u2u)(nir_builder *b, value x, uint32_t bits) { return nir_u2uN(b, x, bits); }
-OP(ubitfield_extract)(nir_builder *b, value x, value offset, value bits)
-{
-   return nir_ubitfield_extract(b, x, offset, bits);
-}
-
-/* Rust distinguishes predicates and numeric definitions. */
-OP(pred_channel)(nir_builder *b, value x, uint32_t i) { return nir_channel(b, x, i); }
-OP(equal_pred)(nir_builder *b, value x, value y) { return nir_ieq(b, x, y); }
-OP(select_pred)(nir_builder *b, value p, value x, value y) { return nir_bcsel(b, p, x, y); }
-OP(bit_and)(nir_builder *b, value x, value y) { return nir_iand(b, x, y); }
-OP(bit_not)(nir_builder *b, value x) { return nir_inot(b, x); }
-OP(or)(nir_builder *b, value x, value y) { return nir_ior(b, x, y); }
-OP(xor)(nir_builder *b, value x, value y) { return nir_ixor(b, x, y); }
-
-/* The format helpers use the vector width to read the channel sizes.
- * The Rust caller checks this before passing the vector. */
-static const unsigned rgb565[] = {5, 6, 5};
-OP(rgb565_unorm)(nir_builder *b, value x) { return nir_format_float_to_unorm(b, x, rgb565); }
-OP(rgb565_pack)(nir_builder *b, value x) { return nir_format_pack_uint(b, x, rgb565, 3); }
-static const unsigned rgb10a2[] = {10, 10, 10, 2};
-OP(rgb10a2_unorm)(nir_builder *b, value x) { return nir_format_float_to_unorm(b, x, rgb10a2); }
-OP(rgb10a2_float)(nir_builder *b, value x) { return nir_format_unorm_to_float(b, x, rgb10a2); }
-OP(rgb10a2_pack)(nir_builder *b, value x) { return nir_format_pack_uint(b, x, rgb10a2, 4); }
-OP(rgb10a2_unpack)(nir_builder *b, value x) { return nir_format_unpack_uint(b, x, rgb10a2, 4); }
-OP(rgb)(nir_builder *b, value x) { return nir_trim_vector(b, x, 3); }
-UNARY(format_linear_to_srgb)
-UNARY(format_srgb_to_linear)
-
-OP(vector)(nir_builder *b, value *values, uint32_t n) { return nir_vec(b, values, n); }
 
 /* LocalType in nir/math.rs is shared by arithmetic, phi and interface variables. */
 _Static_assert(GLSL_TYPE_UINT == 0 && GLSL_TYPE_INT == 1 && GLSL_TYPE_FLOAT == 2 && GLSL_TYPE_FLOAT16 == 3 &&
@@ -380,7 +369,6 @@ pectin_nir_local(nir_builder *b, uint32_t kind, uint32_t width, const char *name
                                     glsl_vector_type((enum glsl_base_type)kind, width), name);
 }
 
-OP(load)(nir_builder *b, nir_variable *var) { return nir_load_var(b, var); }
 void pectin_nir_store(nir_builder *b, nir_variable *var, value x)
 {
    nir_store_var(b, var, x, nir_component_mask(x->num_components));
@@ -467,9 +455,6 @@ pectin_nir_image_store(nir_builder *b, uint32_t dim, bool array, uint32_t type, 
    b->shader->info.writes_memory = true;
 }
 
-OP(pad_vec4)(nir_builder *b, value x) { return nir_pad_vec4(b, x); }
-OP(raster_samples)(nir_builder *b) { return nir_load_rasterization_samples_amd(b); }
-
 /* Generated Mesa builders for nir/simd.rs. Keep the table in Reduction order. */
 static const nir_op reduction_ops[] = {
    nir_op_fadd, nir_op_iadd, nir_op_fmul, nir_op_imul, nir_op_fmin, nir_op_imin, nir_op_umin,
@@ -491,21 +476,10 @@ OP(combine)(nir_builder *b, uint32_t op, value left, value right)
 {
    return nir_build_alu2(b, reduction_ops[op], left, right);
 }
-OP(subgroup_id)(nir_builder *b) { return nir_load_subgroup_id(b); }
-OP(num_subgroups)(nir_builder *b) { return nir_load_num_subgroups(b); }
-OP(subgroup_size)(nir_builder *b) { return nir_load_subgroup_size(b); }
-OP(subgroup_lane)(nir_builder *b) { return nir_load_subgroup_invocation(b); }
-OP(local_index)(nir_builder *b) { return nir_load_local_invocation_index(b); }
 OP(elect)(nir_builder *b) { return nir_elect(b, 1); }
 OP(vote_any)(nir_builder *b, value x) { return nir_vote_any(b, 1, x); }
 OP(vote_all)(nir_builder *b, value x) { return nir_vote_all(b, 1, x); }
 OP(ballot)(nir_builder *b, value x) { return nir_ballot(b, 1, 32, x); }
-UNARY(read_first_invocation)
-BINARY(shuffle)
-BINARY(shuffle_xor)
-BINARY(shuffle_down)
-BINARY(shuffle_up)
-IMM(replicate, uint32_t)
 
 void pectin_nir_demote(nir_builder *b) { nir_demote(b); }
 void pectin_nir_writes_memory(nir_builder *b) { b->shader->info.writes_memory = true; }
@@ -537,8 +511,6 @@ void pectin_nir_restore_cursor(nir_builder *b, const nir_cursor *saved) { b->cur
 
 /* OpenCL queries in nir/opencl.rs. */
 OP(global_invocation_id)(nir_builder *b) { return nir_load_global_invocation_id(b, 32); }
-OP(local_invocation_id)(nir_builder *b) { return nir_load_local_invocation_id(b); }
-OP(num_workgroups)(nir_builder *b) { return nir_load_num_workgroups(b); }
 /* Keep Mesa's own dimension handling, including the clamp before extraction. */
 OP(opencl_component)(nir_builder *b, value v, value d, bool size)
 {
@@ -552,9 +524,6 @@ OP(load_ubo32)(nir_builder *b, uint32_t width, value slot, value offset, uint32_
 }
 
 /* Imageblock intrinsics in nir/imageblock.rs. */
-OP(workgroup_id)(nir_builder *b) { return nir_load_workgroup_id(b); }
-OP(workgroup_size)(nir_builder *b) { return nir_load_workgroup_size(b); }
-IMM(trim_vector, uint32_t)
 
 void
 pectin_nir_tile_store(nir_builder *b, uint32_t slot, value coord, value pixel)
@@ -712,15 +681,12 @@ pectin_air_has_64bit_defs(nir_shader *s)
 
 /* Mesa inline builders for nir/memory.rs. The private array dereference
  * stays live for both halves of a narrow read-modify-write. */
-BINARY(pack_64_2x32_split)
-IMM(channels, uint32_t)
 bool pectin_nir_compute(nir_builder *b) { return b->shader->info.stage == MESA_SHADER_COMPUTE; }
 nir_deref_instr *
 pectin_nir_math_private_word(nir_builder *b, nir_variable *array, value offset)
 {
    return nir_build_deref_array(b, nir_build_deref_var(b, array), nir_ushr_imm(b, offset, 2));
 }
-OP(load_word)(nir_builder *b, nir_deref_instr *word) { return nir_load_deref(b, word); }
 void pectin_nir_store_word(nir_builder *b, nir_deref_instr *word, value v) { nir_store_deref(b, word, v, 1); }
 
 OP(load_ubo)(nir_builder *b, value index, value off, uint32_t n, uint32_t bits, uint32_t align)

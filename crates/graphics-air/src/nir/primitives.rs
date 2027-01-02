@@ -45,10 +45,10 @@ impl Pred<'_> {
 // owns each operand for the duration of the synchronous builder calls.
 unsafe extern "C" {
     safe fn abort() -> !;
-    fn nir_build_alu1(b: Ptr, op: u32, x: Ptr) -> Ptr;
-    fn nir_build_alu2(b: Ptr, op: u32, x: Ptr, y: Ptr) -> Ptr;
-    fn nir_build_alu3(b: Ptr, op: u32, x: Ptr, y: Ptr, z: Ptr) -> Ptr;
-    fn nir_build_alu4(b: Ptr, op: u32, x: Ptr, y: Ptr, z: Ptr, w: Ptr) -> Ptr;
+    pub(super) fn nir_build_alu1(b: Ptr, op: u32, x: Ptr) -> Ptr;
+    pub(super) fn nir_build_alu2(b: Ptr, op: u32, x: Ptr, y: Ptr) -> Ptr;
+    pub(super) fn nir_build_alu3(b: Ptr, op: u32, x: Ptr, y: Ptr, z: Ptr) -> Ptr;
+    pub(super) fn nir_build_alu4(b: Ptr, op: u32, x: Ptr, y: Ptr, z: Ptr, w: Ptr) -> Ptr;
     safe static pectin_air_inline_iadd_imm: unsafe extern "C" fn(Ptr, Ptr, u64) -> Ptr;
     safe static pectin_air_inline_imul_imm: unsafe extern "C" fn(Ptr, Ptr, u64) -> Ptr;
 }
@@ -60,22 +60,33 @@ fn require(valid: bool) {
     }
 }
 
+// Typed Rust names can share one Mesa opcode or inline address.
+macro_rules! mesa_name {
+    ($name:ident) => {
+        stringify!($name)
+    };
+    ($name:ident, $symbol:ident) => {
+        stringify!($symbol)
+    };
+}
+
 // Mirror the generated ALU builders with the opcode ID and arity from
 // the same Mesa build. Predicate handles stay distinct from numeric ones.
 macro_rules! alu {
-    ($build:ident, $($op:ident($($arg:ident: $ty:ty),*) -> $out:ident;)*) => {
+    ($build:ident, $($op:ident$(=> $symbol:ident)?($($arg:ident: $ty:ty),*) -> $out:ident $(where $check:expr)?;)*) => {
         impl<'a> Builder<'a> {
             $(
                 pub(crate) fn $op(self, $($arg: $ty),*) -> $out<'a> {
                     // SAFETY: The generated opcode is a static 32-bit value.
                     unsafe extern "C" {
-                        #[link_name = concat!("pectin_air_op_", stringify!($op))]
+                        #[link_name = concat!("pectin_air_op_", mesa_name!($op$(, $symbol)?))]
                         safe static OPCODE: u32;
                     }
+                    $($check;)?
                     // SAFETY: Every handle borrows the same shader as this builder.
-                    let result = unsafe { $build(self.0, OPCODE, $($arg.0),*) };
+                    let result = unsafe { $crate::nir::primitives::$build(self.0, OPCODE, $($arg.0),*) };
                     assert!(!result.is_null());
-                    $out(result, PhantomData)
+                    $out(result, core::marker::PhantomData)
                 }
             )*
         }
@@ -110,14 +121,14 @@ alu! { nir_build_alu4,
 }
 
 macro_rules! inline {
-    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ident $(where $check:expr)?;)*) => {
+    ($($name:ident$(=> $symbol:ident)?($($arg:ident: $ty:ty),*) -> $out:ident $(where $check:expr)?;)*) => {
         impl<'a> Builder<'a> {
             $(
                 pub(crate) fn $name(self, $($arg: $ty),*) -> $out<'a> {
                     // SAFETY: air_math_abi.c publishes the static inline Mesa
-                    // function. Builder, Def and Pred are transparent pointers.
+                    // function. Handles are transparent shader pointers.
                     unsafe extern "C" {
-                        #[link_name = concat!("pectin_air_inline_", stringify!($name))]
+                        #[link_name = concat!("pectin_air_inline_", mesa_name!($name$(, $symbol)?))]
                         safe static EMIT: for<'a> unsafe extern "C" fn(Builder<'a>, $($ty),*) -> $out<'a>;
                     }
                     $($check;)?
