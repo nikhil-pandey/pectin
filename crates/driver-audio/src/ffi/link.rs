@@ -2,9 +2,9 @@
 //! Native register mappings from hdmi_audio_bcm2712.cpp.
 
 use crate::link::diagnostics::{self, Message, Shape};
-use crate::link::dma::{self, Fault, Start};
+use crate::link::dma;
 use crate::link::packet::Slot;
-use crate::link::session::{Action, Finish, Report, Request, Session};
+use crate::link::session::{self, Action, Report, Request, Session};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::sink::LpcmRates;
 use core::ffi::c_char;
@@ -28,7 +28,7 @@ struct LinkIo {
     sleep_ms: extern "C" fn(u32),
     delay_us: extern "C" fn(u32),
     port: *const u32,
-    log: unsafe extern "C" fn(bool, *const c_char, Shape, *const u32),
+    log: unsafe extern "C" fn(bool, *const c_char, Shape, *const u32, *const c_char),
     barrier: extern "C" fn(),
 }
 
@@ -43,23 +43,15 @@ const _: () = {
     assert!(size_of::<Shape>() == 4);
     assert!(offset_of!(LinkIo, port) == 80 && offset_of!(LinkIo, log) == 88);
     assert!(offset_of!(LinkIo, barrier) == 96);
-    assert!(size_of::<Fault>() == 12 && align_of::<Fault>() == 4);
-    assert!(offset_of!(Fault, cs) == 0 && offset_of!(Fault, cb) == 4);
-    assert!(offset_of!(Fault, debug) == 8);
-    assert!(size_of::<Start>() == 4);
     assert!(size_of::<Running>() == 16 && align_of::<Running>() == 4);
     assert!(offset_of!(Running, state) == 0 && offset_of!(Running, rm) == 4);
     assert!(offset_of!(Running, vco) == 8 && offset_of!(Running, gate_mask) == 12);
-    assert!(size_of::<Finish>() == 4);
     assert!(size_of::<Request>() == 48 && align_of::<Request>() == 8);
     assert!(offset_of!(Request, state) == 0 && offset_of!(Request, revision) == 4);
     assert!(offset_of!(Request, gate_mask) == 8 && offset_of!(Request, config) == 12);
     assert!(offset_of!(Request, format) == 16 && offset_of!(Request, physical) == 24);
     assert!(offset_of!(Request, fifo) == 32 && offset_of!(Request, dreq) == 40);
     assert!(offset_of!(Request, interrupt) == 44 && offset_of!(Request, ring_valid) == 45);
-    assert!(size_of::<Report>() == 24 && align_of::<Report>() == 4);
-    assert!(offset_of!(Report, hotplug) == 0 && offset_of!(Report, scheduler) == 4);
-    assert!(offset_of!(Report, tmds) == 8 && offset_of!(Report, fault) == 12);
     assert!(size_of::<Session>() == 88 && align_of::<Session>() == 4);
     assert!(offset_of!(Session, slot) == 0 && offset_of!(Session, owned) == 84);
     assert!(offset_of!(Session, ungated) == 85 && offset_of!(Session, dma_stuck) == 86);
@@ -138,10 +130,14 @@ impl Registers for LinkIo {
 
     fn log(&self, uart: bool, message: Message<'_>) {
         let (format, shape, words) = message.parts();
+        let stage = message
+            .stage()
+            .map_or(core::ptr::null(), |text| text.as_ptr());
         // SAFETY: Only diagnostics constructs messages. Each shape identifies
         // a fixed format and the exact words the native template consumes.
-        // Both loggers borrow these arguments synchronously.
-        unsafe { (self.log)(uart, format.as_ptr(), shape, words.as_ptr()) };
+        // The Stage form also lends a static terminated string. Both
+        // loggers borrow all arguments synchronously.
+        unsafe { (self.log)(uart, format.as_ptr(), shape, words.as_ptr(), stage) };
     }
 }
 
@@ -228,14 +224,14 @@ unsafe extern "C" fn pectin_audio_dma_frame(io: &LinkIo, base: u64) -> u32 {
 }
 
 /// # Safety
-/// Hold the display lock and exclusively lend initialized session and report
-/// records. Keep the request, sink rates and previous running snapshot
+/// Hold the display lock and exclusively lend the initialized session.
+/// Keep the request, sink rates and previous running snapshot
 /// readable, and lend storage to replace that snapshot before acquisition.
 /// For a valid ring, keep all mappings live and disjoint. The ring must
 /// provide MAX_BYTES plus 32 aligned descriptor bytes with no competing
 /// writers on acquisition. An invalid ring pointer is never accessed.
 /// The caller serializes stream changes. Callbacks can observe the running
-/// generation but must not touch the session, report or ring.
+/// generation but must not touch the session or ring.
 // SAFETY: The owner supplies the pinned buffer's validity under the lock.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_audio_start(
@@ -245,12 +241,12 @@ unsafe extern "C" fn pectin_audio_start(
     request: &Request,
     rates: *const LpcmRates,
     ring: *mut u32,
-    report: &mut Report,
-) -> Start {
+) -> bool {
     // SAFETY: Copy the previous stream before any callback. Keep no borrow
     // across register access because native notifications can inspect it.
     let previous = unsafe { running.read() };
-    Playback::new(io, previous).launch(
+    let mut report = Report::default();
+    let started = Playback::new(io, previous).launch(
         session,
         request,
         || {
@@ -274,8 +270,13 @@ unsafe extern "C" fn pectin_audio_start(
             (io.barrier)();
             true
         },
-        report,
-    )
+        &mut report,
+    );
+    // SAFETY: The owner retains the running record under the display lock
+    // until the final generation check or rollback has completed.
+    session::finish_launch(io, session, request, started, &report, || unsafe {
+        running.read()
+    })
 }
 
 /// # Safety
@@ -289,15 +290,13 @@ unsafe extern "C" fn pectin_audio_finish(
     session: &mut Session,
     config: u32,
     action: u32,
-) -> Finish {
+) -> bool {
     // Decode the fixed-width Action from native/record_loan.hpp before
     // granting access to the stream or its channel.
     let action = match action {
         0 => Action::Stop,
         1 => Action::Transport,
-        2 => Action::Confirm,
-        3 => Action::Rollback,
-        _ => return Finish::Failed,
+        _ => return false,
     };
     Playback::new(io, running).finish(session, config, action)
 }

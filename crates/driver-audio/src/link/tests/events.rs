@@ -206,6 +206,10 @@ fn transport_report(case: &mut Case) {
         assert!(trial.starts == 0 && trial.words == 0 && trial.dma_reads == 3);
         assert_eq!(report.fault.cb, u32::from(offset == 4));
         assert_eq!(report.fault.cs, u32::from(offset == 0));
+        let line = case.paired_line();
+        assert_eq!(line.format, c"[pectin:audio] start rejected: DMA10 busy or faulted, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n");
+        assert_eq!(line.words[0], u32::from(offset == 0));
+        assert_eq!(line.words[1], u32::from(offset == 4));
     }
     case.reset();
     case.trial().fail_dma = true;
@@ -215,6 +219,12 @@ fn transport_report(case: &mut Case) {
     let trial = case.trial();
     assert!(trial.dma_reads == 100 && trial.pauses == 100);
     assert_eq!(report.fault.cs, 0x400);
+    let timeout = case.paired_line();
+    assert_eq!(
+        timeout.format,
+        c"[pectin:audio] start rejected: DMA10 did not start, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n"
+    );
+    assert_eq!(timeout.words[0], 0x400);
 }
 
 #[test]

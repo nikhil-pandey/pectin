@@ -19,7 +19,9 @@ static_assert(offsetof(AudioFormat, width) == 13 && offsetof(AudioFormat, alignm
 static_assert(offsetof(AudioFormat, byte_order) == 15 && offsetof(AudioFormat, mixable) == 16);
 static_assert(offsetof(AudioFormat, driver_tag) == 20);
 
-enum class LogShape : uint32_t { word = 1, pair = 2, stream = 6, channel = 8 };
+enum class LogShape : uint32_t {
+    plain = 0, word = 1, pair = 2, triple = 3, pcm = 4, started = 5, stream = 6, stage = 7, channel = 8,
+};
 static_assert(sizeof(LogShape) == 4);
 
 struct LinkIo {
@@ -31,7 +33,7 @@ struct LinkIo {
     void (*sleep_ms)(uint32_t) noexcept;
     void (*delay_us)(uint32_t) noexcept;
     const uint32_t *port;
-    void (*log)(bool uart, const char *format, LogShape, const uint32_t *words) noexcept;
+    void (*log)(bool uart, const char *format, LogShape, const uint32_t *words, const char *stage) noexcept;
     void (*barrier)() noexcept;
 };
 
@@ -61,32 +63,12 @@ struct StartRequest {
     bool interrupt, ring_valid;
 };
 
-struct DmaFault {
-    uint32_t cs, cb, debug;
-};
-
-struct StartReport {
-    uint32_t hotplug, scheduler, tmds;
-    DmaFault fault;
-};
-
-enum class Start : uint32_t {
-    active = 0, cancelled = 1, before_mai = 2, before_dma = 3, timeout = 4,
-    sink = 5, inactive = 6, busy = 7, packets_disabled = 8, unavailable = 9, clock = 10, link_changed = 11,
-    blocked = 12,
-};
-static_assert(sizeof(Start) == 4);
 static_assert(sizeof(StartRequest) == 48 && alignof(StartRequest) == 8);
 static_assert(offsetof(StartRequest, state) == 0 && offsetof(StartRequest, revision) == 4);
 static_assert(offsetof(StartRequest, gate_mask) == 8 && offsetof(StartRequest, config) == 12);
 static_assert(offsetof(StartRequest, format) == 16 && offsetof(StartRequest, physical) == 24);
 static_assert(offsetof(StartRequest, fifo) == 32 && offsetof(StartRequest, dreq) == 40);
 static_assert(offsetof(StartRequest, interrupt) == 44 && offsetof(StartRequest, ring_valid) == 45);
-static_assert(sizeof(StartReport) == 24 && alignof(StartReport) == 4);
-static_assert(offsetof(StartReport, hotplug) == 0 && offsetof(StartReport, scheduler) == 4);
-static_assert(offsetof(StartReport, tmds) == 8 && offsetof(StartReport, fault) == 12);
-static_assert(sizeof(DmaFault) == 12 && alignof(DmaFault) == 4);
-static_assert(offsetof(DmaFault, cs) == 0 && offsetof(DmaFault, cb) == 4 && offsetof(DmaFault, debug) == 8);
 
 struct DmaRoute {
     uint32_t dreq, config;
@@ -120,8 +102,8 @@ bool pectin_audio_preflight(const LinkIo *) noexcept;
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 bool pectin_audio_acknowledge(const LinkIo *) noexcept;
 #endif
-Start pectin_audio_start(const LinkIo *, Running *, Session *, const StartRequest *, const LpcmRates *,
-                         uint32_t *ring, StartReport *) noexcept;
+bool pectin_audio_start(const LinkIo *, Running *, Session *, const StartRequest *, const LpcmRates *,
+                        uint32_t *ring) noexcept;
 DmaRoute pectin_audio_dma_route(uint32_t port, uint32_t revision, uint32_t request) noexcept;
 bool pectin_audio_describe(uint32_t *ring, uint64_t physical, uint64_t fifo, uint32_t request,
                            bool interrupt) noexcept;

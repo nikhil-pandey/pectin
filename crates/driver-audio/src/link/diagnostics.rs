@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Paired log delivery from drivers/audio/hdmi_audio_bcm2712.cpp and
-//! platform/bcm2712/uart_log.hpp at e2cc3ae1.
+//! platform/bcm2712/uart_log.hpp at e2cc3ae1. Start and finish at 1a768668.
 #![forbid(unsafe_code)]
 
+use super::dma::Start;
+use super::session::{Finish, Report, Request, Session};
 use super::{Registers, dma};
 use core::ffi::CStr;
 
@@ -10,9 +12,14 @@ use core::ffi::CStr;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Shape {
+    Plain = 0,
     Word = 1,
     Pair = 2,
+    Triple = 3,
+    Pcm = 4,
+    Started = 5,
     Stream = 6,
+    Stage = 7,
     Channel = 8,
 }
 
@@ -20,8 +27,13 @@ pub enum Shape {
 // number of initialized words for each template at the construction site.
 #[derive(Clone, Copy)]
 enum Arguments<'a> {
+    Plain,
     Word(&'a [u32; 1]),
     Pair(&'a [u32; 2]),
+    Triple(&'a [u32; 3]),
+    Pcm(&'a [u32; 3]),
+    Started(&'a [u32; 5]),
+    Stage(&'a [u32; 1], &'static CStr),
     Stream(&'a [u32; 6]),
     Channel(&'a [u32; 8]),
 }
@@ -36,10 +48,22 @@ pub struct Message<'a> {
 impl<'a> Message<'a> {
     pub fn parts(self) -> (&'static CStr, Shape, &'a [u32]) {
         match self.arguments {
+            Arguments::Plain => (self.format, Shape::Plain, &[]),
             Arguments::Word(words) => (self.format, Shape::Word, words),
             Arguments::Pair(words) => (self.format, Shape::Pair, words),
+            Arguments::Triple(words) => (self.format, Shape::Triple, words),
+            Arguments::Pcm(words) => (self.format, Shape::Pcm, words),
+            Arguments::Started(words) => (self.format, Shape::Started, words),
+            Arguments::Stage(words, _) => (self.format, Shape::Stage, words),
             Arguments::Stream(words) => (self.format, Shape::Stream, words),
             Arguments::Channel(words) => (self.format, Shape::Channel, words),
+        }
+    }
+
+    pub fn stage(self) -> Option<&'static CStr> {
+        match self.arguments {
+            Arguments::Stage(_, stage) => Some(stage),
+            _ => None,
         }
     }
 }
@@ -79,5 +103,103 @@ pub fn fault(io: &impl Registers, active: bool, running: impl Fn() -> u32) {
         let stream_format = c"[pectin:audio] HDMI%u fault MAI_CTL=%08x THR=%08x FMT=%08x SMP=%08x PACKET_STATUS=%08x\n";
         let words = [io.port(), control, threshold, format, divider, packets];
         send(io, stream_format, Arguments::Stream(&words));
+    }
+}
+
+pub fn start(
+    io: &impl Registers,
+    session: &Session,
+    request: &Request,
+    started: &Start,
+    report: &Report,
+) {
+    let format = request.format;
+    let fault = &report.fault;
+    match started {
+        Start::Blocked => send(
+            io,
+            c"[pectin:audio] start rejected: owned=%u dma_stuck=%u ring=%u\n",
+            Arguments::Triple(&[
+                u32::from(session.owned),
+                u32::from(session.dma_stuck),
+                u32::from(request.ring_valid),
+            ]),
+        ),
+        Start::Sink => send(
+            io,
+            c"[pectin:audio] start rejected: HDMI%u sink state=0x%x\n",
+            Arguments::Pair(&[io.port(), request.state]),
+        ),
+        Start::Inactive => send(
+            io,
+            c"[pectin:audio] start rejected: inactive HDMI%u link, HPD=0x%08x SCHED=0x%08x\n",
+            Arguments::Triple(&[io.port(), report.hotplug, report.scheduler]),
+        ),
+        Start::Busy => send(
+            io,
+            c"[pectin:audio] start rejected: DMA10 busy or faulted, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n",
+            Arguments::Triple(&[fault.cs, fault.cb, fault.debug]),
+        ),
+        Start::PacketsDisabled => send(
+            io,
+            c"[pectin:audio] start rejected: HDMI%u packet RAM disabled\n",
+            Arguments::Word(&[io.port()]),
+        ),
+        Start::Unavailable => send(
+            io,
+            c"[pectin:audio] start rejected: PCM %u Hz %u ch %u bit unavailable\n",
+            Arguments::Pcm(&[format.hz, u32::from(format.channels), u32::from(format.bits)]),
+        ),
+        Start::Clock => send(
+            io,
+            c"[pectin:audio] start rejected: invalid HDMI%u clock for audio\n",
+            Arguments::Word(&[io.port()]),
+        ),
+        Start::LinkChanged => send(
+            io,
+            c"[pectin:audio] start rejected: HDMI%u link or clock changed during probe\n",
+            Arguments::Word(&[io.port()]),
+        ),
+        Start::Active => send(
+            io,
+            c"[pectin:audio] HDMI%u DMA channel 10 started, PCM=%u Hz %u ch %u bit TMDS=%u Hz\n",
+            Arguments::Started(&[
+                io.port(),
+                format.hz,
+                u32::from(format.channels),
+                u32::from(format.bits),
+                report.tmds,
+            ]),
+        ),
+        Start::BeforeMai | Start::BeforeDma => {
+            let stage = if matches!(started, Start::BeforeDma) { c"DMA" } else { c"MAI setup" };
+            send(
+                io,
+                c"[pectin:audio] start rejected: HDMI%u link or clock changed before %s\n",
+                Arguments::Stage(&[io.port()], stage),
+            );
+        }
+        Start::Timeout => send(
+            io,
+            c"[pectin:audio] start rejected: DMA10 did not start, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n",
+            Arguments::Triple(&[fault.cs, fault.cb, fault.debug]),
+        ),
+        Start::Cancelled => (),
+    }
+}
+
+pub fn finish(io: &impl Registers, result: &Finish) {
+    match result {
+        Finish::Pinned => send(
+            io,
+            c"[pectin:audio] DMA stop failed, keeping ring pinned\n",
+            Arguments::Plain,
+        ),
+        Finish::Pending => send(
+            io,
+            c"[pectin:audio] transport stopped, packet return pending\n",
+            Arguments::Plain,
+        ),
+        Finish::Complete | Finish::Failed => (),
     }
 }

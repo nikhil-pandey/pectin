@@ -33,8 +33,8 @@ The [DMA10 transaction](src/link/dma.rs) translates `drivers/audio/stream_transa
 channel operations at `948ecf00`. Startup checks the generation between publishing the descriptor and
 enabling the channel. A link change cancels the activation poll. Shutdown waits for outstanding writes,
 then resets the channel and checks the descriptor again, even when the sink has disconnected. Both polls
-allow 100 reads and pause ten microseconds after every mismatch. The native driver reports the captured
-status before Rust rechecks the sink after a successful start.
+allow 100 reads and pause ten microseconds after every mismatch. Rust reports the captured status
+before rechecking the sink after a successful start.
 
 The preflight check, interrupt acknowledgement and fault snapshot follow
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `946fdc6f`. After confirming the active link, preflight checks
@@ -44,7 +44,9 @@ The [fault reports](src/link/diagnostics.rs) follow `drivers/audio/hdmi_audio_bc
 `platform/bcm2712/uart_log.hpp` at `e2cc3ae1`. They send the channel snapshot to the kernel and then
 the UART before checking the running generation again. The same delivery order applies to a failed
 packet restoration and a busy MAI. The native callback selects the original template arguments for
-each fixed format, borrowing the words only through the call.
+each fixed format, borrowing the words only through the call. The start and finish reports at
+`1a768668` preserve the 8-bit channel count and bit depth and the string arguments for the two
+startup stages. Only the success flag returns to the C++ caller.
 
 The interrupt handler acknowledges DMA10 before taking a timestamp. It can access the channel control
 register independently of the display lock. As at `946fdc6f`, the device barriers order the individual
@@ -59,8 +61,9 @@ keeps the ring pinned and blocks restart, even after a later packet retry succee
 The driver and [scripted registers](src/link/tests.rs) share the startup sequence from
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `10f145cd`. The session settles a previous loan before probing
 the new sink, captures the new clock before opening the gate, and publishes the silent ring before
-enabling DMA. The native driver supplies the system barrier and reports the result before the final
-generation check or rollback. Rust borrows the plan in place to avoid a copy routine that uses x18.
+enabling DMA. The native driver supplies the system barrier. Rust sends the result to both loggers
+before the final generation check or rollback. Rust borrows the plan in place to avoid a copy routine
+that uses x18.
 The ownership checks and rollback from `929b1267` bracket that diagnostic. A blocked start returns
 without touching the existing stream. A failed acquisition rolls back only a stream it acquired.
 Normal and transport-only stops use the same shutdown sequence under the display lock.

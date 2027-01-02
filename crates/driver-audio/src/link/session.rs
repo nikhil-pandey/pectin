@@ -2,6 +2,7 @@
 //! Clock and stream ownership from drivers/audio/hdmi_audio_bcm2712.cpp at cec6be16.
 #![forbid(unsafe_code)]
 
+use super::diagnostics;
 use super::dma::{self, Fault, Start};
 use super::packet::Slot;
 use super::{Bank, CONTROL, Link, MODE_ACTIVE, Playback, Register, Registers, Running};
@@ -47,7 +48,6 @@ impl Request {
     }
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub struct Report {
     pub hotplug: u32,
@@ -63,12 +63,30 @@ pub enum Action {
     Rollback,
 }
 
-#[repr(u32)]
 pub enum Finish {
-    Complete = 0,
-    Failed = 1,
-    Pinned = 2,
-    Pending = 3,
+    Complete,
+    Failed,
+    Pinned,
+    Pending,
+}
+
+/// From hdmi_audio_bcm2712.cpp at 1a768668. Keep the display lock held
+/// through both log outputs and read the running snapshot only afterward.
+pub fn finish_launch(
+    io: &impl Registers,
+    session: &mut Session,
+    request: &Request,
+    started: Start,
+    report: &Report,
+    running: impl FnOnce() -> Running,
+) -> bool {
+    diagnostics::start(io, session, request, &started, report);
+    let action = match started {
+        Start::Blocked => return false,
+        Start::Active => Action::Confirm,
+        _ => Action::Rollback,
+    };
+    Playback::new(io, running()).finish(session, request.config, action)
 }
 
 impl<R: Registers> Playback<'_, R> {
@@ -130,7 +148,7 @@ impl<R: Registers> Playback<'_, R> {
         }
         let control = self.link.io.read(CONTROL);
         if control & MAI_ENABLE != 0 {
-            super::diagnostics::mai_busy(self.link.io, control);
+            diagnostics::mai_busy(self.link.io, control);
             self.restore_clock(session);
             return Err(Start::Cancelled);
         }
@@ -212,10 +230,16 @@ impl<R: Registers> Playback<'_, R> {
         )
     }
 
+    pub fn finish(&self, session: &mut Session, config: u32, action: Action) -> bool {
+        let result = self.settle(session, config, action);
+        diagnostics::finish(self.link.io, &result);
+        matches!(result, Finish::Complete | Finish::Pending)
+    }
+
     /// A success message precedes the last generation check. If that check
     /// fails, roll back the newly acquired stream just like a failed launch.
     /// Blocked attempts never reach this point or disturb an existing owner.
-    pub fn finish(&self, session: &mut Session, config: u32, action: Action) -> Finish {
+    fn settle(&self, session: &mut Session, config: u32, action: Action) -> Finish {
         if matches!(action, Action::Confirm) && self.link.current() {
             return Finish::Complete;
         }

@@ -32,9 +32,8 @@ struct Session {
     bool owned, ungated, dma_stuck;
 };
 
-enum class Action : uint32_t { stop = 0, transport = 1, confirm = 2, rollback = 3 };
-enum class Finish : uint32_t { complete = 0, failed = 1, pinned = 2, pending = 3 };
-static_assert(sizeof(Action) == 4 && sizeof(Finish) == 4);
+enum class Action : uint32_t { stop = 0, transport = 1 };
+static_assert(sizeof(Action) == 4);
 static_assert(sizeof(Session) == 88 && alignof(Session) == 4);
 static_assert(offsetof(Session, slot) == 0 && offsetof(Session, owned) == 84);
 static_assert(offsetof(Session, ungated) == 85 && offsetof(Session, dma_stuck) == 86);
@@ -43,7 +42,7 @@ struct LinkIo;
 struct Running;
 
 extern "C" {
-Finish pectin_audio_finish(const LinkIo *, Running, Session *, uint32_t config, Action) noexcept;
+bool pectin_audio_finish(const LinkIo *, Running, Session *, uint32_t config, Action) noexcept;
 }
 
 } // namespace pectin::hdmi_audio

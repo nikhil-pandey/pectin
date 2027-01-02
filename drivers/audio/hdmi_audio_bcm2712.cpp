@@ -69,14 +69,20 @@ uint32_t current_generation() noexcept {
 }
 
 // Keep the native IOLog and UART templates at their original argument types.
-void log_message(bool uart, const char *format, LogShape shape, const uint32_t *words) noexcept {
+void log_message(bool uart, const char *format, LogShape shape, const uint32_t *words,
+                 const char *stage) noexcept {
     const auto emit = [=](auto... args) noexcept {
         if (uart) uartlog::log(format, args...);
         else klog(format, args...);
     };
     switch (shape) {
+    case LogShape::plain: emit(); break;
     case LogShape::word: emit(words[0]); break;
     case LogShape::pair: emit(words[0], words[1]); break;
+    case LogShape::triple: emit(words[0], words[1], words[2]); break;
+    case LogShape::pcm: emit(words[0], uint8_t(words[1]), uint8_t(words[2])); break;
+    case LogShape::started: emit(words[0], words[1], uint8_t(words[2]), uint8_t(words[3]), words[4]); break;
+    case LogShape::stage: emit(words[0], stage); break;
     case LogShape::stream: emit(words[0], words[1], words[2], words[3], words[4], words[5]); break;
     case LogShape::channel:
         emit(words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7]);
@@ -273,13 +279,6 @@ bool prepare() noexcept {
     return true;
 }
 
-static bool finish_locked(Action action) noexcept {
-    const auto result = pectin_audio_finish(&link_io, g_running, &g_session, g_dma_config, action);
-    if (result == Finish::pinned) vlog("[pectin:audio] DMA stop failed, keeping ring pinned\n");
-    if (result == Finish::pending) vlog("[pectin:audio] transport stopped, packet return pending\n");
-    return result == Finish::complete || result == Finish::pending;
-}
-
 bool offered_rates(LpcmRates &out) noexcept {
     hdmi_access::Guard lock;
     const uint32_t state = current_generation();
@@ -293,65 +292,17 @@ bool start(const StreamFormat &format) noexcept {
     const StartRequest request{sink_state, g_hvs_version, kPorts[g_sink_port].clock_gate, g_dma_config,
                                format, g_buffer.phys, ring_fifo(), g_dma_request, g_dma_irq_enabled, g_buffer.valid()};
     auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
-    StartReport report{};
-    const auto started = pectin_audio_start(&link_io, &g_running, &g_session, &request, &g_sink_rates, ring, &report);
-    const auto &fault = report.fault;
-    switch (started) {
-    case Start::blocked:
-        vlog("[pectin:audio] start rejected: owned=%u dma_stuck=%u ring=%u\n",
-             g_session.owned ? 1u : 0u, g_session.dma_stuck ? 1u : 0u, request.ring_valid ? 1u : 0u);
-        return false;
-    case Start::sink:
-        vlog("[pectin:audio] start rejected: HDMI%u sink state=0x%x\n", g_sink_port, sink_state);
-        break;
-    case Start::inactive:
-        vlog("[pectin:audio] start rejected: inactive HDMI%u link, HPD=0x%08x SCHED=0x%08x\n", g_sink_port,
-             report.hotplug, report.scheduler);
-        break;
-    case Start::busy:
-        vlog("[pectin:audio] start rejected: DMA10 busy or faulted, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n",
-             fault.cs, fault.cb, fault.debug);
-        break;
-    case Start::packets_disabled:
-        vlog("[pectin:audio] start rejected: HDMI%u packet RAM disabled\n", g_sink_port);
-        break;
-    case Start::unavailable:
-        vlog("[pectin:audio] start rejected: PCM %u Hz %u ch %u bit unavailable\n",
-             format.hz, format.channels, format.bits);
-        break;
-    case Start::clock:
-        vlog("[pectin:audio] start rejected: invalid HDMI%u clock for audio\n", g_sink_port);
-        break;
-    case Start::link_changed:
-        vlog("[pectin:audio] start rejected: HDMI%u link or clock changed during probe\n", g_sink_port);
-        break;
-    case Start::active:
-        vlog("[pectin:audio] HDMI%u DMA channel 10 started, PCM=%u Hz %u ch %u bit TMDS=%u Hz\n",
-             g_sink_port, format.hz, format.channels, format.bits, report.tmds);
-        break;
-    case Start::before_mai:
-    case Start::before_dma:
-        vlog("[pectin:audio] start rejected: HDMI%u link or clock changed before %s\n",
-             g_sink_port, started == Start::before_dma ? "DMA" : "MAI setup");
-        break;
-    case Start::timeout:
-        vlog("[pectin:audio] start rejected: DMA10 did not start, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n",
-             fault.cs, fault.cb, fault.debug);
-        break;
-    case Start::cancelled:
-        break;
-    }
-    return finish_locked(started == Start::active ? Action::confirm : Action::rollback);
+    return pectin_audio_start(&link_io, &g_running, &g_session, &request, &g_sink_rates, ring);
 }
 
 bool stop() noexcept {
     hdmi_access::Guard lock;
-    return lock && finish_locked(Action::stop);
+    return lock && pectin_audio_finish(&link_io, g_running, &g_session, g_dma_config, Action::stop);
 }
 
 bool stop_transport() noexcept {
     hdmi_access::Guard lock;
-    return lock && finish_locked(Action::transport);
+    return lock && pectin_audio_finish(&link_io, g_running, &g_session, g_dma_config, Action::transport);
 }
 
 bool dma_frame(uint32_t &frame) noexcept {

@@ -8,9 +8,8 @@ mod packet;
 mod ring;
 
 use super::diagnostics::{Message, Shape};
-use super::dma::Start;
 use super::packet::Slot;
-use super::session::{Action, Finish, Report, Request, Session};
+use super::session::{self, Action, Report, Request, Session};
 use super::{Bank, Link, Playback, Register, Registers, Running};
 use crate::ffi::mapped::describe;
 use crate::format::StreamFormat;
@@ -93,6 +92,7 @@ struct Line {
     format: &'static CStr,
     shape: Shape,
     words: std::vec::Vec<u32>,
+    stage: Option<&'static CStr>,
 }
 
 struct Board {
@@ -340,6 +340,7 @@ impl Registers for RefCell<Board> {
             format,
             shape,
             words: words.to_vec(),
+            stage: message.stage(),
         });
     }
 }
@@ -502,22 +503,20 @@ impl Case {
             },
             report,
         );
-        let active = match result {
-            Start::Blocked => false,
-            Start::Active => self.finish_locked(Action::Confirm),
-            _ => self.finish_locked(Action::Rollback),
-        };
+        let active = session::finish_launch(
+            &self.io,
+            &mut self.session,
+            &request,
+            result,
+            report,
+            || self.running,
+        );
         self.io.get_mut().locked = false;
         active
     }
 
     fn finish_locked(&mut self, action: Action) -> bool {
-        let result = Playback::new(&self.io, self.running).finish(
-            &mut self.session,
-            self.route.config,
-            action,
-        );
-        matches!(result, Finish::Complete | Finish::Pending)
+        Playback::new(&self.io, self.running).finish(&mut self.session, self.route.config, action)
     }
 
     fn stop(&mut self) -> bool {

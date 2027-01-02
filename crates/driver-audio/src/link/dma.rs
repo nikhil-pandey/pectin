@@ -23,7 +23,6 @@ const RESET: u32 = 1 << 23;
 const PROTECTION: u32 = 3 << 8;
 const _: () = assert!(PROTECTION == 0x300);
 
-#[repr(C)]
 #[derive(Default)]
 pub struct Fault {
     pub cs: u32,
@@ -31,21 +30,20 @@ pub struct Fault {
     pub debug: u32,
 }
 
-#[repr(u32)]
 pub enum Start {
-    Active = 0,
-    Cancelled = 1,
-    BeforeMai = 2,
-    BeforeDma = 3,
-    Timeout = 4,
-    Sink = 5,
-    Inactive = 6,
-    Busy = 7,
-    PacketsDisabled = 8,
-    Unavailable = 9,
-    Clock = 10,
-    LinkChanged = 11,
-    Blocked = 12,
+    Active,
+    Cancelled,
+    BeforeMai,
+    BeforeDma,
+    Timeout,
+    Sink,
+    Inactive,
+    Busy,
+    PacketsDisabled,
+    Unavailable,
+    Clock,
+    LinkChanged,
+    Blocked,
 }
 
 pub fn idle(io: &impl Registers, report: Option<&mut Fault>) -> bool {

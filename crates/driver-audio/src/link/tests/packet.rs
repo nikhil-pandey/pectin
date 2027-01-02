@@ -305,6 +305,8 @@ fn restore_timeout(case: &mut Case) {
         assert_eq!(case.trial().polls, (busy + 1).min(100));
         assert_eq!(case.trial().sleeps, busy.min(100));
         if busy < 100 {
+            // A clean return leaves the paired startup report untouched.
+            case.paired_line();
             assert_eq!(case.trial().words, 9);
             case.original();
             continue;
