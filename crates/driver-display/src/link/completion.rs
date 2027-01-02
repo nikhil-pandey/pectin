@@ -20,6 +20,8 @@ pub trait Bus: phy::Bus {
     fn csc(&self) -> impl Region;
     fn video(&self) -> impl Region;
     fn hvs(&self) -> impl Region;
+    fn controller(&self) -> impl Region;
+    fn dsb_sy(&self);
     fn packet(&self) -> impl Region;
     fn separate_packet_bank(&self) -> bool;
     fn unconfirmed_hdr(&self, port: u32);
@@ -30,11 +32,24 @@ pub struct Start<'a> {
     pub plan: &'a Plan,
     pub image: &'a Raster,
     pub frame: &'a AviImage,
-    pub waits: &'a mut Waits,
+    pub output: &'a mut ModeSetResult,
     pub hdmi: bool,
     pub hpositive: bool,
     pub vpositive: bool,
     pub hdr_peak: u8,
+    pub high: bool,
+}
+
+#[repr(C)]
+pub struct ModeSetResult {
+    pub ok: bool,
+    pub hvs_d0: bool,
+    pub waits: Waits,
+    pub vco_div: u32,
+    pub rm_offset: u32,
+    pub pclk_hz: u32,
+    pub hvs_ctrl0: u32,
+    pub hvs_primary: [u32; 8],
 }
 
 #[repr(C)]
@@ -215,6 +230,11 @@ pub fn program(io: &impl Bus, port: u32, later: bool, start: Option<&mut Start<'
     };
     let core = io.hdmi();
     let valve = io.valve();
+    if start.high && !core.replace::<0x1e4, 1>(1) {
+        return false;
+    }
+    start.output.vco_div = start.plan.divider;
+    start.output.rm_offset = start.plan.count;
     if !phy::program(io, start.plan)
         || !pipeline::program(
             &core,
@@ -237,7 +257,8 @@ pub fn program(io: &impl Bus, port: u32, later: bool, start: Option<&mut Start<'
     let word = startup(old, start.hpositive, start.vpositive);
     video.write(offset, word);
     video.write(offset, word & !BLANK_PIXELS);
-    if !schedule(io, &core, start.hdmi, start.waits) {
+    let waits = &mut start.output.waits;
+    if !schedule(io, &core, start.hdmi, waits) {
         return false;
     }
 
@@ -250,8 +271,8 @@ pub fn program(io: &impl Bus, port: u32, later: bool, start: Option<&mut Start<'
             io.unconfirmed_hdr(port);
         }
     }
-    if start.hdmi && !publish::<{ 2 * 36 }, { 1 << 2 }>(io, &core, start.frame, Some(start.waits)) {
+    if start.hdmi && !publish::<{ 2 * 36 }, { 1 << 2 }>(io, &core, start.frame, Some(waits)) {
         return false;
     }
-    align_fifo(io, &core, start.waits) && start.waits.confirmed(start.hdmi)
+    align_fifo(io, &core, waits) && waits.confirmed(start.hdmi)
 }

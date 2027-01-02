@@ -6,7 +6,6 @@
 #include "io_sync.hpp"
 #include "display_apertures.hpp"
 #include "board_mode.hpp"
-#include "descriptor_setup.hpp"
 #include "hvs_plane.hpp"
 #include "hdmi_clock_bcm2712.hpp"
 #include "output_signal.hpp"
@@ -21,7 +20,7 @@ namespace pectin::hdmi_kms::native {
 struct State {
     DisplayApertures<MmioRegion> regions;
     SinkHandshake sinks[2]{SinkHandshake{0}, SinkHandshake{1}};
-    descriptor_setup::Setup<5> setup;
+    uint8_t setup{};
     uint32_t rate[2]{};
     bool firmware[2]{};
     uint8_t chip{};
@@ -30,8 +29,8 @@ static constinit State state{};
 
 namespace device = bcm2712_resources;
 
-static_assert(device::hdmi0.reset_selector < 32 && device::hdmi1.reset_selector < 32 &&
-              device::hdmi0.reset_selector != device::hdmi1.reset_selector);
+static_assert(device::hdmi0.reset_selector == 1 && device::hdmi1.reset_selector == 2);
+static_assert(device::dvp_controller.size == 0x10 && device::hvs.size == 0x1a000);
 static_assert(device::pixelvalve0.size >= 0x100 && device::pixelvalve1.size >= 0x100);
 static_assert(device::hdmi0.phy.size == device::hdmi1.phy.size &&
               device::hdmi0.rm.size == device::hdmi1.rm.size);
@@ -56,12 +55,18 @@ static_assert(offsetof(ModeWaits, checked) == 0 && offsetof(ModeWaits, expired) 
 static_assert(ModeWaits::valve_stop == 1 && ModeWaits::scheduler == 2 &&
               ModeWaits::avi_idle == 4 && ModeWaits::avi_active == 8 && ModeWaits::alignment == 16);
 
-static bool run_phy(uint32_t port, display_link::Start *start) noexcept {
+static_assert(sizeof(ModeSetResult) == 52 && alignof(ModeSetResult) == 4);
+static_assert(offsetof(ModeSetResult, ok) == 0 && offsetof(ModeSetResult, hvs_d0) == 1);
+static_assert(offsetof(ModeSetResult, waits) == 2 && offsetof(ModeSetResult, vco_div) == 4);
+static_assert(offsetof(ModeSetResult, rm_offset) == 8 && offsetof(ModeSetResult, pclk_hz) == 12);
+static_assert(offsetof(ModeSetResult, hvs_ctrl0) == 16 && offsetof(ModeSetResult, hvs_primary) == 20);
+
+static display_link::Phy port_io(uint32_t port) noexcept {
     const auto& local = state.regions.local(port);
     const auto& shared = state.regions.shared();
-    const display_link::Phy io{
+    return {
         &local.phy, &local.rm, &local.hdmi, &local.dvp, &local.pixelvalve, &local.csc,
-        &shared.hd, &local.packet, &shared.hvs,
+        &shared.hd, &local.packet, &shared.hvs, &shared.dvp_controller,
         [](const void *region) noexcept {
             return static_cast<const MmioRegion *>(region)->valid();
         },
@@ -79,8 +84,8 @@ static bool run_phy(uint32_t port, display_link::Start *start) noexcept {
         [](uint32_t port) noexcept {
             klog("[pectin:kms] port %u: no confirmation for the HDR metadata\n", port);
         },
+        platform::dsb_sy,
     };
-    return pectin_display_phy(&io, port, state.chip == 0x54, start);
 }
 
 } // namespace pectin::hdmi_kms::native

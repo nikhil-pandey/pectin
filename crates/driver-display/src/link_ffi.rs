@@ -5,7 +5,8 @@
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::link::completion::{self, Start, Waits};
+use crate::link::completion::{self, ModeSetResult, Start, Waits};
+use crate::link::selection::{self, Setup};
 use crate::link::sink::{Phase, State, Step};
 use crate::link::{
     self, AviImage, Axis, Channel, Plan, Plane, PlaneRequest, Raster, Rates, Request, Storage,
@@ -23,33 +24,45 @@ pub struct Phy {
     video: *const c_void,
     packet: *const c_void,
     hvs: *const c_void,
+    controller: *const c_void,
     valid: unsafe extern "C" fn(*const c_void) -> bool,
     write: unsafe extern "C" fn(*const c_void, u32, u32),
     read: unsafe extern "C" fn(*const c_void, u32, &mut u32) -> bool,
     delay_us: extern "C" fn(u32),
     sleep_ms: extern "C" fn(u32),
     unconfirmed_hdr: extern "C" fn(u32),
+    dsb_sy: extern "C" fn(),
 }
 
 const _: () = {
     assert!(link::Rate::Invalid as u32 == 0 && link::Rate::Ordinary as u32 == 1);
     assert!(link::Rate::High as u32 == 2);
-    assert!(size_of::<Phy>() == 120 && align_of::<Phy>() == 8);
+    assert!(size_of::<Phy>() == 136 && align_of::<Phy>() == 8);
     assert!(offset_of!(Phy, phy) == 0 && offset_of!(Phy, rate) == 8);
     assert!(offset_of!(Phy, hdmi) == 16 && offset_of!(Phy, dvp) == 24);
     assert!(offset_of!(Phy, valve) == 32 && offset_of!(Phy, csc) == 40);
     assert!(offset_of!(Phy, video) == 48 && offset_of!(Phy, packet) == 56);
-    assert!(offset_of!(Phy, hvs) == 64 && offset_of!(Phy, valid) == 72);
-    assert!(offset_of!(Phy, write) == 80 && offset_of!(Phy, read) == 88);
-    assert!(offset_of!(Phy, delay_us) == 96 && offset_of!(Phy, sleep_ms) == 104);
-    assert!(offset_of!(Phy, unconfirmed_hdr) == 112);
+    assert!(offset_of!(Phy, hvs) == 64 && offset_of!(Phy, controller) == 72);
+    assert!(offset_of!(Phy, valid) == 80);
+    assert!(offset_of!(Phy, write) == 88 && offset_of!(Phy, read) == 96);
+    assert!(offset_of!(Phy, delay_us) == 104 && offset_of!(Phy, sleep_ms) == 112);
+    assert!(offset_of!(Phy, unconfirmed_hdr) == 120 && offset_of!(Phy, dsb_sy) == 128);
+    assert!(size_of::<Setup>() == 1 && align_of::<Setup>() == 1);
+    assert!(size_of::<ModeSetResult>() == 52 && align_of::<ModeSetResult>() == 4);
+    assert!(offset_of!(ModeSetResult, ok) == 0 && offset_of!(ModeSetResult, hvs_d0) == 1);
+    assert!(offset_of!(ModeSetResult, waits) == 2 && offset_of!(ModeSetResult, vco_div) == 4);
+    assert!(offset_of!(ModeSetResult, rm_offset) == 8 && offset_of!(ModeSetResult, pclk_hz) == 12);
+    assert!(
+        offset_of!(ModeSetResult, hvs_ctrl0) == 16 && offset_of!(ModeSetResult, hvs_primary) == 20
+    );
     assert!(size_of::<Waits>() == 2 && align_of::<Waits>() == 1);
     assert!(offset_of!(Waits, checked) == 0 && offset_of!(Waits, expired) == 1);
     assert!(size_of::<Start>() == 40 && align_of::<Start>() == 8);
     assert!(offset_of!(Start, plan) == 0 && offset_of!(Start, image) == 8);
-    assert!(offset_of!(Start, frame) == 16 && offset_of!(Start, waits) == 24);
+    assert!(offset_of!(Start, frame) == 16 && offset_of!(Start, output) == 24);
     assert!(offset_of!(Start, hdmi) == 32 && offset_of!(Start, hpositive) == 33);
     assert!(offset_of!(Start, vpositive) == 34 && offset_of!(Start, hdr_peak) == 35);
+    assert!(offset_of!(Start, high) == 36);
     assert!(Phase::Done as u8 == 0 && Phase::Prepare as u8 == 1);
     assert!(Phase::Live as u8 == 2 && Phase::Retire as u8 == 3 && Phase::Detach as u8 == 4);
     assert!(size_of::<State>() == 3 && align_of::<State>() == 1);
@@ -207,6 +220,17 @@ impl completion::Bus for Phy {
         }
     }
 
+    fn controller(&self) -> impl pipeline::Region {
+        Region::<0x10> {
+            io: self,
+            bank: self.controller,
+        }
+    }
+
+    fn dsb_sy(&self) {
+        (self.dsb_sy)()
+    }
+
     fn packet(&self) -> impl pipeline::Region {
         Region::<0x200> {
             io: self,
@@ -224,9 +248,29 @@ impl completion::Bus for Phy {
 }
 
 /// # Safety
+/// Hold the HDMI lock and supply the live mapped port. The display list
+/// must be inactive and disjoint from every active list. Lend the immutable
+/// plane, exclusive setup byte (zero on first use) and exclusive output prefix
+/// for the call. All callbacks must be synchronous and non-reentrant.
+// SAFETY: output_engine.hpp owns the locked scaler and its initialized state.
+// No native callback retains the image or the result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_select_plane(
+    io: &Phy,
+    port: u32,
+    later: bool,
+    setup: &mut Setup,
+    slot: u32,
+    plane: &Plane,
+    prefix: &mut [u32; 8],
+) -> bool {
+    selection::select(io, port, later, setup, slot, plane, prefix)
+}
+
+/// # Safety
 /// Hold the HDMI lock across this call. Supply all mapped regions for the
 /// selected port with the lengths checked in the mode setter.
-/// Lend the plan, raster and packet immutably and the initialized wait record
+/// Lend the plan, raster and packet immutably and the initialized result
 /// exclusively. Keep all those objects disjoint from mapped regions.
 /// All callbacks must be synchronous, non-reentrant and non-unwinding.
 // SAFETY: hdmi_kms_bcm2712.cpp owns the regions and lends the stack images

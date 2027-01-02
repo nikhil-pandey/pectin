@@ -79,7 +79,7 @@ against the actual kernel declarations.
 `drivers/display/phy_sequence.hpp` and `hdmi_kms_bcm2712.cpp` at `1082000a`. The nine PLL calibration words
 and three lane profiles come from `phy_sequence.hpp` and `output_signal.hpp` at `852edf0a`.
 
-The [native adapter](native/link_policy.hpp) lends the plan, raster, AVI frame, wait record and region callbacks
+The [native adapter](native/link_policy.hpp) lends the plan, raster, AVI frame, mode result and region callbacks
 for one locked call. Startup clears the gates at offsets `0x04` and `0x00`, in that order, before programming
 the PHY and rate manager. Rust checks the register windows, calibration span, repeated
 destinations and 17,003 µs delay budget at compile time. The
@@ -105,6 +105,13 @@ The [stop sequence](src/link/completion.rs) follows `drivers/display/output_engi
 and wait helpers at `7f3b66e4`. A null startup record requests shutdown. Even if the valve stop fails or
 all six samples miss, the driver drains and blanks, resets the active scaler channel, closes both PHY
 gates and retires the receiver configuration. It drops the clock reservation only after a confirmed stop.
+
+[Plane selection](src/link/selection.rs) preserves the DVP reset and HVS6 descriptor setup from
+`drivers/display/output_engine.hpp`, `descriptor_setup.hpp` and `hvs_layout.hpp` at `751833ff`. The reset
+uses a single snapshot and two 10 µs delays. Both ports share one scaler setup. Rust writes all ten
+descriptor words, calls the native `dsb sy` barrier, selects the list and saves its eight-word prefix
+for the cursor before restarting the channel. The native mode setter keeps the HDMI lock across the
+receiver handshake between plane selection and PHY startup.
 
 The [Rust KMS cases](src/tests/kms.rs) cover timing and storage limits, the three drive profiles, the
 60 → 120 → 60 Hz transition, SCDC writes, HDR10 and SDR packets and both revisions' primary HVS words.

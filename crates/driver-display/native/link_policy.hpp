@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 namespace pectin {
-namespace hdmi_kms { struct ModeWaits; }
+namespace hdmi_kms { struct ModeSetResult; }
 
 // Timing and register images borrowed by the mode setter. The native owner
 // stages these together and publishes them only after all builders succeed.
@@ -77,37 +77,41 @@ struct Rates {
     uint32_t first, second, third;
 };
 struct Phy {
-    const void *phy, *rate, *hdmi, *dvp, *valve, *csc, *video, *packet, *hvs;
+    const void *phy, *rate, *hdmi, *dvp, *valve, *csc, *video, *packet, *hvs, *controller;
     bool (*valid)(const void *) noexcept;
     void (*write)(const void *, uint32_t offset, uint32_t value) noexcept;
     bool (*read)(const void *, uint32_t offset, uint32_t *value) noexcept;
     void (*delay_us)(uint32_t) noexcept;
     void (*sleep_ms)(uint32_t) noexcept;
     void (*unconfirmed_hdr)(uint32_t port) noexcept;
+    void (*dsb_sy)() noexcept;
 };
 struct Start {
     const link_synthesis::Plan *plan;
     const timing_program::Image *image;
     const avi_image::Image *frame;
-    hdmi_kms::ModeWaits *waits;
+    hdmi_kms::ModeSetResult *output;
     bool hdmi, hpositive, vpositive;
     uint8_t hdr_peak;
+    bool high;
 };
 
-static_assert(sizeof(Phy) == 120 && alignof(Phy) == 8);
+static_assert(sizeof(Phy) == 136 && alignof(Phy) == 8);
 static_assert(offsetof(Phy, phy) == 0 && offsetof(Phy, rate) == 8);
 static_assert(offsetof(Phy, hdmi) == 16 && offsetof(Phy, dvp) == 24);
 static_assert(offsetof(Phy, valve) == 32 && offsetof(Phy, csc) == 40);
 static_assert(offsetof(Phy, video) == 48 && offsetof(Phy, packet) == 56);
-static_assert(offsetof(Phy, hvs) == 64 && offsetof(Phy, valid) == 72);
-static_assert(offsetof(Phy, write) == 80 && offsetof(Phy, read) == 88);
-static_assert(offsetof(Phy, delay_us) == 96 && offsetof(Phy, sleep_ms) == 104);
-static_assert(offsetof(Phy, unconfirmed_hdr) == 112);
+static_assert(offsetof(Phy, hvs) == 64 && offsetof(Phy, controller) == 72);
+static_assert(offsetof(Phy, valid) == 80);
+static_assert(offsetof(Phy, write) == 88 && offsetof(Phy, read) == 96);
+static_assert(offsetof(Phy, delay_us) == 104 && offsetof(Phy, sleep_ms) == 112);
+static_assert(offsetof(Phy, unconfirmed_hdr) == 120 && offsetof(Phy, dsb_sy) == 128);
 static_assert(sizeof(Start) == 40 && alignof(Start) == 8);
 static_assert(offsetof(Start, plan) == 0 && offsetof(Start, image) == 8);
-static_assert(offsetof(Start, frame) == 16 && offsetof(Start, waits) == 24);
+static_assert(offsetof(Start, frame) == 16 && offsetof(Start, output) == 24);
 static_assert(offsetof(Start, hdmi) == 32 && offsetof(Start, hpositive) == 33);
 static_assert(offsetof(Start, vpositive) == 34 && offsetof(Start, hdr_peak) == 35);
+static_assert(offsetof(Start, high) == 36);
 static_assert(sizeof(PlaneRequest) == 32 && alignof(PlaneRequest) == 8);
 static_assert(offsetof(PlaneRequest, width) == 8 && offsetof(PlaneRequest, height) == 12);
 static_assert(offsetof(PlaneRequest, stride) == 16 && offsetof(PlaneRequest, context) == 20);
@@ -125,8 +129,12 @@ extern "C" {
 uint32_t pectin_display_classify(uint64_t hz) noexcept;
 bool pectin_display_permits(uint32_t hz, uint32_t limit_millions, bool scdc) noexcept;
 void pectin_display_make_plan(uint32_t hz, link_synthesis::Plan*) noexcept;
-// Under the HDMI lock, lend all three images and the exclusive wait record
-// for startup. Pass a null Start for shutdown.
+// The inactive HVS list and shared setup byte remain under the HDMI lock
+// across the native receiver handshake between selection and startup.
+bool pectin_display_select_plane(const display_link::Phy*, uint32_t port, bool later, uint8_t *setup,
+                           uint32_t slot, const plane_program::Image*, uint32_t (*)[8]) noexcept;
+// Lend all three images and the exclusive result for startup. Pass a null
+// Start for shutdown.
 bool pectin_display_phy(const display_link::Phy*, uint32_t port, bool later, display_link::Start*) noexcept;
 bool pectin_display_raster(const timing_program::Request*, uint64_t address, uint32_t stride,
                            timing_program::Image*) noexcept;

@@ -5,6 +5,7 @@
 pub mod completion;
 pub mod phy;
 pub mod pipeline;
+pub mod selection;
 pub mod sink;
 
 const MIN_PIXEL_HZ: u32 = 25_000_000;
@@ -297,7 +298,7 @@ const _: () = {
     let mut model = 0;
     while model < 2 {
         let later = model == 1;
-        let priority = if later { 0x38 } else { 0xb8 };
+        let priority = selection::priority_offset(later);
         let first = channel(later, 0);
         let stride = channel(later, 1).control0 - first.control0;
         assert!(stride == if later { 0x40 } else { 0x20 });
