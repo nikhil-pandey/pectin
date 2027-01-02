@@ -34,11 +34,13 @@ It compares independent UIF sample addresses with Mesa's tiled transfers. The
 [native adapter](src/pass_ffi/depth_stencil.rs) checks the submitted lists with the independent command
 decoder and reads each requested load and store through Mesa's V3D 7.1 packet unpackers.
 
-[Compute creation](src/compiler_ffi/creation.rs) borrows a packed AIR constant table or packs just the selected
-scalar words or raw rows during creation. The standalone packing entry is available to comparison builds.
-Rust checks backend readiness before opening an exclusive dump or allocating a template. It times AIR translation
-while holding the compiler lock, rejects a non-kernel before scanning resources and releases its shader before
-freeing the private allocation. The native adapter exposes Mesa fields and the optional shader printer.
+[Compute creation](src/compiler_ffi/creation.rs) borrows a packed AIR constant table or packs the selected raw
+rows. The [packing comparison](src/compiler_ffi/creation/parity.rs) still checks both scalar words and raw rows.
+Rust checks backend readiness before opening an exclusive dump or allocating a template. Regular, linked and
+OpenCL kernels share one [AIR translation](../graphics-air/src/llvm/translate.rs) under the compiler lock.
+Rust rejects a non-kernel before scanning resources and releases its shader before freeing the private allocation.
+The native adapter checks the size and alignment of the Mesa cursor used by the resource scan. Rust calls
+Mesa directly to print a shader when requested.
 
 [Compute dispatch](src/compiler_ffi.rs) waits for conflicting render work before resolving each planned box
 through the [variant cache](src/compiler_ffi/cache.rs). A cache miss inserts the full key before lowering.

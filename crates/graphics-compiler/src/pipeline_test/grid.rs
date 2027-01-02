@@ -2,7 +2,7 @@
 //! including partial threadgroups and a local size above V3D's 256 threads.
 
 use super::{
-    Fixture, destroy_pipeline, diagnostic, mfcs_dispatch, mfcs_pipeline_create, nir,
+    Fixture, KernelOptions, create_pipeline, destroy_pipeline, diagnostic, mfcs_dispatch, nir,
     pectin_fixture_grid,
 };
 use crate::compiler_ffi::Bindings;
@@ -23,11 +23,11 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         // SAFETY: The module, entry name and diagnostic storage remain live
         // throughout compilation. These kernels have no constants.
         let pipeline = NonNull::new(unsafe {
-            mfcs_pipeline_create(
+            create_pipeline(
                 fixture.bitcode.as_ptr(),
                 fixture.bitcode.len(),
                 kernel.as_ptr(),
-                ptr::null(),
+                KernelOptions::default(),
                 error.as_mut_ptr(),
                 256,
             )

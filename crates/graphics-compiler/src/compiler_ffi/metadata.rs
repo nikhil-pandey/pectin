@@ -1,6 +1,6 @@
 //! Published compute metadata and translated stage argument bindings.
-//! The native pipeline owns the allocation. Its sampling override and
-//! mutable variant list follow this immutable prefix and stay unborrowed.
+//! The sampling override and mutable variant list follow the immutable
+//! prefix and stay unborrowed during queries.
 use super::{Properties, Usage, pipeline};
 use core::ffi::{c_int, c_void};
 use core::mem::offset_of;
@@ -10,7 +10,7 @@ use pectin_graphics_air::compiler::Info;
 pub(crate) struct Pipeline {
     pub(super) template: *mut c_void,
     pub(crate) info: Info,
-    name: [u8; 128],
+    pub(super) name: [u8; 128],
     pub(super) usage: Usage,
 }
 

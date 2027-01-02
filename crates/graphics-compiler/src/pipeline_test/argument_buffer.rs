@@ -2,9 +2,9 @@
 //! at 74b0318d. Observe the actual offline jobs and deferred translation.
 
 use super::{
-    Descriptor, Fixture, Pass, destroy_pipeline, diagnostic, mfcs_dispatch, mfcs_pipeline_create,
-    mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create, mfrp_pipeline_destroy, nir,
-    pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock,
+    Descriptor, Fixture, KernelOptions, Pass, create_pipeline, destroy_pipeline, diagnostic,
+    mfcs_dispatch, mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create, mfrp_pipeline_destroy,
+    nir, pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock,
     variant,
 };
 use crate::compiler_ffi::{Argument, Bindings};
@@ -100,11 +100,11 @@ pub(super) fn run(fixture: &Fixture) -> bool {
     // SAFETY: The fixture owns the module. The entry name is static and
     // this kernel supplies no constants.
     let kernel = NonNull::new(unsafe {
-        mfcs_pipeline_create(
+        create_pipeline(
             fixture.bitcode.as_ptr(),
             fixture.bitcode.len(),
             c"pointer_kernel".as_ptr(),
-            ptr::null(),
+            KernelOptions::default(),
             error.as_mut_ptr(),
             error.len(),
         )

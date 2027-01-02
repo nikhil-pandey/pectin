@@ -49,7 +49,18 @@ pub struct Info {
 }
 
 impl Info {
-    #[cfg(feature = "compiler-test")]
+    pub fn stage(&self) -> i32 {
+        self.stage
+    }
+
+    pub fn instructions(&self) -> u32 {
+        self.instructions
+    }
+
+    pub fn inline_sampler_count(&self) -> u32 {
+        self.inline_sampler_count
+    }
+
     pub fn buffer_mask(&self) -> u32 {
         self.buffer_mask
     }

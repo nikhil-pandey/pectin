@@ -254,26 +254,20 @@ struct cs_scan_source {
 
 #include "resource_pass.h"
 
-struct mfcs_pipeline *
-mfcs_pipeline_create(const void *bitcode, size_t size, const char *name,
-                     const struct mf_air_constants *constants, char *err, size_t err_size)
-{
-   return mfcs_pipeline_create_linked(bitcode, size, name, constants, NULL, 0, err, err_size);
-}
-
+/* The pipeline owns the translated shader. The cursor starts zeroed and
+ * remains private to a single synchronous resource scan. */
 struct cs_creation {
-   struct pectin_cs_source source;
-   const struct mfrp_linked_function *linked;
-   unsigned linked_count;
-   bool opencl;
-   char *err;
-   size_t err_size;
    struct mfcs_pipeline *pipeline;
    struct cs_scan scan;
 };
+_Static_assert(sizeof(struct cs_scan) == 224 && _Alignof(struct cs_scan) == 8 &&
+               sizeof(struct cs_creation) == 232 && _Alignof(struct cs_creation) == 8 &&
+               offsetof(struct cs_creation, pipeline) == 0 && offsetof(struct cs_creation, scan) == 8,
+               "compute template cursor");
+_Static_assert(MESA_SHADER_COMPUTE == 5 && sizeof(((struct mfcs_pipeline *)0)->name) == 128,
+               "compute stage and name");
 
-/* The compiler calls AIR directly while these inputs and unpublished
- * pipeline fields are borrowed from a single native creation job. */
+/* Render translation borrows both stages from the native pipeline. */
 struct pectin_air_stage {
    struct mf_device *device;
    const void *bitcode;
@@ -297,17 +291,6 @@ _Static_assert(sizeof(struct pectin_air_stage) == 88 && _Alignof(struct pectin_a
                offsetof(struct pectin_air_stage, error) == 72 && offsetof(struct pectin_air_stage, capacity) == 80,
                "pectin_air_stage");
 
-static struct pectin_air_stage
-cs_begin_translation(void *storage, const struct mf_air_constants *constants)
-{
-   struct cs_creation *job = storage;
-   struct mfcs_pipeline *p = job->pipeline;
-   pthread_mutex_lock(&g_lock);
-   return (struct pectin_air_stage){ &g_dev, job->source.bitcode, job->source.size, job->source.name, constants,
-                                    job->linked, job->linked_count, job->opencl, &p->info, &p->tmpl,
-                                    job->err, job->err_size };
-}
-
 static void
 compiler_unlock(void)
 {
@@ -323,75 +306,10 @@ cs_template_source(void *storage)
    return (struct cs_scan_source){ &job->scan, p->tmpl, &p->usage, p->tmpl->info.shared_size, p->info.tg_buffer_mask };
 }
 
-static struct mfcs_pipeline *
-cs_allocate_template(void *data)
-{
-   struct cs_creation *job = data;
-   job->pipeline = calloc(1, sizeof(*job->pipeline));
-   return job->pipeline;
-}
-
-static struct pectin_cs_template
-cs_template_fields(struct mfcs_pipeline *p)
-{
-   _Static_assert(MESA_SHADER_COMPUTE == 5 && sizeof(p->name) == 128, "compute stage and name");
-   return (struct pectin_cs_template){
-      p->name, p->tmpl, &p->usage, p->info.stage, p->info.instructions, p->info.buffer_mask, p->info.inline_sampler_count,
-   };
-}
-
-static struct mfcs_pipeline *
-pipeline_create(const void *bitcode, size_t size, const char *name, struct pectin_cs_constants constants,
-                const struct mfrp_linked_function *linked, unsigned linked_count, bool opencl, char *err, size_t err_size)
-{
-   struct cs_creation job = {
-      .source = { bitcode, size, name, constants }, .linked = linked,
-      .linked_count = linked_count, .opencl = opencl, .err = err, .err_size = err_size,
-   };
-   static const struct pectin_cs_creation ops = {
-      .stream = &g_log, .allocate = cs_allocate_template, .begin = cs_begin_translation, .end = compiler_unlock,
-      .fields = cs_template_fields, .analysis = &cs_analysis, .print = nir_print_shader, .log = logf_,
-   };
-   return pectin_cs_create(g_ok, &job, &job.source, err, err_size, &ops);
-}
-
-struct mfcs_pipeline *
-mfcs_pipeline_create_linked(const void *bitcode, size_t size, const char *name,
-                            const struct mf_air_constants *constants, const struct mfrp_linked_function *linked,
-                            unsigned linked_count, char *err, size_t err_size)
-{
-   return pipeline_create(bitcode, size, name, (struct pectin_cs_constants){ .packed = constants },
-                          linked, linked_count, false, err, err_size);
-}
-
-struct mfcs_pipeline *
-mfcs_pipeline_create_opencl(const void *bitcode, size_t size, const char *name, char *err, size_t err_size)
-{
-   return pipeline_create(bitcode, size, name, (struct pectin_cs_constants){0}, NULL, 0, true, err, err_size);
-}
-
 _Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16 &&
                sizeof(struct mf_air_constants) == 2064 && _Alignof(struct mf_air_constants) == 8 &&
                offsetof(struct mf_air_constants, set) == 0 && offsetof(struct mf_air_constants, value) == 16,
                "AIR function constants");
-
-struct mfcs_pipeline *
-mfcs_pipeline_create_fc(const void *bitcode, size_t size, const char *name,
-                        const uint64_t fc_set[2], const uint32_t fc_val[128],
-                        char *err, size_t err_size)
-{
-   const struct pectin_cs_constants constants = { .set = fc_set, .values = fc_val };
-   return pipeline_create(bitcode, size, name, constants, NULL, 0, false, err, err_size);
-}
-
-struct mfcs_pipeline *
-mfcs_pipeline_create_raw(const void *bitcode, size_t size, const char *name,
-                         const uint64_t fc_set[2], const uint8_t fc_bytes[128][16],
-                         char *err, size_t err_size)
-{
-   const struct pectin_cs_constants constants = { .set = fc_set, .values = fc_bytes, .raw = true };
-   return pipeline_create(bitcode, size, name, constants, NULL, 0, false, err, err_size);
-}
 
 _Static_assert(V3D_MAX_WG == 256 && MFCS_MAX_COARSEN_WG == 1024, "Rust workgroup limits");
 _Static_assert(sizeof(struct mfcs_properties) == 24 && _Alignof(struct mfcs_properties) == 8 &&
@@ -980,7 +898,7 @@ cs_divergence_source(void *storage)
    return cs_clone_for_divergence(&ctx->scan, ctx->p->tmpl);
 }
 
-static const struct pectin_cs_analysis cs_analysis = {
+const struct pectin_cs_analysis pectin_cs_analysis = {
    .workgroup = &wg_ops, .template_source = cs_template_source, .divergence_source = cs_divergence_source,
    .function = cs_next_function, .access = cs_next_access, .release = ralloc_free, .index = cs_access_index,
 };
@@ -997,7 +915,7 @@ cs_compile_target(void *context, bool uneven)
 
 static const struct pectin_cs_cache_ops cs_cache_ops = {
    .describe = cs_describe_variant,
-   .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis, .passes = &cs_passes,
+   .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .passes = &cs_passes,
    .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
 };
 
@@ -1093,12 +1011,6 @@ pectin_fixture_arm_jumps(nir_cf_node *node, bool alternate)
 
 /* Lend the actual scan cursors and usage field. Divergence owns a private
  * clone, released by the Rust driver before this creation job is freed. */
-const struct pectin_cs_analysis *
-pectin_fixture_analysis(void)
-{
-   return &cs_analysis;
-}
-
 struct cs_creation *
 pectin_fixture_scan(nir_shader *shader, struct pectin_cs_usage **usage)
 {

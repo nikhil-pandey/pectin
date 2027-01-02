@@ -132,9 +132,6 @@ void mfcs_write_cache_behind(void);
 struct mfcs_pipeline *mfcs_pipeline_create(const void *bitcode, size_t size, const char *name,
                                            const struct mf_air_constants *constants,
                                            char *err, size_t err_size);
-struct mfcs_pipeline *mfcs_pipeline_create_fc(const void *bitcode, size_t size, const char *name,
-                                              const uint64_t fc_set[2], const uint32_t fc_val[128],
-                                              char *err, size_t err_size);
 /* Function constants as raw bytes per index (bit i of fc_set: index i has a value; fc_bytes[i]:
  * its little-endian bytes as MTLFunctionConstantValues holds them, vectors packed, zero padded). */
 struct mfcs_pipeline *mfcs_pipeline_create_raw(const void *bitcode, size_t size, const char *name,

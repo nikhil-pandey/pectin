@@ -47,14 +47,15 @@ unsafe extern "C" {
 type ErrorBuffer<'a> = Cell<Option<Diagnostic<'a>>>;
 
 #[repr(C)]
-struct Linked {
-    name: *const c_char,
-    bitcode: *const u8,
-    size: usize,
+pub struct Linked {
+    pub name: *const c_char,
+    pub bitcode: *const u8,
+    pub size: usize,
 }
 
 const _: () = {
     assert!(size_of::<Linked>() == 24 && align_of::<Linked>() == 8);
+    assert!(core::mem::offset_of!(Linked, name) == 0);
     assert!(core::mem::offset_of!(Linked, bitcode) == 8);
     assert!(core::mem::offset_of!(Linked, size) == 16);
 };
@@ -280,22 +281,22 @@ impl Translation<'_> {
     }
 }
 
-/// One unpublished compute or render stage lent by the native pipeline.
+/// One unpublished compute or render stage lent by the pipeline compiler.
 /// Varyings belong to the pipeline and survive both render translations.
 #[repr(C)]
 pub struct Stage {
-    device: Handle,
-    bitcode: *const u8,
-    size: usize,
-    name: *const c_char,
-    constants: *const Constants,
-    linked: *const Linked,
-    count: u32,
-    opencl: bool,
-    info: *mut Info,
-    shader: *mut Handle,
-    error: *mut c_char,
-    capacity: usize,
+    pub device: Handle,
+    pub bitcode: *const u8,
+    pub size: usize,
+    pub name: *const c_char,
+    pub constants: *const Constants,
+    pub linked: *const Linked,
+    pub count: u32,
+    pub opencl: bool,
+    pub info: *mut Info,
+    pub shader: *mut Handle,
+    pub error: *mut c_char,
+    pub capacity: usize,
 }
 
 const _: () = {

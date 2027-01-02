@@ -13,6 +13,8 @@ pub(crate) use cache::destroy_pipeline;
 #[cfg(test)]
 pub(crate) use creation::parity;
 mod creation;
+#[cfg(any(native_pipeline_test, native_mfcs_test))]
+pub(crate) use creation::{Options as KernelOptions, create_pipeline};
 mod metadata;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]
 pub(crate) use metadata::Argument;

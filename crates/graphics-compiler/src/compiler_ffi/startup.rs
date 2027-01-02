@@ -14,12 +14,12 @@ pub(super) struct State {
     pub(super) device: *mut c_void,
     scratch: *mut *mut Buffer,
     initialized: *mut bool,
-    ready: *mut bool,
-    stream: *mut *mut c_void,
+    pub(super) ready: *mut bool,
+    pub(super) stream: *mut *mut c_void,
     client: *mut *mut c_void,
     iokit: *mut c_void,
     pending: &'static Ops,
-    log: unsafe extern "C" fn(*const c_char, ...),
+    pub(super) log: unsafe extern "C" fn(*const c_char, ...),
 }
 
 const _: () = {
@@ -39,13 +39,16 @@ unsafe extern "C" {
     fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
 }
 
+pub(super) fn state() -> &'static State {
+    // SAFETY: The table is immutable and all addresses have static lifetime.
+    unsafe { &pectin_cs_state }
+}
+
 /// # Safety
 /// Enter without the compiler lock. Do not unwind, reenter the lock or
 /// retain an exclusive borrow of compiler state beyond the closure.
 pub(super) unsafe fn locked<T>(work: impl FnOnce(&State) -> T) -> T {
-    // SAFETY: The table stays immutable. The native mutex protects its
-    // mutable pointees through this synchronous operation.
-    let state = unsafe { &pectin_cs_state };
+    let state = state();
     // SAFETY: The mutex is statically initialized and the caller enters unlocked.
     unsafe { pthread_mutex_lock(state.lock) };
     let result = work(state);

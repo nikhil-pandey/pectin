@@ -45,6 +45,17 @@ pub(crate) struct Ops {
     index: unsafe extern "C" fn(*const c_void, u32, &mut u32) -> bool,
 }
 
+// SAFETY: compiler_abi.c initializes this immutable Mesa operations table.
+unsafe extern "C" {
+    static pectin_cs_analysis: Ops;
+}
+
+pub(crate) fn operations() -> &'static Ops {
+    // SAFETY: All entries are stationary and refer only to native pass
+    // functions and the fixed workgroup traversal operations.
+    unsafe { &pectin_cs_analysis }
+}
+
 const _: () = {
     assert!(size_of::<Source>() == 32 && align_of::<Source>() == 8);
     assert!(offset_of!(Source, cursor) == 0 && offset_of!(Source, shader) == 8);
@@ -81,7 +92,7 @@ impl Ops {
     }
 
     /// # Safety
-    /// Supply a live creation job and the callbacks from mfcs.c. The
+    /// Supply a live creation job and the callbacks from compiler_abi.c. The
     /// template remains immutable and its usage slot exclusive throughout
     /// the scan. The cursor must meet the requirements of Self::next.
     pub(crate) unsafe fn scan(&self, job: Context) -> bool {

@@ -12,7 +12,6 @@ use core::ptr::{self, NonNull};
 // SAFETY: compiler_abi.c allocates the scan job and its pipeline together.
 // Divergence transfers a separate Mesa clone for metadata cleanup.
 unsafe extern "C" {
-    fn pectin_fixture_analysis() -> &'static Ops;
     fn pectin_fixture_scan(shader: Context, usage: &mut *mut Usage) -> Context;
     fn pectin_fixture_divergence(job: Context) -> Source;
     fn pectin_fixture_cleanup(shader: Context, pass: CleanupPass) -> bool;
@@ -33,7 +32,7 @@ impl<'a> Scan<'a> {
         unsafe {
             let job = pectin_fixture_scan(owner.shader(None), &mut usage);
             Self {
-                ops: pectin_fixture_analysis(),
+                ops: super::operations(),
                 job,
                 usage,
                 owner: PhantomData,

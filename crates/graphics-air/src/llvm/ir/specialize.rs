@@ -59,7 +59,7 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
-pub(crate) struct Constants {
+pub struct Constants {
     set: [u64; LIMIT / 64],
     value: [MaybeUninit<[u8; WIDTH]>; LIMIT],
 }

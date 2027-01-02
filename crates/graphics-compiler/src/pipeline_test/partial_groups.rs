@@ -6,8 +6,8 @@ mod execute;
 mod mesa;
 
 use super::{
-    Bindings, Buffer, Dimensions, File, Fixture, Read, create_buffer, destroy_pipeline, diagnostic,
-    mfcs_dispatch, mfcs_pipeline_create, pectin_fixture_grid,
+    Bindings, Buffer, Dimensions, File, Fixture, KernelOptions, Read, create_buffer,
+    create_pipeline, destroy_pipeline, diagnostic, mfcs_dispatch, pectin_fixture_grid,
 };
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
@@ -223,11 +223,11 @@ impl Run {
         let mut error = [0; 512];
         // SAFETY: The assembled module and kernel name outlive this pipeline.
         let pipeline = unsafe {
-            mfcs_pipeline_create(
+            create_pipeline(
                 module.as_ptr(),
                 size,
                 kernel.as_ptr(),
-                ptr::null(),
+                KernelOptions::default(),
                 error.as_mut_ptr(),
                 error.len(),
             )

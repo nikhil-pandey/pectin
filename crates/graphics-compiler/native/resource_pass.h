@@ -36,8 +36,6 @@ _Static_assert(sizeof(struct pectin_cs_analysis) == 56 && _Alignof(struct pectin
                offsetof(struct pectin_cs_analysis, index) == 48,
                "pectin_cs_analysis");
 
-static const struct pectin_cs_analysis cs_analysis;
-
 static struct wg_context *
 cs_next_function(struct cs_scan *scan, bool divergence)
 {

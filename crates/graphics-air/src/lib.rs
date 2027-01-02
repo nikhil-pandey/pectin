@@ -76,7 +76,8 @@ mod zstd_stubs;
 pub mod compiler {
     //! Direct entry points for the Metal pipeline compiler.
     pub use crate::air2nir::interface::Varyings;
-    pub use crate::llvm::translate::Stage;
+    pub use crate::llvm::ir::specialize::Constants;
+    pub use crate::llvm::translate::{Linked, Stage};
     pub use crate::nir::block_texel;
     pub use crate::nir::interface::Info;
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]

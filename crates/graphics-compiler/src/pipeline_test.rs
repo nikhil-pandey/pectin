@@ -22,7 +22,9 @@ mod shared;
 mod split;
 mod targets;
 
-use crate::compiler_ffi::{Bindings, destroy_pipeline, startup::initialize_backend};
+use crate::compiler_ffi::{
+    Bindings, KernelOptions, create_pipeline, destroy_pipeline, startup::initialize_backend,
+};
 use crate::pass::creation::Descriptor as Pass;
 use crate::render_ffi::Descriptor;
 #[cfg(feature = "comparison")]
@@ -55,14 +57,6 @@ unsafe extern "C" {
 // synchronous call. Every successful create or begin returns one handle.
 // compiler_abi.c lends the mapped grid following a dispatch.
 unsafe extern "C" {
-    fn mfcs_pipeline_create(
-        bitcode: *const u8,
-        size: usize,
-        name: *const c_char,
-        constants: *const c_void,
-        error: *mut u8,
-        capacity: usize,
-    ) -> *mut c_void;
     fn mfcs_dispatch(
         pipeline: *mut c_void,
         bindings: &Bindings,

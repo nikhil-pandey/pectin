@@ -1,62 +1,20 @@
 //! Synchronous AIR pipeline creation and dispatch for the capture workloads.
 use super::{Error, Ptr, Run, device::Buffer, message};
-use crate::compiler_ffi::{Bindings, Pipeline, destroy_pipeline, set_exact_sampling};
+use crate::compiler_ffi::{
+    Bindings, KernelOptions, Pipeline, create_pipeline, destroy_pipeline, set_exact_sampling,
+};
 use crate::pass_ffi::Buffer as Binding;
 use crate::render::Constants;
-use core::ffi::{CStr, c_char, c_int, c_void};
-use core::mem::offset_of;
+use core::ffi::{CStr, c_int, c_void};
 use core::ptr::{NonNull, null};
 use pectin_graphics_air::compiler::Info;
+pub(super) use pectin_graphics_air::compiler::Linked;
 
 type Dimensions = [u32; 3];
 
-#[repr(C)]
-pub(super) struct Linked {
-    pub(super) name: *const c_char,
-    pub(super) bitcode: *const u8,
-    pub(super) size: usize,
-}
-
-// compiler_abi.c checks the same descriptor against mf_air_linked_function.
-const _: () = {
-    assert!(size_of::<Linked>() == 24 && align_of::<Linked>() == 8);
-    assert!(
-        offset_of!(Linked, name) == 0
-            && offset_of!(Linked, bitcode) == 8
-            && offset_of!(Linked, size) == 16
-    );
-};
-
-// SAFETY: The compiler borrows the supplied bitcode and descriptors only
-// during each call. A successful create transfers one owned pipeline.
+// SAFETY: The native adapter borrows the live template and dispatch
+// descriptors through each synchronous call.
 unsafe extern "C" {
-    fn mfcs_pipeline_create(
-        bitcode: *const u8,
-        size: usize,
-        name: *const c_char,
-        constants: *const c_void,
-        error: *mut u8,
-        capacity: usize,
-    ) -> Ptr;
-    fn mfcs_pipeline_create_raw(
-        bitcode: *const u8,
-        size: usize,
-        name: *const c_char,
-        mask: &[u64; 2],
-        rows: &[[core::mem::MaybeUninit<u8>; 16]; 128],
-        error: *mut u8,
-        capacity: usize,
-    ) -> Ptr;
-    fn mfcs_pipeline_create_linked(
-        bitcode: *const u8,
-        size: usize,
-        name: *const c_char,
-        constants: *const c_void,
-        linked: *const Linked,
-        count: u32,
-        error: *mut u8,
-        capacity: usize,
-    ) -> Ptr;
     fn mfcs_pipeline_static_shared(pipeline: Ptr) -> u32;
     fn mfcs_dispatch(
         pipeline: Ptr,
@@ -111,11 +69,14 @@ impl Compute {
         // SAFETY: The optional packed constants, module, name and
         // disjoint diagnostic buffer all outlive pipeline creation.
         let handle = unsafe {
-            mfcs_pipeline_create(
+            create_pipeline(
                 code.as_ptr(),
                 code.len(),
                 name.as_ptr(),
-                constants.map_or(null(), |c| core::ptr::from_ref(c).cast()),
+                KernelOptions {
+                    constants: constants.map_or(null(), core::ptr::from_ref),
+                    ..KernelOptions::default()
+                },
                 error.as_mut_ptr(),
                 error.len(),
             )
@@ -133,12 +94,15 @@ impl Compute {
         // SAFETY: The resolver initialized each selected sixteen-byte row.
         // The captured module and tables stay live through AIR translation.
         let handle = unsafe {
-            mfcs_pipeline_create_raw(
+            create_pipeline(
                 code.as_ptr(),
                 code.len(),
                 name.as_ptr(),
-                mask,
-                rows,
+                KernelOptions {
+                    set: mask,
+                    rows: rows.as_ptr().cast(),
+                    ..KernelOptions::default()
+                },
                 error.as_mut_ptr(),
                 error.len(),
             )
@@ -173,13 +137,15 @@ impl Compute {
         // SAFETY: The module, two function records, their names and AIR
         // remain live through the synchronous linked translation.
         let handle = unsafe {
-            mfcs_pipeline_create_linked(
+            create_pipeline(
                 code.as_ptr(),
                 code.len(),
                 name.as_ptr(),
-                null(),
-                linked.as_ptr(),
-                linked.len() as u32,
+                KernelOptions {
+                    linked: linked.as_ptr(),
+                    count: linked.len() as u32,
+                    ..KernelOptions::default()
+                },
                 error.as_mut_ptr(),
                 error.len(),
             )

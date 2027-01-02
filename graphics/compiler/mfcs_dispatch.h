@@ -114,64 +114,6 @@ enum {
    CS_DCE, CS_CONVERT_TO_LCSSA, CS_DIVERGENCE_ANALYSIS, CS_REMOVE_DEAD_VARIABLES, CS_ALGEBRAIC,
 };
 
-/* All callbacks are synchronous. Only translation acquires the compiler
- * lock during creation. The scan reports a barrier in a loop. The live
- * kernel name is NUL-terminated. Keep the bitcode live through translation. */
-struct pectin_cs_analysis;
-struct pectin_air_stage;
-struct mfcs_pipeline;
-struct mf_air_constants;
-/* Supply either a packed AIR table or selected words or raw rows. */
-struct pectin_cs_constants {
-   const struct mf_air_constants *packed;
-   const uint64_t *set;
-   const void *values;
-   bool raw;
-};
-_Static_assert(sizeof(struct pectin_cs_constants) == 32 && _Alignof(struct pectin_cs_constants) == 8 &&
-               offsetof(struct pectin_cs_constants, packed) == 0 && offsetof(struct pectin_cs_constants, set) == 8 &&
-               offsetof(struct pectin_cs_constants, values) == 16 && offsetof(struct pectin_cs_constants, raw) == 24,
-               "compute constant inputs");
-struct pectin_cs_source {
-   const void *bitcode;
-   size_t size;
-   const char *name;
-   struct pectin_cs_constants inputs;
-};
-_Static_assert(sizeof(struct pectin_cs_source) == 56 && _Alignof(struct pectin_cs_source) == 8 &&
-               offsetof(struct pectin_cs_source, bitcode) == 0 && offsetof(struct pectin_cs_source, size) == 8 &&
-               offsetof(struct pectin_cs_source, name) == 16 && offsetof(struct pectin_cs_source, inputs) == 24,
-               "compute source");
-struct pectin_cs_template {
-   char *name;
-   void *shader;
-   const struct pectin_cs_usage *usage;
-   uint32_t stage, instructions, buffers, samplers;
-};
-_Static_assert(sizeof(struct pectin_cs_template) == 40 && _Alignof(struct pectin_cs_template) == 8 &&
-               offsetof(struct pectin_cs_template, name) == 0 && offsetof(struct pectin_cs_template, shader) == 8 &&
-               offsetof(struct pectin_cs_template, usage) == 16 && offsetof(struct pectin_cs_template, stage) == 24 &&
-               offsetof(struct pectin_cs_template, instructions) == 28 && offsetof(struct pectin_cs_template, buffers) == 32 &&
-               offsetof(struct pectin_cs_template, samplers) == 36, "compute template");
-struct pectin_cs_creation {
-   FILE **stream;
-   struct mfcs_pipeline *(*allocate)(void *);
-   struct pectin_air_stage (*begin)(void *, const struct mf_air_constants *);
-   void (*end)(void);
-   struct pectin_cs_template (*fields)(struct mfcs_pipeline *);
-   const struct pectin_cs_analysis *analysis;
-   void (*print)(struct nir_shader *, FILE *);
-   void (*log)(const char *, ...);
-};
-_Static_assert(sizeof(struct pectin_cs_creation) == 64 && _Alignof(struct pectin_cs_creation) == 8 &&
-               offsetof(struct pectin_cs_creation, stream) == 0 && offsetof(struct pectin_cs_creation, allocate) == 8 &&
-               offsetof(struct pectin_cs_creation, begin) == 16 && offsetof(struct pectin_cs_creation, end) == 24 &&
-               offsetof(struct pectin_cs_creation, fields) == 32 && offsetof(struct pectin_cs_creation, analysis) == 40 &&
-               offsetof(struct pectin_cs_creation, print) == 48 && offsetof(struct pectin_cs_creation, log) == 56,
-               "compute creation");
-struct mfcs_pipeline *pectin_cs_create(bool ready, void *context, const struct pectin_cs_source *,
-                                       char *error, size_t size, const struct pectin_cs_creation *);
-
 /* Rust walks the private list under the compiler lock, reading the
  * successor before releasing each node during teardown.
  * Lookups keep keys immutable. Teardown frees each record after advancing.
@@ -221,7 +163,6 @@ struct pectin_cs_cache_ops {
    struct pectin_cs_program (*describe)(void *);
    void (*apply)(void *, struct pectin_cs_step, uint32_t shared_bytes);
    bool (*cleanup)(void *, uint8_t pass);
-   const struct pectin_cs_analysis *analysis;
    const struct pectin_cs_passes *passes;
    struct pectin_cs_target (*target)(void *, bool);
    void (*open)(void *job, uint8_t kind, struct pectin_nir_pass *);
@@ -238,13 +179,13 @@ _Static_assert(sizeof(struct pectin_cs_request) == 80 && _Alignof(struct pectin_
 _Static_assert(sizeof(struct pectin_cs_program) == 56 && _Alignof(struct pectin_cs_program) == 8 &&
                offsetof(struct pectin_cs_program, variant) == 0 && offsetof(struct pectin_cs_program, shader) == 40 &&
                offsetof(struct pectin_cs_program, shared) == 48, "pectin_cs_program");
-_Static_assert(sizeof(struct pectin_cs_cache_ops) == 72 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_cache_ops) == 64 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
                offsetof(struct pectin_cs_cache_ops, describe) == 0 && offsetof(struct pectin_cs_cache_ops, apply) == 8 &&
-               offsetof(struct pectin_cs_cache_ops, cleanup) == 16 && offsetof(struct pectin_cs_cache_ops, analysis) == 24 &&
-               offsetof(struct pectin_cs_cache_ops, passes) == 32 && offsetof(struct pectin_cs_cache_ops, target) == 40 &&
-               offsetof(struct pectin_cs_cache_ops, open) == 48 && offsetof(struct pectin_cs_cache_ops, lower) == 56 &&
-               offsetof(struct pectin_cs_cache_ops, log) == 64,
+               offsetof(struct pectin_cs_cache_ops, cleanup) == 16 && offsetof(struct pectin_cs_cache_ops, passes) == 24 &&
+               offsetof(struct pectin_cs_cache_ops, target) == 32 && offsetof(struct pectin_cs_cache_ops, open) == 40 &&
+               offsetof(struct pectin_cs_cache_ops, lower) == 48 && offsetof(struct pectin_cs_cache_ops, log) == 56,
                "pectin_cs_cache_ops");
+
 _Static_assert(sizeof(struct pectin_cs_size) == 12 && _Alignof(struct pectin_cs_size) == 4 &&
                offsetof(struct pectin_cs_size, axis) == 0, "pectin_cs_size");
 

@@ -6,6 +6,7 @@ use super::{
     CleanupPass, Edit, Entry, Node, Ops, Request, VariantKey, now_ns, pipeline, record_setup,
     snprintf,
 };
+use crate::coarsen_ffi::analysis;
 use crate::compiler::{image_end, place};
 use crate::nir_ffi;
 use crate::texture::format;
@@ -119,7 +120,7 @@ impl Request {
             let ok = nir_ffi::textures(ops.open, context, nir_ffi::Kind::Compute);
             let fields = pectin_cs_fixture_fields(context);
             if !ok {
-                (ops.analysis.release)(fields.shader);
+                (analysis::operations().release)(fields.shader);
                 (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
                 return ptr::null_mut();
             }
@@ -130,10 +131,10 @@ impl Request {
         // shader and keeps the failed cache record linked for the next hit.
         unsafe {
             if !self.prepare_reference(key, ops, &fields) {
-                (ops.analysis.release)(fields.shader);
+                (analysis::operations().release)(fields.shader);
                 return ptr::null_mut();
             }
-            *fields.uneven = ops.analysis.uneven(context, ops.cleanup);
+            *fields.uneven = analysis::operations().uneven(context, ops.cleanup);
             record_setup(0, now_ns().wrapping_sub(start));
             capture(fields.shader, *fields.mask);
             (*node).compiled = true;
