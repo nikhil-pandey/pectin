@@ -17,7 +17,7 @@ use crate::format::{self, AudioFormat, Available, SampleRate, StreamFormat, Stre
 use crate::sink::LpcmRates;
 use crate::stream::{self, Mode, Plan, Route};
 use crate::transport::{self, Dma, Ring};
-use crate::volume;
+use crate::volume::Controls;
 
 type Loan = crate::loan::Loan<9>;
 
@@ -81,14 +81,14 @@ pub unsafe extern "C" fn pectin_audio_next_format(
 }
 
 /// # Safety
-/// Supply a validated range of at most eight channels at 16, 20 or 24 bits.
-/// The mix and PCM buffers start at frame zero. Each input is a readable
-/// binary32 word. PCM storage is writable and aligned for i16 at 16 bits,
-/// otherwise i32. Keep the gain word initialized, writable and disjoint.
-/// Lend the validated format separately for the duration of this callback.
-/// Pin the aligned DMA ring and exclude competing CPU accesses to the gain
-/// and these frames through return. Complete the stores with a system barrier.
-// SAFETY: IOAudioFamily validates the format, stream, buffers and range.
+/// The negotiated stream has at most eight channels at 16, 20 or 24 bits.
+/// Lend the callback format separately. For a matching, in-bounds request
+/// the mix and PCM buffers cover the range starting at frame zero. Each input
+/// is a readable binary32 word. PCM storage is writable and aligned for i16
+/// at 16 bits, otherwise i32. Pin the aligned DMA ring and exclude competing
+/// CPU writes to these frames. Complete successful stores with a system barrier.
+// SAFETY: The callback checks mix, PCM and stream identity and the format
+// pointer before entering. Reject invalid formats and ranges before any access.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_clip(
     base: *mut u32,
@@ -97,12 +97,15 @@ pub unsafe extern "C" fn pectin_audio_clip(
     first: u32,
     count: u32,
     format: &AudioFormat,
-    applied: *mut u32,
-    target: u32,
-) {
+    stream: StreamFormat,
+) -> bool {
+    if !format.valid_buffer(stream, first, count) {
+        return false;
+    }
     let output = Output { ring: &RING, base };
-    // SAFETY: The caller lends the checked range and all four buffers.
-    unsafe { output.clip(mix, pcm, first..first + count, format, applied, target) };
+    // SAFETY: The checked range fits the negotiated stream and pinned ring.
+    unsafe { output.clip(mix, pcm, first..first + count, format, &CONTROLS) };
+    true
 }
 
 /// # Safety
@@ -129,7 +132,7 @@ pub extern "C" fn pectin_audio_watchdog_ms(irq: bool) -> u32 {
 
 /// # Safety
 /// Lend an immutable, aligned callback format with all comparable fields set.
-// SAFETY: clip and erase check PCM and stream identity and a non-null format
+// SAFETY: erase checks PCM and stream identity and a non-null format
 // before borrowing the record. No sample storage crosses this boundary.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_valid_buffer(
@@ -166,6 +169,7 @@ pub extern "C" fn pectin_audio_dma_route(port: u32, revision: u32, request: u32)
 }
 
 static RING: Ring = Ring::new();
+static CONTROLS: Controls = Controls::new();
 
 /// # Safety
 /// Lend the idle, aligned mapping of MAX_BYTES followed by a 32-byte
@@ -197,7 +201,7 @@ struct Output<'a> {
 
 impl Output<'_> {
     /// # Safety
-    /// Lend the mix, PCM and gain as in pectin_audio_clip. The ring must
+    /// Lend the mix and PCM as in pectin_audio_clip. The ring must
     /// match the validated format and cover the full range of frames.
     unsafe fn clip(
         &self,
@@ -205,15 +209,11 @@ impl Output<'_> {
         pcm: *mut u8,
         frames: core::ops::Range<u32>,
         format: &AudioFormat,
-        applied: *mut u32,
-        target: u32,
+        controls: &Controls,
     ) {
-        volume::clip(
+        controls.clip(
             format,
             frames,
-            target,
-            // SAFETY: The engine lends its initialized gain for this call.
-            || unsafe { applied.read() },
             // SAFETY: The mix may be unaligned. Read each channel before its
             // corresponding store, without creating overlapping references.
             |index| unsafe { mix.cast::<u32>().add(index).read_unaligned() },
@@ -226,9 +226,7 @@ impl Output<'_> {
                     pcm.cast::<i32>().add(index).write(value);
                 }
             },
-            |frame, gain, samples| {
-                // SAFETY: The engine owns the gain. Publish before the ring stores.
-                unsafe { applied.write(gain) };
+            |frame, samples| {
                 self.ring.write_frame(
                     frame,
                     samples.iter().copied(),
@@ -275,10 +273,16 @@ pub unsafe extern "C" fn pectin_audio_erase(base: *mut u32, first: u32, count: u
     });
 }
 
-// SAFETY: The mixer passes a scalar slider level.
+// SAFETY: IOAudioFamily passes a scalar slider level.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_gain(level: i32) -> u32 {
-    volume::gain(level)
+pub extern "C" fn pectin_audio_volume(level: i32) -> bool {
+    CONTROLS.set_volume(level)
+}
+
+// SAFETY: IOAudioFamily passes a scalar mute setting.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_audio_mute(muted: i32) {
+    CONTROLS.set_mute(muted)
 }
 
 #[cfg(target_os = "none")]

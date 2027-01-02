@@ -37,10 +37,10 @@ struct Deadline;
 Deadline poll_watchdog(Watchdog &watchdog, const TimerTick &tick) noexcept;
 uint32_t dma_frame(const Watchdog &watchdog) noexcept;
 void log_transport_state(bool hdmi_active) noexcept;
-// The IOAudioFamily callbacks validate the range and format before publication.
+// The callbacks verify buffer identity. Rust checks the range and format.
 struct AudioFormat;
-void clip_frames(const void *mix, void *pcm, uint32_t first, uint32_t count, const AudioFormat &format,
-                 uint32_t &applied, uint32_t target) noexcept;
+bool clip_frames(const void *mix, void *pcm, uint32_t first, uint32_t count, const AudioFormat &format,
+                 StreamFormat stream) noexcept;
 void erase_frames(uint32_t first, uint32_t count) noexcept;
 
 } // namespace pectin::hdmi_audio

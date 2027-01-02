@@ -117,15 +117,19 @@ native register fields. The nine-word packet layout from `drivers/audio/audio_im
 [stream.rs](src/stream.rs), with a native check on the mapped packet group size.
 
 The [mix and erase loops](src/volume.rs) follow `drivers/audio/hdmi_audio_iokit.cpp` at `6cce5c6d`.
-The native callback validates the stream and frame range, then samples mute and target gain once.
+The [controls](src/volume.rs) at `68cda572` start at unity. Rust rejects volume levels outside
+0 through 127 and treats any nonzero mute value as muted. After the native pointer checks, Rust
+validates the stream and frame range before reading mute and, when unmuted, the target gain once.
 For each frame, Rust advances the gain, writes the PCM buffer and publishes the gain before the HDMI
 samples. Erasure fills the same range with silence only after IOAudioFamily erases the PCM buffer.
 The [ring writer](src/transport.rs) translates
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `0022adac`. It preserves the separate relaxed status-byte reads
 on each frame. The [DMA adapter](src/ffi.rs) copies the 32-byte descriptor behind the largest ring, then
 publishes silence and live samples with 32-bit volatile stores. The caller retains the pinned mapping,
-serializes writes to each frame and completes the stores with the original system barrier, including
-empty ranges. Iterating the supplied samples keeps a bounds-check panic out of the freestanding link.
+serializes clipping and completes the stores with the original system barrier, including empty
+ranges. The applied gain uses a relaxed 32-bit atomic for the original per-frame load and store
+without lending a writable native pointer. Iterating the supplied samples keeps a bounds-check panic
+out of the freestanding link.
 
 The [packet transaction](src/link/packet.rs) translates the HDMI slot operations at `1d7f4150`.
 It keeps both nine-word snapshots under the display lock and updates the [loan](src/loan.rs)

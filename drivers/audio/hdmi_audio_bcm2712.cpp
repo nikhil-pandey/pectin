@@ -269,12 +269,13 @@ void log_transport_state(bool hdmi_active) noexcept {
     pectin_audio_fault(&link_io, hdmi_active, &g_running.state);
 }
 
-void clip_frames(const void *mix, void *pcm, uint32_t first, uint32_t count, const AudioFormat &format,
-                 uint32_t &applied, uint32_t target) noexcept {
+bool clip_frames(const void *mix, void *pcm, uint32_t first, uint32_t count, const AudioFormat &format,
+                 StreamFormat stream) noexcept {
     auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
-    pectin_audio_clip(ring, static_cast<const uint8_t *>(mix), static_cast<uint8_t *>(pcm),
-                      first, count, &format, &applied, target);
+    if (!pectin_audio_clip(ring, static_cast<const uint8_t *>(mix), static_cast<uint8_t *>(pcm),
+                           first, count, &format, stream)) return false;
     platform::dsb_sy();
+    return true;
 }
 
 void erase_frames(uint32_t first, uint32_t count) noexcept {

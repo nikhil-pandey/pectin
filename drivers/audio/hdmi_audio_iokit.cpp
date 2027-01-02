@@ -9,9 +9,9 @@ namespace {
 // IOAudioFamily controls use half-decibel steps and Q16 gain.
 constexpr int32_t kMaxLevel = 127;
 constexpr int32_t kMinDecibels = -(kMaxLevel << 16) / 2;
-constexpr uint32_t kUnity = 1u << 16;
 static_assert(kMinDecibels == -(63 << 16) - (1 << 15));
-extern "C" uint32_t pectin_audio_gain(int32_t level) noexcept;
+extern "C" bool pectin_audio_volume(int32_t level) noexcept;
+extern "C" void pectin_audio_mute(int32_t muted) noexcept;
 
 // Kernel.framework IOAudioTypes.h, with Darwin ARM64 alignment.
 struct SampleRate {
@@ -142,8 +142,6 @@ LpcmRates g_rates;
 StreamFormat g_format;
 IOTimerEventSource *g_watchdog, *g_refresh;
 bool g_timer_armed, g_restart_after_fault;
-// macOS remembers the volume of each output and sets it after startup.
-uint32_t g_volume = kUnity, g_muted, g_applied_gain = kUnity;
 
 template <typename Object>
 void release(Object *object) noexcept {
@@ -229,23 +227,20 @@ IOReturn format_changed_extended(AudioEngine *engine, AudioStream *stream, const
     return format_changed(engine, stream, format, rate);
 }
 
-bool valid_buffer(void *pcm, uint32_t first, uint32_t count,
-                  const AudioFormat *format, AudioStream *stream) noexcept {
-    return pcm == g_pcm && stream == g_stream && format &&
-           pectin_audio_valid_buffer(format, g_format, first, count);
+bool valid_output(void *pcm, const AudioFormat *format, AudioStream *stream) noexcept {
+    return pcm == g_pcm && stream == g_stream && format;
 }
 
 IOReturn clip(AudioEngine *, const void *mix, void *pcm, uint32_t first, uint32_t count,
               const AudioFormat *format, AudioStream *stream) noexcept {
-    if (!mix || !valid_buffer(pcm, first, count, format, stream)) return kIOReturnBadArgument;
-    const uint32_t gain = __atomic_load_n(&g_muted, __ATOMIC_RELAXED) ? 0 : __atomic_load_n(&g_volume, __ATOMIC_RELAXED);
-    clip_frames(mix, pcm, first, count, *format, g_applied_gain, gain);
-    return kIOReturnSuccess;
+    if (!mix || !valid_output(pcm, format, stream)) return kIOReturnBadArgument;
+    return clip_frames(mix, pcm, first, count, *format, g_format) ? kIOReturnSuccess : kIOReturnBadArgument;
 }
 
 IOReturn erase(AudioEngine *engine, const void *mix, void *pcm, uint32_t first, uint32_t count,
                const AudioFormat *format, AudioStream *stream) noexcept {
-    if (!valid_buffer(pcm, first, count, format, stream)) return kIOReturnBadArgument;
+    if (!valid_output(pcm, format, stream) || !pectin_audio_valid_buffer(format, g_format, first, count))
+        return kIOReturnBadArgument;
     const IOReturn ret = kpi_IOAudioEngine_eraseOutputSamples(engine, mix, pcm, first, count, format, stream);
     if (ret != kIOReturnSuccess) return ret;
     erase_frames(first, count);
@@ -356,13 +351,11 @@ IOReturn stop_engine(AudioEngine *) noexcept {
 }
 
 IOReturn volume_changed(OSObject *, AudioControl *, int32_t, int32_t level) noexcept {
-    if (level < 0 || level > kMaxLevel) return kIOReturnBadArgument;
-    __atomic_store_n(&g_volume, pectin_audio_gain(level), __ATOMIC_RELAXED);
-    return kIOReturnSuccess;
+    return pectin_audio_volume(level) ? kIOReturnSuccess : kIOReturnBadArgument;
 }
 
 IOReturn mute_changed(OSObject *, AudioControl *, int32_t, int32_t muted) noexcept {
-    __atomic_store_n(&g_muted, muted != 0 ? 1u : 0u, __ATOMIC_RELAXED);
+    pectin_audio_mute(muted);
     return kIOReturnSuccess;
 }
 

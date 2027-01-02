@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Mapped buffer checks from tests/drivers/hdmi_audio_slot_test.cpp at 7e87ad80.
 
-use super::{AudioFormat, Dma, Output, Ring, StreamFormat, transport};
+use super::{AudioFormat, Controls, Dma, Output, Ring, StreamFormat, transport};
 
 fn mapping<'a>(ring: &'a mut Ring, words: &'a mut [u32]) -> Output<'a> {
     assert!(matches!(ring.channels(), 2 | 6 | 8));
@@ -37,20 +37,17 @@ pub(crate) fn publish(
         // Every high-aligned 24-bit input is exact in binary32 at unity.
         mix[frame * channels + channel] = sample as f32 / 8_388_608.0;
     }
-    let unity = 1 << 16;
-    let mut gain = unity;
+    let controls = Controls::new();
     let first = frame as u32;
     // SAFETY: Both buffers cover the selected frame from frame zero. The PCM
-    // allocation supports either stride. The checked ring stays exclusive and
-    // the disjoint stack gain is initialized for this synchronous call.
+    // allocation supports either stride. The checked ring stays exclusive.
     unsafe {
         output.clip(
             mix.as_ptr().cast(),
             pcm.as_mut_ptr().cast(),
             first..first + 1,
             &AudioFormat::new(stream),
-            &mut gain,
-            unity,
+            &controls,
         );
     }
 }

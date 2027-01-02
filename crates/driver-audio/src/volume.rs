@@ -6,43 +6,85 @@
 
 use crate::format::AudioFormat;
 use core::ops::Range;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 const MAX_LEVEL: i32 = 127;
 const UNITY: u32 = 1 << 16;
 const RAMP_STEP: u32 = UNITY / 256;
 
-/// From hdmi_audio_iokit.cpp at 6cce5c6d. After writing each PCM frame,
-/// publish its gain and HDMI samples before reading the next mix frame.
-pub fn clip(
-    format: &AudioFormat,
-    frames: Range<u32>,
-    target: u32,
-    mut applied: impl FnMut() -> u32,
-    mut read: impl FnMut(usize) -> u32,
-    mut write: impl FnMut(usize, i32),
-    mut publish: impl FnMut(u32, u32, &[i32; 8]),
-) {
-    let channels = format.channels as usize;
-    let bits = u32::from(format.depth);
-    for frame in frames {
-        let first = frame as usize * channels;
-        let gain = approach(applied(), target);
-        let mut samples = [0; 8];
-        for (channel, output) in samples.iter_mut().take(channels).enumerate() {
-            let sample = to_pcm(read(first + channel), gain, bits);
-            *output = sample << (24 - bits);
-            let pcm = if bits == 16 {
-                sample
-            } else {
-                sample << (32 - bits)
-            };
-            write(first + channel, pcm);
+// Control callbacks from drivers/audio/hdmi_audio_iokit.cpp at 68cda572.
+// macOS remembers each output's volume and sets it after startup.
+// The mixer samples the target once per clip and advances the applied
+// gain after each PCM frame, before making the HDMI samples visible.
+pub struct Controls {
+    volume: AtomicU32,
+    muted: AtomicU32,
+    applied: AtomicU32,
+}
+
+impl Controls {
+    pub const fn new() -> Self {
+        Self {
+            volume: AtomicU32::new(UNITY),
+            muted: AtomicU32::new(0),
+            applied: AtomicU32::new(UNITY),
         }
-        publish(frame, gain, &samples);
+    }
+
+    pub fn set_volume(&self, level: i32) -> bool {
+        if !(0..=MAX_LEVEL).contains(&level) {
+            return false;
+        }
+        self.volume.store(gain(level), Ordering::Relaxed);
+        true
+    }
+
+    pub fn set_mute(&self, muted: i32) {
+        self.muted.store(u32::from(muted != 0), Ordering::Relaxed);
+    }
+
+    fn target(&self) -> u32 {
+        if self.muted.load(Ordering::Relaxed) != 0 {
+            0
+        } else {
+            self.volume.load(Ordering::Relaxed)
+        }
+    }
+
+    /// From hdmi_audio_iokit.cpp at 6cce5c6d. After writing each PCM frame,
+    /// publish its gain and HDMI samples before reading the next mix frame.
+    pub fn clip(
+        &self,
+        format: &AudioFormat,
+        frames: Range<u32>,
+        mut read: impl FnMut(usize) -> u32,
+        mut write: impl FnMut(usize, i32),
+        mut publish: impl FnMut(u32, &[i32; 8]),
+    ) {
+        let target = self.target();
+        let channels = format.channels as usize;
+        let bits = u32::from(format.depth);
+        for frame in frames {
+            let first = frame as usize * channels;
+            let gain = approach(self.applied.load(Ordering::Relaxed), target);
+            let mut samples = [0; 8];
+            for (channel, output) in samples.iter_mut().take(channels).enumerate() {
+                let sample = to_pcm(read(first + channel), gain, bits);
+                *output = sample << (24 - bits);
+                let pcm = if bits == 16 {
+                    sample
+                } else {
+                    sample << (32 - bits)
+                };
+                write(first + channel, pcm);
+            }
+            self.applied.store(gain, Ordering::Relaxed);
+            publish(frame, &samples);
+        }
     }
 }
 
-pub fn gain(level: i32) -> u32 {
+fn gain(level: i32) -> u32 {
     if level <= 0 {
         return 0;
     }
