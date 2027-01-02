@@ -57,6 +57,21 @@ pub struct RenderStorage(MaybeUninit<RenderPipeline>);
 
 impl RenderStorage {
     /// # Safety
+    /// Read only a successfully compiled pipeline after both workers join.
+    /// Keep any borrowed vertex program alive through this call.
+    pub unsafe fn counts(&self) -> (u32, u32, u32, u32) {
+        // SAFETY: A successful compilation filled all stage records and
+        // zeroed unused slots before returning them to the caller.
+        let p = unsafe { self.0.assume_init_ref() };
+        (
+            p.vs.qpu_count,
+            p.gs.qpu_count,
+            p.fs.qpu_count,
+            p.spill_size_per_thread,
+        )
+    }
+
+    /// # Safety
     /// Supply the live device and a successfully compiled, exclusively owned
     /// pipeline after its final GPU use. Keep any lender alive through release.
     pub unsafe fn release(&mut self, device: Ptr) {
@@ -482,36 +497,25 @@ pub unsafe fn compile_compositor(
     ok.then(|| unsafe { (*out).fs.qpu_count })
 }
 
-/// A fragment root and the private target storage lent by mfcs_render.h.
-/// Only the NIR root is transferred. The compiler owns the stage output.
-#[repr(C)]
+/// The compiler retains the bindings and variant output. V3D consumes
+/// the private fragment root on every compile attempt.
 pub struct Fragment {
-    dev: Ptr,
-    fs: Ptr,
-    attrs: *const u8,
-    formats: *const u32,
-    samples: *const Samples,
-    out: *mut RenderPipeline,
-    log: Ptr,
-    count: u32,
-    n: u32,
-    mask: u32,
+    pub dev: Ptr,
+    pub fs: Ptr,
+    pub attrs: *const u8,
+    pub formats: *const u32,
+    pub samples: *const c_void,
+    pub out: *mut RenderStorage,
+    pub log: Ptr,
+    pub count: u32,
+    pub n: u32,
+    pub mask: u32,
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Fragment>() == 72 && align_of::<Fragment>() == 8);
-    assert!(offset_of!(Fragment, dev) == 0 && offset_of!(Fragment, fs) == 8);
-    assert!(offset_of!(Fragment, attrs) == 16 && offset_of!(Fragment, formats) == 24);
-    assert!(offset_of!(Fragment, samples) == 32 && offset_of!(Fragment, out) == 40);
-    assert!(offset_of!(Fragment, log) == 48 && offset_of!(Fragment, count) == 56);
-    assert!(offset_of!(Fragment, n) == 60 && offset_of!(Fragment, mask) == 64);
-};
 
 impl Fragment {
     /// # Safety
     /// Transfer the private FS exactly once. Lend a live device, optional
-    /// log, sample state, min(count, 16) attribute bytes, min(n, 8) formats
+    /// log, mf_fs_ms state, min(count, 16) attribute bytes, min(n, 8) formats
     /// and an exclusive pipeline slot. The prediction may start workers
     /// with independent storage but must not touch that slot.
     pub unsafe fn compile(self, predict: Option<impl FnOnce(&Inputs)>) -> bool {
@@ -525,9 +529,9 @@ impl Fragment {
                 self.count,
                 self.attrs,
                 targets(self.formats, self.n, self.mask),
-                self.samples,
+                self.samples.cast(),
                 predict,
-                self.out,
+                self.out.cast(),
                 self.log,
             )
         }
@@ -609,22 +613,24 @@ unsafe fn compile_predicted_vertex(
     }
 }
 
-/// A private clone and disjoint output owned by a single worker. A null
-/// prediction selects the coordinate shader.
-#[repr(C)]
+/// A private clone and disjoint output owned by a single worker.
 pub struct VertexWork {
     dev: *mut Device,
     source: Ptr,
-    prediction: *const Inputs,
+    prediction: Option<Inputs>,
     output: *mut Shader,
     log: Ptr,
     now: extern "C" fn() -> u64,
-    ok: bool,
-    elapsed: u64,
+    pub ok: bool,
+    pub elapsed: u64,
 }
 
-/// The compile job owns the slots, including when compilation is serial.
-#[repr(C)]
+/// Separate slots allow the compiler to run the coordinate and vertex
+/// workers concurrently without borrowing either output during a join.
+#[derive(Default)]
+#[repr(transparent)]
+pub struct VertexOutput(Shader);
+
 pub struct VertexStages {
     dev: *mut Device,
     source: *mut Ptr,
@@ -634,48 +640,78 @@ pub struct VertexStages {
     log: Ptr,
 }
 
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<VertexWork>() == 64 && align_of::<VertexWork>() == 8);
-    assert!(offset_of!(VertexWork, dev) == 0 && offset_of!(VertexWork, source) == 8);
-    assert!(offset_of!(VertexWork, prediction) == 16 && offset_of!(VertexWork, output) == 24);
-    assert!(offset_of!(VertexWork, log) == 32 && offset_of!(VertexWork, now) == 40);
-    assert!(offset_of!(VertexWork, ok) == 48 && offset_of!(VertexWork, elapsed) == 56);
-    assert!(size_of::<VertexStages>() == 48 && align_of::<VertexStages>() == 8);
-    assert!(offset_of!(VertexStages, dev) == 0 && offset_of!(VertexStages, source) == 8);
-    assert!(offset_of!(VertexStages, coordinate) == 16 && offset_of!(VertexStages, vertex) == 24);
-    assert!(offset_of!(VertexStages, out) == 32 && offset_of!(VertexStages, log) == 40);
-};
-
 impl VertexWork {
     /// # Safety
-    /// Take the private clone once. Lend a live device, optional log,
-    /// initialized prediction when present and an exclusive shader output
-    /// through the synchronous compile. Publish results only after joining.
+    /// Take the private clone once. Lend a live device, optional log and
+    /// exclusive shader output through the synchronous compile. Publish
+    /// results only after joining.
     pub unsafe fn run(&mut self) -> bool {
         let start = (self.now)();
         // SAFETY: Both paths take the root and initialize the output even
-        // on failure. The prediction belongs only to the vertex worker.
+        // on failure. Each worker owns its own copy of the prediction.
         self.ok = unsafe {
-            if self.prediction.is_null() {
-                compile_coordinate(self.dev, self.source, self.output, self.log)
+            if let Some(inputs) = &self.prediction {
+                compile_predicted_vertex(self.dev, self.source, inputs, self.output, self.log)
             } else {
-                compile_predicted_vertex(
-                    self.dev,
-                    self.source,
-                    self.prediction,
-                    self.output,
-                    self.log,
-                )
+                compile_coordinate(self.dev, self.source, self.output, self.log)
             }
         };
         self.source = null_mut();
         self.elapsed = (self.now)().wrapping_sub(start);
         self.ok
     }
+
+    /// # Safety
+    /// Release an unclaimed clone only after thread creation failed.
+    pub unsafe fn cancel(&mut self) {
+        // SAFETY: The failed launch left the private root with the caller.
+        unsafe { ralloc_free(take(&mut self.source)) };
+    }
 }
 
 impl VertexStages {
+    pub fn new(
+        dev: Ptr,
+        source: *mut Ptr,
+        coordinate: *mut VertexOutput,
+        vertex: *mut VertexOutput,
+        out: *mut RenderStorage,
+        log: Ptr,
+    ) -> Self {
+        // Each raw pointer remains dormant until the caller lends the
+        // stage storage to the corresponding unsafe operation.
+        Self {
+            dev: dev.cast(),
+            source,
+            coordinate: coordinate.cast(),
+            vertex: vertex.cast(),
+            out: out.cast(),
+            log,
+        }
+    }
+
+    pub fn worker(
+        &self,
+        source: Ptr,
+        prediction: Option<Inputs>,
+        now: extern "C" fn() -> u64,
+    ) -> VertexWork {
+        VertexWork {
+            dev: self.dev,
+            source,
+            prediction,
+            output: if prediction.is_some() {
+                self.vertex
+            } else {
+                self.coordinate
+            },
+            log: self.log,
+            now,
+            ok: false,
+            elapsed: 0,
+        }
+    }
+
     /// # Safety
     /// Borrow the exclusive root and live device before starting workers.
     pub unsafe fn prepare(&self) {

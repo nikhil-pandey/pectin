@@ -16,12 +16,13 @@ use core::ptr;
 use pectin_graphics_v3d::compiler::RenderStorage;
 
 #[repr(C)]
+#[derive(Copy, Clone)]
 pub(super) struct Multisample {
     msaa: bool,
     pub(super) alpha_to_coverage: bool,
     pub(super) alpha_to_one: bool,
-    points: bool,
-    clip_distances: u8,
+    pub(super) points: bool,
+    pub(super) clip_distances: u8,
     logic_op: u8,
     software_blend: bool,
     blend: [Blend; 8],
@@ -53,8 +54,8 @@ pub(super) struct VariantStorage {
     pub(super) key: VariantKey,
     pub(super) program: RenderStorage,
     units: [Unit; DRAW_UNITS],
-    nunits: u32,
-    tex32: u32,
+    pub(super) nunits: u32,
+    pub(super) tex32: u32,
     mip_used: u32,
     pub(super) serial: u32,
     pub(super) state: u32,
@@ -101,7 +102,7 @@ pub(super) struct PipelineStorage {
     pub(super) cacheable: bool,
     pub(super) digest: [u8; 32],
     color: [Color; 8],
-    rt_fmt: [u32; 8],
+    pub(super) rt_fmt: [u32; 8],
     pub(super) nrt: u32,
     pub(super) samples: u32,
     pub(super) ms: Multisample,

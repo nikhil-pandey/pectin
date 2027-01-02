@@ -10,7 +10,7 @@ use core::mem::MaybeUninit;
 use core::ptr;
 
 pub(crate) fn now_us() -> u64 {
-    (ops().lenders.now)()
+    (ops().templates.now)()
 }
 
 pub(crate) struct Configuration(Context<'static>);

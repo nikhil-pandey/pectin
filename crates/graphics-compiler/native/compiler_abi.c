@@ -407,9 +407,7 @@ SAMPLE_INLINE(load_num_subgroups);
 SAMPLE_INLINE(load_array_var);
 SAMPLE_INLINE(store_array_var);
 #endif
-#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST) || defined(PECTIN_CONFIG_TEST)
 SAMPLE_INLINE(validate_shader);
-#endif
 #ifdef PECTIN_PIPELINE_TEST
 SAMPLE_INLINE(scalar_resolved);
 SAMPLE_INLINE(scalar_is_alu);
@@ -533,10 +531,15 @@ const uint32_t pectin_store_shared_op = nir_intrinsic_store_shared;
 const uint32_t pectin_texture_load_workgroup_size = nir_intrinsic_load_workgroup_size;
 const uint32_t pectin_texture_image_store = nir_intrinsic_image_store;
 
-_Static_assert(sizeof(nir_shader) >= 384 && _Alignof(nir_shader) == 8 &&
+_Static_assert(sizeof(nir_shader) >= 408 && _Alignof(nir_shader) == 8 &&
+               offsetof(nir_shader, info.num_textures) == 116 && sizeof(((nir_shader *)0)->info.num_textures) == 1 &&
+               offsetof(nir_shader, info.num_images) == 120 && sizeof(((nir_shader *)0)->info.num_images) == 1 &&
+               offsetof(nir_shader, info.inlinable_uniform_dw_offsets) == 392 &&
+               sizeof(((nir_shader *)0)->info.inlinable_uniform_dw_offsets) == 8 &&
+               offsetof(nir_shader, info.bit_sizes_float) == 402 &&
                offsetof(nir_shader, info.shared_size) == 364 && sizeof(((nir_shader *)0)->info.shared_size) == 4 &&
                offsetof(nir_shader, info.workgroup_size) == 376 && sizeof(((nir_shader *)0)->info.workgroup_size) == 6,
-               "compute metadata");
+               "compute and render metadata");
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 _Static_assert(sizeof(nir_metadata) == 4 && nir_metadata_none == 0, "fixture progress");
 _Static_assert(GLSL_SAMPLER_DIM_MS == 8 && nir_type_float16 == 144 && nir_texop_texture_samples == 12,
@@ -1087,44 +1090,6 @@ rp_fragment_step(nir_shader *s, uint8_t step)
    return progress;
 }
 
-struct rp_cs_job {
-   struct pectin_vertex_work work;
-   struct mf_shader cs;
-};
-
-struct rp_vs_job {
-   struct pectin_vertex_work work;
-   const nir_shader *vs;
-   struct mf_fs_inputs in;
-   pthread_t t;
-   bool started;
-   struct mf_shader out;
-};
-
-static bool rp_thread_start(pthread_t *t, void *(*fn)(void *), void *arg, bool detached);
-
-static const struct pectin_lender_ops rp_lenders;
-
-static bool
-rp_predict_vertex(void *storage, const struct mf_fs_inputs *in, uint8_t step)
-{
-   struct rp_vs_job *j = storage;
-   switch (step) {
-   case RP_PREDICT_START:
-      j->in = *in;
-      j->work = (struct pectin_vertex_work){
-         .dev = &g_dev, .source = nir_shader_clone(NULL, j->vs), .prediction = &j->in,
-         .output = &j->out, .log = g_log, .now = rp_now_us,
-      };
-      return rp_thread_start(&j->t, pectin_compile_vertex_worker, &j->work, false);
-   case RP_PREDICT_FREE:
-      ralloc_free(j->work.source);
-      j->work.source = NULL;
-      return true;
-   default: return false;
-   }
-}
-
 /* 8 MiB: the compiler recurses over the shader's control flow (as
  * v3d_compile's own strategy threads) */
 static bool
@@ -1160,38 +1125,14 @@ struct rp_compile_job {
    struct mfrp_pipeline *p;
    struct rp_variant *v;
    nir_shader *fs, *vs;
-   struct mf_fs_ms ms;
-   struct rp_cs_job coordinate;
-   pthread_t coordinate_thread;
-   struct rp_vs_job vertex;
-   uint64_t fs_us, t0;
    nir_builder attributes;
 };
-_Static_assert(sizeof(struct rp_compile_job) == 600 && _Alignof(struct rp_compile_job) == 8 &&
+_Static_assert(sizeof(struct rp_compile_job) == 232 && _Alignof(struct rp_compile_job) == 8 &&
                offsetof(struct rp_compile_job, source) == 0 &&
                offsetof(struct rp_compile_job, lower) == 16 && offsetof(struct rp_compile_job, p) == 160 &&
                offsetof(struct rp_compile_job, v) == 168 && offsetof(struct rp_compile_job, fs) == 176 &&
-               offsetof(struct rp_compile_job, vs) == 184 && offsetof(struct rp_compile_job, ms) == 192 &&
-               offsetof(struct rp_compile_job, coordinate) == 248 &&
-               offsetof(struct rp_compile_job, coordinate_thread) == 344 &&
-               offsetof(struct rp_compile_job, vertex) == 352 && offsetof(struct rp_compile_job, fs_us) == 544 &&
-               offsetof(struct rp_compile_job, t0) == 552 && offsetof(struct rp_compile_job, attributes) == 560,
+               offsetof(struct rp_compile_job, vs) == 184 && offsetof(struct rp_compile_job, attributes) == 192,
                "render variant compilation frame");
-
-static struct pectin_fragment_target
-rp_fragment_target(void *storage, bool layered)
-{
-   struct rp_compile_job *job = storage;
-   struct mfrp_pipeline *p = job->p;
-   struct rp_variant *v = job->v;
-   if (!layered)
-      job->vertex.vs = job->vs;
-   return (struct pectin_fragment_target){
-      .fragment = { &g_dev, job->fs, p->attr_comps, p->rt_fmt, &job->ms, &v->rp, g_log,
-                    p->nattrs, p->nrt, v->tex32 },
-      .vertex = &job->vertex, .started = &job->vertex.started, .elapsed = &job->fs_us,
-   };
-}
 
 #include "attribute_pass.h"
 
@@ -1202,25 +1143,6 @@ _Static_assert(sizeof(struct pectin_fragment_ops) == 8 && _Alignof(struct pectin
                offsetof(struct pectin_fragment_ops, apply) == 0, "pectin_fragment_ops");
 
 static const struct pectin_fragment_ops rp_fragment_ops = { .apply = rp_fragment_step };
-
-static void
-rp_vertex_prepared(void *storage)
-{
-   struct rp_compile_job *job = storage;
-   job->ms = job->p->ms;
-   job->ms.points = job->v->key.points;
-   job->ms.clip_distances = job->vs->info.clip_distance_array_size;
-}
-
-static struct pectin_vertex_target
-rp_vertex_target(void *storage)
-{
-   struct rp_compile_job *job = storage;
-   return (struct pectin_vertex_target){
-      .stages = {&g_dev, &job->vs, &job->coordinate.cs, &job->vertex.out, &job->v->rp, g_log},
-      .coordinate = &job->coordinate.work, .prepared = rp_vertex_prepared,
-   };
-}
 
 /* The selected render stage lends its shader and original binding table.
  * Rust invokes Mesa's instruction or intrinsic pass on that shader. */
@@ -1274,68 +1196,6 @@ rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
       break;
    default: abort();
    }
-}
-
-static bool
-rp_compile_step(void *context, uint8_t step)
-{
-   struct rp_compile_job *job = context;
-   switch (step) {
-   case RP_VALIDATE_FS:
-      job->fs->info.num_textures = 0;
-      job->fs->info.num_images = 0;
-      nir_validate_shader(job->fs, "mfrp fs");
-      break;
-   case RP_PREPARE_VS:
-      job->vs->info.num_textures = 0;
-      job->vs->info.num_images = 0;
-      nir_validate_shader(job->vs, "mfrp vs");
-      break;
-   case RP_START_CS:
-      job->coordinate.work = (struct pectin_vertex_work){
-         .dev = &g_dev, .source = nir_shader_clone(NULL, job->vs), .output = &job->coordinate.cs,
-         .log = g_log, .now = rp_now_us,
-      };
-      return rp_thread_start(&job->coordinate_thread, pectin_compile_vertex_worker, &job->coordinate.work, false);
-   case RP_JOIN_CS:
-      pthread_join(job->coordinate_thread, NULL);
-      return job->coordinate.work.ok;
-   case RP_VS_STARTED: return job->vertex.started;
-   case RP_JOIN_VS:
-      pthread_join(job->vertex.t, NULL);
-      return job->vertex.work.ok;
-
-   default: return false;
-   }
-   return true;
-}
-
-/* The caller owns this compiling variant until both workers have joined and
- * it publishes the finished result under the pipeline lock. */
-
-static struct pectin_compile_options
-rp_begin_compile(void *storage, struct mfrp_pipeline *p, struct rp_variant *v)
-{
-   const struct rp_key *key = &v->key;
-   struct rp_compile_job *job = storage;
-   *job = (struct rp_compile_job){ .p = p, .v = v, .t0 = rp_now_us() };
-   return (struct pectin_compile_options){
-      .layer = key->layer_prim, .points = key->points, .stencil = p->fs.info.writes_stencil,
-      .targets = p->nrt, .first = p->rt_fmt[0], .outputs = p->fs.info.render_target_mask,
-   };
-}
-
-static struct pectin_compile_stats
-rp_compile_stats(const void *storage)
-{
-   const struct rp_compile_job *job = storage;
-   const struct rp_variant *v = job->v;
-   return (struct pectin_compile_stats){
-      .start = job->t0, .fragment = job->fs_us,
-      .coordinate = job->coordinate.work.elapsed, .parallel = job->vertex.work.elapsed,
-      .vs = v->rp.vs.qpu_count, .gs = v->rp.gs.qpu_count, .fs = v->rp.fs.qpu_count,
-      .spill = v->rp.spill_size_per_thread, .units = v->nunits,
-   };
 }
 
 /* Waits until something about p changes. The runner may be a compile thread, which gives way to all other work,
@@ -1420,13 +1280,7 @@ _Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_
 #endif
 #endif
 
-static const struct pectin_lender_ops rp_lenders = {
-   .predict = rp_predict_vertex, .target = rp_fragment_target, .now = rp_now_us,
-};
-
 static const struct pectin_variant_ops rp_variant_ops = {
-   .lenders = &rp_lenders,
-   .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .stats = rp_compile_stats,
    .wait = rp_wait_locked, .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };

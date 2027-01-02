@@ -1,7 +1,7 @@
 # Metal compiler
 
 The Rust compiler plans dispatches, prepares render passes and manages texture reuse. Its
-[native adapter](native/compiler_abi.c) owns the compiler locks, Mesa objects, thread entry points and
+[native adapter](native/compiler_abi.c) owns the compiler locks, Mesa objects, thread attributes and
 diagnostic sinks. These operations share one translation unit and device. The production build links the
 adapter from `libair2nir.a`. Tests that inspect private state include the adapter directly. They used to
 include another copy in `graphics/compiler/mfcs.c` at `0666e381`. The independent shader references,
@@ -318,15 +318,17 @@ and translated AIR metadata directly, checks existing keys, and can enqueue a co
 The poll uses only the scheduling operations and never waits for compilation.
 A draw checks for an already compiled fragment specialization before requesting the general key. A draw or
 prediction can claim queued work under the pipeline lock. The owner releases the lock before compiling and
-keeps a private native job alive until both the coordinate and vertex workers have joined, including when
+keeps the private shader and program slots alive until both the coordinate and vertex workers have joined, including when
 fragment compilation fails. Rust publishes translation and variant results under the pipeline lock. Publication
 wakes waiters only after the result and any diagnostic are ready. Native waits temporarily raise the compiling
 thread's priority and restore it after waking.
 
 [Vertex shader reuse](src/render_ffi/variants/lender.rs) searches that same list twice. When V3D predicts
 fragment inputs, it lends the slots to a synchronous Rust closure before compiling. A matching vertex program
-can avoid starting a worker. Each worker takes its own shader clone. The native adapter creates and joins
-threads. If the coordinate thread cannot start, the compiler runs its task after the fragment compile.
+can avoid starting a worker. Each worker takes its own shader clone and a separate program slot.
+Rust prepares the render bindings, passes its worker entry to the pthread launcher and joins each started
+thread. If the coordinate thread cannot start, the compiler runs its task after the fragment compile.
+If the vertex helper cannot start, the caller releases its unused clone before finishing the fragment.
 V3D then checks the actual fragment programs for compatibility. Only successful completed variants with
 matching vertex bindings and point mode can lend a shader. Layered variants and borrowers cannot lend.
 Rust reports the selected mode and instruction counts after the workers join. A predicted vertex program

@@ -23,7 +23,7 @@ use crate::pass::Texture;
 use crate::pass_ffi::{Buffer, DrawRecord, StageBindings, copy_fragment_value};
 use crate::render::stage::{self, KeyState, Samplers, StageStatus, VariantKey};
 use crate::render::{Primitive, ShaderIo};
-use crate::schedule::{self, Action, Request, Translation, Variant, compile};
+use crate::schedule::{self, Action, Request, Translation, Variant};
 use crate::specialization::{Fields, Wanted};
 use crate::texture::{INLINE, SLOTS, Sampler};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
@@ -143,9 +143,8 @@ type State = *const c_void;
 type Entry = *mut c_void;
 type Scratch = *mut c_void;
 
-// The job owns the source, lowering and worker records. Keep
-// those fields in place until the last worker joins. Never borrow the
-// whole frame while one of its disjoint outputs is being initialized.
+// Each compiler owns its private Mesa graphs and inline builder. The
+// coordinate and predicted vertex workers receive independent clones.
 #[repr(C)]
 struct CompileJob {
     source: [MaybeUninit<u64>; 2],
@@ -154,27 +153,15 @@ struct CompileJob {
     variant: Entry,
     fs: Scratch,
     vs: Scratch,
-    samples: [MaybeUninit<u8>; 55],
-    coordinate: [MaybeUninit<u64>; 12],
-    coordinate_thread: Runner,
-    vertex: [MaybeUninit<u64>; 24],
-    fs_us: u64,
-    start: u64,
     attributes: pectin_graphics_v3d::compiler::Builder,
 }
 
 const _: () = {
-    assert!(size_of::<CompileJob>() == 600 && align_of::<CompileJob>() == 8);
+    assert!(size_of::<CompileJob>() == 232 && align_of::<CompileJob>() == 8);
     assert!(offset_of!(CompileJob, source) == 0);
     assert!(offset_of!(CompileJob, lower) == 16 && offset_of!(CompileJob, pipeline) == 160);
     assert!(offset_of!(CompileJob, variant) == 168 && offset_of!(CompileJob, fs) == 176);
-    assert!(offset_of!(CompileJob, vs) == 184 && offset_of!(CompileJob, samples) == 192);
-    assert!(
-        offset_of!(CompileJob, coordinate) == 248
-            && offset_of!(CompileJob, coordinate_thread) == 344
-    );
-    assert!(offset_of!(CompileJob, vertex) == 352 && offset_of!(CompileJob, fs_us) == 544);
-    assert!(offset_of!(CompileJob, start) == 552 && offset_of!(CompileJob, attributes) == 560);
+    assert!(offset_of!(CompileJob, vs) == 184 && offset_of!(CompileJob, attributes) == 192);
 };
 
 /// # Safety
@@ -306,11 +293,6 @@ const _: () = {
 
 #[repr(C)]
 pub(crate) struct Ops {
-    lenders: &'static lender::Lenders,
-    begin: unsafe extern "C" fn(Scratch, Pipeline, Entry) -> compile::Options,
-    compile: unsafe extern "C" fn(Scratch, compile::Step) -> bool,
-    vertex: unsafe extern "C" fn(Scratch) -> lender::VertexTarget,
-    stats: unsafe extern "C" fn(*const c_void) -> lender::Stats,
     wait: unsafe extern "C" fn(Pipeline, Runner),
     pub(super) templates: &'static translation::Ops,
     fragments: &'static fragment::Ops,
@@ -319,17 +301,12 @@ pub(crate) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, lenders) == 0);
-    assert!(offset_of!(Ops, begin) == 8);
-    assert!(offset_of!(Ops, compile) == 16);
-    assert!(offset_of!(Ops, vertex) == 24);
-    assert!(offset_of!(Ops, stats) == 32);
-    assert!(offset_of!(Ops, wait) == 40);
-    assert!(offset_of!(Ops, templates) == 48);
-    assert!(offset_of!(Ops, fragments) == 56);
-    assert!(offset_of!(Ops, attributes) == 64);
-    assert!(offset_of!(Ops, open) == 72);
+    assert!(size_of::<Ops>() == 40 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, wait) == 0);
+    assert!(offset_of!(Ops, templates) == 8);
+    assert!(offset_of!(Ops, fragments) == 16);
+    assert!(offset_of!(Ops, attributes) == 24);
+    assert!(offset_of!(Ops, open) == 32);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
@@ -454,7 +431,7 @@ impl Context<'_> {
                         );
                     }
                 }
-                BeginWait => wait_start = (ops.lenders.now)(),
+                BeginWait => wait_start = (ops.templates.now)(),
                 Wait => {
                     // SAFETY: A compiling entry cannot be detached while the
                     // wait drops the lock. Read its state only after reacquiring.
@@ -465,7 +442,7 @@ impl Context<'_> {
                     }
                 }
                 EndWait => {
-                    let ms = (ops.lenders.now)().wrapping_sub(wait_start) / 1000;
+                    let ms = (ops.templates.now)().wrapping_sub(wait_start) / 1000;
                     // SAFETY: The pipeline retains its name. The native logger
                     // consumes a terminated string and an unsigned long long.
                     unsafe {

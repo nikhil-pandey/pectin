@@ -20,14 +20,22 @@ type Ptr = *mut c_void;
 
 #[repr(C, align(8))]
 pub(crate) struct ShaderPrefix {
-    _header: [MaybeUninit<u8>; 364],
+    _header: [MaybeUninit<u8>; 116],
+    textures: u8,
+    _resource_counts: [MaybeUninit<u8>; 3],
+    images: u8,
+    _usage: [MaybeUninit<u8>; 243],
     pub(crate) shared: u32,
     _flags: [MaybeUninit<u8>; 8],
     pub(crate) workgroup: [u16; 3],
+    _subgroups: [MaybeUninit<u8>; 18],
+    inline_and_clip: u8,
 }
 
 const _: () = {
-    assert!(size_of::<ShaderPrefix>() == 384 && align_of::<ShaderPrefix>() == 8);
+    assert!(size_of::<ShaderPrefix>() == 408 && align_of::<ShaderPrefix>() == 8);
+    assert!(offset_of!(ShaderPrefix, textures) == 116 && offset_of!(ShaderPrefix, images) == 120);
+    assert!(offset_of!(ShaderPrefix, inline_and_clip) == 400);
     assert!(offset_of!(ShaderPrefix, shared) == 364);
     assert!(offset_of!(ShaderPrefix, workgroup) == 376);
 };
@@ -53,12 +61,6 @@ unsafe extern "C" {
 
 /// # Safety
 /// Supply a live shader at a validation boundary, with no active cursor.
-#[cfg(any(
-    native_texture_test,
-    native_coarsen_test,
-    native_variant_test,
-    native_config_test
-))]
 pub(crate) unsafe fn validate(shader: Ptr, label: &core::ffi::CStr) {
     // SAFETY: Mesa selects its debug validator or inline no-op in nir.h.
     unsafe extern "C" {
@@ -67,6 +69,28 @@ pub(crate) unsafe fn validate(shader: Ptr, label: &core::ffi::CStr) {
     }
     // SAFETY: The shader and label remain live for this synchronous call.
     unsafe { pectin_sample_inline_validate_shader(shader, label.as_ptr()) }
+}
+
+/// # Safety
+/// Own a private render graph after resource lowering. Keep the selected
+/// stage and label live for synchronous Mesa validation.
+pub(crate) unsafe fn validate_render(shader: Ptr, label: &core::ffi::CStr) {
+    let info = shader.cast::<ShaderPrefix>();
+    // SAFETY: The native header checks both byte offsets. The lowerer
+    // removed all uses of the source stage's texture and image bindings.
+    unsafe {
+        (*info).textures = 0;
+        (*info).images = 0;
+        validate(shader, label);
+    }
+}
+
+/// # Safety
+/// Borrow the live, prepared vertex graph before it transfers to V3D.
+pub(crate) unsafe fn clip_distances(shader: Ptr) -> u8 {
+    // SAFETY: Clang packs num_inlinable_uniforms in bits 0–3 and
+    // clip_distance_array_size in bits 4–7 on both target architectures.
+    unsafe { (*shader.cast::<ShaderPrefix>()).inline_and_clip >> 4 }
 }
 
 #[repr(C)]

@@ -4,7 +4,7 @@
 
 use super::{
     Descriptor, deferred_names,
-    pipeline::{PipelineStorage, VariantStorage, pthread_self},
+    pipeline::{PipelineStorage, Runner, VariantStorage, pthread_self},
     release_key, share_deferred, share_key, translation, variants,
 };
 use crate::compiler_ffi::{calloc, free, startup};
@@ -65,7 +65,7 @@ pub(super) struct Jobs {
     mutex: *mut c_void,
     condition: *mut c_void,
     active: unsafe extern "C" fn() -> i32,
-    start: unsafe extern "C" fn(*mut usize, Thread, *mut c_void, bool) -> bool,
+    pub(super) start: unsafe extern "C" fn(*mut Runner, Thread, *mut c_void, bool) -> bool,
     pub(super) log: unsafe extern "C" fn(*const c_char, ...),
 }
 

@@ -34,32 +34,6 @@ _Static_assert(sizeof(struct pectin_pipeline_refs) == 12 && _Alignof(struct pect
                offsetof(struct pectin_pipeline_refs, total) == 0 && offsetof(struct pectin_pipeline_refs, creators) == 4 &&
                offsetof(struct pectin_pipeline_refs, destroyed) == 8, "pipeline references");
 
-enum { RP_PREDICT_START = 1, RP_PREDICT_FREE = 2 };
-
-struct pectin_compile_options {
-   uint8_t layer, points;
-   bool stencil;
-   uint32_t targets, first, outputs;
-};
-_Static_assert(sizeof(struct pectin_compile_options) == 16 && _Alignof(struct pectin_compile_options) == 4 &&
-               offsetof(struct pectin_compile_options, layer) == 0 && offsetof(struct pectin_compile_options, points) == 1 &&
-               offsetof(struct pectin_compile_options, stencil) == 2 && offsetof(struct pectin_compile_options, targets) == 4 &&
-               offsetof(struct pectin_compile_options, first) == 8 && offsetof(struct pectin_compile_options, outputs) == 12, "variant options");
-enum {
-   RP_VALIDATE_FS = 5, RP_PREPARE_VS = 11, RP_START_CS = 16,
-   RP_JOIN_CS = 18, RP_VS_STARTED = 20, RP_JOIN_VS = 21,
-};
-struct pectin_compile_stats {
-   uint64_t start, fragment, coordinate, parallel;
-   uint32_t vs, gs, fs, spill, units;
-};
-_Static_assert(sizeof(struct pectin_compile_stats) == 56 && _Alignof(struct pectin_compile_stats) == 8 &&
-               offsetof(struct pectin_compile_stats, start) == 0 && offsetof(struct pectin_compile_stats, fragment) == 8 &&
-               offsetof(struct pectin_compile_stats, coordinate) == 16 && offsetof(struct pectin_compile_stats, parallel) == 24 &&
-               offsetof(struct pectin_compile_stats, vs) == 32 && offsetof(struct pectin_compile_stats, gs) == 36 &&
-               offsetof(struct pectin_compile_stats, fs) == 40 && offsetof(struct pectin_compile_stats, spill) == 44 &&
-               offsetof(struct pectin_compile_stats, units) == 48, "variant statistics");
-
 enum { RP_V_MISSING = 3 };
 _Static_assert(RP_X_DONE == 0 && RP_X_PENDING == 1 && RP_X_QUEUED == 2 && RP_X_RUNNING == 3 && RP_X_FAILED == 4,
                "translation states");
@@ -258,113 +232,22 @@ _Static_assert(sizeof(struct pectin_variant_draw) == 80 && _Alignof(struct pecti
                offsetof(struct pectin_variant_draw, flip) == 74 &&
                offsetof(struct pectin_variant_draw, restart) == 75, "pectin_variant_draw");
 
-/* V3D consumes the fragment root on entry. The private compile job
- * keeps every other field live through prediction and worker joins. */
-struct pectin_fragment_stage {
-   struct mf_device *dev;
-   struct nir_shader *fs;
-   const uint8_t *attrs;
-   const enum mf_format *formats;
-   const struct mf_fs_ms *samples;
-   struct mf_render_pipeline *out;
-   FILE *log;
-   uint32_t count, n, mask;
-};
-_Static_assert(sizeof(struct pectin_fragment_stage) == 72 && _Alignof(struct pectin_fragment_stage) == 8 &&
-               offsetof(struct pectin_fragment_stage, dev) == 0 && offsetof(struct pectin_fragment_stage, fs) == 8 &&
-               offsetof(struct pectin_fragment_stage, attrs) == 16 && offsetof(struct pectin_fragment_stage, formats) == 24 &&
-               offsetof(struct pectin_fragment_stage, samples) == 32 && offsetof(struct pectin_fragment_stage, out) == 40 &&
-               offsetof(struct pectin_fragment_stage, log) == 48 && offsetof(struct pectin_fragment_stage, count) == 56 &&
-               offsetof(struct pectin_fragment_stage, n) == 60 && offsetof(struct pectin_fragment_stage, mask) == 64,
-               "pectin_fragment_stage");
-struct pectin_fragment_target {
-   struct pectin_fragment_stage fragment;
-   void *vertex;
-   bool *started;
-   uint64_t *elapsed;
-};
-_Static_assert(sizeof(struct pectin_fragment_target) == 96 && _Alignof(struct pectin_fragment_target) == 8 &&
-               offsetof(struct pectin_fragment_target, fragment) == 0 && offsetof(struct pectin_fragment_target, vertex) == 72 &&
-               offsetof(struct pectin_fragment_target, started) == 80 && offsetof(struct pectin_fragment_target, elapsed) == 88,
-               "pectin_fragment_target");
-
-/* A worker consumes exactly one independent clone. The compiler starts
- * either task with pthread_create and runs an unstarted coordinate task
- * itself. Only inspect a started task's output after pthread_join. */
-struct pectin_vertex_work {
-   struct mf_device *dev;
-   struct nir_shader *source;
-   const struct mf_fs_inputs *prediction;
-   struct mf_shader *output;
-   FILE *log;
-   uint64_t (*now)(void);
-   bool ok;
-   uint64_t elapsed;
-};
-_Static_assert(sizeof(struct pectin_vertex_work) == 64 && _Alignof(struct pectin_vertex_work) == 8 &&
-               offsetof(struct pectin_vertex_work, dev) == 0 && offsetof(struct pectin_vertex_work, source) == 8 &&
-               offsetof(struct pectin_vertex_work, prediction) == 16 && offsetof(struct pectin_vertex_work, output) == 24 &&
-               offsetof(struct pectin_vertex_work, log) == 32 && offsetof(struct pectin_vertex_work, now) == 40 &&
-               offsetof(struct pectin_vertex_work, ok) == 48 && offsetof(struct pectin_vertex_work, elapsed) == 56,
-               "vertex worker");
-void *pectin_compile_vertex_worker(void *);
-struct pectin_vertex_stages {
-   struct mf_device *dev;
-   struct nir_shader **source;
-   struct mf_shader *coordinate, *vertex;
-   struct mf_render_pipeline *out;
-   FILE *log;
-};
-_Static_assert(sizeof(struct pectin_vertex_stages) == 48 && _Alignof(struct pectin_vertex_stages) == 8 &&
-               offsetof(struct pectin_vertex_stages, dev) == 0 && offsetof(struct pectin_vertex_stages, source) == 8 &&
-               offsetof(struct pectin_vertex_stages, coordinate) == 16 && offsetof(struct pectin_vertex_stages, vertex) == 24 &&
-               offsetof(struct pectin_vertex_stages, out) == 32 && offsetof(struct pectin_vertex_stages, log) == 40,
-               "vertex stages");
-struct pectin_vertex_target {
-   struct pectin_vertex_stages stages;
-   struct pectin_vertex_work *coordinate;
-   void (*prepared)(void *);
-};
-_Static_assert(sizeof(struct pectin_vertex_target) == 64 && _Alignof(struct pectin_vertex_target) == 8 &&
-               offsetof(struct pectin_vertex_target, stages) == 0 && offsetof(struct pectin_vertex_target, coordinate) == 48 &&
-               offsetof(struct pectin_vertex_target, prepared) == 56, "vertex target");
-
-struct pectin_lender_ops {
-   bool (*predict)(void *, const struct mf_fs_inputs *, uint8_t);
-   struct pectin_fragment_target (*target)(void *, bool);
-   uint64_t (*now)(void);
-};
-_Static_assert(sizeof(struct pectin_lender_ops) == 24 && _Alignof(struct pectin_lender_ops) == 8 &&
-               offsetof(struct pectin_lender_ops, predict) == 0 &&
-               offsetof(struct pectin_lender_ops, target) == 8 && offsetof(struct pectin_lender_ops, now) == 16,
-               "pectin_lender_ops");
-
 struct pectin_attribute_ops;
 struct pectin_fragment_ops;
 struct pectin_nir_pass;
 struct pectin_variant_ops {
-   const struct pectin_lender_ops *lenders;
-   struct pectin_compile_options (*begin)(void *, struct mfrp_pipeline *, struct rp_variant *);
-   bool (*compile)(void *, uint8_t);
-   struct pectin_vertex_target (*vertex)(void *);
-   struct pectin_compile_stats (*stats)(const void *);
    void (*wait)(struct mfrp_pipeline *, pthread_t);
    const struct pectin_template_ops *templates;
    const struct pectin_fragment_ops *fragments;
    const struct pectin_attribute_ops *attributes;
    void (*open)(void *job, uint8_t kind, struct pectin_nir_pass *);
 };
-_Static_assert(sizeof(struct pectin_variant_ops) == 80 && _Alignof(struct pectin_variant_ops) == 8 &&
-               offsetof(struct pectin_variant_ops, lenders) == 0 &&
-               offsetof(struct pectin_variant_ops, begin) == 8 &&
-               offsetof(struct pectin_variant_ops, compile) == 16 &&
-               offsetof(struct pectin_variant_ops, vertex) == 24 &&
-               offsetof(struct pectin_variant_ops, stats) == 32 &&
-               offsetof(struct pectin_variant_ops, wait) == 40 &&
-               offsetof(struct pectin_variant_ops, templates) == 48 &&
-               offsetof(struct pectin_variant_ops, fragments) == 56 &&
-               offsetof(struct pectin_variant_ops, attributes) == 64 &&
-               offsetof(struct pectin_variant_ops, open) == 72, "pectin_variant_ops");
+_Static_assert(sizeof(struct pectin_variant_ops) == 40 && _Alignof(struct pectin_variant_ops) == 8 &&
+               offsetof(struct pectin_variant_ops, wait) == 0 &&
+               offsetof(struct pectin_variant_ops, templates) == 8 &&
+               offsetof(struct pectin_variant_ops, fragments) == 16 &&
+               offsetof(struct pectin_variant_ops, attributes) == 24 &&
+               offsetof(struct pectin_variant_ops, open) == 32, "pectin_variant_ops");
 
 /* All callbacks are synchronous on the drawing thread. Keep the pass and
  * its bindings live across compiler waits and splits. Stencil output uses

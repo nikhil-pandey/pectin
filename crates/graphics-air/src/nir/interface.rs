@@ -95,6 +95,10 @@ impl Info {
         self.render_target_mask
     }
 
+    pub fn writes_stencil(&self) -> bool {
+        self.writes_stencil
+    }
+
     pub fn fb_fetch_mask(&self) -> u32 {
         self.fb_fetch_mask
     }

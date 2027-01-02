@@ -50,7 +50,7 @@ pub(super) struct Ops {
     store_var: unsafe extern "C" fn(&mut Builder, *mut c_void, *mut c_void, u32),
     is_float: unsafe extern "C" fn(*const c_void) -> bool,
     writes_memory: unsafe extern "C" fn(*const c_void) -> bool,
-    now: extern "C" fn() -> u64,
+    pub(super) now: extern "C" fn() -> u64,
     log: unsafe extern "C" fn(*const c_char, ...),
 }
 

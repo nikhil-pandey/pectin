@@ -1,8 +1,7 @@
-//! Render variant compilation. The adapter owns the shader and worker slots
-//! and performs all locking and native thread operations.
+//! Render variant compilation. The compiler keeps private shader and worker
+//! slots live through both joins before publishing a result.
 use super::{Variant, VertexResult, VertexStep, finish_vertex};
 use crate::render::stage::VariantKey;
-use core::mem::offset_of;
 use pectin_graphics_layout::image::format::BGR10_XR;
 
 // The list is newest first. Until a variant publishes Done, its shader
@@ -29,11 +28,10 @@ pub(crate) fn lender<'a, T: Copy + Eq>(
     })
 }
 
-#[repr(u8)]
 pub(crate) enum Prediction {
-    FindLender = 0,
-    Start = 1,
-    FreeClone = 2,
+    FindLender,
+    Start,
+    FreeClone,
 }
 
 pub(crate) fn start_vertex(
@@ -53,41 +51,39 @@ pub(crate) fn start_vertex(
 }
 
 #[derive(Clone, Copy)]
-#[repr(C)]
 pub(crate) struct Options {
     pub(crate) layer: u8,
     pub(crate) points: u8,
-    stencil: bool,
-    targets: u32,
-    first: u32,
-    outputs: u32,
+    pub(crate) stencil: bool,
+    pub(crate) targets: u32,
+    pub(crate) first: u32,
+    pub(crate) outputs: u32,
 }
 
-#[repr(u8)]
 pub(crate) enum Step {
-    CloneFragment = 0,
-    PackXr = 1,
-    XrPacked = 2,
-    CleanXr = 3,
-    LowerFragment = 4,
-    ValidateFragment = 5,
-    LowerStencil = 6,
-    FlipPoints = 7,
-    CloneVertex = 8,
-    LowerPointSize = 9,
-    LowerVertex = 10,
-    PrepareVertex = 11,
-    FreeFragment = 12,
-    FreeVertex = 13,
-    CompileLayerFragment = 14,
-    CompileLayerVertex = 15,
-    StartCoordinate = 16,
-    CompileFragment = 17,
-    JoinCoordinate = 18,
-    RunCoordinate = 19,
-    VertexStarted = 20,
-    JoinVertex = 21,
-    StopTimer = 22,
+    CloneFragment,
+    PackXr,
+    XrPacked,
+    CleanXr,
+    LowerFragment,
+    ValidateFragment,
+    LowerStencil,
+    FlipPoints,
+    CloneVertex,
+    LowerPointSize,
+    LowerVertex,
+    PrepareVertex,
+    FreeFragment,
+    FreeVertex,
+    CompileLayerFragment,
+    CompileLayerVertex,
+    StartCoordinate,
+    CompileFragment,
+    JoinCoordinate,
+    RunCoordinate,
+    VertexStarted,
+    JoinVertex,
+    StopTimer,
 }
 
 pub(crate) enum Outcome {
@@ -184,10 +180,3 @@ pub(crate) fn run(
         VertexResult::Serial => Outcome::Serial,
     }
 }
-
-const _: () = {
-    assert!(size_of::<Options>() == 16 && align_of::<Options>() == 4);
-    assert!(offset_of!(Options, layer) == 0 && offset_of!(Options, points) == 1);
-    assert!(offset_of!(Options, stencil) == 2 && offset_of!(Options, targets) == 4);
-    assert!(offset_of!(Options, first) == 8 && offset_of!(Options, outputs) == 12);
-};
