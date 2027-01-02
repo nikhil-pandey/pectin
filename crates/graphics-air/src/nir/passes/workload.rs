@@ -2,27 +2,19 @@
 use super::{Raw, Shader, ShaderPrefix, reference};
 use crate::air2nir::unroll;
 use crate::nir::fixture::{self, with_glsl};
-use crate::nir::{Builder, Def, LocalType};
-use core::marker::PhantomData;
+use crate::nir::{Builder, Def, Local, LocalType};
 
-#[repr(transparent)]
-#[derive(Clone, Copy)]
-struct Array<'a>(Raw, PhantomData<fn(&'a ()) -> &'a ()>);
-
+// SAFETY: The array helpers operate on a local uint array allocated by
+// this shader. Mesa's inline helpers consume scalar indices and values.
 unsafe extern "C" {
-    fn pectin_test_array<'a>(builder: Builder<'a>) -> Array<'a>;
-    fn pectin_test_store<'a>(
-        builder: Builder<'a>,
-        array: Array<'a>,
-        index: Def<'a>,
-        value: Def<'a>,
-        read: Def<'a>,
-        zero: Def<'a>,
-    );
+    safe static pectin_air_inline_store_array_var:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Local<'a>, Def<'a>, Def<'a>, u32);
+    safe static pectin_air_inline_load_array_var:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Local<'a>, Def<'a>) -> Def<'a>;
     fn nir_push_else(builder: Builder<'_>, node: Raw) -> Raw;
 }
 
-fn body<'a>(b: Builder<'a>, array: Array<'a>, depth: u32, flags: u32, limit: u64, i: Def<'a>) {
+fn body<'a>(b: Builder<'a>, array: Local<'a>, depth: u32, flags: u32, limit: u64, i: Def<'a>) {
     if depth != 0 {
         let iter = b.local(LocalType::Uint, 1, c"iteration");
         b.store(iter, b.imm_int(0));
@@ -49,7 +41,11 @@ fn body<'a>(b: Builder<'a>, array: Array<'a>, depth: u32, flags: u32, limit: u64
         let read = if flags & 8 != 0 { zero } else { index };
         // SAFETY: The scalar inputs and eight-word private array belong to
         // this compute shader. The mask bounds both variable indices.
-        unsafe { pectin_test_store(b, array, index, tid, read, zero) };
+        let loaded = unsafe {
+            pectin_air_inline_store_array_var(b, array, index, tid, 1);
+            pectin_air_inline_load_array_var(b, array, read)
+        };
+        b.unroll_store(loaded, zero);
     };
     if flags & 1 == 0 {
         access();
@@ -68,8 +64,8 @@ fn body<'a>(b: Builder<'a>, array: Array<'a>, depth: u32, flags: u32, limit: u64
 fn compare(depth: u32, flags: u32, limit: u64) -> Option<usize> {
     let mut original = fixture::Shader::compute(c"unroll", 8);
     let b = original.builder();
-    // SAFETY: This builder has an exclusive compute entry point.
-    let array = unsafe { pectin_test_array(b) };
+    // This fixture leaves the local array stride implicit.
+    let array = b.uint_array(8, 0, c"private");
     body(b, array, depth, flags, limit, b.local_index());
     let mut port = original.clone_for_unroll();
     let reference_root = original.shader();

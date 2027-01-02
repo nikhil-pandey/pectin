@@ -25,16 +25,3 @@ builders! {
     swap_global(addr: Def<'a>, expected: Def<'a>, desired: Def<'a>) -> Def;
     swap_ssbo(slot: Def<'a>, off: Def<'a>, expected: Def<'a>, desired: Def<'a>) -> Def;
 }
-
-// SAFETY: air_math_abi.c appends a one-word store using these shader-owned
-// definitions synchronously. A normal buffer store uses a wider write mask.
-unsafe extern "C" {
-    fn pectin_nir_atomic_store_ssbo<'a>(b: Builder<'a>, v: Def<'a>, slot: Def<'a>, off: Def<'a>);
-}
-
-impl<'a> Builder<'a> {
-    pub(crate) fn atomic_store_ssbo(self, value: Def<'a>, slot: Def<'a>, offset: Def<'a>) {
-        // SAFETY: All three definitions belong to the same live builder.
-        unsafe { pectin_nir_atomic_store_ssbo(self, value, slot, offset) }
-    }
-}

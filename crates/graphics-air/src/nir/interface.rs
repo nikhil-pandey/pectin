@@ -219,7 +219,7 @@ const OUTPUT: u32 = 8;
 // SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 // A definition follows the instruction header in dereferences and constants.
 #[repr(C)]
-struct Instruction {
+pub(super) struct Instruction {
     _header: [core::mem::MaybeUninit<u64>; 4],
     def: [core::mem::MaybeUninit<u64>; 3],
 }
@@ -256,11 +256,11 @@ unsafe extern "C" {
     ) -> Local<'a>;
     fn nir_load_const_instr_create(shader: Ptr, width: u32, bits: u32) -> *mut ScalarConstant;
     fn nir_builder_instr_insert(builder: Builder<'_>, instruction: Ptr);
-    safe static pectin_air_inline_build_deref_var:
-        for<'a> unsafe extern "C" fn(Builder<'a>, Local<'a>) -> *mut Instruction;
+    pub(super) safe static pectin_air_inline_build_deref_var:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Ptr) -> *mut Instruction;
     safe static pectin_air_inline_build_deref_array_imm:
         unsafe extern "C" fn(Builder<'_>, *mut Instruction, i64) -> Ptr;
-    safe static pectin_air_inline_store_deref:
+    pub(super) safe static pectin_air_inline_store_deref:
         for<'a> unsafe extern "C" fn(Builder<'a>, Ptr, Def<'a>, u32);
     fn pectin_air_input_fields(
         var: Local<'_>,
@@ -358,7 +358,7 @@ impl<'a> Builder<'a> {
     pub(crate) fn store_clip(self, var: Local<'a>, value: Def<'a>, count: u32) {
         assert!((1..=8).contains(&count));
         // SAFETY: Mesa owns the array dereference throughout the stores.
-        let array = unsafe { pectin_air_inline_build_deref_var(self, var) };
+        let array = unsafe { pectin_air_inline_build_deref_var(self, var.as_ptr()) };
         // The declared length excludes any padding lanes in the SSA value.
         for index in 0..count {
             // SAFETY: Each index is in the compact output's declared array.
@@ -374,7 +374,7 @@ impl<'a> Builder<'a> {
         // SAFETY: Mesa keeps this dereference and its embedded definition
         // live through interpolation. The offset follows it in shader order.
         let def = unsafe {
-            let deref = pectin_air_inline_build_deref_var(self, var);
+            let deref = pectin_air_inline_build_deref_var(self, var.as_ptr());
             Def((&raw mut (*deref).def).cast(), self.1)
         };
         self.interp_deref_at_offset(width, 32, def, self.imm_vec2(0.0, 0.0))
@@ -417,10 +417,15 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn private_array(self, words: u32, name: &CStr) -> Local<'a> {
+        self.uint_array(words, 4, name)
+    }
+
+    pub(super) fn uint_array(self, words: u32, stride: u32, name: &CStr) -> Local<'a> {
+        assert!(matches!(stride, 0 | 4));
         assert!((1..=4096).contains(&words));
         // SAFETY: This implementation owns a nonempty, bounded uint array.
         unsafe {
-            let ty = glsl_array_type((&raw const glsl_type_builtin_uint).cast(), words, 4);
+            let ty = glsl_array_type((&raw const glsl_type_builtin_uint).cast(), words, stride);
             nir_local_variable_create(self.implementation(), ty, name.as_ptr())
         }
     }
@@ -431,7 +436,7 @@ impl<'a> Builder<'a> {
         // SAFETY: Both dereferences belong to this shader. Emit a new
         // variable dereference before each array index as in the C translator.
         unsafe {
-            let array = pectin_air_inline_build_deref_var(self, var);
+            let array = pectin_air_inline_build_deref_var(self, var.as_ptr());
             let element = pectin_air_inline_build_deref_array_imm(self, array, index.into());
             pectin_air_inline_store_deref(self, element, self.imm_int(word as i32), 1);
         }

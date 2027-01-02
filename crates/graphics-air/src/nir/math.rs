@@ -118,7 +118,7 @@ alu! { nir_build_alu3,
 unsafe extern "C" {
     safe static pectin_air_inline_vec:
         for<'a> unsafe extern "C" fn(Builder<'a>, *const Def<'a>, u32) -> Def<'a>;
-    safe static pectin_air_inline_component_mask: unsafe extern "C" fn(u32) -> u16;
+    pub(super) safe static pectin_air_inline_component_mask: unsafe extern "C" fn(u32) -> u16;
     safe static pectin_air_inline_store_var:
         for<'a> unsafe extern "C" fn(Builder<'a>, Local<'a>, Def<'a>, u32);
     fn pectin_nir_atomic_ssa(b: Builder<'_>);

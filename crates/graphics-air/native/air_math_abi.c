@@ -219,6 +219,13 @@ ALU(unpack_unorm_4x8);
 #define BUILDER(name) __typeof__(&nir_##name) const pectin_air_inline_##name = nir_##name
 BUILDER(validate_shader);
 BUILDER(build_deref_var);
+BUILDER(build_deref_array);
+#ifdef PECTIN_AIR_NIR_TEST
+BUILDER(load_array_var);
+BUILDER(store_array_var);
+BUILDER(src_is_if);
+BUILDER(src_use_instr);
+#endif
 BUILDER(build_deref_array_imm);
 BUILDER(store_deref);
 BUILDER(imm_vec2);
@@ -566,15 +573,15 @@ pectin_air_optimize(nir_shader *s, uint8_t pass)
    return progress;
 }
 
-/* Mesa inline builders for nir/memory.rs. The private array dereference
- * stays live for both halves of a narrow read-modify-write. */
+/* Checked Mesa builders for nir/memory.rs. */
+typedef struct _nir_store_ssbo_indices ssbo_indices;
+_Static_assert(sizeof(ssbo_indices) == 24 && _Alignof(ssbo_indices) == 4 &&
+               offsetof(ssbo_indices, _) == 0 && offsetof(ssbo_indices, write_mask) == 4 &&
+               offsetof(ssbo_indices, access) == 8 && offsetof(ssbo_indices, align_mul) == 12 &&
+               offsetof(ssbo_indices, align_offset) == 16 && offsetof(ssbo_indices, offset_shift) == 20,
+               "AIR SSBO store indices");
+__typeof__(&_nir_build_store_ssbo) const pectin_air_build_store_ssbo = _nir_build_store_ssbo;
 bool pectin_nir_compute(nir_builder *b) { return b->shader->info.stage == MESA_SHADER_COMPUTE; }
-nir_deref_instr *
-pectin_nir_math_private_word(nir_builder *b, nir_variable *array, value offset)
-{
-   return nir_build_deref_array(b, nir_build_deref_var(b, array), nir_ushr_imm(b, offset, 2));
-}
-void pectin_nir_store_word(nir_builder *b, nir_deref_instr *word, value v) { nir_store_deref(b, word, v, 1); }
 
 OP(load_ubo)(nir_builder *b, value index, value off, uint32_t n, uint32_t bits, uint32_t align)
 {
@@ -594,12 +601,6 @@ OP(load_global)(nir_builder *b, value addr, uint32_t n, uint32_t bits, uint32_t 
    return nir_load_global_2x32(b, n, bits, addr, .align_mul = align, .align_offset = 0);
 }
 
-void pectin_nir_store_ssbo(nir_builder *b, value v, value index, value off, uint32_t align)
-{
-   nir_store_ssbo(b, v, index, off, .write_mask = nir_component_mask(v->num_components),
-                  .align_mul = align, .align_offset = 0);
-   b->shader->info.writes_memory = true;
-}
 void pectin_nir_store_shared(nir_builder *b, value v, value off, uint32_t align)
 {
    nir_store_shared(b, v, off, .write_mask = nir_component_mask(v->num_components),
@@ -641,10 +642,6 @@ OP(swap_ssbo)(nir_builder *b, value slot, value off, value expected, value desir
 {
    return nir_ssbo_atomic_swap(b, 32, slot, off, expected, desired, .atomic_op = nir_atomic_op_cmpxchg);
 }
-void pectin_nir_atomic_store_ssbo(nir_builder *b, value v, value slot, value off)
-{
-   nir_store_ssbo(b, v, slot, off, .write_mask = 1, .align_mul = 4, .align_offset = 0);
-}
 void pectin_nir_atomic_ssa(nir_builder *b)
 {
    NIR_PASS(_, b->shader, nir_lower_vars_to_ssa);
@@ -663,56 +660,8 @@ const nir_shader_compiler_options *const pectin_air_test_options = &pectin_v3d71
 __typeof__(&nir_builder_create) const pectin_air_inline_builder_create = nir_builder_create;
 __typeof__(&blob_finish) const pectin_air_inline_blob_finish = blob_finish;
 
-void
-pectin_test_image_store(nir_builder *b, value const *src, uint32_t slot, uint32_t dim,
-                        bool array, uint32_t format, uint32_t type)
-{
-   nir_image_store(b, src[0], src[1], src[2], src[3], src[4],
-                   .image_dim = dim, .image_array = array, .format = format, .src_type = type);
-   if (slot + 1 > b->shader->info.num_images)
-      b->shader->info.num_images = slot + 1;
-   b->shader->info.writes_memory = true;
-}
-
-/* A secondary arithmetic result must use its resolved shared offset
- * exclusively as source 1 of shared stores. */
-size_t
-pectin_test_shared_stores(nir_def *offset)
-{
-   size_t count = 0;
-   nir_foreach_use(src, offset) {
-      nir_instr *instr = nir_src_use_instr(src);
-      if (instr->type != nir_instr_type_intrinsic)
-         return SIZE_MAX;
-      nir_intrinsic_instr *op = nir_instr_as_intrinsic(instr);
-      if (op->intrinsic != nir_intrinsic_store_shared || src != &op->src[1])
-         return SIZE_MAX;
-      ++count;
-   }
-   return count;
-}
-
-void
-pectin_test_color(nir_builder *b, nir_def *rgba)
-{
-   nir_variable *color = nir_variable_create(b->shader, nir_var_shader_out, glsl_vec4_type(), "color");
-   color->data.location = FRAG_RESULT_DATA0;
-   nir_store_var(b, color, rgba, 0xf);
-}
-
-nir_variable *
-pectin_test_array(nir_builder *b)
-{
-   return nir_local_variable_create(b->impl, glsl_array_type(glsl_uint_type(), 8, 0), "private");
-}
-
-void
-pectin_test_store(nir_builder *b, nir_variable *array, value index, value tid, value read, value zero)
-{
-   nir_store_array_var(b, array, index, tid, 1);
-   value loaded = nir_load_array_var(b, array, read);
-   /* Preserve the original shader info. The translator also sets writes_memory. */
-   nir_store_ssbo(b, loaded, zero, zero, .align_mul = 4);
-}
-
+_Static_assert(offsetof(nir_def, uses) == 0 && offsetof(nir_src, use_link) == 8 &&
+               sizeof(struct list_head) == 16 && _Alignof(struct list_head) == 8 &&
+               offsetof(struct list_head, next) == 8, "AIR reflected shared offset uses");
+const uint32_t pectin_air_store_shared = nir_intrinsic_store_shared;
 #endif

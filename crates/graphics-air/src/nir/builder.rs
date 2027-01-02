@@ -27,7 +27,7 @@ pub(super) struct ShaderPrefix {
     _variables: [MaybeUninit<u64>; 5],
     pub(super) options: *const Options,
     _info: [MaybeUninit<u8>; 72],
-    images: u8,
+    pub(super) images: u8,
     _metadata: [MaybeUninit<u8>; 255],
     workgroup: [u16; 3],
 }

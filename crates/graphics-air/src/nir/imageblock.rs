@@ -22,15 +22,16 @@ inline! {
     trim_vector(x: Def<'a>, width: u32) -> Def where assert!(matches!(width, 1..=4) && width <= x.components());
 }
 
+#[derive(Default)]
 #[repr(C)]
-struct ImageIndices {
-    _reserved: i32,
-    dimension: u32,
-    array: bool,
-    format: u32,
-    access: u32,
-    range_base: u32,
-    source_type: u8,
+pub(super) struct ImageIndices {
+    pub(super) _reserved: i32,
+    pub(super) dimension: u32,
+    pub(super) array: bool,
+    pub(super) format: u32,
+    pub(super) access: u32,
+    pub(super) range_base: u32,
+    pub(super) source_type: u8,
 }
 
 const _: () = {
@@ -44,7 +45,7 @@ const _: () = {
 // SAFETY: air_math_abi.c checks the indices and exposes Mesa's generated
 // inline function. It copies five definitions into one new intrinsic.
 unsafe extern "C" {
-    safe static pectin_air_image_store: for<'a> unsafe extern "C" fn(
+    pub(super) safe static pectin_air_image_store: for<'a> unsafe extern "C" fn(
         Builder<'a>,
         Def<'a>,
         Def<'a>,

@@ -23,8 +23,8 @@ fn result_bits(value: Value<'_>) -> u32 {
     if ok { bits } else { 32 }
 }
 
-// The adapter checks the pipe_format and sampler dimension values against
-// Mesa and expands nir_image_store with the five supplied source definitions.
+// Independently build the five-operand image store with Mesa's default
+// access and range fields. Keep the reference metadata separate too.
 fn image_store<'a>(
     b: Builder<'a>,
     src: [Def<'a>; 5],
@@ -34,20 +34,28 @@ fn image_store<'a>(
     format: u32,
     kind: Texel,
 ) {
-    unsafe extern "C" {
-        fn pectin_test_image_store<'a>(
-            b: Builder<'a>,
-            src: *const Def<'a>,
-            slot: u32,
-            dim: u32,
-            array: bool,
-            format: u32,
-            kind: Texel,
-        );
+    use super::{
+        builder::ShaderPrefix,
+        imageblock::{ImageIndices, pectin_air_image_store},
+    };
+    let indices = ImageIndices {
+        dimension: dim,
+        array,
+        format,
+        source_type: kind as u8,
+        ..ImageIndices::default()
+    };
+    // SAFETY: All five definitions and the image metadata belong to this
+    // builder. Mesa copies the source handles into the new instruction.
+    unsafe {
+        pectin_air_image_store(b, src[0], src[1], src[2], src[3], src[4], indices);
+        let shader = b.shader_ptr().cast::<ShaderPrefix>();
+        let count = slot.wrapping_add(1);
+        if count > u32::from((*shader).images) {
+            (*shader).images = count as u8;
+        }
     }
-    // SAFETY: All five sources come from this builder. Mesa copies them
-    // into a single instruction and does not retain the source array.
-    unsafe { pectin_test_image_store(b, src.as_ptr(), slot, dim, array, format, kind) };
+    b.writes_memory();
 }
 
 // AIR call errors use an optional, byte-limited callee substitution.

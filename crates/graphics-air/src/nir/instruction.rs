@@ -1,6 +1,7 @@
 //! Mesa builders for plain LLVM instructions and traversal of completed shaders.
 //! Mesa 26.3.2 src/compiler/nir/nir.h, Copyright © 2014 Connor Abbott.
-//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+//! src/util/list.h, Copyright 2006 VMware, Inc., Bismarck, ND. USA. All Rights Reserved.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 
 use super::{
     Builder, Def,
@@ -102,9 +103,11 @@ pub(super) unsafe fn instructions(shader: Raw) -> impl Iterator<Item = *mut Head
     }
 }
 
-#[cfg(any(native_module_test, native_unordered_test))]
+#[cfg(any(native_module_test, native_unordered_test, native_reflection_test))]
 pub(super) mod probe {
-    use super::{Header, MaybeUninit, Source, offset_of, pectin_air_inline_src_is_const};
+    #[cfg(not(native_reflection_test))]
+    use super::pectin_air_inline_src_is_const;
+    use super::{Header, MaybeUninit, Source, offset_of};
 
     // Intrinsic sources are a flexible array following the operation
     // and its constant indices. Only inspect a source after matching its op.
@@ -125,10 +128,13 @@ pub(super) mod probe {
     // SAFETY: air_math_abi.c exposes the pinned opcodes and a scalar
     // accessor. The source is passed by value with its use links opaque.
     unsafe extern "C" {
+        #[cfg(not(native_reflection_test))]
         pub(crate) safe static pectin_air_load_ssbo: u32;
         #[cfg(native_module_test)]
         pub(crate) safe static pectin_air_load_ubo: u32;
+        #[cfg(not(native_reflection_test))]
         pub(crate) safe static pectin_air_store_ssbo: u32;
+        #[cfg(not(native_reflection_test))]
         safe static pectin_air_inline_src_as_uint: unsafe extern "C" fn(Source) -> u64;
     }
 
@@ -141,16 +147,67 @@ pub(super) mod probe {
 
     /// # Safety
     /// The caller matched the opcode and its sources include this index.
-    pub(crate) unsafe fn source(op: *mut Intrinsic, index: usize) -> Source {
+    unsafe fn source_pointer(op: *mut Intrinsic, index: usize) -> *const Source {
         // SAFETY: Mesa allocates and initializes the full source tail.
-        unsafe {
-            (&raw const (*op).sources)
-                .cast::<Source>()
-                .add(index)
-                .read()
-        }
+        unsafe { (&raw const (*op).sources).cast::<Source>().add(index) }
     }
 
+    /// # Safety
+    /// The caller matched the opcode and its sources include this index.
+    #[cfg(not(native_reflection_test))]
+    pub(crate) unsafe fn source(op: *mut Intrinsic, index: usize) -> Source {
+        // SAFETY: The selected source is live for this read.
+        unsafe { source_pointer(op, index).read() }
+    }
+
+    #[cfg(native_reflection_test)]
+    pub(crate) fn shared_stores(offset: super::Def<'_>) -> usize {
+        #[repr(C)]
+        struct Link {
+            _prev: MaybeUninit<usize>,
+            next: *const Link,
+        }
+
+        const _: () = {
+            assert!(size_of::<Link>() == 16 && align_of::<Link>() == 8);
+            assert!(offset_of!(Link, next) == 8);
+        };
+
+        // SAFETY: air_math_abi.c checks the use list offsets. The Mesa
+        // accessors interpret the tagged instruction or if pointer.
+        unsafe extern "C" {
+            safe static pectin_air_store_shared: u32;
+            safe static pectin_air_inline_src_is_if: unsafe extern "C" fn(*const Source) -> bool;
+            safe static pectin_air_inline_src_use_instr:
+                unsafe extern "C" fn(*const Source) -> *mut Header;
+        }
+
+        let mut count = 0;
+        // SAFETY: The definition starts with a circular sentinel. Each
+        // linked source contains its use_link at byte 8. The entire walk
+        // is read-only and ignores if conditions as nir_foreach_use does.
+        unsafe {
+            let head = offset.0.cast::<Link>().cast_const();
+            let mut link = (*head).next;
+            while link != head {
+                let src = link.byte_sub(8).cast::<Source>();
+                link = (*link).next;
+                if pectin_air_inline_src_is_if(src) {
+                    continue;
+                }
+                let Some(op) = intrinsic(pectin_air_inline_src_use_instr(src)) else {
+                    return usize::MAX;
+                };
+                if (*op).opcode != pectin_air_store_shared || source_pointer(op, 1) != src {
+                    return usize::MAX;
+                }
+                count += 1;
+            }
+        }
+        count
+    }
+
+    #[cfg(not(native_reflection_test))]
     impl Source {
         pub(crate) fn constant(self) -> Option<u64> {
             // SAFETY: Only scalar constant operands reach the literal read.

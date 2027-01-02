@@ -1,11 +1,7 @@
 //! Real Mesa comparison from tests/graphics/test_bc_nir.c.
 use super::fixture::{Shader, with_glsl};
-use super::{Builder, Def};
+use super::{LocalType, interface::Variable};
 use crate::{bc, bc_reference};
-
-unsafe extern "C" {
-    fn pectin_test_color<'a>(builder: Builder<'a>, rgba: Def<'a>);
-}
 
 fn build(kind: u32, signed: bool, texel: i32, reference: bool) -> Shader {
     let mut shader = Shader::fragment(c"block", false);
@@ -20,9 +16,19 @@ fn build(kind: u32, signed: bool, texel: i32, reference: bool) -> Shader {
     } else {
         bc::texel(b, kind, signed, block, x, y)
     };
-    // SAFETY: Both decoders produce four 32-bit channels in this fragment
-    // shader. The native adapter stores them to FRAG_RESULT_DATA0.
-    unsafe { pectin_test_color(b, rgba) };
+    // FRAG_RESULT_DATA0 is checked against the Mesa headers.
+    let color = b.output_variable(
+        Variable {
+            name: Some(c"color"),
+            kind: LocalType::Float,
+            width: 4,
+            location: 4,
+        },
+        false,
+        false,
+        false,
+    );
+    b.store(color, rgba);
     shader
 }
 

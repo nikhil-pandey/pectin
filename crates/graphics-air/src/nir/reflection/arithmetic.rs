@@ -58,13 +58,9 @@ impl<'a> Inputs<'a> {
     }
 
     fn record_stores(&mut self) {
-        unsafe extern "C" {
-            fn pectin_test_shared_stores(offset: Def<'_>) -> usize;
-        }
         if let Some(offset) = self.offset {
-            // SAFETY: Mesa walks the uses of the live definition synchronously.
-            // SIZE_MAX reports a use other than src[1] of a store_shared.
-            let count = unsafe { pectin_test_shared_stores(offset) };
+            // Every non-branch use must be source 1 of a shared store.
+            let count = crate::nir::instruction::probe::shared_stores(offset);
             assert_ne!(count, usize::MAX);
             self.operands.extend(core::iter::repeat_n(
                 self.destination.unwrap().identity(),

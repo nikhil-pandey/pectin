@@ -9,6 +9,10 @@ use crate::nir::values::Values;
 pub(crate) struct PrivateVariable(Handle);
 
 impl PrivateVariable {
+    pub(crate) fn as_ptr(self) -> Handle {
+        self.0
+    }
+
     pub(crate) fn from_local(local: crate::nir::Local<'_>) -> Self {
         Self(local.as_ptr())
     }
