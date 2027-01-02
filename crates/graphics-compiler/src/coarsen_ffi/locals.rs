@@ -8,7 +8,7 @@
 use super::{
     Builder, Ctx, Def, Flow, Instr, Name, Shape, Var,
     analysis::Cursor,
-    edges::{Control, abort},
+    edges::{Control, Operand, abort},
     nodes::{pectin_sample_inline_cf_node_next, pectin_sample_inline_loop_first_block},
     ranges::pectin_sample_inline_after_phis,
 };
@@ -32,11 +32,18 @@ struct Variable {
 }
 
 #[repr(C)]
+union Origin {
+    variable: Ptr,
+    parent: core::mem::ManuallyDrop<Operand>,
+}
+
+#[repr(C)]
 struct Dereference {
     _instruction_and_def: [MaybeUninit<u64>; 7],
     kind: u32,
     _modes_and_type: [MaybeUninit<u8>; 12],
-    variable: Ptr,
+    origin: Origin,
+    index: MaybeUninit<Operand>,
 }
 
 #[repr(C)]
@@ -56,17 +63,17 @@ struct Phi {
 struct Incoming {
     node: Link,
     predecessor: Ptr,
-    _source_links: [MaybeUninit<u64>; 3],
-    value: Ptr,
+    source: Operand,
 }
 
 const _: () = {
     assert!(offset_of!(Variable, ty) == 16);
-    assert!(offset_of!(Dereference, kind) == 56 && offset_of!(Dereference, variable) == 72);
+    assert!(offset_of!(Dereference, kind) == 56 && offset_of!(Dereference, origin) == 72);
+    assert!(offset_of!(Dereference, index) == 104);
     assert!(offset_of!(Link, next) == 0 && size_of::<Link>() == 16);
     assert!(offset_of!(Phi, head) == 56 && offset_of!(Phi, tail) == 72);
     assert!(offset_of!(Incoming, node) == 0 && offset_of!(Incoming, predecessor) == 16);
-    assert!(offset_of!(Incoming, value) == 48);
+    assert!(offset_of!(Incoming, source) == 24);
 };
 
 // SAFETY: compiler_abi.c checks the headers, offsets and base types and
@@ -79,6 +86,42 @@ unsafe extern "C" {
     safe static pectin_sample_inline_variable_is_global: unsafe extern "C" fn(Ptr) -> bool;
     safe static pectin_sample_inline_after_block_before_jump:
         unsafe extern "C" fn(Ptr) -> instruction::Cursor;
+}
+
+impl Instr<'_> {
+    /// # Safety
+    /// Hold a valid dereference and keep its tag and operands unchanged.
+    pub(super) unsafe fn dereference_sources(self) -> [Option<*mut Operand>; 2] {
+        let deref = self.0.cast::<Dereference>().as_ptr();
+        // SAFETY: Only variables lack parents. Array and pointer indexing
+        // initialize the second union's index source.
+        unsafe {
+            let kind = (*deref).kind;
+            [
+                (kind != 0).then(|| (&raw mut (*deref).origin.parent).cast()),
+                matches!(kind, 1 | 3).then(|| (&raw mut (*deref).index).cast()),
+            ]
+        }
+    }
+
+    /// # Safety
+    /// Hold a phi and its list intact while visiting its incoming edges.
+    pub(super) unsafe fn incoming(self) -> impl Iterator<Item = (Ptr, *mut Operand)> {
+        let phi = self.0.cast::<Phi>().as_ptr();
+        // SAFETY: Each node before the tail starts an initialized phi source.
+        let (mut link, tail) = unsafe { ((*phi).head.next, &raw mut (*phi).tail) };
+        core::iter::from_fn(move || {
+            if link == tail {
+                return None;
+            }
+            let src = link.cast::<Incoming>();
+            // SAFETY: No edits to the source list occur between iterations.
+            unsafe {
+                link = (*link).next;
+                Some(((*src).predecessor, &raw mut (*src).source))
+            }
+        })
+    }
 }
 
 impl<'a> Var<'a> {
@@ -131,7 +174,7 @@ impl<'a> Var<'a> {
             if (*deref).kind != 0 {
                 return None;
             }
-            NonNull::new((*deref).variable).map(|v| Self(v, PhantomData))
+            NonNull::new((*deref).origin.variable).map(|v| Self(v, PhantomData))
         }
     }
 
@@ -244,21 +287,17 @@ impl<'a> Phis<'a> {
             {
                 abort();
             }
-            let phi = def.producer().0.cast::<Phi>().as_ptr();
+            let phi = def.producer();
             let mask = (1 << def.shape().0) - 1;
-            let mut link = (*phi).head.next;
-            let tail = &raw mut (*phi).tail;
-            while link != tail {
-                let src = link.cast::<Incoming>();
-                let at = pectin_sample_inline_after_block_before_jump((*src).predecessor);
+            for (predecessor, source) in phi.incoming() {
+                let at = pectin_sample_inline_after_block_before_jump(predecessor);
                 let mut builder = pectin_sample_inline_builder_at(at);
-                let value = Def::from_raw((*src).value).expect("incoming definition");
+                let value = Def::from_raw((*source).ssa).expect("incoming definition");
                 var.store((&raw mut builder).cast(), value, mask);
-                link = (*link).next;
             }
             let value = var.load(self.builder);
             instruction::nir_def_rewrite_uses(def.raw(), value);
-            instruction::nir_instr_remove_v(phi.cast());
+            instruction::nir_instr_remove_v(phi.0.as_ptr());
         }
     }
 }

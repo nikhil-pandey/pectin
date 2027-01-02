@@ -330,8 +330,19 @@ _Static_assert(nir_cf_node_block == 0 && offsetof(nir_loop, cf_node) == 0 &&
                offsetof(nir_jump_instr, instr) == 0 && offsetof(nir_jump_instr, type) == 32 &&
                sizeof(nir_jump_type) == 4 && sizeof(mesa_scope) == 4, "workgroup control fields");
 
+_Static_assert(nir_instr_type_call == 2 && nir_instr_type_tex == 3 && nir_instr_type_cmat_call == 9 &&
+               nir_jump_goto_if == 6 && offsetof(nir_jump_instr, condition) == 40 &&
+               offsetof(nir_phi_src, src) == 24, "workgroup source selection");
+_Static_assert(nir_deref_type_array == 1 && nir_deref_type_ptr_as_array == 3 &&
+               offsetof(nir_deref_instr, parent) == 72 && offsetof(nir_deref_instr, arr.index) == 104,
+               "workgroup dereference operands");
+_Static_assert(offsetof(nir_call_instr, instr) == 0 && offsetof(nir_call_instr, indirect_callee) == 40 &&
+               offsetof(nir_call_instr, num_params) == 72 && sizeof(((nir_call_instr *)0)->num_params) == 4 &&
+               offsetof(nir_call_instr, params) == 80, "workgroup call operands");
+_Static_assert(offsetof(nir_cmat_call_instr, instr) == 0 && offsetof(nir_cmat_call_instr, num_params) == 68 &&
+               sizeof(((nir_cmat_call_instr *)0)->num_params) == 4 && offsetof(nir_cmat_call_instr, params) == 72,
+               "workgroup cooperative matrix operands");
 SAMPLE_INLINE(src_rewrite);
-SAMPLE_INLINE(foreach_src);
 SAMPLE_INLINE(src_is_if);
 SAMPLE_INLINE(src_use_if);
 SAMPLE_INLINE(src_use_instr);

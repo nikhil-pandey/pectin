@@ -4,7 +4,7 @@
 use super::{
     Ctx, Fields, Flow, Instr, Site,
     analysis::{Cursor, Mode},
-    edges::Control,
+    edges::{Control, Operand},
 };
 use crate::nir_ffi::{
     pectin_sample_inline_block_first_instr, pectin_sample_inline_instr_next,
@@ -19,9 +19,10 @@ use core::ptr::NonNull;
 type Ptr = *mut c_void;
 
 #[repr(C)]
-struct Jump {
+pub(super) struct Jump {
     _instruction: [MaybeUninit<u64>; 4],
-    kind: u32,
+    pub(super) kind: u32,
+    pub(super) condition: MaybeUninit<Operand>,
 }
 
 #[repr(C)]
@@ -32,7 +33,7 @@ struct Loop {
 }
 
 const _: () = {
-    assert!(offset_of!(Jump, kind) == 32);
+    assert!(offset_of!(Jump, kind) == 32 && offset_of!(Jump, condition) == 40);
     assert!(offset_of!(Loop, node) == 0 && offset_of!(Loop, divergent_break) == 111);
 };
 

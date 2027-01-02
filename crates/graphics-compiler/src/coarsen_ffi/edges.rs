@@ -1,15 +1,19 @@
 //! SSA edges from graphics/compiler/mfcs_coarsen.h at d0399064.
-//! Mesa 26.3.2 src/compiler/nir/nir.h, Copyright © 2014 Connor Abbott.
+//! Source order adapted from Mesa 26.3.2 src/compiler/nir/nir_inline_helpers.h,
+//! included by src/compiler/nir/nir.h, Copyright © 2014 Connor Abbott.
 //! src/compiler/list.h, Copyright © 2008, 2010 Intel Corporation.
 //! src/util/list.h, Copyright 2006 VMware, Inc., Bismarck, ND. USA. All Rights Reserved.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 
+use super::nodes::Jump;
 use super::{Def, Edge, Flow, Instr, Shape, Site, Source};
-use crate::sampling_nir::instruction;
+use crate::sampling_nir::{instruction, lower::Inputs};
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
+use pectin_graphics_air::compiler::TextureInstruction;
+use pectin_graphics_v3d::compiler::NirAlu;
 
 type Ptr = *mut c_void;
 
@@ -34,10 +38,25 @@ struct Link {
 }
 
 #[repr(C)]
-struct Operand {
+pub(super) struct Operand {
     _parent: MaybeUninit<usize>,
     link: Link,
-    ssa: Ptr,
+    pub(super) ssa: Ptr,
+}
+
+#[repr(C)]
+struct Call {
+    _instruction_and_callee: [MaybeUninit<u64>; 5],
+    indirect: Operand,
+    count: u32,
+    params: [Operand; 0],
+}
+
+#[repr(C)]
+struct MatrixCall {
+    _instruction_and_layout: [MaybeUninit<u32>; 17],
+    count: u32,
+    params: [Operand; 0],
 }
 
 #[repr(C)]
@@ -55,19 +74,17 @@ const _: () = {
     assert!(offset_of!(Link, previous) == 0 && offset_of!(Link, next) == 8);
     assert!(size_of::<Operand>() == 32 && align_of::<Operand>() == 8);
     assert!(offset_of!(Operand, link) == 8 && offset_of!(Operand, ssa) == 24);
+    assert!(offset_of!(Call, indirect) == 40 && offset_of!(Call, count) == 72);
+    assert!(offset_of!(Call, params) == 80);
+    assert!(offset_of!(MatrixCall, count) == 68 && offset_of!(MatrixCall, params) == 72);
     assert!(offset_of!(Branch, condition) == 32);
 };
 
-type Visit = unsafe extern "C" fn(*mut Operand, Ptr) -> bool;
-
-// SAFETY: Mesa nir.h supplies the result lookup and the inline source
-// iterator. Use Mesa's helpers to distinguish tagged parents. The native
-// adapter checks the prefixes, list heads and source offsets.
+// SAFETY: Mesa supplies the result lookup and distinguishes tagged
+// parents. The native adapter checks prefixes, list heads and source offsets.
 unsafe extern "C" {
     pub(super) safe fn abort() -> !;
     fn nir_instr_def<'a>(instr: Instr<'a>) -> Option<Def<'a>>;
-    safe static pectin_sample_inline_foreach_src:
-        unsafe extern "C" fn(Instr<'_>, Visit, Ptr) -> bool;
     safe static pectin_sample_inline_src_is_if: unsafe extern "C" fn(*mut Operand) -> bool;
     safe static pectin_sample_inline_src_use_instr: unsafe extern "C" fn(*mut Operand) -> Ptr;
     safe static pectin_sample_inline_src_use_if: unsafe extern "C" fn(*mut Operand) -> Ptr;
@@ -139,7 +156,7 @@ impl<'a> Def<'a> {
 }
 
 // Count on the first visit, then fill the caller's exact allocation in
-// source order. No allocation or traversal state escapes the Mesa callback.
+// source order. The graph stays unchanged across these two walks.
 struct Batch<'out, 'a> {
     output: &'out mut [MaybeUninit<Edge<'a>>],
     count: usize,
@@ -165,25 +182,84 @@ impl Batch<'_, '_> {
         }
         self.count += 1;
     }
-}
 
-/// # Safety
-/// Only pass this callback to the synchronous Mesa traversal below.
-unsafe extern "C" fn collect(source: *mut Operand, state: Ptr) -> bool {
-    // SAFETY: The iterator supplies the original exclusive batch unchanged.
-    unsafe { (*state.cast::<Batch<'_, '_>>()).record(source) };
-    true
+    /// # Safety
+    /// Supply the flexible parameter array and its exact length.
+    unsafe fn parameters(&mut self, params: *mut [Operand; 0], count: u32) {
+        for index in 0..count as usize {
+            // SAFETY: Both call layouts store contiguous nir_src records.
+            unsafe { self.record(params.cast::<Operand>().add(index)) };
+        }
+    }
+
+    /// # Safety
+    /// Hold a linked instruction and all of its sources for this visit.
+    unsafe fn instruction(&mut self, instr: Instr<'_>) {
+        // SAFETY: Each tag selects a checked Mesa layout. The operations,
+        // source counts and list links remain unchanged for the full walk.
+        unsafe {
+            let raw = instr.attached().0.as_ptr();
+            match instruction::tag(raw) {
+                0 => {
+                    let alu = NirAlu::read(raw).expect("ALU instruction");
+                    for source in alu.input_sources() {
+                        self.record(source.cast());
+                    }
+                }
+                1 => {
+                    for source in instr.dereference_sources().into_iter().flatten() {
+                        self.record(source);
+                    }
+                }
+                2 => {
+                    let call = raw.cast::<Call>();
+                    if !(*call).indirect.ssa.is_null() {
+                        self.record(&raw mut (*call).indirect);
+                    }
+                    self.parameters(&raw mut (*call).params, (*call).count);
+                }
+                instruction::TEXTURE => {
+                    let tex = raw.cast::<TextureInstruction>();
+                    for index in 0..(*tex).source_count as usize {
+                        self.record((*tex).sources.add(index).cast());
+                    }
+                }
+                instruction::INTRINSIC => {
+                    for source in Inputs::new(raw).input_sources() {
+                        self.record(source.cast());
+                    }
+                }
+                5 | 7 => {} // Constants and undefined values have no inputs.
+                6 => {
+                    let jump = raw.cast::<Jump>();
+                    if (*jump).kind == 6 {
+                        self.record((&raw mut (*jump).condition).cast());
+                    }
+                }
+                8 => {
+                    for (_, source) in instr.incoming() {
+                        self.record(source);
+                    }
+                }
+                9 => {
+                    let call = raw.cast::<MatrixCall>();
+                    self.parameters(&raw mut (*call).params, (*call).count);
+                }
+                _ => abort(),
+            }
+        }
+    }
 }
 
 /// # Safety
 /// Keep every source of the site unchanged throughout the count and fill.
 unsafe fn visit<'a>(site: Site<'a>, output: &mut [MaybeUninit<Edge<'a>>]) -> usize {
     let mut batch = Batch { output, count: 0 };
-    // SAFETY: The callback completes before the next source is visited.
+    // SAFETY: The site remains linked for this entire traversal.
     // A branch contributes its single condition and a loop has no operands.
     unsafe {
         if let Some(instr) = site.instr {
-            pectin_sample_inline_foreach_src(instr.attached(), collect, (&raw mut batch).cast());
+            batch.instruction(instr);
         } else if let Some(node) = site.node {
             let node = node.0.cast::<Control>().as_ptr();
             if (*node).kind == 1 {

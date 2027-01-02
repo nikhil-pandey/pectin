@@ -358,7 +358,7 @@ _Static_assert(sizeof(nir_alu_instr) == 64 && _Alignof(nir_alu_instr) == 8 &&
                offsetof(nir_alu_instr, op) == 56 && sizeof(nir_op) == 4 &&
                offsetof(nir_alu_instr, src) == 64, "NIR ALU header");
 _Static_assert(sizeof(nir_alu_src) == 48 && _Alignof(nir_alu_src) == 8 &&
-               offsetof(nir_alu_src, src.ssa) == 24 && offsetof(nir_alu_src, swizzle) == 32 &&
+               offsetof(nir_alu_src, src) == 0 && offsetof(nir_alu_src, src.ssa) == 24 && offsetof(nir_alu_src, swizzle) == 32 &&
                sizeof(((nir_alu_src *)0)->swizzle) == 16, "NIR ALU source");
 _Static_assert(sizeof(nir_op_info) == 56 && _Alignof(nir_op_info) == 8 &&
                offsetof(nir_op_info, name) == 0 && offsetof(nir_op_info, num_inputs) == 8 &&

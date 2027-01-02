@@ -124,6 +124,16 @@ impl Alu<'_> {
         self.info().inputs
     }
 
+    /// Addresses of the original nir_src records in input order. Each
+    /// address belongs to this graph and expires if its instruction moves.
+    pub fn input_sources(&self) -> impl Iterator<Item = Raw> {
+        (0..usize::from(self.input_count())).map(|index| {
+            // SAFETY: The opcode table gives the length of the flexible
+            // array. Each nir_alu_src begins with its own nir_src.
+            unsafe { self.0.add(1).cast::<Source>().add(index).cast_mut().cast() }
+        })
+    }
+
     /// # Safety
     /// Select an active swizzle lane for this particular opcode and input.
     /// The returned definition belongs to the same borrowed graph.

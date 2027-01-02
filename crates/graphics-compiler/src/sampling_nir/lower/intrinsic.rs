@@ -97,16 +97,24 @@ impl<'a> Inputs<'a> {
         self.instruction
     }
 
-    fn source(&self, source: u32) -> Source {
+    fn source_address(&self, source: u32) -> *mut Source {
         assert!(source < u32::from(self.info.count));
         // SAFETY: Mesa stores the initialized sources after this header.
         unsafe {
-            *self
-                .instruction
+            self.instruction
                 .byte_add(size_of::<Header>())
                 .cast::<Source>()
                 .add(source as usize)
         }
+    }
+
+    pub(crate) fn input_sources(&self) -> impl Iterator<Item = Ptr> {
+        (0..u32::from(self.info.count)).map(|source| self.source_address(source).cast())
+    }
+
+    fn source(&self, source: u32) -> Source {
+        // SAFETY: The checked operand is initialized for this intrinsic.
+        unsafe { *self.source_address(source) }
     }
 
     pub(crate) fn value(&self, source: u32) -> Def<'a> {
