@@ -27,17 +27,7 @@ typedef struct {
 
 #include "fixed_compute.h"
 
-extern const PectinVertexLayout pectin_quad, pectin_mesh;
-
-typedef struct {
-    uint32_t start, address;
-    bool valid;
-} PectinFixedAllocation;
-
-typedef struct {
-    uint64_t size;
-    uint32_t base, used;
-} PectinFixedStream;
+extern const PectinVertexLayout pectin_mesh;
 
 _Static_assert(sizeof(PectinQuadVertex) == 32 && offsetof(PectinQuadVertex, x) == 0 &&
                offsetof(PectinQuadVertex, u) == 8 && offsetof(PectinQuadVertex, r) == 16,
@@ -59,12 +49,6 @@ _Static_assert(sizeof(PectinVertexLayout) == 10 && _Alignof(PectinVertexLayout) 
                offsetof(PectinVertexLayout, stride) == 0 && offsetof(PectinVertexLayout, count) == 1 &&
                offsetof(PectinVertexLayout, offset) == 2 && offsetof(PectinVertexLayout, components) == 6,
                "Fixed vertex layout");
-_Static_assert(sizeof(PectinFixedAllocation) == 12 && _Alignof(PectinFixedAllocation) == 4 &&
-               offsetof(PectinFixedAllocation, start) == 0 && offsetof(PectinFixedAllocation, address) == 4 &&
-               offsetof(PectinFixedAllocation, valid) == 8, "Indirect allocation");
-_Static_assert(sizeof(PectinFixedStream) == 16 && _Alignof(PectinFixedStream) == 8 &&
-               offsetof(PectinFixedStream, size) == 0 && offsetof(PectinFixedStream, base) == 8 &&
-               offsetof(PectinFixedStream, used) == 12, "Indirect stream");
 _Static_assert(sizeof(PectinUniform) == 8 && _Alignof(PectinUniform) == 4 &&
                offsetof(PectinUniform, kind) == 0 && offsetof(PectinUniform, value) == 4, "Fixed uniform");
 _Static_assert(V3D_PRIM_TRIANGLES == 4 && ATTRIBUTE_FLOAT == 2 && V3D_Z_CLIP_MODE_ZERO_TO_ONE == 2 &&

@@ -27,7 +27,6 @@ impl Layout {
     };
 }
 
-#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Allocation {
     pub start: u32,
@@ -35,7 +34,6 @@ pub(crate) struct Allocation {
     pub valid: bool,
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Stream {
     pub size: u64,

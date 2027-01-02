@@ -1,6 +1,6 @@
 #pragma once
 #include "../../crates/graphics-metal/native/desktop.h"
-#include "renderer/geometry.h"
+#include "../../crates/graphics-metal/native/fixed_geometry.h"
 #include "../../crates/graphics-metal/native/fixed_pass.h"
 
 // A fixed compositor pass can accumulate quads until its target changes

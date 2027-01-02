@@ -1,18 +1,44 @@
 #pragma once
-
-// Included by graphics/metal/renderer/geometry.h. The fixed draw interface
-// checks the shared stream, allocation and fixed vertex layouts.
-typedef struct {
-    size_t first, count;
-    uint32_t index_width;
-    bool with_uv;
-} PectinFixedMesh;
+#include "fixed_draw.h"
 
 typedef struct {
-    uint32_t limit;
-    bool valid, textured;
-} PectinFixedMeshDraw;
+    float x, y, width, height;
+    float u0, v0, u1, v1;
+    float r, g, b, a;
+} PectinQuad;
 
+typedef struct {
+    const void *data;
+    size_t bytes, offset;
+} PectinSpan;
+
+typedef enum { PECTIN_STAGED, PECTIN_NO_SPACE, PECTIN_INVALID_MESH } PectinStage;
+
+// Compact application vertex stream and vertex constants. Matrix storage
+// is column-major. Depth uses the canvas width, independent of color pitch.
+typedef struct {
+    float x, y, z, nx, ny, nz;
+    float r, g, b, a;
+} PectinVertex;
+
+typedef struct {
+    float mvp[16], lightDir[4];
+} PectinLighting;
+_Static_assert(sizeof(PectinVertex) == 40 && sizeof(PectinLighting) == 80, "Vertex inputs");
+
+// The app selects the vertex stride with the size of its uniform block.
+// Metal permits byte offsets, so copy the compact form before reading it.
+typedef struct {
+    PectinMeshUniforms constants;
+    bool has_uv;
+} PectinMeshInput;
+
+_Static_assert(sizeof(PectinMeshInput) == 180 && _Alignof(PectinMeshInput) == 4 &&
+               offsetof(PectinMeshInput, constants) == 0 && offsetof(PectinMeshInput, has_uv) == 176 &&
+               offsetof(PectinMeshUniforms, mvp) == 0 && offsetof(PectinMeshUniforms, model) == 64 &&
+               offsetof(PectinMeshUniforms, lightDir) == 128 && offsetof(PectinMeshUniforms, camPos) == 144 &&
+               offsetof(PectinLighting, mvp) == 0 && offsetof(PectinLighting, lightDir) == 64, "Mesh inputs");
+_Static_assert(PECTIN_MESH_LIT == 6 && PECTIN_MESH_TEXTURE == 7, "Fixed mesh programs");
 _Static_assert(sizeof(((PectinRenderPass *)0)->dependencies) == 28 * sizeof(uint32_t),
                "Fixed pass dependencies");
 _Static_assert(sizeof(PectinQuad) == 48 && _Alignof(PectinQuad) == 4 &&
@@ -30,69 +56,12 @@ _Static_assert(sizeof(PectinSpan) == 24 && _Alignof(PectinSpan) == 8 && offsetof
                offsetof(PectinSpan, bytes) == 8 && offsetof(PectinSpan, offset) == 16, "Fixed mesh binding");
 _Static_assert(sizeof(PectinStage) == 4 && PECTIN_STAGED == 0 && PECTIN_NO_SPACE == 1 &&
                PECTIN_INVALID_MESH == 2, "Mesh staging result");
-_Static_assert(sizeof(PectinFixedMesh) == 24 && _Alignof(PectinFixedMesh) == 8 &&
-               offsetof(PectinFixedMesh, first) == 0 && offsetof(PectinFixedMesh, count) == 8 &&
-               offsetof(PectinFixedMesh, index_width) == 16 && offsetof(PectinFixedMesh, with_uv) == 20,
-               "Fixed mesh request");
-_Static_assert(sizeof(PectinFixedMeshDraw) == 8 && _Alignof(PectinFixedMeshDraw) == 4 &&
-               offsetof(PectinFixedMeshDraw, limit) == 0 && offsetof(PectinFixedMeshDraw, valid) == 4 &&
-               offsetof(PectinFixedMeshDraw, textured) == 5, "Fixed mesh draw");
 
-// The renderer lends its initialized dependency list, exclusive stream cursor
-// and writable vertex mapping for the call. Keep the source buffers readable
-// and disjoint from the mapping. The address word is separate output storage.
-uint32_t pectin_metal_fixed_reference(uint32_t (*)[28], uint32_t count, uint32_t handle);
-PectinFixedAllocation pectin_metal_fixed_quad(PectinFixedStream *, uint8_t *cpu, PectinQuad,
-                                              size_t width, size_t height);
-PectinStage pectin_metal_fixed_stage(PectinFixedStream *, uint8_t *cpu, PectinFixedMesh,
-                                      PectinSpan vertices, PectinSpan indices, uint32_t *address);
-PectinFixedMeshDraw pectin_metal_fixed_mesh(uint32_t address, uint32_t first, uint32_t count, uint32_t texture);
-
-static inline PectinFixedStream pectin_vertex_stream(const PectinRenderer *ctx) {
-    return (PectinFixedStream){ctx->vertices.size, ctx->vertices.gpuVa, ctx->pass.vertex_bytes};
-}
-
-static inline void pectin_reference(PectinRenderer *ctx, uint32_t handle) {
-    ctx->pass.dependency_count = pectin_metal_fixed_reference(
-        &ctx->pass.dependencies, ctx->pass.dependency_count, handle);
-}
-
-static inline bool pectin_draw_quad(PectinRenderer *ctx, int pipe, PectinQuad q,
-                                     PectinBindings bindings, uint32_t handle, int blend) {
-    if (!ctx || !ctx->pass.active) return false;
-    PectinFixedStream stream = pectin_vertex_stream(ctx);
-    const PectinFixedAllocation block = pectin_metal_fixed_quad(
-        &stream, ctx->vertices.cpu, q, ctx->pass.target.width, ctx->pass.target.height);
-    ctx->pass.vertex_bytes = stream.used;
-    if (!block.valid) return false;
-    pectin_reference(ctx, handle);
-    return pectin_draw(ctx, (PectinDraw){
-        .pipe = pipe, .layout = &pectin_quad, .vertex = block.address, .count = 6, .limit = 6,
-        .bindings = bindings, .blend = blend,
-    });
-}
-
-static inline PectinStage pectin_stage_mesh(PectinRenderer *ctx, PectinSpan vertices, bool with_uv,
-                                            size_t first, size_t count, PectinSpan indices,
-                                            unsigned index_width, uint32_t *address) {
-    PectinFixedStream stream = pectin_vertex_stream(ctx);
-    const PectinFixedMesh mesh = {first, count, index_width, with_uv};
-    const PectinStage result = pectin_metal_fixed_stage(&stream, ctx->vertices.cpu, mesh,
-                                                       vertices, indices, address);
-    ctx->pass.vertex_bytes = stream.used;
-    return result;
-}
-
-static inline void pectin_draw_mesh(PectinRenderer *ctx, uint32_t address, uint32_t first,
-                                     uint32_t count, const PectinMeshUniforms *params, uint32_t texture,
-                                     uint32_t handle, bool cull) {
-    const PectinFixedMeshDraw draw = pectin_metal_fixed_mesh(address, first, count, texture);
-    if (!draw.valid) return;
-    pectin_reference(ctx, handle);
-    pectin_draw(ctx, (PectinDraw){
-        .pipe = draw.textured ? PECTIN_MESH_TEXTURE : PECTIN_MESH_LIT, .layout = &pectin_mesh,
-        .vertex = address, .first = first, .count = count, .limit = draw.limit,
-        .bindings = { (const uint32_t *)params, { texture } },
-        .cull = cull, .depth = true, .write_depth = true,
-    });
-}
+PectinMeshInput pectin_mesh_input(const void *source, size_t length);
+void pectin_reference(PectinRenderer *, uint32_t handle);
+bool pectin_draw_quad(PectinRenderer *, int pipe, PectinQuad, PectinBindings, uint32_t handle, int blend);
+PectinStage pectin_stage_mesh(PectinRenderer *, PectinSpan vertices, bool with_uv,
+                              size_t first, size_t count, PectinSpan indices,
+                              unsigned index_width, uint32_t *address);
+void pectin_draw_mesh(PectinRenderer *, uint32_t address, uint32_t first, uint32_t count,
+                      const PectinMeshUniforms *, uint32_t texture, uint32_t handle, bool cull);

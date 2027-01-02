@@ -278,7 +278,7 @@ fn pipelines(mut ctx: Renderer, shaders: &[u8; 65536]) {
         };
         let draw = Draw {
             pipe: index as i32,
-            layout: if mesh { &pectin_mesh } else { &pectin_quad },
+            layout: if mesh { &pectin_mesh } else { &Layout::QUAD },
             vertex: 0x7000100,
             limit: 6,
             count: 6,

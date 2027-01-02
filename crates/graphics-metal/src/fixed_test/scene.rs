@@ -293,7 +293,7 @@ impl<'a> Scene<'a> {
         } else {
             // SAFETY: The pass, constants and referenced storage are live.
             unsafe {
-                pectin_test_draw_quad(
+                geometry::draw_quad(
                     &mut self.gpu,
                     pipe,
                     quad([1.0, 0.75, 0.5, 1.0]),
@@ -340,7 +340,7 @@ impl<'a> Scene<'a> {
         // uses the static uniform block and no other buffers.
         unsafe {
             pass::clip(&mut self.gpu, 7, 11, 19, 23);
-            if !pectin_test_draw_quad(&mut self.gpu, SOLID, quad([1.0; 4]), inputs, 0, 0) {
+            if !geometry::draw_quad(&mut self.gpu, SOLID, quad([1.0; 4]), inputs, 0, 0) {
                 return false;
             }
         }

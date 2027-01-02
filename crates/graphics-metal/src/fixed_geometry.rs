@@ -68,6 +68,38 @@ impl Quad {
     }
 }
 
+// graphics/metal/encoder/mesh.h at 736a5f36 selects the vertex stride
+// from the bound constant length. Preserve every byte supplied by the app,
+// including unused words, until a shader selects initialized fields.
+#[repr(C)]
+pub(crate) struct MeshInput {
+    pub constants: [MaybeUninit<u32>; 44],
+    pub has_uv: bool,
+}
+
+impl MeshInput {
+    pub fn compact(lighting: Option<[MaybeUninit<u32>; 20]>) -> Self {
+        let mut words = [MaybeUninit::new(0); 44];
+        for index in [0, 5, 10, 15] {
+            words[index].write(1.0_f32.to_bits());
+            words[index + 16].write(1.0_f32.to_bits());
+        }
+        words[38].write(5.0_f32.to_bits());
+        words[39].write(0.45_f32.to_bits());
+        if let Some(lighting) = lighting {
+            words[..16].copy_from_slice(&lighting[..16]);
+            words[32..36].copy_from_slice(&lighting[16..]);
+        } else {
+            words[33].write(1.0_f32.to_bits());
+            words[35].write(0.25_f32.to_bits());
+        }
+        Self {
+            constants: words,
+            has_uv: false,
+        }
+    }
+}
+
 #[repr(u32)]
 pub(crate) enum Stage {
     Staged,
@@ -75,7 +107,6 @@ pub(crate) enum Stage {
     Invalid,
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Mesh {
     pub first: usize,
@@ -153,7 +184,6 @@ impl Mesh {
     }
 }
 
-#[repr(C)]
 pub(crate) struct MeshDraw {
     pub limit: u32,
     pub valid: bool,

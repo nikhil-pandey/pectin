@@ -338,10 +338,11 @@ fn pass() {
 }
 
 fn mesh_input() {
-    // SAFETY: The native adapter accepts null even with a full uniform size.
-    let defaults = unsafe { pectin_test_mesh_input(null(), 176) };
+    // SAFETY: The mesh reader accepts null even with a full uniform size.
+    let defaults = unsafe { geometry::mesh_input(null(), 176) };
     assert!(!defaults.has_uv);
-    let words = defaults.constants;
+    // SAFETY: The null source selects fully initialized defaults.
+    let words = defaults.constants.map(|word| unsafe { word.assume_init() });
     for i in 0..16 {
         assert_eq!(words[16 + i], f32::from(i % 5 == 0).to_bits());
         assert_eq!(words[i], words[16 + i]);
@@ -355,7 +356,7 @@ fn mesh_input() {
         for size in 0..=192 - offset {
             let src = &bytes.0[offset..offset + size];
             // SAFETY: The immutable span may begin at any byte offset.
-            let input = unsafe { pectin_test_mesh_input(src.as_ptr(), size) };
+            let input = unsafe { geometry::mesh_input(src.as_ptr(), size) };
             assert_eq!(input.has_uv, size >= 176);
             let mut expected = words;
             if size >= 80 {
@@ -365,7 +366,10 @@ fn mesh_input() {
                     expected[index] = u32::from_ne_bytes(*word);
                 }
             }
-            assert_eq!(input.constants, expected);
+            // SAFETY: Every byte of this fixture, including offsets
+            // before and after the compact and full forms, is initialized.
+            let actual = input.constants.map(|word| unsafe { word.assume_init() });
+            assert_eq!(actual, expected);
         }
     }
 }
@@ -397,7 +401,7 @@ fn geometry() {
     };
     // SAFETY: All three mappings are disjoint and stationary. The solid
     // pipeline accepts absent constants and no bound textures.
-    assert!(unsafe { pectin_test_draw_quad(&mut ctx, 0, quad, Inputs::default(), 42, 0) });
+    assert!(unsafe { geometry::draw_quad(&mut ctx, 0, quad, Inputs::default(), 42, 0) });
     let v = space.0.as_chunks::<8>().0;
     assert_eq!((v[0][0], v[0][1], v[1][0], v[1][1]), (-1., 1., 1., 1.));
     assert_eq!((v[2][0], v[2][1], v[2][2], v[2][3]), (1., -1., 1., 1.));
@@ -440,12 +444,24 @@ fn geometry() {
         offset: 0,
     };
     let mut address = 0;
+    let narrow_mesh = Mesh {
+        with_uv: false,
+        first: 0,
+        count: 3,
+        index_width: 2,
+    };
+    let wide_mesh = Mesh {
+        with_uv: true,
+        first: 0,
+        count: 3,
+        index_width: 4,
+    };
     // SAFETY: The retained inputs are immutable and disjoint from space.
     // Short spans advertise only their readable prefix. The enormous
     // reservation is checked before inspecting any input spans.
     unsafe {
         assert!(matches!(
-            pectin_test_stage_mesh(&mut ctx, compact, false, 0, 3, i16, 2, &mut address),
+            geometry::stage_mesh(&mut ctx, compact, narrow_mesh, i16, &mut address),
             Stage::Staged
         ));
         let out = &space.0[((address - ctx.vertices.address) / 4) as usize..];
@@ -454,13 +470,24 @@ fn geometry() {
             (3., 1., 2., 0., 0.)
         );
         assert!(matches!(
-            pectin_test_stage_mesh(&mut ctx, full, true, 0, 3, i32, 4, &mut address),
+            geometry::stage_mesh(&mut ctx, full, wide_mesh, i32, &mut address),
             Stage::Staged
         ));
         let out = &space.0[((address - ctx.vertices.address) / 4) as usize..];
         assert_eq!((out[0], out[10], out[12], out[24]), (8., 0.5, 9., 7.));
         assert!(matches!(
-            pectin_test_stage_mesh(&mut ctx, full, true, 1, 2, Span::default(), 0, &mut address),
+            geometry::stage_mesh(
+                &mut ctx,
+                full,
+                Mesh {
+                    with_uv: true,
+                    first: 1,
+                    count: 2,
+                    index_width: 0
+                },
+                Span::default(),
+                &mut address
+            ),
             Stage::Staged
         ));
         let out = &space.0[((address - ctx.vertices.address) / 4) as usize..];
@@ -470,17 +497,28 @@ fn geometry() {
         let position = ctx.pass.vertex_bytes;
         i32.bytes -= 1;
         assert!(matches!(
-            pectin_test_stage_mesh(&mut ctx, full, true, 0, 3, i32, 4, &mut address),
+            geometry::stage_mesh(&mut ctx, full, wide_mesh, i32, &mut address),
             Stage::Invalid
         ));
         compact.bytes -= 1;
         assert!(matches!(
-            pectin_test_stage_mesh(&mut ctx, compact, false, 0, 3, i16, 2, &mut address),
+            geometry::stage_mesh(&mut ctx, compact, narrow_mesh, i16, &mut address),
             Stage::Invalid
         ));
         assert_eq!(ctx.pass.vertex_bytes, position);
         assert!(matches!(
-            pectin_test_stage_mesh(&mut ctx, full, true, 0, usize::MAX, i16, 2, &mut address),
+            geometry::stage_mesh(
+                &mut ctx,
+                full,
+                Mesh {
+                    with_uv: true,
+                    first: 0,
+                    count: usize::MAX,
+                    index_width: 2
+                },
+                i16,
+                &mut address
+            ),
             Stage::NoSpace
         ));
     }
@@ -646,7 +684,7 @@ fn record_revision() {
         ctx.pass.target.height = 64;
         let draw = Draw {
             pipe: 1,
-            layout: &pectin_quad,
+            layout: &Layout::QUAD,
             vertex: 0x300000,
             bindings: Inputs {
                 constants: CONSTANTS.as_ptr(),

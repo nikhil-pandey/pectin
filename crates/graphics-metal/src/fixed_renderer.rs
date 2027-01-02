@@ -254,6 +254,8 @@ impl Renderer {
 mod client;
 #[path = "fixed_commands.rs"]
 mod commands;
+#[path = "fixed_geometry_ffi.rs"]
+mod geometry;
 #[path = "fixed_packets.rs"]
 mod packets;
 #[path = "fixed_pass_ffi.rs"]

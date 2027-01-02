@@ -800,7 +800,9 @@ prefetch guard and leaves the padding word untouched. [Compute](src/fixed_comput
 uniform writer with a private copy of the cursor for synchronous fill and SAXPY submissions.
 
 [Geometry](src/fixed_geometry.rs) stages compact and textured vertices and records dependencies once.
-An invalid source rolls the cursor back. The [texture planner](src/fixed_texture.rs) sizes the mip chain,
+An invalid source rolls the cursor back. The [mesh reader](src/fixed_geometry_ffi.rs) accepts unaligned
+80-byte lighting and 176-byte full uniform blocks. It carries unused application words through the copy as
+`MaybeUninit`. The [texture planner](src/fixed_texture.rs) sizes the mip chain,
 plans the TFU job and reserves a sampler pair. The [texture writer](src/fixed_texture_ffi.rs) submits that
 job and packs each 24-byte Mesa record into a 32-byte slot, preserving the padding.
 The [renderer client](src/fixed_client.rs) imports surfaces

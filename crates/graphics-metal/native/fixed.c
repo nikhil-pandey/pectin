@@ -7,7 +7,6 @@
 #include <math.h>
 
 #include "desktop_gpu.h"
-#include "encoder/mesh.h"
 #include "fixed_texture.h"
 #include "../../../graphics/compiler/bc67.h"
 #include "../../../graphics/compiler/pvrtc.h"
@@ -50,7 +49,7 @@ extern __typeof__(IOConnectUnmapMemory64) pectin_test_display_release;
 #define IOConnectUnmapMemory64 pectin_test_display_release
 #include "renderer/display.h"
 #else
-#include "renderer/geometry.h"
+#include "fixed_geometry.h"
 #include "fixed_pass.h"
 #include "fixed_texture.h"
 _Static_assert(PECTIN_GPU_INFO == 0 && PECTIN_SYNC_BUFFER == 7 && PECTIN_SUBMIT_TFU == 4, "scene methods");
@@ -64,11 +63,6 @@ _Static_assert(PECTIN_QUAD_BGRA == 1 && PECTIN_QUAD_HALF == 2 && PECTIN_QUAD_XR 
    _Static_assert(offsetof(Pectin##type, field) == offset, #type "." #field)
 
 #ifdef PECTIN_FIXED_TEST
-LAYOUT(MeshInput, 180, 4);
-FIELD(MeshInput, has_uv, 176);
-FIELD(MeshUniforms, model, 64);
-FIELD(MeshUniforms, lightDir, 128);
-FIELD(MeshUniforms, camPos, 144);
 LAYOUT(DesktopPass, 24, 8);
 FIELD(DesktopPass, active, 8);
 FIELD(DesktopPass, elapsed, 16);
@@ -97,10 +91,7 @@ _Static_assert(PECTIN_QUAD_SOLID == 0 && PECTIN_QUAD_SAMPLER == 5 && PECTIN_MESH
                "fixed shader slots");
 
 #define ENTRY(name) __typeof__(&pectin_##name) const pectin_test_##name = pectin_##name
-ENTRY(draw_quad);
 #ifdef PECTIN_FIXED_TEST
-ENTRY(mesh_input);
-ENTRY(stage_mesh);
 ENTRY(desktop_input);
 ENTRY(desktop_draw);
 ENTRY(desktop_flush);

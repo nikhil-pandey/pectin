@@ -114,7 +114,6 @@ extern uint32_t IOSurfaceGetPixelFormat(void *buffer);
 #include "../../crates/graphics-metal/native/texture_choice.h"
 #include "../../crates/graphics-metal/native/layer.h"
 #include "../../kernel/runtime/addon_slot.h"
-#include "encoder/mesh.h"
 #include "../../crates/graphics-metal/native/raster.h"
 #include "../../crates/graphics-metal/native/encoder.h"
 #include "../../crates/graphics-metal/native/sampler.h"

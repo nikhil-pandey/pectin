@@ -50,7 +50,6 @@ mod fixed_compute;
 mod fixed_draw;
 mod fixed_draw_ffi;
 mod fixed_geometry;
-mod fixed_geometry_ffi;
 mod fixed_pass;
 mod fixed_texture;
 mod fragment;
