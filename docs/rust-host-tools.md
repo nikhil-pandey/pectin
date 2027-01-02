@@ -378,6 +378,9 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `79e240bf` all 58 roots, 472 exclusions and 22 fixed inputs resolve. The removed WCL worker
+and native headers belonged to production directories. No test input was added or removed.
+
 At `6e7a21cc` the source key resolves all 58 roots, 472 exclusions and 22 fixed inputs. The SDIO2
 register model moved to the excluded [Rust unit workload](../crates/driver-wifi/src/tests/controller.rs).
 The attribute and render pass headers no longer participate in the native source glob.
@@ -499,7 +502,7 @@ The shared renderer headers, [grid](../crates/graphics-layout/src/lib.rs), drive
 [receipt hashing](../crates/tools-installer/src/sha256.rs) remain inputs for either Intel setting.
 At `1082000a`, the 175 exact exclusions included the comparison-only
 [native frame check](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/platform/bcm2712/property_frame.hpp). Production
-[display settings](../crates/platform-mailbox/src/display.rs) call the
+[display settings](../crates/platform-mailbox-channel/src/display.rs) call the
 [Rust frame check](../crates/platform-mailbox/src/property.rs) directly.
 
 After `3b4a9627`, the [installer command](../crates/tools-installer/src/source_key.rs) took over the source

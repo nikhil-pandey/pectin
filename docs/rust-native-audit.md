@@ -30,6 +30,27 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Shader traversal and output damage
+
+At `02ac6cfa` the [workgroup fixture](../crates/graphics-compiler/src/pipeline_test/partial_groups/mesa.rs)
+walks blocks, phi nodes, barriers and atomics without six native graph visitors. At `9116ad37` direct
+pass and draw calls replaced the variant and creation tables. At `6d8e3a70` [AIR traversal](../crates/graphics-air/src/nir/instruction.rs)
+preserves Mesa 26.3.2 function order, skips declarations and saves each successor before replacing
+the current instruction. The module and unordered probes share this traversal. Six standalone
+workloads linked on Linux ARM64 and both Darwin targets, including the LLVM cleanup adapter.
+
+At `79e240bf` the [compositor](../crates/graphics-compositor/src/damage_ffi.rs) owns the shared damage
+table. The [compiler](../crates/graphics-compiler/src/pass_ffi/pending.rs) calls its Rust region method.
+Metal retains the same descriptor layout, unfair lock and strided vertex input. The Apple SDK lock
+initializer remains in `stream_abi.c`. Both Darwin architectures linked production, shared, MFCS,
+mip and split configurations. The Objective-C object check resolved the damage symbols but lacked
+the production selector-stub options. Full macOS integration and runtime comparisons remain open.
+
+At `6583b29e` the [color fixture](../crates/graphics-compositor/src/color_nir/texture.rs) constructs
+texture and tile-buffer instructions independently. Four function bodies left `compositor_abi.c`.
+Pinned Mesa inline addresses and layout checks remain. The Linux ARM64 sanitizer link and both
+Darwin builds covered the standalone fixture.
+
 ## NIR operations and variables
 
 At `fb62514e` the [shared optimization dispatch](../crates/graphics-v3d/src/shader/nir/optimization.rs)
@@ -1258,7 +1279,7 @@ at the baseline included these distinct interfaces.
 
 | Owner | Definitions | Keep at the interface and inspect separately |
 | --- | ---: | --- |
-| [graphics-air](../crates/graphics-air/native/) | 242 | At the baseline `air_math_abi.c` (208) and `air_nir_abi.c` (34) exposed builders and opcodes. The latter left at `47f6b16a`. Inspect `pectin_air_children`, `pectin_air_optimize` and `pectin_air_zero_undef64` for decisions separable from Mesa traversal. Compare serialized NIR before optimization. |
+| [graphics-air](../crates/graphics-air/native/) | 242 | At the baseline `air_math_abi.c` (208) and `air_nir_abi.c` (34) exposed builders and opcodes. The latter left at `47f6b16a`. At `6d8e3a70` Rust owns child traversal and 64-bit definition checks. Review remaining optimization calls. Compare serialized NIR before optimization. |
 | [graphics-v3d](../crates/graphics-v3d/native/) | 94 | Baseline device (5), job (8), shader (81) and IOKit (0, layout checks). The job adapter left at `25bb6a18`. At `f4190e5c` [Rust](../crates/graphics-v3d/src/job/draw/records.rs) replaced `pectin_v3d_draw_info`. Preserve [per-architecture rounding](rust-migration.md#v3d-verification-evidence) in `pectin_v3d_xr_scale`. [Rust file checks](../crates/graphics-v3d/src/shader/files.rs) now cover permissions, symlink handling and atomic rename. Check concurrent writers and teardown. |
 | [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep native lock initializers. Rust handles scheduling, startup and synchronization. Check [stream behavior](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/graphics/test_stream.c) and priority on a live desktop. |
 | [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47) at the baseline. Rust now selects stage keys and maps uniform IDs. Keep private Mesa field access and generated builders native. Preserve the [29 program hashes](../graphics/metal/shaders/programs.sha256). |

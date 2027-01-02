@@ -5,6 +5,18 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Firmware joins and display publication](rust-migration.md#firmware-joins-and-display-publication).**
+At `79e240bf` the 26 archive pairs shared 465 names with 492 in the kernel. Both synthetic links
+selected 451 functions plus the two registration wrappers at 995 branch sites. The callback counts
+were unchanged. The Metal compiler calls the compositor's Rust damage descriptor directly.
+
+At `c348f3db` the two synthetic driver links built 31 native sources. The 26 archive pairs shared 462
+names with 489 in the kernel, including 23 additional Wi-Fi operations. The links selected 448
+functions and two registration wrappers at 992 branch sites. Seven of 63 literal callback roots could
+reach the logger. The full Wi-Fi object exported 87 names and passed its 42-import check. Two WCL
+plan operations replaced four exports and removed the native join worker's rank and beacon callbacks.
+This is a static count. Dynamic invocation, the full registry and signed kernel remain open.
+
 **January 2, 2027 · [SDIO2, DAT1 and monitor access](rust-migration.md#sdio2-display-and-shader-operations).**
 At `db5d1616` both driver modes built 32 native sources and selected 449 functions at 1,026 branch sites.
 At `23577acf` both built 31 native sources. The 26 archive pairs share 465 names out of 494 in the kernel.
@@ -1709,7 +1721,7 @@ A callback that performs I/O can itself enter Rust for a separate device operati
 | --- | --- | --- |
 | Fan, LED, two HEVC calls and four RP1 calls | [Tree view](../crates/platform-firmware/native/tree.hpp) | At this revision eight discovery calls passed a native lookup that returned to `pectin_wifi_fdt_property`. Share the bounded parser and distinguish absent from present empty properties. |
 | [Card inspection](../crates/driver-block/src/gpt/card.rs) | [Controller transfer](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | At `d62631b`, the SD driver began calling retry directly. The one-sector header copy stays native for x18. Preserve the lock, DMA completion and read-back. |
-| [SDIO CIS and core discovery](../crates/driver-wifi/src/ffi.rs) | [Backplane reads](../crates/driver-wifi/native/backplane.hpp) | Trace the CMD52 and CMD53 decisions in `pectin_wifi_direct` and `pectin_wifi_transfer`. Keep the bus transactions ordered. |
+| [SDIO CIS and core discovery](../crates/driver-wifi/src/ffi.rs) | [Backplane reads](https://github.com/nikhil-pandey/pectin/blob/e15c9aa18fd58b4158e490924fdbc2975833e8a3/crates/driver-wifi/native/backplane.hpp) | Trace the CMD52 and CMD53 decisions in `pectin_wifi_direct` and `pectin_wifi_transfer`. Keep the bus transactions ordered. |
 | [MSI preparation](../crates/platform-rp1/src/msi.rs) | [Native map](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/platform/bcm2712/rp1_msi.cpp) | The mapping invokes `pectin_iokit_covering`. Preserve the first failure and the lifetime of each region. |
 | [Compute dispatch](../crates/graphics-compiler/src/compiler_ffi.rs) | [Parameter and view callbacks](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) | Trace `pectin_compute_params` and `pectin_cs_texture` through the locked operation. |
 | [AIR](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | Instruction emission and value lookup | Check constant tables, inline samplers, pointer offsets and stores. Preserve LLVM operand order and NIR builder state. |

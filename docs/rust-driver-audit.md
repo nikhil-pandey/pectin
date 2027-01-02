@@ -46,6 +46,39 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Radio image and HVS publication
+
+At `479af8a5` the [backplane](../crates/driver-wifi/src/backplane.rs) owns the F1 window, F2 FIFO, ALP,
+chip 4345 revision 6 discovery and the CR4 and D11 resets. A failed CMD52 invalidates the window.
+A failed CMD53 retains the window. The [loader](../crates/driver-wifi/src/backplane_ffi.rs) checks
+the reserved image, stages each 4 KiB transfer with readback and writes the NVRAM token and release
+vector. Three station owners no longer supply discovery callbacks. The expected 7.45.265 descriptor
+still covers 609,309 binary, 2,074 NVRAM and 2,676 CLM bytes with CRC32 `0xce06ea3c`.
+
+At `c348f3db` the [WCL plan](../crates/driver-wifi/src/apple_ffi.rs) borrows a single association message
+for the synchronous join. It preserves channel order, first-candidate failure notification, hidden names,
+candidate rank, RSSI tie breaks and the winning beacon. The hosted link fixture still supplies synthetic
+ranking and report hooks. Only the native registry needs the generated 26B131 slots to finish the link.
+
+At `01db47e5` the [publisher](../crates/driver-display/src/scanout_ffi/publication.rs) writes the filter,
+one of three 48-word plane lists and the terminator before DSB SY and the 12-bit LPTRS update. At
+`143a8a5f` the [monitor](../crates/driver-display/src/monitor_ffi/hvs.rs) reads bounded channel heads
+and matches the alternate scanout. The native caller still owns the five attempts and waits. At
+`34eecb81` [swap submission](../crates/driver-display/src/scanout/submission.rs) preserves placement,
+cursor observation, the unlocked present and guarded completion. [P134](issues/open/134-desktop-placement.md)
+tracks the existing potential overlap between desktop placement and a hot-plug reset.
+
+At `587c489d` [boot selection](../crates/driver-display/src/modes/firmware.rs) preserves the explicit
+boot mode, preferred mode, conditional Stage 1 adoption and firmware size query. The first display
+can map to either DDC port. VSYNC and offset remain separate transactions even when VSYNC fails.
+Both Darwin architectures linked the affected display workloads. Hardware timing remains open.
+
+At `e31de0ac` [framebuffer and EDID messages](../crates/platform-mailbox-channel/src/display.rs) moved
+into the shared channel crate. Boot requests one 32-bit buffer at the requested size, then 1920×1080
+unless already tried, then 1024×768. Hot-plug supplies one candidate at a time. The 1 GiB upper limit
+and strict width and height checks remain. Selected output blanking holds one mailbox lock through
+selection, blanking and restoration.
+
 ## SDIO2, DAT1 and monitor access
 
 At `db5d1616` [Rust](../crates/driver-wifi/src/sdio_host.rs) replaced the controller and
@@ -504,7 +537,7 @@ Display count and ID require an answered four-byte tag. Physical size requires t
 The two output pointers can alias, so the driver receives width before height. The EDID caller can supply
 a null output and skip the transaction. A failed exchange leaves the destination untouched.
 
-The first [EDID publisher](../crates/platform-mailbox/src/display.rs) and an inlined loop both introduced
+The first [EDID publisher](../crates/platform-mailbox-channel/src/display.rs) and an inlined loop both introduced
 a freestanding `memcpy` using w18. At `92d42049` a separate four-byte store preserved byte alignment and
 kept x18 free. The [mailbox workloads](../crates/platform-mailbox/src/tests.rs) retain 3,807 EDID length
 and fault combinations, 180 display clock replies, the 32 clock IDs and framebuffer publication checks.
@@ -569,12 +602,12 @@ both synthetic links. The two native Wi-Fi workers require separate compilation 
 
 | Native caller | Rust operation | Native work left |
 | --- | --- | --- |
-| [Mailbox](../platform/bcm2712/vc_mailbox.cpp) | [Governor startup and clock acknowledgments](../crates/driver-power/src/dvfs.rs), [display replies](../crates/platform-mailbox/src/display.rs), [serial and MAC](../crates/platform-mailbox/src/property.rs) | Read boot arguments, map the channel, run the worker, publish properties and report failures |
+| [Mailbox](../platform/bcm2712/vc_mailbox.cpp) | [Governor startup and clock acknowledgments](../crates/driver-power/src/dvfs.rs), [display replies](../crates/platform-mailbox-channel/src/display.rs), [serial and MAC](../crates/platform-mailbox/src/property.rs) | Read boot arguments, map the channel, run the worker, publish properties and report failures |
 | [System information](../platform/bcm2712/sysinfo_pi5.cpp) and [rail sampling](../crates/driver-power/native/pmic_policy.hpp) | [Board identity](../crates/platform-bcm2712/src/firmware.rs) and [PMIC readings](../crates/driver-power/src/pmic.rs) issue their own [firmware commands](../crates/platform-mailbox-channel/src/channel.rs) | Own mappings, timing diagnostics and registry writes |
 | [HDMI audio](../drivers/audio/hdmi_audio_iokit.cpp) | [Stream admission](../crates/driver-audio/src/format.rs), [ring positions, elapsed time and watchdog](../crates/driver-audio/src/transport.rs) | IOKit stream transitions, DMA, timer and clock access |
 | [SD host](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | [Stable insert and removal](../crates/driver-sdhci/src/card.rs) with two initialization attempts | Sample detect pins, lock the slot and announce changes |
 | [NVMe](../drivers/storage/nvme/nvme_bcm2712.cpp) | [Admin and I/O waits](../crates/driver-nvme/src/queue.rs) check completion before the deadline | Preserve interrupt locking, dequeue, clock reads and waits |
-| [Wi-Fi startup](../drivers/wifi/wifi_native_boot.cpp) and [join](../drivers/wifi/wifi_native_join_worker.cpp) | [Join source, retries, disconnect and wake intervals](../crates/driver-wifi/src/worker.rs), [scan matching and channel selection](../crates/driver-wifi/src/apple.rs) | Firmware requests, packet movement, timers and link notifications |
+| [Wi-Fi startup](../drivers/wifi/wifi_native_boot.cpp) and [join](https://github.com/nikhil-pandey/pectin/blob/e15c9aa18fd58b4158e490924fdbc2975833e8a3/drivers/wifi/wifi_native_join_worker.cpp) | [Join source, retries, disconnect and wake intervals](../crates/driver-wifi/src/worker.rs), [scan matching and channel selection](../crates/driver-wifi/src/apple.rs) | Firmware requests, packet movement, timers and link notifications |
 
 The SD hotplug adapter calls Rust initialization directly while the slot is locked. NVMe uses one wait
 algorithm for admin and data commands. The native comparison objects for both Wi-Fi workers, SD, audio

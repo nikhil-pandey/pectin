@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `6e7a21cc`](rust-migration.md#sdio2-display-and-shader-operations).**
+**January 2, 2027 · [through `6583b29e`](rust-migration.md#firmware-joins-and-display-publication).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,14 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+The [radio and display group](rust-migration.md#firmware-joins-and-display-publication) removed the native
+backplane header, WCL join worker, board plane, HVS plane and layout headers. The firmware loader,
+control link, WCL registry and display service still have native owners. The graphics compiler dropped
+its old pass and variant operation tables. The compositor dropped `damage.h` and its separate table
+entry points. The Objective-C renderer still calls the shared Rust table through the Metal interface.
+At `e31de0ac` the display driver stopped calling five mailbox wrappers. At `6583b29e` the last four
+native compositor shader builders left the color fixture.
 
 The [SDIO2 and graphics group](rust-migration.md#sdio2-display-and-shader-operations) removed the
 BCM2712 host, DAT1 handler, native link model and platform mock. The former discovery table and

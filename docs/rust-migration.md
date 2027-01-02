@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#sdio2-display-and-shader-operations)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#firmware-joins-and-display-publication)
 
 ## Non-negotiable rules
 
@@ -49,7 +49,7 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `6e7a21cc`](#sdio2-display-and-shader-operations) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `6583b29e`](#firmware-joins-and-display-publication) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -58,10 +58,10 @@ and fresh runtime receipts.
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Six remain. Rust owns the removed EL1, AIR primitive and V3D job adapters. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 1,306 Rust files, including tests |
-| Local builds | At `db5d1616` [Linux ARM64](#sdio2-display-and-shader-operations) built 346 targets per profile, 317 with nightly Rust ASan and 39 freestanding. Both synthetic driver configurations linked. |
+| Rust workspace | 55 packages and 1,313 Rust files, including tests |
+| Local builds | At `79e240bf` [Linux ARM64](#firmware-joins-and-display-publication) built 346 targets per profile, 317 with nightly Rust ASan and 39 freestanding. Both synthetic driver configurations linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | At `23577acf` the archives shared [465 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 logger, two HDMI audio operations, the process identity handler and 25 Wi-Fi operations. Both synthetic links selected 452 names plus two registration wrappers. Native Wi-Fi still needs the kernelcache. |
+| Driver interfaces | At `79e240bf` the archives shared [465 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 logger, two HDMI audio operations, the process identity handler and 23 Wi-Fi operations. Both synthetic links selected 451 names plus two registration wrappers. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -183,6 +183,12 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `6e7a21cc` · outside `tests/` | 12 | 37 | 256 | 1 | 1,306 |
 | `6e7a21cc` · under `tests/` | 0 | 6 | 20 | 71 | 0 |
 | `6e7a21cc` · all paths | 12 | 43 | 276 | 72 | 1,306 |
+| `6583b29e` · outside `tests/` | 12 | 36 | 251 | 1 | 1,313 |
+| `6583b29e` · under `tests/` | 0 | 6 | 20 | 71 | 0 |
+| `6583b29e` · all paths | 12 | 42 | 271 | 72 | 1,313 |
+
+Through `6583b29e` the tree lost 261 C and C++ files and 325 headers and fragments relative to `8b9bac3b`.
+These five extensions fell by 139,267 lines. Six C++ fixtures remain under `tests/`.
 
 Through `6e7a21cc` the tree lost 260 C and C++ files and 320 headers and fragments relative to `8b9bac3b`.
 These five extensions fell by 137,979 lines. Six C++ fixtures remain under `tests/`.
@@ -364,6 +370,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Remove the separate HDMI register adapter and native instruction visitor entry points at `89c628d3` and `3d660477`.
 - [x] Replace the SDIO2 host, register simulator and DAT1 handler. Move DDC, HVS admission, attribute and
       render operations to [Rust](#sdio2-display-and-shader-operations).
+- [x] Move [radio image transfer, WCL selection and HVS publication](#firmware-joins-and-display-publication)
+      into Rust. Share shader traversal and output damage across their callers.
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
@@ -841,7 +849,8 @@ flowchart TD
     Handoff --> Events["22 · WCL delivery and HDMI modesets<br/>Mesa source order and render jobs"]
     Events --> DirectRegisters[22 · HDMI MMIO and shared Rust NIR traversal]
     DirectRegisters --> CardHost["22 · SDIO2, DAT1, DDC and HVS<br/>NIR variables, attributes and render operations"]
-    CardHost --> Coverage["Remaining workloads and FFI review"]
+    CardHost --> RadioImage["22 · CYW43455 upload, WCL ranking and HVS publication<br/>AIR traversal, Metal damage and color probes"]
+    RadioImage --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -1669,6 +1678,7 @@ flowchart TD
     AIR --> PassCases[Block compression, unroll and compiler pool]
     Device --> WindowVectors[Window vectors, layers and video]
     Device --> ReportCases[QPU reports and packet checks]
+    Device --> GraphCases[AIR module, unordered, color and partial workgroup checks]
     Device --> LinkCases[SDIO2 voltage, restart and failed discovery]
     Device --> EventCases[WCL scans and HDMI modeset admission]
     Device --> RadioCases[SDIO frames and HDMI timing and wait histories]
@@ -1800,7 +1810,7 @@ flowchart TD
     class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,EncoderCases,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
-    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases,WindowVectors,ReportCases,QuartzChecks,ServiceFixture,SDKCases,FanCases,TicketCases,ClockCases,UartCases,QueueCases,RadioCases,EventCases,LinkCases comparison
+    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases,WindowVectors,ReportCases,QuartzChecks,ServiceFixture,SDKCases,FanCases,TicketCases,ClockCases,UartCases,QueueCases,RadioCases,EventCases,LinkCases,GraphCases comparison
     classDef moved fill:#1f6feb,color:#fff
     class El1Native comparison
     class AirNative,CompilerAbi,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
@@ -3512,12 +3522,12 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | Phase | C++ source and scope | Rust owner under `crates/` | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 11 | [Governor and PMIC](../platform/bcm2712/vc_mailbox.cpp) | [Startup and rate replies](../crates/driver-power/src/dvfs.rs) and [rail requests](../crates/driver-power/src/pmic.rs) | ✓ | Build | Synthetic | — | — |
-| 12, 18 | [Board and display requests](../platform/bcm2712/vc_mailbox.cpp) | [Fixed tags](../crates/platform-mailbox/src/property.rs) and [EDID replies](../crates/platform-mailbox/src/display.rs) | ✓ | Build | ✓ | — | — |
+| 12, 18 | [Board and display requests](../platform/bcm2712/vc_mailbox.cpp) | [Fixed tags](../crates/platform-mailbox/src/property.rs) and [EDID replies](../crates/platform-mailbox-channel/src/display.rs) | ✓ | Build | ✓ | — | — |
 | 20 | [Metal rasterizer](../graphics/metal/device.m) | [Binary16 transforms, packed addition and masked extended blending](../crates/graphics-metal/src/fragment/blend.rs) | ✓ | Build | ✓ | — | — |
-| 12 | [VideoCore properties](../platform/bcm2712/vc_mailbox.cpp) and [board reports](../platform/bcm2712/sysinfo_pi5.cpp) | [Display settings](../crates/platform-mailbox/src/display.rs), [serial and MAC](../crates/platform-mailbox/src/property.rs) and [firmware commands](../crates/platform-bcm2712/src/firmware.rs) | ✓ | Build | Synthetic | — | — |
+| 12 | [VideoCore properties](../platform/bcm2712/vc_mailbox.cpp) and [board reports](../platform/bcm2712/sysinfo_pi5.cpp) | [Display settings](../crates/platform-mailbox-channel/src/display.rs), [serial and MAC](../crates/platform-mailbox/src/property.rs) and [firmware commands](../crates/platform-bcm2712/src/firmware.rs) | ✓ | Build | Synthetic | — | — |
 | 16 | [HDMI stream](../drivers/audio/hdmi_audio_iokit.cpp) | [Admission](../crates/driver-audio/src/format.rs), [progress and watchdog](../crates/driver-audio/src/transport.rs) | ✓ | Build | Synthetic | — | — |
 | 17 | [SD hotplug](../drivers/storage/sdhci/sdhci_bcm2712.cpp) and [NVMe waits](../drivers/storage/nvme/nvme_bcm2712.cpp) | [Card state](../crates/driver-sdhci/src/card.rs) and [queue polling](../crates/driver-nvme/src/queue.rs) | ✓ | Build | Synthetic | — | — |
-| 19 | [Wi-Fi startup](../drivers/wifi/wifi_native_boot.cpp) and [join worker](../drivers/wifi/wifi_native_join_worker.cpp) | [Worker policy](../crates/driver-wifi/src/worker.rs) and [scan matching](../crates/driver-wifi/src/apple.rs) | ✓ | Build | Object | — | — |
+| 19 | [Wi-Fi startup](../drivers/wifi/wifi_native_boot.cpp) and [join worker](https://github.com/nikhil-pandey/pectin/blob/e15c9aa18fd58b4158e490924fdbc2975833e8a3/drivers/wifi/wifi_native_join_worker.cpp) | [Worker policy](../crates/driver-wifi/src/worker.rs) and [scan matching](../crates/driver-wifi/src/apple.rs) | ✓ | Build | Object | — | — |
 | 18 | [HDMI PHY](../crates/driver-display/src/link/phy.rs) and [KMS](https://github.com/nikhil-pandey/pectin/blob/4f471a1f5e98ead59c5d0035261435e8eb3f17f2/drivers/display/hdmi_kms_bcm2712.cpp) | [Pixel timing](../crates/driver-display/src/link/pipeline.rs), [completion](../crates/driver-display/src/link/completion.rs) and [plane selection](../crates/driver-display/src/link/selection.rs) | ✓ | Build | Synthetic | — | — |
 | 20 | [Pixel formats](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/pixels.h), [blits](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/blit.h) and [triangles](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/raster.h) | [Conversion](../crates/graphics-metal/src/pixels.rs), [composition](../crates/graphics-metal/src/bitmap.rs) and [rasterization](../crates/graphics-metal/src/raster.rs) | ✓ | Build | Cross-link | — | — |
 | 20 | [Fixed renderer](../graphics/metal/renderer/) and [desktop draws](../graphics/metal/desktop_gpu.h) | [Fixed draws, compute, geometry, textures and passes](../crates/graphics-metal/README.md#fixed-function-render-lists), [shared grid](../crates/graphics-layout/src/lib.rs) and [desktop pass reuse](../crates/graphics-metal/src/desktop/pass.rs) | ✓ | Build | Cross-link | — | — |
@@ -3773,6 +3783,8 @@ matched both signed ARM Metal slices in 18,897 signature records. No reference P
 
 | Phase and source | Rust owner | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- |
+| 19 · CYW43455 firmware | [Windows and reset](../crates/driver-wifi/src/backplane.rs), [image transfer](../crates/driver-wifi/src/backplane_ffi.rs) and [WCL ranking](../crates/driver-wifi/src/apple_ffi.rs) | ✓ | Build | Synthetic link and station object | — | — |
+| 19 · HVS lists and boot framebuffer | [Publication](../crates/driver-display/src/scanout_ffi/publication.rs), [swap requests](../crates/driver-display/src/scanout/submission.rs) and [mode selection](../crates/driver-display/src/modes/firmware.rs) | ✓ | Build | Synthetic and local links | — | — |
 | 19 · SDIO2 and DAT1 | [Host](../crates/driver-wifi/src/sdio_host.rs), [mapping and ADMA2](../crates/driver-wifi/src/sdio_ffi.rs) and [interrupt](../crates/driver-wifi/src/dat1_ffi.rs) | ✓ | Build | Synthetic link | — | — |
 | 19 · Monitor and planes | [DDC](../crates/driver-display/src/ddc.rs) and [HVS](../crates/driver-display/src/modes/hvs.rs) | ✓ | Build | Synthetic link | — | — |
 | 19 · HDMI MMIO | [Register windows](../crates/driver-display/src/link_ffi/mmio.rs) | ✓ | Build | ARM64 link | — | — |
@@ -3797,6 +3809,7 @@ lock, then exercise congestion, retries and reconnect on the Pi.
 | --- | --- | --- |
 | [SDHCI](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/sdhci_host_test.cpp) · `a4e443e` | [3 tests](../crates/driver-sdhci/src/transfer/tests.rs) cover 1,444,365 clock requests, 4,096 CSD v1 sizes, two larger capacities and five transfer commands. | ADMA, callbacks and recovery |
 | [NVMe](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/nvme_host_test.cpp) · `a4e443e` | [3 tests](../crates/driver-nvme/src/tests.rs) cover command words, doorbells, all 65,536 statuses, 4,096 page offsets and list limits. | Queue wrap, retries and ABI callers of `pectin_nvme_request_pair` and `pectin_nvme_create` |
+| AIR · `6d8e3a70` | [Instructions](../crates/graphics-air/src/nir/instruction.rs), [module](../crates/graphics-air/src/nir/module_workload.rs), [unordered operations](../crates/graphics-air/src/nir/passes/unordered.rs) and [workgroup checks](../crates/graphics-compiler/src/pipeline_test/partial_groups/mesa.rs) | Serialized shader and device comparisons |
 | SDIO2 · `db5d1616` | [Card and register model](../crates/driver-wifi/src/tests/controller.rs), [CIS and EROM publication](../crates/driver-wifi/src/tests/sdio.rs) | Voltage, transfer and interrupt traces on the reference Pi |
 | WCL · `b0ef3e73` | [Channels, join and scan delivery](../crates/driver-wifi/src/tests/wcl.rs) | Native association and command gate |
 | KMS · `b9ab399f` | [Admission, DVI, SCDC and mailbox](../crates/driver-display/src/tests/kms/admission.rs) | Display hardware and dual screens |
@@ -3864,7 +3877,7 @@ and restart still require hardware.
 
 #### Graphics and boot comparisons
 
-- The [damage adapter](../crates/graphics-compositor/native/damage.h) keeps the native lock and table storage.
+- The [damage adapter](https://github.com/nikhil-pandey/pectin/blob/c348f3dbb68e5a698d06255d1c2c2269166ba93f/crates/graphics-compositor/native/damage.h) keeps the native lock and table storage.
   Five exports cover admission, invalidation, region and triangle updates and consumption. The same
   [fixture](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/graphics/test_damage.c) passed through C and Rust. Eviction and overflow beyond 96
   rectangles remain outside its coverage.
@@ -6981,6 +6994,21 @@ in both [driver configurations](rust-ffi.md#current-interfaces) through `23577ac
 [compiler changes](rust-native-audit.md#nir-operations-and-variables) through `6e7a21cc` removed
 two pass headers. The checks cover compilation, linkage and static inspection. Runtime workloads,
 the private kernelcache, signing and reference Pi checks remain open.
+
+### Firmware joins and display publication
+
+At `c348f3db` and `79e240bf` the default, sanitizer and release builds each compiled 346 targets, nightly Rust ASan
+compiled 317 and freestanding ARM64 compiled 39. Both [synthetic driver images](rust-ffi.md#current-interfaces)
+linked at each revision. Five ARM64 Darwin startup and storage executables linked at `c348f3db`. EL1 still uses 15,616 bytes for the body
+and 40 for dispatch with 388 bytes free. EL2 used 8,721 resident bytes. TF-A and all three Stage 1
+layouts linked at 18,476, 19,492 and 19,700 bytes for the plain, static and dynamic Stage 1 images.
+The freestanding build still checks reserved x18 after compilation.
+
+[Driver changes](rust-driver-audit.md#radio-image-and-hvs-publication) include matched beacon capture,
+HVS list publication and boot selection. [Graphics changes](rust-native-audit.md#shader-traversal-and-output-damage)
+include workgroup probes, AIR, color instructions and the shared Metal damage table. Build and link checks leave actual
+WCL registration, authenticated kernel images, desktop hot-plug, graphics output and Pi boot pending.
+No workloads ran for this group.
 
 ### Remaining native work and hardware gates
 
