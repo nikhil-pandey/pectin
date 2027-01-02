@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `6583b29e`](rust-migration.md#firmware-joins-and-display-publication).**
+**January 2, 2027 · [through `90a38f77`](rust-migration.md#board-identity-networking-and-compositor-storage).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,13 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+The [board and network group](rust-migration.md#board-identity-networking-and-compositor-storage)
+removed `wifi_native_wpa2.cpp`, `registry.cpp`, `keystore_identity.cpp` and their retired comparison
+code. The two deleted test files now build as direct Rust cases. The disk fixture still drives the
+installed journal path with its original scenarios. The compositor dropped 16 private headers.
+At `90a38f77` Rust also replaced `rp1.cpp` and the native endpoint record.
+Standalone boot-device, startup, disk and radio link C++ fixtures remain.
 
 The [radio and display group](rust-migration.md#firmware-joins-and-display-publication) removed the native
 backplane header, WCL join worker, board plane, HVS plane and layout headers. The firmware loader,
@@ -535,7 +542,7 @@ still sequences shadow copies. The independent `shadow_acquire_step` callback re
 | [Clock reply parsing](../crates/driver-rtc/src/mailbox.rs) | The [fixture](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/drivers/rtc_rust.hpp) now sends ten GET cases through `pectin_rtc_sample` and six SET cases through `pectin_rtc_update`. This replaces `pectin_rtc_response`. | The C++ reference retains its null checks. [Rust](../crates/driver-rtc/src/tests.rs) checks absent frames directly. The callback models the two null inputs as failed transfers. |
 | [IMX219 standby](../crates/driver-camera/src/tests.rs) | The direct Rust test replaced `pectin_camera_standby`. It checks address `0x10`, successful standby and interruption at each of 34 writes. | [The C++ sensor mock](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp) remains a reference. Verify live startup and recovery on the Pi. |
 | [GPU address lookup](../crates/driver-gpu/src/tests.rs) | Direct Rust tests cover two indexed slots and invalid 64-bit ranges. The [native fixture](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/tests/drivers/gpu_host_test.cpp) replaced `pectin_gpu_resolve` with production `pectin_gpu_endpoints`. Hosted and freestanding GPU archives now expose the same 20 names. | Keep the 24,000 native table mutation cycles, slot pointer comparisons and authorization checks. Live allocation, submission and completion remain open. |
-| [Board identity fixture](../tests/drivers/keystore_identity_test.cpp) | [Rust](../crates/kernel-keystore/src/sha256.rs) and the C++ reference run the same three known answers directly. Removed the hosted `pectin_keystore_sha256_init`, `pectin_keystore_sha256_update` and `pectin_keystore_sha256_final` exports. | Six shared identity groups still exercise `derive_keys`. The [adapter](../crates/kernel-keystore/native/identity.hpp) checks input and output layouts and uses the production interface. Live board identity remains open. |
+| [Board identity fixture](https://github.com/nikhil-pandey/pectin/blob/d80e0da6c32e43a00eb50856c12c8e110236c158/tests/drivers/keystore_identity_test.cpp) | [Rust](../crates/kernel-keystore/src/sha256.rs) retains the three original known answers. Removed the hosted `pectin_keystore_sha256_init`, `pectin_keystore_sha256_update` and `pectin_keystore_sha256_final` exports. | The [six groups](../crates/kernel-keystore/src/identity/tests.rs) use Rust directly. The [adapter](../crates/kernel-keystore/native/identity.hpp) checks the output layout. Live board identity remains open. |
 
 The [installer key](../tools/prepare/prepare.py) now excludes the standalone HDR test module. Both Intel
 settings skip 117 paths, covering 83 native inputs, 31 Rust test files, two CPU comparison modules and one

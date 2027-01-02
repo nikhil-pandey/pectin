@@ -14,9 +14,9 @@ including after a failed select or blank.
 
 The indexed [display settings read](../driver-display/src/modes/hvs.rs) uses a 64-byte value buffer and a zero request length.
 Rust checks the frame, payload length and echoed display index before publishing any of the six fields.
-The [board queries](src/property.rs) keep the MAC tag response even on failure. A serial requires both
-words. General VideoCore commands now belong to the
-[shared channel](../platform-mailbox-channel/README.md).
+The [board MAC request](../platform-mailbox-channel/src/property.rs) keeps the response status even on failure.
+The [keystore](../kernel-keystore/src/board.rs) requires both serial words. General VideoCore commands
+use the [shared channel](../platform-mailbox-channel/README.md).
 
 The [startup probe and telemetry snapshot](src/telemetry.rs) take the lock separately for each property.
 A failed boot read leaves an existing revision or frequency limit intact. Missing live readings stay zero.

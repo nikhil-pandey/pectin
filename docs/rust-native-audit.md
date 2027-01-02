@@ -30,6 +30,24 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Compositor state and AIR instructions
+
+At `87efd6a6` [draw statistics](../crates/graphics-compositor/src/runtime/draws.rs) moved to Rust.
+Both native recording sites run outside the compositor mutex. Relaxed counters preserve the unlocked
+path without a Rust data race. Concurrent reports remain approximate. One interval winner samples
+the counters. At `3be84c0a` [stationary storage](../crates/graphics-compositor/src/entry_ffi/storage.rs)
+replaced 16 private headers. The SDK still supplies the pthread initializer. Mesa inline operations,
+unwritten mapping access and native caller capture still have native clients. At `1e5423d8` Linux
+stream synchronization uses [POSIX operations](../crates/graphics-compositor/src/stream_ffi/linux.rs)
+without the dispatch, Mach and unfair-lock emulation headers.
+
+From `78b49273` through `ad9fce62` [AIR](../crates/graphics-air/src/nir/) moved fixture ownership,
+serialization, private and SSBO stores, memory, OpenCL dimensions, reductions, atomic operations
+and packed texture fields into Rust. The [sampler](../crates/graphics-compiler/src/sampling_nir/instruction.rs)
+shares the component getter. Three Clang layout dumps agreed on the pinned Mesa fields. The remaining
+AIR C function expands `NIR_PASS`. The adapter also retains compile-time checks and inline addresses.
+Seven standalone links passed on Linux ARM64 and both Darwin architectures.
+
 ## Shader traversal and output damage
 
 At `02ac6cfa` the [workgroup fixture](../crates/graphics-compiler/src/pipeline_test/partial_groups/mesa.rs)
@@ -697,7 +715,7 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
    and [EL1 link](../kernel/translation/el1.py). Include both Wi-Fi configurations from the
    [driver build](../kernel/interfaces/build.py) for the crate headers.
 2. Include [PVRTC](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_pvrtc.c), [DVFS](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/cpu_dvfs_host_test.cpp) with
-   `PECTIN_RUST_POWER` and [hosted identity](../tests/drivers/keystore_identity_test.cpp) with the Rust adapter.
+   `PECTIN_RUST_POWER` and [hosted identity](https://github.com/nikhil-pandey/pectin/blob/d80e0da6c32e43a00eb50856c12c8e110236c158/tests/drivers/keystore_identity_test.cpp) with the Rust adapter.
    Count only files in the first command. Give selected definitions precedence over comparisons.
 3. Walk libclang cursors for named function, function template, method, constructor and destructor definitions.
    Deduplicate by normalized expansion path, line and name. Count macro-generated functions at their invocation,
@@ -1302,11 +1320,10 @@ the function body. Many wrappers still perform work around that call. Review tho
 At `78de17a`, the seven extra definitions included `default_params`, `cap_index`, `collapse_to_endpoints` and
 `append_dec` in [DVFS](../crates/driver-power/native/dvfs_policy.hpp). At `2ee8a6b`, the
 [native fixture](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/cpu_dvfs_host_test.cpp) and [Rust cases](../crates/driver-power/src/tests.rs)
-stopped needing these four wrappers. The [identity workload](../tests/drivers/keystore_identity_test.cpp)
-has since dropped the other three wrappers. The C++ reference and
-[Rust unit test](../crates/kernel-keystore/src/sha256.rs) run the same three fixed vectors directly.
-The [identity adapter](../crates/kernel-keystore/native/identity.hpp)
-retains the input and result layout checks and calls `pectin_keystore_derive_keys` for the shared cases.
+stopped needing these four wrappers. The [identity workload](https://github.com/nikhil-pandey/pectin/blob/d80e0da6c32e43a00eb50856c12c8e110236c158/tests/drivers/keystore_identity_test.cpp)
+dropped the other three wrappers. The [Rust unit test](../crates/kernel-keystore/src/sha256.rs)
+retains the three fixed vectors and [identity cases](../crates/kernel-keystore/src/identity/tests.rs)
+use the same Rust derivation as startup. Only the result layout crosses the native boundary.
 
 At `8c2e527`, [camera](../crates/driver-camera/src/tests.rs) and [SDHCI](../crates/driver-sdhci/src/tests.rs)
 cases moved to five direct Rust tests. The [native driver audit](rust-driver-audit.md#capture-decode-and-gpu)

@@ -378,6 +378,9 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `90a38f77` all 58 roots, 474 exclusions and 22 fixed inputs resolve. The WPA2 and board-identity
+workloads are excluded individually. The compositor renderer key no longer lists its retired headers.
+
 At `79e240bf` all 58 roots, 472 exclusions and 22 fixed inputs resolve. The removed WCL worker
 and native headers belonged to production directories. No test input was added or removed.
 
@@ -503,7 +506,7 @@ The shared renderer headers, [grid](../crates/graphics-layout/src/lib.rs), drive
 At `1082000a`, the 175 exact exclusions included the comparison-only
 [native frame check](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/platform/bcm2712/property_frame.hpp). Production
 [display settings](../crates/platform-mailbox-channel/src/display.rs) call the
-[Rust frame check](../crates/platform-mailbox/src/property.rs) directly.
+[Rust frame check](../crates/platform-mailbox-channel/src/property.rs) directly.
 
 After `3b4a9627`, the [installer command](../crates/tools-installer/src/source_key.rs) took over the source
 key for builds with and without Intel apps. The [launcher](../tools/prepare/prepare.py) retains the build

@@ -46,6 +46,34 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Board identity and network registration
+
+At `89e2d63a` the [display reader](../crates/driver-display/src/edid_ffi.rs) combined DDC discovery and
+parsing. Firmware supplies the base block after a failed read or parse. An add-on with only the first
+128 bytes initialized never lends the second half of its cache to the parser.
+
+At `f64185cc` the [WPA2 worker](../crates/driver-wifi/src/wpa2.rs) retained the original message order,
+replay comparisons, reply fields, native AES block operation and volatile erasure. The [three cases](../crates/driver-wifi/src/tests/wpa2.rs)
+call Rust directly. A separate source review compared the station and existing assertions with
+`d80e0da6`. No handshake ran. [P057](issues/open/057-wifi-association-read.md) remains open.
+
+At `5d9d7a42` the [identity workload](../crates/kernel-keystore/src/identity/tests.rs) retained the
+prefilled output case and both padding ranges in the 92-byte comparison. At `7d20ba5a` the [reader](../crates/kernel-keystore/src/board.rs)
+accesses the shared board channel directly. Startup completes the first read before registering AES.
+Only an absent MAC requires Ethernet. An unavailable identity stays unavailable for the boot.
+The private read clears all 16 words of DMA under the mailbox lock even when no reply arrives.
+Rust also erases the local frame and the full input record. The immutable result is published before
+logging. The disk fixture supplies its original inputs at the property boundary. Inlining GPT header
+construction and using bounded word copies keeps the freestanding memcpy and reserved x18 out of the object.
+
+At `33de758c` [en0 registration](../crates/driver-ethernet/src/registry.rs) acquired the controller,
+interface and link-property updates. The native owner still supplies ifnet and shutdown methods.
+The two diagnostic links matched the original combined imports and property names. At `90a38f77`
+[RP1](../crates/platform-rp1/src/controller.rs) owns the configuration lock, PCIe2 discovery, interrupt
+mapping, relay and acknowledgement. The [IOPCIDevice service](../crates/platform-rp1/src/service.rs)
+shares the mandatory IOKit registration path. The fan receives the published base address directly.
+Both local links checked 32 kernel imports. The Stage 1 object remained byte-identical.
+
 ## Radio image and HVS publication
 
 At `479af8a5` the [backplane](../crates/driver-wifi/src/backplane.rs) owns the F1 window, F2 FIFO, ALP,
@@ -531,7 +559,7 @@ against `3eb82d8a` with the same compiler. No guest or host workload ran.
 
 ## Mailbox and expansion header
 
-[Fixed property requests](../crates/platform-mailbox/src/property.rs) preserve the eight tag shapes and
+[Fixed property requests](../crates/platform-mailbox-channel/src/property.rs) preserve the eight tag shapes and
 response policies from `7c4949aa`. Board revision and the ordinary setters still use transport success.
 Display count and ID require an answered four-byte tag. Physical size requires two nonzero words.
 The two output pointers can alias, so the driver receives width before height. The EDID caller can supply
@@ -602,7 +630,7 @@ both synthetic links. The two native Wi-Fi workers require separate compilation 
 
 | Native caller | Rust operation | Native work left |
 | --- | --- | --- |
-| [Mailbox](../platform/bcm2712/vc_mailbox.cpp) | [Governor startup and clock acknowledgments](../crates/driver-power/src/dvfs.rs), [display replies](../crates/platform-mailbox-channel/src/display.rs), [serial and MAC](../crates/platform-mailbox/src/property.rs) | Read boot arguments, map the channel, run the worker, publish properties and report failures |
+| [Mailbox](../platform/bcm2712/vc_mailbox.cpp) | [Governor startup and clock acknowledgments](../crates/driver-power/src/dvfs.rs), [display replies](../crates/platform-mailbox-channel/src/display.rs), [serial](../crates/kernel-keystore/src/board.rs), [MAC](../crates/platform-mailbox-channel/src/property.rs) | Read boot arguments, map the channel, run the worker, publish properties and report failures |
 | [System information](../platform/bcm2712/sysinfo_pi5.cpp) and [rail sampling](../crates/driver-power/native/pmic_policy.hpp) | [Board identity](../crates/platform-bcm2712/src/firmware.rs) and [PMIC readings](../crates/driver-power/src/pmic.rs) issue their own [firmware commands](../crates/platform-mailbox-channel/src/channel.rs) | Own mappings, timing diagnostics and registry writes |
 | [HDMI audio](../drivers/audio/hdmi_audio_iokit.cpp) | [Stream admission](../crates/driver-audio/src/format.rs), [ring positions, elapsed time and watchdog](../crates/driver-audio/src/transport.rs) | IOKit stream transitions, DMA, timer and clock access |
 | [SD host](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | [Stable insert and removal](../crates/driver-sdhci/src/card.rs) with two initialization attempts | Sample detect pins, lock the slot and announce changes |
@@ -1090,7 +1118,7 @@ The table already counts these functions.
 - **Kernel ABI.** [`MmioRegion::map`, `clone_vtable`, `set_vslot` and `install_vptr`](../kernel/runtime/vma2_kpi.hpp)
   own mappings and the native calling convention. Keep them with [IOKit registration](https://github.com/nikhil-pandey/pectin/blob/96b915a67d8af403fa5d9c61bbafd399ac787e1e/kernel/runtime/iokit.cpp),
   [accelerator callbacks](../kernel/runtime/aes_accel.cpp),
-  [hardware identity acquisition](../kernel/runtime/keystore_identity.cpp)
+  [hardware identity acquisition](../crates/kernel-keystore/src/board.rs)
   and [root discovery effects](../kernel/runtime/root_search.cpp). The Rust page bounds, process matching,
   startup transitions and journal metadata are already [mapped separately](rust-migration.md#phase-14-nvram-and-kernel-runtime).
 

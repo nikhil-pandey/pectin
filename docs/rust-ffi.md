@@ -5,6 +5,24 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Board identity and networking](rust-migration.md#board-identity-networking-and-compositor-storage).**
+At `90a38f77` both synthetic links compiled 28 native sources and selected 455 names at
+1,019 branch sites. The hosted and kernel archives shared 459 names. Seven RP1 operations
+brought the kernel total to 500. Nine of 67 literal callback roots could reach Rust again
+through a native call, including the IOKit wait and mapping paths.
+
+At `7d20ba5a` both synthetic driver configurations built 29 native sources. The archives shared
+462 names with 496 in the kernel. Both links selected 451 functions and two registration wrappers
+at 996 branch sites. Nine of 70 literal callback roots could reach the logger. The WPA2 station
+uses four kernel operations and no hosted exports. The separate Wi-Fi object passed its 42-import
+check with 91 exports. The board cache replaced `pectin_keystore_derive_keys` with one initialization
+operation and removed the mailbox frame, serial and revision exports.
+
+At `7d20ba5a` the default and all-features LLVM scans covered 55 packages and 177 Linux ARM64,
+177 Intel Darwin and 178 ARM64 Darwin units per configuration. Neither found a direct Rust call
+through C linkage. The only indirect match was four-byte `mock::YES` data. Both Darwin targets
+linked 74 executables in each configuration. Live callback execution remains unverified.
+
 **January 2, 2027 · [Firmware joins and display publication](rust-migration.md#firmware-joins-and-display-publication).**
 At `79e240bf` the 26 archive pairs shared 465 names with 492 in the kernel. Both synthetic links
 selected 451 functions plus the two registration wrappers at 995 branch sites. The callback counts
