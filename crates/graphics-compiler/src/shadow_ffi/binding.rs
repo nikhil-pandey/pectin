@@ -212,6 +212,52 @@ const _: () = {
     assert!(offset_of!(Shadows, copied) == 16);
 };
 
+#[cfg(native_shared_jobs)]
+impl Shadows {
+    /// # Safety
+    /// Supply two process-lifetime BOs for a 64x64 BGRA8 raster and its UIF
+    /// copy. Own the empty pass slots and clear them before pass retirement.
+    pub(crate) unsafe fn shared_copy(
+        &self,
+        src: ptr::NonNull<Buffer>,
+        dst: ptr::NonNull<Buffer>,
+        pending: bool,
+    ) {
+        use pectin_graphics_layout::image::format::BGRA8_UNORM;
+        use pectin_graphics_layout::transfer::{raster_surface, uif_surface};
+        // SAFETY: Render contains integer fields, flags, null-capable raw
+        // pointers and numeric surface and miptree records. Zero disables
+        // the unused mip and receipt slots.
+        let mut slot: Render = unsafe { core::mem::zeroed() };
+        // SAFETY: Both allocations remain live. Only this pass's owner
+        // writes the first slot and publishes it through the count.
+        unsafe {
+            slot.handle = src.as_ref().handle;
+            slot.pitch = 256;
+            slot.width = 64;
+            slot.height = 64;
+            slot.metal = 80;
+            slot.levels = 1;
+            slot.source = raster_surface(src.as_ptr(), 0, 64, 64, 256, BGRA8_UNORM);
+            slot.destination = uif_surface(dst.as_ptr(), 0, 64, 64, BGRA8_UNORM);
+            slot.pending = pending;
+            self.slots.write(slot);
+            self.count.write(1);
+            self.copied.write(u32::from(!pending));
+        }
+    }
+
+    /// # Safety
+    /// Own the retained pass after copying and before queue retirement.
+    pub(crate) unsafe fn clear_shared(&self) {
+        // SAFETY: The BOs are borrowed, so neither pass must release them.
+        unsafe {
+            self.count.write(0);
+            self.copied.write(0);
+        }
+    }
+}
+
 impl Shadows {
     /// # Safety
     /// Hold the compiler lock over the initialized shadow prefix. Each

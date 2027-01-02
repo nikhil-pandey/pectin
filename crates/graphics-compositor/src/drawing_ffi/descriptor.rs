@@ -11,7 +11,10 @@ use core::mem::offset_of;
 pub(super) type Draw = *const core::ffi::c_void;
 
 #[repr(C)]
-#[cfg_attr(any(test, native_failure_test), derive(Default, Clone))]
+#[cfg_attr(
+    any(test, native_failure_test, native_shared_jobs),
+    derive(Default, Clone)
+)]
 pub(crate) struct Source {
     pub(crate) reference: SurfaceRef,
     pub(crate) va: u32,
@@ -64,7 +67,7 @@ const _: () = {
 };
 
 #[repr(C)]
-#[cfg_attr(any(test, native_failure_test), derive(Default))]
+#[cfg_attr(any(test, native_failure_test, native_shared_jobs), derive(Default))]
 pub(crate) struct ClientDraw {
     pub(super) dst: Source,
     pub(super) fs: i32,

@@ -71,6 +71,8 @@ pub(crate) enum FixtureInput<'a> {
     Arguments(super::Buffer, &'a [super::Buffer]),
     #[cfg(feature = "comparison")]
     Vertices(&'a [u8], u32),
+    #[cfg(native_shared_jobs)]
+    Shared(&'a [[f32; 5]; 3], [u32; 4]),
 }
 
 /// # Safety
@@ -117,6 +119,17 @@ pub(crate) unsafe fn fixture_draw(
                 ..super::Buffer::default()
             });
             state.visibility = visibility;
+        }
+        #[cfg(native_shared_jobs)]
+        FixtureInput::Shared(vertices, scissor) => {
+            state.depth_compare = 0;
+            state.has_scissor = 1;
+            state.scissor = scissor;
+            state.vs.buffers[0].write(super::Buffer {
+                bytes: vertices.as_ptr().cast(),
+                bytes_len: size_of_val(vertices) as u32,
+                ..super::Buffer::default()
+            });
         }
     }
     draw.primitive = 3;

@@ -3455,16 +3455,6 @@ rp_copy_reader(uint32_t index)
    return (struct pectin_copy_reader){prior, receipt, &prior->nshadow, prior->shadow};
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-/* Fill the shadow copies the job about to run samples (TFU, raster -> UIF). */
-static int
-rp_copy_shadows(struct mfrp_pass *ps, char *err, size_t err_size)
-{
-   struct rp_completion job = {.pass = ps, .err = err, .err_size = err_size};
-   return pectin_test_copy_shadows(&job, &rp_completion_ops);
-}
-#endif
-
 void
 mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
 {
@@ -4303,6 +4293,41 @@ pectin_depth_unpack(const uint8_t *bytes, bool store)
 }
 #endif
 
+#if defined(PECTIN_MIP_CACHE_TEST) || defined(PECTIN_SHARED_JOBS_TEST)
+_Static_assert(sizeof(struct mfrp_ticket) == 12 && offsetof(struct mfrp_ticket, failed) == 4 &&
+               offsetof(struct mfrp_ticket, fault) == 8, "render ticket");
+_Static_assert(sizeof(struct rp_completion) == 632 && _Alignof(struct rp_completion) == 8, "render completion");
+
+const struct pectin_completion_ops *
+pectin_fixture_completion(struct rp_completion *job, struct mfrp_pass *ps, char *err, size_t size)
+{
+   *job = (struct rp_completion){.pass = ps, .err = err, .err_size = size};
+   return &rp_completion_ops;
+}
+#endif
+
+#ifdef PECTIN_SHARED_JOBS_TEST
+struct pectin_shared_fields {
+   struct pectin_pass_shadows shadows;
+   bool *writes_memory;
+   const uint64_t *receipt;
+};
+_Static_assert(sizeof(struct pectin_shared_fields) == 40 && offsetof(struct pectin_shared_fields, receipt) == 32,
+               "shared pass fields");
+
+struct pectin_shared_fields
+pectin_shared_fields(struct mfrp_pass *ps)
+{
+   return (struct pectin_shared_fields){rp_pass_shadows(ps), &ps->writes_memory, &ps->receipt};
+}
+
+uint32_t
+pectin_shared_count(void)
+{
+   return rp_pending_count();
+}
+#endif
+
 #ifdef PECTIN_MIP_CACHE_TEST
 /* Lend the compiler's private storage to the single-threaded offline fixture. */
 struct pectin_mip_globals {
@@ -4330,10 +4355,7 @@ struct pectin_mip_pipeline {
 };
 _Static_assert(sizeof(struct pectin_mip_globals) == 64 && sizeof(struct pectin_mip_pass) == 56 &&
                sizeof(struct pectin_mip_pipeline) == 56, "mip fixture views");
-_Static_assert(sizeof(struct mfrp_ticket) == 12 && offsetof(struct mfrp_ticket, failed) == 4 &&
-               offsetof(struct mfrp_ticket, fault) == 8, "render ticket");
-_Static_assert(sizeof(struct rp_completion) == 632 && _Alignof(struct rp_completion) == 8 &&
-               sizeof(struct shadow_request) == 24 && offsetof(struct shadow_request, err) == 8 &&
+_Static_assert(sizeof(struct shadow_request) == 24 && offsetof(struct shadow_request, err) == 8 &&
                offsetof(struct shadow_request, err_size) == 16, "locked mip requests");
 
 struct pectin_mip_globals
@@ -4367,13 +4389,6 @@ pectin_mip_target(struct mfrp_pass *ps, struct mf_surface surface, struct mf_rec
    ps->rts[0] = (struct mf_rt_target){.surf = surface, .load = MF_LOAD_LOAD, .store = true};
    ps->job.rt[0] = ps->rts[0];
    ps->job.store_bounds = bounds;
-}
-
-const struct pectin_completion_ops *
-pectin_mip_completion(struct rp_completion *job, struct mfrp_pass *ps, char *err, size_t size)
-{
-   *job = (struct rp_completion){.pass = ps, .err = err, .err_size = size};
-   return &rp_completion_ops;
 }
 
 struct pectin_cache_mip

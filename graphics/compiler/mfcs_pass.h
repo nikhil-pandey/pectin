@@ -668,10 +668,6 @@ _Static_assert(sizeof(struct pectin_barrier) == 32 && _Alignof(struct pectin_bar
 bool pectin_complete_barrier(void *pass, void *context, const struct pectin_completion_ops *ops,
                              struct pectin_barrier (*lock)(void *), void (*unlock)(void), char *error, size_t size);
 
-#ifdef PECTIN_COMPILER_COMPARISON
-bool pectin_test_copy_shadows(void *context, const struct pectin_completion_ops *ops);
-#endif
-
 /* Individual decisions and callback scripts in the pass comparison. */
 enum { RP_BEGIN_COLOR, RP_BEGIN_RESOLVE, RP_BEGIN_DEPTH, RP_BEGIN_STENCIL };
 bool pectin_compact_job(struct pectin_pass_job, bool window_server, bool disabled);

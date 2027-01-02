@@ -1,7 +1,7 @@
 //! Synthetic geometry and single-operation queries for the host comparisons.
 
+use super::binding_plan;
 use super::{Textures, compute_params, params, render_params};
-use super::{binding_plan, finish};
 use crate::pass::creation::{Descriptor, Surface};
 use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture};
 use crate::render::{self, Color, DrawTarget, MetalStencil, raster};
@@ -516,15 +516,6 @@ unsafe extern "C" fn pectin_pass_visibility(
 ) {
     // SAFETY: This fixture lends initialized, disjoint inputs and active results.
     unsafe { super::read_visibility(modes, gpu, results, add) }
-}
-
-/// # Safety
-/// The offline fixture supplies the same locked job as pectin_complete_pass.
-// SAFETY: Comparison-only isolated operation in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_copy_shadows(context: *mut c_void, ops: &finish::Ops) -> bool {
-    // SAFETY: All borrowed pass storage remains live through the operation.
-    unsafe { finish::Native::new(context, ops) }.copy()
 }
 
 // SAFETY: Unique scalar implementation matching mfcs_pass.h.

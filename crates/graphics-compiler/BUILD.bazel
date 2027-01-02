@@ -148,9 +148,9 @@ PIPELINE_COMPARISON_SRCS = PIPELINE_SRCS + [
         rustc_flags = RENDERER_FLAGS + flags,
         deps = [
             "//crates/graphics-air:renderer_comparison",
-            "//crates/graphics-compositor:renderer_comparison",
+            "//crates/graphics-compositor:" + ("renderer_shared" if name == "shared_jobs" else "renderer_comparison"),
             "//crates/graphics-layout",
-            "//crates/graphics-v3d:renderer_comparison",
+            "//crates/graphics-v3d:" + ("renderer_shared" if name == "shared_jobs" else "renderer_comparison"),
         ],
         visibility = [] if name != "comparison" else [
             "//tests/graphics:__pkg__",
@@ -191,6 +191,10 @@ PIPELINE_COMPARISON_SRCS = PIPELINE_SRCS + [
             "src/texture/tmu/workload/rounding.rs",
         ], ["--cfg=native_texture_test"]),
         ("pipeline_comparison", PIPELINE_COMPARISON_SRCS, ["--cfg=native_pipeline_test"]),
+        ("shared_jobs", PIPELINE_COMPARISON_SRCS + [
+            "src/pipeline_test/shared.rs",
+            "src/pipeline_test/shared/cases.rs",
+        ], ["--cfg=native_pipeline_test", "--cfg=native_shared_jobs"]),
         ("config_test", PIPELINE_COMPARISON_SRCS + [
             "src/pass_ffi/draw/state/config.rs",
             "src/pipeline_test/config.rs",
@@ -230,12 +234,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":graphics-compiler", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":texture_access", ":texture_nir"],
+    targets = [":graphics-compiler", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":texture_access", ":texture_nir"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":graphics-compiler", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":texture_access", ":texture_nir"],
+    targets = [":graphics-compiler", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":texture_access", ":texture_nir"],
 )
 
 test_suite(

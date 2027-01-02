@@ -16,6 +16,8 @@ mod grid;
 mod nir;
 #[cfg(feature = "comparison")]
 pub(crate) mod partial_groups;
+#[cfg(native_shared_jobs)]
+mod shared;
 mod targets;
 
 use crate::compiler_ffi::Bindings;
@@ -100,7 +102,7 @@ struct Fixture {
 impl Fixture {
     fn initialize((ops, backend): (*const c_void, *mut c_void)) -> Option<Self> {
         // SAFETY: Each binary initializes the native globals once. The
-        // supplied offline log and matching table have process lifetime.
+        // supplied backend and matching table have process lifetime.
         if unsafe { mfcs_init_backend(ops, backend) } == 0 {
             return None;
         }
@@ -119,6 +121,10 @@ impl Fixture {
         if name == "partial_groups" {
             // This fixture opens the module again for each dispatch case.
             return Self::initialize(offline_backend());
+        }
+        #[cfg(native_shared_jobs)]
+        if name == "shared_jobs" {
+            return shared::open();
         }
         let path = format!("{name}.bc");
         #[cfg(feature = "comparison")]
@@ -158,6 +164,9 @@ impl Fixture {
 // SAFETY: The standalone archive supplies the sole native main.
 #[unsafe(export_name = "main")]
 extern "C" fn run() -> c_int {
+    #[cfg(native_shared_jobs)]
+    let name = String::from("shared_jobs");
+    #[cfg(not(native_shared_jobs))]
     let Some(name) = std::env::args().nth(1) else {
         return 1;
     };
@@ -172,6 +181,8 @@ extern "C" fn run() -> c_int {
         "grid" => grid::run,
         #[cfg(feature = "comparison")]
         "partial_groups" => partial_groups::run,
+        #[cfg(native_shared_jobs)]
+        "shared_jobs" => shared::run,
         "targets" => targets::run,
         _ => return 1,
     };

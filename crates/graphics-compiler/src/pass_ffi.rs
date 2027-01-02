@@ -29,6 +29,45 @@ pub(crate) mod wrappers;
 use crate::pass::{Diagnostic, Pass, Texture};
 
 /// # Safety
+/// Own the open recording, its shadow buffers and the compiler queue for
+/// the synchronous copy or submission. Only earlier passes may retire.
+#[cfg(any(native_mip_cache, native_shared_jobs))]
+pub(crate) unsafe fn fixture_complete(
+    pass: *mut core::ffi::c_void,
+    error: Option<&mut [u8]>,
+) -> bool {
+    use core::ffi::c_void;
+    use core::mem::MaybeUninit;
+    #[repr(C, align(8))]
+    struct Completion([MaybeUninit<u8>; 632]);
+
+    // SAFETY: The adapter checks the native frame size and alignment and
+    // initializes its submission, pass pointer and diagnostic storage.
+    unsafe extern "C" {
+        fn pectin_fixture_completion(
+            job: *mut Completion,
+            pass: *mut c_void,
+            error: *mut u8,
+            size: usize,
+        ) -> *const finish::Ops;
+    }
+    let mut frame = MaybeUninit::uninit();
+    let (message, capacity) = error.map_or((core::ptr::null_mut(), 0), |buf| {
+        (buf.as_mut_ptr(), buf.len())
+    });
+    // SAFETY: The frame and error buffer outlive both synchronous operations.
+    unsafe {
+        let ops = pectin_fixture_completion(frame.as_mut_ptr(), pass, message, capacity);
+        let job = finish::Native::new(frame.as_mut_ptr().cast(), &*ops);
+        if message.is_null() {
+            job.submit(false)
+        } else {
+            job.copy()
+        }
+    }
+}
+
+/// # Safety
 /// Lend a disjoint diagnostic buffer of size writable bytes when nonempty.
 /// Preserve the native snprintf prefix, terminator and untouched suffix.
 pub(crate) unsafe fn report(error: *mut u8, size: usize, message: core::fmt::Arguments<'_>) {

@@ -302,12 +302,6 @@ void mfws_flush(void);
 void mfws_submit(void);
 /* After mfws_draw or mfws_clear: the content generation that the target has now */
 void mfws_wrote(uint32_t handle, uint64_t gen);
-/* Keep the job on 'dst' open for the next render pass. */
-void mfws_submit_others(const struct mfws_surface *dst);
-/* The same before GPU work that writes 'dst' (width * height pixels) and reads 'reads'. The job on a much larger
- * target stays open when that work can run before it. */
-struct mfws_ref { uint32_t handle, surface_id; };
-void mfws_submit_before(struct mfws_ref dst, uint64_t pixels, const struct mfws_ref *reads, unsigned n);
 /* clearkeep: submit and wait for everything, like mfws_flush, except a held clear (clearfold) whose
  * target is none of 'handles': the caller runs GPU work that uses exactly these BOs. */
 void mfws_flush_for(const uint32_t *handles, unsigned n);

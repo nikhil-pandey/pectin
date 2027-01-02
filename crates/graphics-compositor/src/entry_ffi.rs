@@ -11,10 +11,10 @@ use crate::drawing_ffi::{self, DrawOps, Source};
 use crate::geometry::Rect;
 use crate::order_ffi::Native;
 use crate::recording::Receipt;
-#[cfg(any(feature = "standalone", feature = "compiler-test"))]
+#[cfg(any(feature = "standalone", native_shared_jobs))]
 use crate::runtime_ffi;
 use crate::{order, order_ffi, pool_ffi, scanout_ffi};
-#[cfg(any(feature = "standalone", feature = "compiler-test"))]
+#[cfg(any(feature = "standalone", native_shared_jobs))]
 use core::ffi::c_char;
 use core::ffi::c_void;
 
@@ -43,6 +43,17 @@ fn context() -> &'static Context<'static> {
     // SAFETY: The table and its nested operation tables never change.
     // Mutable storage is reached only through raw pointers or atomics.
     unsafe { &pectin_ws_context }
+}
+
+#[cfg(native_shared_jobs)]
+pub(crate) fn draw_ops() -> &'static DrawOps<'static> {
+    context().draw
+}
+
+#[cfg(native_shared_jobs)]
+pub(crate) fn flush_shared() {
+    // SAFETY: The fixture enters unlocked. No native caller address is available.
+    unsafe { flush(context(), 0) }
 }
 
 #[cfg(native_failure_test)]
@@ -113,13 +124,24 @@ unsafe extern "C" fn mfws_clear(connection: u32, dst: *const Source, rgba: *cons
     unsafe { drawing_ffi::submit_clear(context().draw, connection, dst, rgba) }.into()
 }
 
-#[cfg(any(feature = "standalone", feature = "compiler-test"))]
+#[cfg(feature = "standalone")]
 /// # Safety
 /// Enter unlocked with the replacement backend and path lifetimes required
 /// by install_backend. It must be safe to replace the device under g_lock.
 // SAFETY: Sole replacement backend entry for the offline renderer.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfws_init_backend(
+    ops: *const c_void,
+    backend: *mut c_void,
+    log: *const c_char,
+    directory: *const c_char,
+) -> i32 {
+    // SAFETY: Pass the native caller's borrowing and locking contract through.
+    unsafe { install(ops, backend, log, directory) }
+}
+
+#[cfg(any(feature = "standalone", native_shared_jobs))]
+pub(crate) unsafe fn install(
     ops: *const c_void,
     backend: *mut c_void,
     log: *const c_char,
@@ -140,6 +162,11 @@ unsafe extern "C" fn mfws_init_backend(
 // SAFETY: Sole production write entry in mfws.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfws_wrote(handle: u32, generation: u64) {
+    // SAFETY: Pass the native caller's borrowing and locking contract through.
+    unsafe { wrote(handle, generation) }
+}
+
+pub(crate) unsafe fn wrote(handle: u32, generation: u64) {
     let ctx = context();
     // SAFETY: Borrow the live recording exclusively for this update.
     unsafe {
@@ -155,6 +182,11 @@ unsafe extern "C" fn mfws_wrote(handle: u32, generation: u64) {
 // SAFETY: Sole production pairing entry in mfws.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfws_onepass_pair(src: *const Source, bgra: *const Source) {
+    // SAFETY: Pass the native caller's borrowing and locking contract through.
+    unsafe { pair(src, bgra) }
+}
+
+pub(crate) unsafe fn pair(src: *const Source, bgra: *const Source) {
     let ctx = context();
     // SAFETY: Only borrow the display table after acquiring the mutex.
     unsafe {
@@ -169,6 +201,11 @@ unsafe extern "C" fn mfws_onepass_pair(src: *const Source, bgra: *const Source) 
 // SAFETY: Sole production detachment entry in mfws.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfws_onepass_forget(handle: u32) {
+    // SAFETY: Pass the native caller's borrowing and locking contract through.
+    unsafe { forget(handle) }
+}
+
+pub(crate) unsafe fn forget(handle: u32) {
     let ctx = context();
     // SAFETY: Detach always removes the pair, including before startup.
     unsafe {
@@ -212,6 +249,16 @@ unsafe extern "C" fn mfws_copy_tiles(
 // SAFETY: Sole production presentation entry in mfws.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfws_onepass(
+    src: *const c_void,
+    handle: u32,
+    rects: *const Rect,
+    count: i32,
+) -> i32 {
+    // SAFETY: Pass the native caller's borrowing and locking contract through.
+    unsafe { present(src, handle, rects, count) }
+}
+
+pub(crate) unsafe fn present(
     src: *const c_void,
     handle: u32,
     rects: *const Rect,
@@ -328,16 +375,6 @@ pub unsafe fn submit_others(dst: *const c_void) {
     unsafe { ctx.submit(|_| pool_ffi::submit_others(ctx.pool, dst)) }
 }
 
-#[cfg(feature = "compiler-test")]
-/// # Safety
-/// Same as submit_others.
-// SAFETY: Unique mfws.h entry for the shared-job fixture.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfws_submit_others(dst: *const c_void) {
-    // SAFETY: The fixture lends a live target through submission.
-    unsafe { submit_others(dst) }
-}
-
 /// Submit work that must precede the incoming draw.
 ///
 /// # Safety
@@ -353,33 +390,16 @@ pub unsafe fn submit_before(dst: SurfaceRef, pixels: u64, reads: &[SurfaceRef]) 
     }
 }
 
-#[cfg(feature = "compiler-test")]
-/// # Safety
-/// Enter unlocked and lend count references through any read query.
-/// A null pointer is allowed for an empty list.
-// SAFETY: Unique mfws.h entry for the shared-job fixture.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfws_submit_before(
-    dst: SurfaceRef,
-    pixels: u64,
-    reads: *const SurfaceRef,
-    count: u32,
-) {
-    let reads = if count == 0 {
-        &[]
-    } else {
-        // SAFETY: The fixture guarantees count live, initialized references.
-        unsafe { core::slice::from_raw_parts(reads, count as usize) }
-    };
-    // SAFETY: The fixture owns the submitted storage through completion.
-    unsafe { submit_before(dst, pixels, reads) }
-}
-
 /// # Safety
 /// Enter unlocked with a native caller address used only for timing.
 // SAFETY: Sole production full flush entry in runtime.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_flush(ctx: &Context<'_>, caller: usize) {
+    // SAFETY: Pass the native caller's borrowing and locking contract through.
+    unsafe { flush(ctx, caller) }
+}
+
+unsafe fn flush(ctx: &Context<'_>, caller: usize) {
     if ctx.draw.setup.started() {
         // SAFETY: Timing starts before the flush acquires g_lock.
         unsafe { order_ffi::flush(ctx.draw.session, ctx.pool.order, caller) }

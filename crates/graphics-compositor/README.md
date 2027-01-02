@@ -84,8 +84,8 @@ This keeps the IOKit callback tables out of the portable test link under Address
 
 The [WindowServer AIR encoder](../graphics-compiler/src/pass_ffi/window.rs) enters the compositor before drawing,
 with both locks free. A shared target keeps its recording open. A draw that writes memory submits earlier work,
-and a read-only draw lends its ordered list of surfaces through the locked dependency check. The native
-`mfws_submit_others` and `mfws_submit_before` entries stay available in the compiler comparison archive.
+and a read-only draw lends its ordered list of surfaces through the locked dependency check. The
+[shared-job workload](../graphics-compiler/src/pipeline_test/shared.rs) uses the same Rust functions.
 
 Rust selects the startup, cache, pipeline, allocation and recovery diagnostics. It snapshots a failed wait
 or submission before releasing receipts. Synchronous failures read the original IOKit client. Asynchronous
@@ -264,9 +264,11 @@ checks every slot across 96 submissions with each possible parked slot or none. 
 counters after each draw. It keeps recovery and accounting in one test because they share the failure count.
 
 The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
-`standalone` for the `mfws_init_backend` entry. The [shared-job fixture](../../tests/graphics/test_shared_jobs.c)
-uses `//crates/graphics-compiler:comparison`, which enables `compiler-test` on the full compositor for backend
-replacement. Render passes join and submit jobs through the same Rust calls in both archives.
+`standalone` for the `mfws_init_backend` entry. The [shared-job client](src/drawing_ffi/shared.rs) links
+`//crates/graphics-compiler:shared_jobs`. Its two devices use separate clients on one
+[simulated V3D connection](../graphics-v3d/src/iokit/sys/shared.rs). The Rust client draws the same strip,
+presents the display copy, and waits for the standalone job directly. Only the standalone C client still
+uses the backend installation export.
 
 The [failure workload](src/drawing_ffi/failure_test.rs) links the production compositor adapter with the
 [offline V3D submission hook](../graphics-v3d/src/offline_ffi/failures.rs). The

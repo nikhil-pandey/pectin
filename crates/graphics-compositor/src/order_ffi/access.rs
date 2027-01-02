@@ -58,7 +58,7 @@ impl Buffers {
         let reads = if incoming.nreads == 0 {
             &[]
         } else {
-            // SAFETY: The input list has nreads initialized mfws_ref values.
+            // SAFETY: The input list has nreads initialized SurfaceRef values.
             unsafe { core::slice::from_raw_parts(incoming.reads, incoming.nreads as usize) }
         };
         let reads_dst = || {

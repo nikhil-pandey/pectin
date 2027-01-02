@@ -21,7 +21,7 @@ pub(crate) struct Stats {
     pub supertiles: u32,
     pub shader_records: u32,
     pub gs_records: u32,
-    called: u64,
+    pub(crate) called: u64,
     errors: u32,
     pub samplers: u32,
     pub sampler_min_lod: f32,
@@ -31,10 +31,10 @@ pub(crate) struct Stats {
     depth_bounds_draws: u32,
     depth_bounds_min: f32,
     depth_bounds_max: f32,
-    loads: u32,
-    stores: u32,
+    pub(crate) loads: u32,
+    pub(crate) stores: u32,
     load_addr: [u32; 8],
-    store_addr: [u32; 8],
+    pub(crate) store_addr: [u32; 8],
 }
 
 const _: () = {
@@ -97,7 +97,7 @@ pub(crate) unsafe fn validate_record(
 /// Retain the device, each listed buffer and its mapping until return.
 /// Provide an idle submission and an optional writable FILE. The decoder
 /// checks command bounds and residency, including deliberately missing BOs.
-#[cfg(any(native_command_list, feature = "diagnostic"))]
+#[cfg(any(native_command_list, native_shared_jobs, feature = "diagnostic"))]
 pub(crate) unsafe fn validate(
     dev: *mut Device,
     submit: &SubmitCl,

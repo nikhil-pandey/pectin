@@ -18,9 +18,8 @@ crate-type = ["staticlib"]
 # Individual operations and geometry callbacks for standalone C comparisons.
 comparison = [
     "pectin-graphics-air/compiler-test",
-    "pectin-graphics-compositor/compiler-test",
     "pectin-graphics-v3d/compiler-test",
 ]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_config_test)', 'cfg(native_depth_stencil)', 'cfg(native_mip_cache)', 'cfg(native_open_passes)', 'cfg(native_pipeline_test)', 'cfg(native_texture_test)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_config_test)', 'cfg(native_depth_stencil)', 'cfg(native_mip_cache)', 'cfg(native_open_passes)', 'cfg(native_pipeline_test)', 'cfg(native_shared_jobs)', 'cfg(native_texture_test)'] }

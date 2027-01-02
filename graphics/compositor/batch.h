@@ -15,9 +15,6 @@ struct pectin_history { struct pectin_content entries[64]; uint32_t next; };
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
-CHECK_LAYOUT(mfws_ref, 8, 4);
-CHECK_FIELD(mfws_ref, handle, 0);
-CHECK_FIELD(mfws_ref, surface_id, 4);
 CHECK_LAYOUT(pectin_batch, 8, 1);
 CHECK_FIELD(pectin_batch, parked, 0);
 CHECK_FIELD(pectin_batch, active, 1);

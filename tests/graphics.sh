@@ -24,6 +24,7 @@ metal_headers=(
         //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test \
         //crates/graphics-compiler:depth_stencil //crates/graphics-compiler:mip_cache //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
+        //crates/graphics-compiler:shared_jobs \
         //crates/graphics-compiler:texture_access //crates/graphics-compiler:texture_nir \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
@@ -250,9 +251,11 @@ xcrun clang $CFLAGS -I"$llvm_inc" -DPECTIN_AIR_NIR_TEST -Wl,-dead_strip \
 )
 # Both renderers against a simulated kernel.
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -fsanitize=address,undefined \
-    -fno-sanitize-recover=all "$root/tests/graphics/test_shared_jobs.c" \
+    -fno-sanitize-recover=all -DPECTIN_SHARED_JOBS_TEST -DPECTIN_PIPELINE_TEST -DPECTIN_COMPILER_COMPARISON \
+    "$root/crates/graphics-compiler/native/compiler_abi.c" \
     "$root/crates/graphics-compositor/native/compositor_abi.c" -o shared_jobs \
-    "$out/lib/libair2nir.a" "$compiler_comparison" "${v3d_native[@]}" "$out/obj/stream_abi.o" \
+    "$out/lib/libair2nir.a" bazel-bin/crates/graphics-compiler/libpectin_graphics_shared_jobs.a \
+    "${v3d_native[@]}" "$out/obj/stream_abi.o" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 

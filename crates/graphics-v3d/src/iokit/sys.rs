@@ -8,6 +8,14 @@ use super::{Client, GpuInfo, QUEUE_WORDS, Request, Writes};
 use core::ffi::{c_int, c_long, c_void};
 use core::ptr::{null, null_mut};
 
+#[cfg(native_shared_jobs)]
+pub mod shared;
+#[cfg(native_shared_jobs)]
+use shared::{
+    map as IOConnectMapMemory64, scalar as IOConnectCallScalarMethod,
+    submit as IOConnectCallMethod, unmap as IOConnectUnmapMemory64,
+};
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -35,7 +43,7 @@ unsafe extern "C" {
     static mut mach_task_self_: u32;
     fn IOObjectRelease(service: u32) -> i32;
     fn IOServiceClose(conn: u32) -> i32;
-    #[cfg(not(test))]
+    #[cfg(not(any(test, native_shared_jobs)))]
     fn IOConnectCallScalarMethod(
         conn: u32,
         method: u32,
@@ -52,7 +60,7 @@ unsafe extern "C" {
         output: *mut c_void,
         capacity: *mut usize,
     ) -> i32;
-    #[cfg(not(test))]
+    #[cfg(not(any(test, native_shared_jobs)))]
     fn IOConnectCallMethod(
         conn: u32,
         method: u32,
@@ -65,7 +73,7 @@ unsafe extern "C" {
         reply: *mut c_void,
         capacity: *mut usize,
     ) -> i32;
-    #[cfg(not(test))]
+    #[cfg(not(any(test, native_shared_jobs)))]
     fn IOConnectMapMemory64(
         conn: u32,
         handle: u32,
@@ -74,7 +82,7 @@ unsafe extern "C" {
         size: *mut u64,
         options: u32,
     ) -> i32;
-    #[cfg(not(test))]
+    #[cfg(not(any(test, native_shared_jobs)))]
     fn IOConnectUnmapMemory64(conn: u32, handle: u32, task: u32, address: u64) -> i32;
 }
 

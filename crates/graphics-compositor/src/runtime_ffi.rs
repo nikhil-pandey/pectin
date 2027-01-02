@@ -217,7 +217,7 @@ impl Setup {
     }
 }
 
-#[cfg(any(feature = "standalone", feature = "compiler-test"))]
+#[cfg(any(feature = "standalone", native_shared_jobs))]
 /// # Safety
 /// Supply the locked runtime.h setup and a live backend with no outstanding
 /// jobs. The optional log and cache paths must be NUL-terminated. Keep the

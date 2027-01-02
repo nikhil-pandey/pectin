@@ -6,12 +6,11 @@ mod formats;
 mod queue;
 mod transfers;
 
-use super::{bounds, finish, pending, wrappers::Wrappers};
+use super::{bounds, pending, wrappers::Wrappers};
 use crate::pass::Texture;
 use crate::shadow_ffi::{acquisition, storage::Cache};
 use core::ffi::{c_int, c_void};
 use core::mem::MaybeUninit;
-use core::ptr;
 use core::sync::atomic::AtomicU32;
 use pectin_graphics_layout::image::format::RGBA8_UNORM;
 use pectin_graphics_layout::transfer::Surface;
@@ -49,14 +48,10 @@ struct Request {
     capacity: usize,
 }
 
-#[repr(C, align(8))]
-struct Completion([MaybeUninit<u8>; 632]);
-
 const _: () = {
     assert!(size_of::<Globals>() == 64);
     assert!(size_of::<Pass>() == 56);
     assert!(size_of::<Request>() == 24);
-    assert!(size_of::<Completion>() == 632 && align_of::<Completion>() == 8);
 };
 
 // SAFETY: compiler_abi.c checks these views against the actual private
@@ -66,12 +61,6 @@ unsafe extern "C" {
     fn pectin_mip_ready() -> Globals;
     fn pectin_mip_allocate(out: *mut Pass) -> bool;
     fn pectin_mip_shape(pass: Ptr, width: u32, height: u32);
-    fn pectin_mip_completion(
-        job: *mut Completion,
-        pass: Ptr,
-        error: *mut u8,
-        size: usize,
-    ) -> *const finish::Ops;
 }
 
 struct Fixture<'a> {
@@ -131,21 +120,8 @@ impl Pass {
     }
 
     fn complete(&self, error: Option<&mut [u8]>) -> bool {
-        let mut frame = MaybeUninit::uninit();
-        let (message, capacity) =
-            error.map_or((ptr::null_mut(), 0), |buf| (buf.as_mut_ptr(), buf.len()));
-        // SAFETY: The adapter initializes the whole frame, including a zero
-        // submission. The pass and optional message remain live for either
-        // synchronous operation. Submit can only retire earlier passes.
-        unsafe {
-            let ops = pectin_mip_completion(frame.as_mut_ptr(), self.raw, message, capacity);
-            let job = finish::Native::new(frame.as_mut_ptr().cast(), &*ops);
-            if message.is_null() {
-                job.submit(false)
-            } else {
-                job.copy()
-            }
-        }
+        // SAFETY: This fixture owns the pass and every queued record for the call.
+        unsafe { super::fixture_complete(self.raw, error) }
     }
 
     fn copy(&self, error: &mut [u8]) {

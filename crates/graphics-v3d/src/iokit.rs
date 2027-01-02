@@ -5,6 +5,8 @@
 pub(crate) mod compiler;
 pub(crate) mod ffi;
 mod sys;
+#[cfg(native_shared_jobs)]
+pub use sys::shared;
 
 use crate::abi::{MAX_JOB_BOS, SubmitCl, SubmitCsd, SubmitTfu};
 use crate::device_ffi::{now_ns, record_kcall, record_sync};

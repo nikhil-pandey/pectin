@@ -171,18 +171,18 @@ rust_library(
             "src/decoder.rs",
             "src/iokit/compiler/mip.rs",
             "src/offline_ffi/compiler.rs",
-        ] if comparison else []),
+        ] if comparison else []) + (["src/iokit/sys/shared.rs"] if name == "renderer_shared" else []),
         crate_features = ["hosted"] + (["compiler-test"] if comparison else []),
         crate_name = "pectin_graphics_v3d",
         edition = "2024",
         deps = ["//crates/graphics-layout"],
-        rustc_flags = BACKEND_FLAGS,
+        rustc_flags = BACKEND_FLAGS + (["--cfg=native_shared_jobs"] if name == "renderer_shared" else []),
         visibility = [
             "//crates/graphics-compiler:__pkg__",
             "//crates/graphics-compositor:__pkg__",
         ],
     )
-    for name, comparison in [("renderer", False), ("renderer_comparison", True)]
+    for name, comparison in [("renderer", False), ("renderer_comparison", True), ("renderer_shared", True)]
 ]
 
 # The standalone GPU diagnostic has its own hosted runtime.
@@ -347,7 +347,7 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":byte_dot", ":command_list", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":pipeline_target", ":prepared_test", ":register_intervals", ":renderer", ":renderer_comparison"],
+    targets = [":backend", ":byte_dot", ":command_list", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":pipeline_target", ":prepared_test", ":register_intervals", ":renderer", ":renderer_comparison", ":renderer_shared"],
 )
 
 rustfmt_test(

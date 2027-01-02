@@ -45,6 +45,8 @@ pub mod compiler {
     pub use crate::iokit::compiler::RenderQueue;
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::iokit::compiler::mip;
+    #[cfg(native_shared_jobs)]
+    pub use crate::iokit::shared;
     pub use crate::job::draw::VertexBuffer;
     pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw};
     pub use crate::job_ffi::finish::finish_compiler_job;

@@ -69,6 +69,18 @@ impl Descriptor {
         }
     }
 
+    #[cfg(native_shared_jobs)]
+    pub(crate) fn shared_fixture(handle: u32, va: u32, width: u32, height: u32) -> Self {
+        let mut desc = Self::color_fixture(handle, va, 80, width, width * 4, 0);
+        desc.height = height;
+        let color = &mut desc.color[0];
+        color.height = height;
+        color.load = 1;
+        color.gpu_clean = 1;
+        color.no_post_sync = 1;
+        desc
+    }
+
     pub(crate) fn begin<T>(
         &self,
         formats: &impl Formats,

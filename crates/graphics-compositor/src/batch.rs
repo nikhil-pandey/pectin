@@ -6,7 +6,7 @@ mod tests;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
-#[cfg_attr(any(test, native_failure_test), derive(Default))]
+#[cfg_attr(any(test, native_failure_test, native_shared_jobs), derive(Default))]
 pub struct SurfaceRef {
     pub handle: u32,
     pub surface_id: u32,

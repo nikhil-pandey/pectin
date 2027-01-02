@@ -128,18 +128,17 @@ rust_static_library(
     rust_library(
         name = name,
         testonly = comparison,
-        srcs = COMPOSITOR_SRCS,
-        crate_features = ["compiler-test"] if comparison else [],
+        srcs = COMPOSITOR_SRCS + (["src/drawing_ffi/shared.rs"] if name == "renderer_shared" else []),
         crate_name = "pectin_graphics_compositor",
         edition = "2024",
         deps = ["//crates/graphics-v3d:" + name],
         rustc_flags = select({
             ":metal": ["-Cpanic=abort", "-Cembed-bitcode=yes"],
             "//conditions:default": [],
-        }),
+        }) + (["--cfg=native_shared_jobs"] if name == "renderer_shared" else []),
         visibility = ["//crates/graphics-compiler:__pkg__"],
     )
-    for name, comparison in [("renderer", False), ("renderer_comparison", True)]
+    for name, comparison in [("renderer", False), ("renderer_comparison", True), ("renderer_shared", True)]
 ]
 
 # The local graphics runner supplies the real Mesa, platform and storage adapters.
@@ -283,7 +282,7 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":color_test", ":failure_test", ":graphics-compositor", ":renderer", ":renderer_comparison", ":stream_test", ":tint_test", ":unit"],
+    targets = [":color_test", ":failure_test", ":graphics-compositor", ":renderer", ":renderer_comparison", ":renderer_shared", ":stream_test", ":tint_test", ":unit"],
 )
 
 rustfmt_test(

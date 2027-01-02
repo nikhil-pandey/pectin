@@ -14,8 +14,6 @@ pectin-graphics-v3d = { path = "../graphics-v3d" }
 [features]
 # The standalone compositor workload installs its own V3D backend.
 standalone = []
-# The shared-job fixture uses the complete renderer.
-compiler-test = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_color_test)', 'cfg(native_failure_test)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_color_test)', 'cfg(native_failure_test)', 'cfg(native_shared_jobs)'] }

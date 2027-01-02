@@ -15,6 +15,8 @@ pub(crate) mod inputs;
 mod parameters;
 mod render;
 pub(crate) use render::submit_clear;
+#[cfg(native_shared_jobs)]
+pub mod shared;
 mod surface;
 pub(crate) use surface::attach_scanout;
 
