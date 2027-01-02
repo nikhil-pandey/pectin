@@ -156,7 +156,7 @@ impl Device {
     pub fn pipeline(&self, shader: Shader) -> Option<Pipeline<'_>> {
         // SAFETY: The device is live and compile takes both new NIR trees.
         unsafe {
-            let (vs, fs, components) = nir::render(self.context.as_ptr(), shader);
+            let (vs, fs, components) = nir::render(shader);
             self.compile(vs, fs, components, shader)
         }
     }
@@ -230,10 +230,7 @@ impl Device {
 
     pub fn compute(&self, kernel: Kernel) -> Option<Compute<'_>> {
         // SAFETY: V3D consumes this device's newly constructed compute NIR.
-        let pipeline = unsafe {
-            self.context
-                .compute(nir::compute(self.context.as_ptr(), kernel))
-        }?;
+        let pipeline = unsafe { self.context.compute(nir::compute(kernel)) }?;
         Some(Compute {
             gpu: self,
             shared: pipeline.shared,

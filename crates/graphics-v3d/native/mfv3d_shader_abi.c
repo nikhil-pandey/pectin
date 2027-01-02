@@ -116,11 +116,8 @@ CHECK_FORMAT(R8_UINT, 73);
 CHECK_FORMAT(R8G8B8A8_UNORM, 84);
 #undef CHECK_FORMAT
 
-const struct nir_shader_compiler_options *
-mf_nir_options(struct mf_device *unused)
-{
-   return &pectin_v3d71_options;
-}
+/* AIR, V3D and template restoration share this single immutable record. */
+const nir_shader_compiler_options *const pectin_v3d_nir_options = &pectin_v3d71_options;
 
 _Static_assert(sizeof(struct blob) == 32 && _Alignof(struct blob) == 8 &&
                offsetof(struct blob, data) == 0 && offsetof(struct blob, allocated) == 8 &&

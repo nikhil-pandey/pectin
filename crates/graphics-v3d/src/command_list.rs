@@ -194,7 +194,7 @@ unsafe fn run(dev: *mut Device, dir: &Path) -> bool {
     // including VPM size. All command lists stay stationary until destruction.
     // Each BO and shader outlives the last referring job and decoder pass.
     unsafe {
-        quad::texel_fetch(dev);
+        quad::texel_fetch();
         let info = &*(*dev).devinfo;
         println!(
             "device: V3D {}.{} rev {}, {} QPUs, VPM {} bytes, clipper granularity {:.0}, CLE readahead {}, draw-index record {}",

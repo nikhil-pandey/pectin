@@ -127,9 +127,8 @@ pub(crate) unsafe fn create_pipeline(
                 // inputs, including the packed mf_air_constants layout,
                 // and writes two disjoint fields of the private pipeline.
                 return unsafe {
-                    startup::locked(|state| {
+                    startup::locked(|_| {
                         let stage = Stage {
-                            device: state.device,
                             bitcode,
                             size: length,
                             name,

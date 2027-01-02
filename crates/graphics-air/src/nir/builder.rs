@@ -115,7 +115,7 @@ unsafe extern "C" {
     #[cfg_attr(not(target_os = "macos"), link_name = "stderr")]
     static mut STDERR: Ptr;
     pub(crate) fn ralloc_free(shader: Ptr);
-    fn mf_nir_options(device: Ptr) -> *const c_void;
+    safe static pectin_v3d_nir_options: *const c_void;
     fn nir_builder_init_simple_shader(
         stage: i32,
         options: *const c_void,
@@ -146,11 +146,11 @@ pub(crate) unsafe fn print_shader(shader: Ptr) {
 
 impl State {
     /// # Safety
-    /// Supply a live device and checked stage. The shader is separately
+    /// Hold a GLSL type reference and supply a checked stage. The shader is separately
     /// owned and must outlive all builder operations.
-    pub(crate) unsafe fn new(device: Ptr, name: &CStr, stage: i32, workgroup_x: u16) -> Self {
-        // SAFETY: The device provides static compiler options for this stage.
-        unsafe { Self::with_options(mf_nir_options(device), name, stage, workgroup_x) }
+    pub(crate) unsafe fn new(name: &CStr, stage: i32, workgroup_x: u16) -> Self {
+        // SAFETY: V3D supplies the same static compiler options for every stage.
+        unsafe { Self::with_options(pectin_v3d_nir_options, name, stage, workgroup_x) }
     }
 
     /// # Safety

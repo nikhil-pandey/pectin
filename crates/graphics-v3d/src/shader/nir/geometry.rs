@@ -89,7 +89,7 @@ impl Nir {
         let ops = &pectin_shader_ops;
         // SAFETY: The vertex shader retains the GLSL types. The builder uses
         // the same static V3D options and creates a fresh geometry root.
-        let mut builder = unsafe { Builder::for_stage(null_mut(), GEOMETRY, c"mf layer gs") };
+        let mut builder = unsafe { Builder::for_stage(GEOMETRY, c"mf layer gs") };
         let gs = builder.shader();
         // SAFETY: Transfer the new root once. All builder operations precede drop.
         let mut owner =

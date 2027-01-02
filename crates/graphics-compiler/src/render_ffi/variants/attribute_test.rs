@@ -42,7 +42,7 @@ impl Shader {
         let stage = if fragment { 4 } else { 0 };
         // SAFETY: The device and GLSL types stay live for the entire
         // workload. Mesa copies the name into the new shader's arena.
-        Self(unsafe { Builder::for_stage(pectin_fixture_device(), stage, name) })
+        Self(unsafe { Builder::for_stage(stage, name) })
     }
 
     fn builder(&mut self) -> Alu<'_> {

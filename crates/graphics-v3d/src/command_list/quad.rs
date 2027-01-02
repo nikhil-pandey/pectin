@@ -63,11 +63,11 @@ unsafe fn base_level(tex: Ptr, fetch: bool, lod: bool, value: Ptr) -> bool {
 
 /// # Safety
 /// Keep the offline device and Mesa types initialized until return.
-pub(crate) unsafe fn texel_fetch(dev: *mut Device) {
+pub(crate) unsafe fn texel_fetch() {
     // SAFETY: The one-source instruction is never inserted. Its coordinates
     // and levels come from this same root, freed only after the last query.
     unsafe {
-        let b = &mut Builder::new(dev.cast(), Stage::Compute, c"fetch_levels");
+        let b = &mut Builder::new(Stage::Compute, c"fetch_levels");
         let root = b.shader();
         let _shader = Nir::take(root).unwrap();
         let tex = nir_tex_instr_create(root, 1);
@@ -85,12 +85,12 @@ pub(crate) unsafe fn texel_fetch(dev: *mut Device) {
 
 /// # Safety
 /// Supply a live device and consume the returned vertex root once.
-unsafe fn vertex(dev: *mut Device, layered: bool, points: bool) -> Ptr {
+unsafe fn vertex(layered: bool, points: bool) -> Ptr {
     let mode = pectin_cl_default;
     // SAFETY: Slot names and interpolation modes come from Mesa. Each store
     // writes exactly the components declared on its destination variable.
     unsafe {
-        let b = &mut Builder::new(dev.cast(), Stage::Vertex, c"quad_vs");
+        let b = &mut Builder::new(Stage::Vertex, c"quad_vs");
         let vs = b.shader();
         let pos = b.variable(c"pos", true, 2, pectin_cl_pos, Some(mode));
         let uv = b.variable(c"uv", true, 2, pectin_cl_uv, Some(mode));
@@ -123,10 +123,10 @@ unsafe fn vertex(dev: *mut Device, layered: bool, points: bool) -> Ptr {
 
 /// # Safety
 /// Supply a live device and consume the returned fragment root once.
-unsafe fn fragment(dev: *mut Device) -> Ptr {
+unsafe fn fragment() -> Ptr {
     // SAFETY: The sampler takes the interpolated float2 and writes a float4.
     unsafe {
-        let b = &mut Builder::new(dev.cast(), Stage::Fragment, c"quad_fs");
+        let b = &mut Builder::new(Stage::Fragment, c"quad_fs");
         let fs = b.shader();
         let uv = b.variable(c"v_uv", true, 2, pectin_cl_varying, Some(pectin_cl_smooth));
         let out = b.variable(c"color", false, 4, pectin_cl_color, Some(pectin_cl_default));
@@ -164,8 +164,8 @@ pub(crate) unsafe fn build(
     // fragment stages are passed to the second compilation step.
     unsafe {
         if matches!(case, Quad | Points) {
-            let vs = vertex(dev, false, points);
-            let fs = fragment(dev);
+            let vs = vertex(false, points);
+            let fs = fragment();
             return compile(
                 dev,
                 vs,
@@ -182,7 +182,7 @@ pub(crate) unsafe fn build(
         }
         let mut vs = null_mut();
         if layered {
-            vs = vertex(dev, true, points);
+            vs = vertex(true, points);
             prepare_vertex(dev, vs);
         }
         let samples = Samples {
@@ -196,7 +196,7 @@ pub(crate) unsafe fn build(
         if !compile(
             dev,
             null_mut(),
-            fragment(dev),
+            fragment(),
             2,
             attributes.as_ptr(),
             targets,
@@ -217,7 +217,7 @@ pub(crate) unsafe fn build(
                 crate::device_ffi::STDERR,
             )
         } else {
-            let vs = Nir::take(vertex(dev, false, false)).unwrap();
+            let vs = Nir::take(vertex(false, false)).unwrap();
             Pipeline::open(dev, log, &mut out).vertices(vs, 0)
         };
         ok.then_some(out)

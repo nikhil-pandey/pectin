@@ -16,7 +16,6 @@ use super::{
 use crate::compiler::{Stage, Varyings};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::marker::PhantomData;
-use core::ptr::null_mut;
 use std::{ffi::CString, fs::File, io::Read, vec::Vec};
 
 mod bits;
@@ -40,11 +39,10 @@ impl Shader {
     fn translate(bc: &[u8], name: &str, opencl: bool, varyings: &mut Varyings) -> Option<Self> {
         let entry = CString::new(name).expect("AIR fixture entry");
         let mut error = [0; 256];
-        // SAFETY: The offline options ignore the device. The entry name,
+        // SAFETY: The workload retains the GLSL types. The entry name,
         // bitcode and exclusive outputs remain live until translation returns.
-        let (root, _) = unsafe {
-            Stage::translate_module(null_mut(), bc, &entry, opencl, varyings, &mut error)
-        };
+        let (root, _) =
+            unsafe { Stage::translate_module(bc, &entry, opencl, varyings, &mut error) };
         if root.is_null() {
             let message = CStr::from_bytes_until_nul(&error).unwrap_or_default();
             std::eprintln!("{name}: {}", message.to_string_lossy());

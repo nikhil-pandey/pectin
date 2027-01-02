@@ -24,8 +24,8 @@ pub(crate) struct Fixture {
     builder: UnsafeCell<Builder>,
 }
 
-// SAFETY: compiler_abi.c checks these shader fields and the inline
-// operations. V3D verifies the builder returned by value from Mesa.
+// SAFETY: V3D checks the shader and builder layouts. compiler_abi.c
+// supplies the device and Mesa slice formats used by the fixtures.
 unsafe extern "C" {
     pub(crate) fn pectin_fixture_device() -> Ptr;
     #[link_name = "pectin_fixture_slice_formats"]
@@ -146,7 +146,7 @@ impl Fixture {
         let stage = if fragment { 4 } else { 5 };
         // SAFETY: All three workloads hold an offline device and its GLSL
         // type reference. Drop consumes exactly the root of this new shader.
-        let b = unsafe { Builder::for_stage(pectin_fixture_device(), stage, name) };
+        let b = unsafe { Builder::for_stage(stage, name) };
         Self {
             builder: UnsafeCell::new(b),
         }

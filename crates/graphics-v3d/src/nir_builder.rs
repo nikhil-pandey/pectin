@@ -8,8 +8,10 @@
 
 pub use crate::shader::builder::Builder;
 #[cfg(feature = "diagnostic")]
-use crate::shader::builder::mf_nir_options;
-use core::ffi::{CStr, c_void};
+use crate::shader::builder::compiler_options;
+use core::ffi::CStr;
+#[cfg(any(feature = "diagnostic", native_command_list, native_prepared_test))]
+use core::ffi::c_void;
 
 #[repr(u32)]
 #[derive(Clone, Copy)]
@@ -25,13 +27,11 @@ const _: () = assert!(size_of::<Stage>() == 4);
 
 impl Builder {
     /// # Safety
-    /// Hold a GLSL type reference and supply the current device. The
-    /// standalone byte-dot workload may pass null because mf_nir_options
-    /// always returns the same V3D 7.1 options. Consume the shader exactly
-    /// once after all uses of this builder and its definitions.
-    pub unsafe fn new(device: *mut c_void, stage: Stage, name: &CStr) -> Self {
+    /// Hold a GLSL type reference until all shader operations finish.
+    /// Consume the returned shader exactly once after using this builder.
+    pub unsafe fn new(stage: Stage, name: &CStr) -> Self {
         // SAFETY: The fixture provides an active Mesa stage and type table.
-        unsafe { Self::for_stage(device, stage as u32, name) }
+        unsafe { Self::for_stage(stage as u32, name) }
     }
 }
 
@@ -123,8 +123,8 @@ impl crate::diagnostic::Context {
     /// Supply trusted NIR bytes from this version of Mesa. Consume the
     /// returned ralloc root exactly once unless deserialization fails.
     pub unsafe fn deserialize(&self, bytes: &[u8]) -> *mut c_void {
-        // SAFETY: The diagnostic supplies trusted bytes and the device
-        // provides static compiler options for the returned shader.
-        unsafe { crate::shader::serialization::deserialize(mf_nir_options(self.as_ptr()), bytes) }
+        // SAFETY: The diagnostic supplies trusted bytes and retains
+        // the type table. V3D's compiler options have static lifetime.
+        unsafe { crate::shader::serialization::deserialize(compiler_options(), bytes) }
     }
 }

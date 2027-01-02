@@ -78,7 +78,6 @@ impl Context {
         // the shared varying table from the first stage through the second.
         unsafe {
             let stage = Stage {
-                device: startup::state().device,
                 bitcode: bitcode.cast(),
                 size,
                 name,
@@ -103,7 +102,7 @@ impl Context {
         // SAFETY: The GLSL type reference and device live for the whole
         // translation. Mesa returns the graph to the pipeline for disposal.
         unsafe {
-            let builder = Builder::for_stage(startup::state().device, 4, c"null_fragment");
+            let builder = Builder::for_stage(4, c"null_fragment");
             Info::empty_fragment(&raw mut (*p).prefix.fs.info);
             (*p).prefix.fs.template = builder.shader();
             !builder.shader().is_null()

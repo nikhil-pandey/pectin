@@ -62,7 +62,6 @@ const _: () = {
 
 pub(crate) struct Translation<'a> {
     error: &'a ErrorBuffer<'a>,
-    device: Handle,
     name: &'a CStr,
     linked: &'a [Linked],
     constants: Option<&'a Constants>,
@@ -267,24 +266,15 @@ impl Translation<'_> {
             outputs,
             opencl,
         };
-        // SAFETY: The device and optional varying table belong to this
-        // translation. The shader and module outlive all emission operations.
-        Ok(unsafe {
-            entry.emit(
-                self.device,
-                self.name,
-                info,
-                vary,
-                self.error.take().unwrap_or_default(),
-            )
-        })
+        // SAFETY: The translation retains the GLSL type reference, module
+        // and optional varying table throughout shader emission.
+        Ok(unsafe { entry.emit(self.name, info, vary, self.error.take().unwrap_or_default()) })
     }
 }
 
 /// One unpublished compute or render stage lent by the pipeline compiler.
 /// Varyings belong to the pipeline and survive both render translations.
 pub struct Stage {
-    pub device: Handle,
     pub bitcode: *const u8,
     pub size: usize,
     pub name: *const c_char,
@@ -303,27 +293,25 @@ impl Stage {
     /// Preserve the translator's partial metadata on failure.
     ///
     /// # Safety
-    /// Supply a live V3D device or null for offline compilation. Release
-    /// any non-null shader with ralloc_free after its last use.
+    /// Retain a GLSL type reference through the shader's last use.
+    /// Release any non-null shader with ralloc_free.
     #[cfg(any(feature = "compiler-test", native_module_test))]
     pub unsafe fn translate_module(
-        device: Handle,
         bytes: &[u8],
         name: &CStr,
         opencl: bool,
         varyings: &mut Varyings,
         error: &mut [u8],
     ) -> (Handle, Info) {
-        // SAFETY: Identical device and shader ownership, with all constants unset.
-        unsafe { Self::translate_fixture(device, bytes, name, opencl, None, varyings, error) }
+        // SAFETY: Identical type and shader ownership, with all constants unset.
+        unsafe { Self::translate_fixture(bytes, name, opencl, None, varyings, error) }
     }
 
     /// # Safety
-    /// Supply a live V3D device or null for offline compilation. Transfer
-    /// or release any shader returned before dropping that device.
+    /// Hold a GLSL type reference. Transfer or release any shader
+    /// returned before dropping that reference.
     #[cfg(any(feature = "compiler-test", native_module_test, native_survey_test))]
     pub(crate) unsafe fn translate_fixture(
-        device: Handle,
         bytes: &[u8],
         name: &CStr,
         opencl: bool,
@@ -332,7 +320,6 @@ impl Stage {
         error: &mut [u8],
     ) -> (Handle, Info) {
         let input = Input {
-            device,
             bitcode: bytes.as_ptr(),
             size: bytes.len(),
             name: name.as_ptr(),
@@ -342,7 +329,7 @@ impl Stage {
             opencl,
         };
         let mut info = core::mem::MaybeUninit::uninit();
-        // SAFETY: The caller retains the device and lends disjoint slices.
+        // SAFETY: The caller retains the type table and lends disjoint slices.
         // translate initializes the entire info record before parsing.
         unsafe {
             let shader = translate(
@@ -357,12 +344,11 @@ impl Stage {
     }
 
     /// # Safety
-    /// Keep the device, name, bitcode, selected constants and linked functions
+    /// Keep the GLSL types, name, bitcode, selected constants and linked functions
     /// readable through translation. Lend disjoint writable info, shader and
     /// diagnostic slots. The caller owns the returned NIR root on success.
     pub unsafe fn translate(self, varyings: &mut Varyings) -> bool {
         let input = Input {
-            device: self.device,
             bitcode: self.bitcode,
             size: self.size,
             name: self.name,
@@ -383,7 +369,6 @@ impl Stage {
 }
 
 struct Input<'a> {
-    device: Handle,
     bitcode: *const u8,
     size: usize,
     name: *const c_char,
@@ -394,7 +379,7 @@ struct Input<'a> {
 }
 
 /// # Safety
-/// Supply a live device or null for offline compilation, readable bitcode,
+/// Hold a GLSL type reference and supply readable bitcode,
 /// a C name and count live linked descriptors as in air2nir.h. Constants
 /// and linked inputs remain immutable. The optional initialized varying
 /// table, writable info record and diagnostic buffer of capacity bytes
@@ -408,7 +393,6 @@ unsafe fn translate(
     capacity: usize,
 ) -> Handle {
     let Input {
-        device,
         bitcode,
         size,
         name,
@@ -451,7 +435,6 @@ unsafe fn translate(
         .and_then(|module| {
             let mut job = Translation {
                 error: &error,
-                device,
                 name,
                 constants,
                 linked,

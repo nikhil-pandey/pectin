@@ -81,14 +81,14 @@ impl<'a> Builder<'a> {
     /// # Safety
     /// Hold a GLSL singleton reference. Keep the returned shader alive
     /// through emission and transfer its root once, after the builder borrow.
-    pub(crate) unsafe fn stage(device: Ptr, fragment: bool) -> ShaderBuilder {
+    pub(crate) unsafe fn stage(fragment: bool) -> ShaderBuilder {
         let (stage, name) = if fragment {
             (4, c"mfws_fs")
         } else {
             (0, c"mfws_vs")
         };
         // SAFETY: These are the checked Mesa stage IDs and permanent names.
-        unsafe { ShaderBuilder::for_stage(device, stage, name) }
+        unsafe { ShaderBuilder::for_stage(stage, name) }
     }
 
     pub(crate) fn new(storage: &'a mut ShaderBuilder) -> Self {

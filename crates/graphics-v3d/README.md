@@ -136,13 +136,15 @@ The [reporter](src/shader/mesa/report.rs) follows the Pectin
 [shader adapter](native/mfv3d_shader_abi.c) at `1d9bf3dc`. It prints the instruction hash before upload
 and the shader log after the upload attempt. The native diagnostic setting still selects the extra
 `QSTATS` line and flush. The [QPU interface](src/qpu.rs) calls Mesa's unpacker with a checked
-92-byte instruction record. The native adapter projects only the active arm of its union.
+92-byte instruction record. Rust reads only the active arm of its union, following the
+[original projection](https://github.com/nikhil-pandey/pectin/blob/d0df7ac9/crates/graphics-v3d/native/mfv3d_shader_abi.c)
+for ALU operations and branches.
 Rust keeps the original word index, totals the instruction classes, records first use
 and prints the uniforms. Each disassembly string goes back to Mesa's allocator after printing.
 The compiler lends its optional log to Mesa's synchronous debug callback.
 
 Mesa 26.3.2's `src/broadcom/qpu/qpu_pack.c` initializes signal fields only for ALU instructions.
-The old fragment logger examined those fields after a successful branch decode. The adapter now skips
+The old fragment logger examined those fields after a successful branch decode. Rust skips
 signal reads on branches, keeping their instruction indices in the log. This correction affects diagnostic
 counts and positions only. It leaves generated code, shader identity and cache contents unchanged.
 
@@ -221,6 +223,12 @@ The [NIR serializer](src/shader/serialization.rs) transfers Mesa's detached buff
 owner used by the shader cache. The AIR survey and compiler comparisons borrow those bytes before
 releasing the buffer. Cache hits and newly prepared shaders both deserialize with the original
 shader's compiler options before replacing its contents.
+The [V3D builder](src/shader/builder.rs), [AIR builder](../graphics-air/src/nir/builder.rs) and
+[cached templates](../graphics-compiler/src/render_ffi/translation/storage.rs) all borrow the
+[same V3D 7.1 options](../../graphics/v3d/nir_options.h). The
+[original lookup](https://github.com/nikhil-pandey/pectin/blob/ad388c55/crates/graphics-v3d/native/mfv3d_shader_abi.c)
+used that record for every device.
+
 The compute case clones its NIR before either copy is prepared. The [shared builder](src/nir_builder.rs)
 creates Mesa shader roots directly for this workload, the offline command lists, byte-dot selection and
 the GPU diagnostic. The [native fixture](native/fixture_abi.c) checks the returned builder layout and

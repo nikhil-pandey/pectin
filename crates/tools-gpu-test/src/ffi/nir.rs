@@ -234,14 +234,13 @@ impl<'a> Builder<'a> {
 /// # Safety
 /// Keep the device live during construction. Consume the shader exactly once.
 unsafe fn shader(
-    device: Handle,
     stage: Stage,
     name: &'static CStr,
     emit: impl for<'a> FnOnce(Builder<'a>),
 ) -> Handle {
-    // SAFETY: The live device owns the compiler options. The scope bound
+    // SAFETY: The live device retains the type table. The scope bound
     // prevents emit from retaining a builder or its definitions after return.
-    let mut storage = unsafe { Storage::new(device, stage, name) };
+    let mut storage = unsafe { Storage::new(stage, name) };
     let root = storage.shader();
     emit(Builder(NonNull::from(&mut storage), PhantomData));
     root
@@ -249,12 +248,12 @@ unsafe fn shader(
 
 /// # Safety
 /// Supply the live device for the whole call and consume both returned shaders.
-pub(super) unsafe fn render(device: Handle, program: Shader) -> (Handle, Handle, [u8; 2]) {
+pub(super) unsafe fn render(program: Shader) -> (Handle, Handle, [u8; 2]) {
     let vertex = program.vertex();
     // SAFETY: The caller retains the device and takes both independent roots.
     unsafe {
-        let vs = shader(device, Stage::Vertex, vertex.name, |b| vertex.emit(b));
-        let fs = shader(device, Stage::Fragment, program.name(), |b| {
+        let vs = shader(Stage::Vertex, vertex.name, |b| vertex.emit(b));
+        let fs = shader(Stage::Fragment, program.name(), |b| {
             program.fragment(b, &vertex)
         });
         (vs, fs, vertex.components)
@@ -263,7 +262,7 @@ pub(super) unsafe fn render(device: Handle, program: Shader) -> (Handle, Handle,
 
 /// # Safety
 /// Supply a live device and consume the returned shader.
-pub(super) unsafe fn compute(device: Handle, kernel: Kernel) -> Handle {
+pub(super) unsafe fn compute(kernel: Kernel) -> Handle {
     // SAFETY: The caller transfers the completed root to the compute compiler.
-    unsafe { shader(device, Stage::Compute, kernel.name(), |b| kernel.emit(b)) }
+    unsafe { shader(Stage::Compute, kernel.name(), |b| kernel.emit(b)) }
 }

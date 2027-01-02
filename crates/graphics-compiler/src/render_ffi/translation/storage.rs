@@ -3,21 +3,13 @@
 //! records, including native padding, in vertex then fragment order.
 
 use super::{Context, Pipeline};
-use crate::compiler_ffi::startup;
 use crate::nir_ffi::ralloc_free;
 use crate::render::templates::{Header, Step};
 use crate::render_ffi::{NativeStage, PipelinePrefix};
-use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
 use pectin_graphics_air::compiler::Info;
-use pectin_graphics_v3d::compiler::{AirCache, Blob, shader_options};
-
-// SAFETY: The V3D adapter supplies Mesa's static shader compiler options
-// for the device that created this cache entry.
-unsafe extern "C" {
-    fn mf_nir_options(device: *mut c_void) -> *const c_void;
-}
+use pectin_graphics_v3d::compiler::{AirCache, Blob, compiler_options, shader_options};
 
 #[repr(C)]
 struct Pair {
@@ -130,7 +122,7 @@ pub(super) unsafe fn restore(context: &mut Context, bytes: &[u8]) -> bool {
                     ptr::copy_nonoverlapping(pair.vertex.as_ptr(), &raw mut (*vertex).info, 1);
                     ptr::copy_nonoverlapping(pair.fragment.as_ptr(), &raw mut (*fragment).info, 1);
                     context.varyings.restore_count(pair.header.varyings);
-                    let options = mf_nir_options(startup::state().device);
+                    let options = compiler_options();
                     (*fragment).options = options;
                     (*vertex).options = options;
                     let vs = clone_stage(vertex);

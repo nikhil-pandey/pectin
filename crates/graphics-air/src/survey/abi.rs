@@ -88,15 +88,7 @@ impl<'a> Shader<'a> {
         // SAFETY: The device remains live through compilation or Drop.
         // Translation borrows the entry name, bytes and disjoint outputs.
         let (shader, info) = unsafe {
-            Stage::translate_fixture(
-                device.as_ptr(),
-                bytes,
-                name,
-                false,
-                constants,
-                varyings,
-                &mut error,
-            )
+            Stage::translate_fixture(bytes, name, false, constants, varyings, &mut error)
         };
         let shader = NonNull::new(shader).ok_or_else(|| {
             CStr::from_bytes_until_nul(&error)
@@ -143,10 +135,10 @@ impl<'a> Shader<'a> {
                 [0., 0., 0., 1.],
             )
         };
-        // SAFETY: The device retains the type table and compiler options.
+        // SAFETY: The device retains the GLSL type table.
         // Both the output and the float4 belong to this new shader root.
         let raw = unsafe {
-            let mut builder = NirBuilder::new(device.as_ptr(), stage, name);
+            let mut builder = NirBuilder::new(stage, name);
             let var = builder.variable(output, false, 4, slot, None);
             let value = pectin_fixture_imm_vec4(&mut builder, x, y, z, w);
             pectin_fixture_store_var(&mut builder, var, value, 0xf);

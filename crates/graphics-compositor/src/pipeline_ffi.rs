@@ -48,12 +48,12 @@ impl Pipelines {
         let out = unsafe { self.pipelines.add(index as usize).cast() };
         let start = crate::v3d::monotonic_us();
         // SAFETY: The locked device owns a live GLSL type reference.
-        let mut storage = unsafe { Builder::stage(self.device, false) };
+        let mut storage = unsafe { Builder::stage(false) };
         let vs = storage.shader();
         Builder::new(&mut storage).build_vertex();
         // SAFETY: Vertex emission ended the first borrow. Its shader lives
         // independently of the builder slot reused here.
-        storage = unsafe { Builder::stage(self.device, true) };
+        storage = unsafe { Builder::stage(true) };
         let fs = storage.shader();
         let fragment = Builder::new(&mut storage);
         // SAFETY: ID assignment finished before this lookup began.

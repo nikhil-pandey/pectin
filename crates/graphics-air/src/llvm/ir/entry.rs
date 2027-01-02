@@ -35,11 +35,10 @@ pub(in crate::llvm) struct Entry<'a> {
 
 impl Entry<'_> {
     /// # Safety
-    /// Supply the entry and metadata from one live, immutable module and
-    /// its device. The output records are exclusive through translation.
+    /// Keep the GLSL type table and immutable module alive. The output
+    /// records are exclusive through translation.
     pub(in crate::llvm) unsafe fn emit(
         self,
-        device: Handle,
         name: &CStr,
         info: &mut Info,
         vary: Option<&mut Varyings>,
@@ -62,7 +61,7 @@ impl Entry<'_> {
             (
                 layout,
                 Cache::new(),
-                State::new(device, name, info.stage, workgroup_x),
+                State::new(name, info.stage, workgroup_x),
             )
         };
         let shader = storage.shader();

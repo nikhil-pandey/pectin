@@ -30,7 +30,7 @@ const _: () = {
 // SAFETY: mfv3d_shader_abi.c checks the builder, stage IDs and variable modes.
 // Mesa's GLSL type singleton is opaque. Only its address crosses the boundary.
 unsafe extern "C" {
-    pub(crate) fn mf_nir_options(device: *mut c_void) -> *const c_void;
+    safe static pectin_v3d_nir_options: *const c_void;
     fn nir_builder_init_simple_shader(
         stage: u32,
         options: *const c_void,
@@ -53,21 +53,20 @@ unsafe extern "C" {
     ) -> *mut c_void;
 }
 
+/// V3D 7.1 options shared by the renderer and restored shader templates.
+pub fn compiler_options() -> *const c_void {
+    pectin_v3d_nir_options
+}
+
 impl Builder {
     /// # Safety
-    /// Hold a GLSL type reference and select a valid Mesa stage. The device
-    /// may be null for the shared V3D 7.1 compiler options. Consume the
+    /// Hold a GLSL type reference and select a valid Mesa stage. Consume the
     /// returned shader once after all uses of this builder and its definitions.
-    pub unsafe fn for_stage(device: *mut c_void, stage: u32, name: &CStr) -> Self {
+    pub unsafe fn for_stage(stage: u32, name: &CStr) -> Self {
         // SAFETY: Mesa formats the name synchronously and returns a complete
         // builder whose cursor and implementation point into its new shader.
         unsafe {
-            nir_builder_init_simple_shader(
-                stage,
-                mf_nir_options(device),
-                c"%s".as_ptr(),
-                name.as_ptr(),
-            )
+            nir_builder_init_simple_shader(stage, compiler_options(), c"%s".as_ptr(), name.as_ptr())
         }
     }
 

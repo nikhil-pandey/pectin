@@ -9,7 +9,6 @@ use crate::v3d::{self, ShaderBuilder};
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::mem::offset_of;
-use core::ptr::null_mut;
 
 mod cases;
 mod reference;
@@ -187,15 +186,13 @@ impl Probe {
     fn build(self, reference: bool) -> Ptr {
         let fragment = self.operation != Operation::Vertex;
         // SAFETY: The single-threaded workload owns the singleton reference.
-        // A null device selects the shared V3D compiler options in both paths.
+        // Both paths use the shared V3D compiler options.
         let mut storage = unsafe {
             match (self.operation, reference) {
-                (Operation::Fragment, true) => ShaderBuilder::for_stage(null_mut(), 4, c"mfws_fs"),
-                (Operation::Vertex, true) => ShaderBuilder::for_stage(null_mut(), 0, c"mfws_vs"),
-                (Operation::Vertex | Operation::Fragment, false) => {
-                    Builder::stage(null_mut(), fragment)
-                }
-                _ => ShaderBuilder::for_stage(null_mut(), 4, c"mfws_color"),
+                (Operation::Fragment, true) => ShaderBuilder::for_stage(4, c"mfws_fs"),
+                (Operation::Vertex, true) => ShaderBuilder::for_stage(0, c"mfws_vs"),
+                (Operation::Vertex | Operation::Fragment, false) => Builder::stage(fragment),
+                _ => ShaderBuilder::for_stage(4, c"mfws_color"),
             }
         };
         let root = storage.shader();

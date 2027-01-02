@@ -11,7 +11,6 @@ fn translate(fixture: &Fixture, name: &CStr, error: &mut [u8]) -> (*mut c_void, 
     // The caller releases each returned NIR root after reading it.
     unsafe {
         Stage::translate_module(
-            fixture.device.as_ptr(),
             &fixture.bitcode,
             name,
             false,

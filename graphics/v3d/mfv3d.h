@@ -168,10 +168,6 @@ struct mf_compute_pipeline {
    uint32_t spill_size_per_thread;
 };
 
-/* NIR options the V3D back end expects (same as v3dv). */
-struct nir_shader_compiler_options;
-const struct nir_shader_compiler_options *mf_nir_options(struct mf_device *dev);
-
 /* ------------------------------------------------------------------------ */
 /* Textures / render targets                                                */
 /* ------------------------------------------------------------------------ */

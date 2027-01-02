@@ -64,7 +64,7 @@ pub mod compiler {
     };
     #[cfg(native_mfcs_test)]
     pub use crate::offline_ffi::mfcs;
-    pub use crate::shader::builder::Builder;
+    pub use crate::shader::builder::{Builder, compiler_options};
     pub use crate::shader::ffi::{
         AirCache, ComputeStage, ComputeStorage, Fragment, LenderInputs, RenderStorage,
         VertexOutput, VertexStages, VertexWork, compatible, digest, inputs_equal,

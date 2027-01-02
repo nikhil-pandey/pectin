@@ -36,7 +36,7 @@ fn fragment(compiler: &Compiler<'_>, scale: f32, prepared: &mut usize) -> Bytes 
     // SAFETY: The compiler keeps Mesa types and options alive. Transfer the
     // unique fragment root to Nir before appending the two vec4 variables.
     let mut shader = unsafe {
-        let b = &mut Builder::new(compiler.device().cast(), Stage::Fragment, c"scaled");
+        let b = &mut Builder::new(Stage::Fragment, c"scaled");
         let raw = b.shader();
         let owner = Nir::take(raw).unwrap();
         // VARYING_SLOT_VAR0 and FRAG_RESULT_DATA0 with default interpolation.
@@ -115,7 +115,7 @@ unsafe fn check(compiler: &Compiler<'_>, backend: *mut offline_ffi::Offline) {
 
     // SAFETY: This fresh compute root transfers directly to its sole owner.
     let kernel = unsafe {
-        let builder = Builder::new(compiler.device().cast(), Stage::Compute, c"kernel");
+        let builder = Builder::new(Stage::Compute, c"kernel");
         Nir::take(builder.shader()).unwrap()
     };
     let copy = kernel.duplicate().unwrap();

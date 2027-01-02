@@ -92,7 +92,7 @@ fn check(case: Variation, left: bool, right: bool) -> bool {
     // Both inputs, the accumulator and its use belong to that shader.
     // Only inspect rewritten sources after a successful matching fold.
     unsafe {
-        let b = &mut Builder::new(null_mut(), Stage::Compute, c"byte_dot");
+        let b = &mut Builder::new(Stage::Compute, c"byte_dot");
         let shader = b.shader();
         let x = pectin_fixture_load_local_invocation_index(b);
         let y = pectin_fixture_load_subgroup_invocation(b);
@@ -145,7 +145,7 @@ fn scheduled_shader() -> Raw {
     // SAFETY: All definitions belong to one fresh shader. Its eight-byte
     // input and sixteen-byte output strides match the SSBO alignments.
     unsafe {
-        let b = &mut Builder::new(null_mut(), Stage::Compute, c"signedness");
+        let b = &mut Builder::new(Stage::Compute, c"signedness");
         pectin_fixture_workgroup(b, &[16, 1, 1]);
         let shader = b.shader();
         let index = pectin_fixture_load_local_invocation_index(b);
