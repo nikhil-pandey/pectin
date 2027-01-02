@@ -31,6 +31,7 @@ extern "C" const volatile addon_slot pectin_addon_slot;
 extern "C" uint64_t *volatile pectin_kept_sites;
 
 namespace pectin {
+extern "C" void pectin_rp1_initialize(const uint32_t (*slots)[6]) noexcept;
 extern "C" bool pectin_rtc_register(const mbox::property::Channel *, const uint32_t *charge,
                                     const uint32_t (*slots)[9]) noexcept;
 extern "C" bool pectin_nvram_register(uint32_t count, uint32_t d0, uint32_t d1, uint32_t meta,
@@ -38,7 +39,7 @@ extern "C" bool pectin_nvram_register(uint32_t count, uint32_t d0, uint32_t d1, 
 extern "C" bool pectin_bluetooth_register(const mbox::property::Channel *, uint32_t (*revision)() noexcept,
                                            bool (*ethernet)(uint8_t *) noexcept, const uint32_t (*slots)[16]) noexcept;
 extern "C" bool pectin_fan_init(const fan::Config *, const mbox::property::Channel *, const IoMapping *,
-                                uint64_t (*rp1_base)() noexcept) noexcept;
+                                uint64_t rp1_base) noexcept;
 namespace {
 
 int addon_view(addon_scanout *out) { return display::addon_view(*out); }
@@ -89,7 +90,17 @@ void load_host_kext() {
 void unblock_matching() {
     bootdev::init(); // Firmware supplies the MAC on older Pi 5 and CM5 boards.
     header::prepare();
-    rp1::initialize();
+    static_assert(kHostPageSize == 16384);
+    static_assert(kpi::kSlotMetaClassAlloc == 21 && kpi::kVtableSlotsOSMetaClass == 30);
+    static constexpr uint32_t pci[] = {
+        kpi::kVtableSlotsIOService, kpi::kSlotDtorD1, kpi::kSlotDtorD0, kpi::kSlotGetMetaClass,
+        kpi::kSlotMatchPropertyTableScore, kpi::kSlotMatchPropertyTable,
+    };
+    static_assert([] {
+        for (unsigned i = 1; i < 6; ++i) if (pci[i] >= pci[0]) return false;
+        return true;
+    }());
+    pectin_rp1_initialize(&pci);
     eth::prepare_boot_mac();
     if (!eth::register_timesync_stub())
         klog("[pectin:platform] en0 unavailable for early clock discovery\n");
@@ -145,7 +156,7 @@ void connect_peripherals() {
     display::register_display();
     header::start();
     eth::register_ethernet();
-    pectin_fan_init(&bootdev::cooling(), mbox::board_channel(), mbox::avs_mapping(), rp1::base);
+    pectin_fan_init(&bootdev::cooling(), mbox::board_channel(), mbox::avs_mapping(), rp1::base());
     // Complete the WLAN probe before Bluetooth takes over the shared GPIO words.
     wifi::probe();
     pectin_runtime_enable_bluetooth();

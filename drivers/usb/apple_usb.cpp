@@ -3,7 +3,7 @@
 #include "apple_usb_bridge.hpp"
 #include "../../crates/driver-usb/native/usb.hpp"
 #include "platform.hpp"
-#include "rp1_endpoint.hpp"
+#include "rp1.hpp"
 #include "rp1_msi.hpp"
 #include "boot_device.hpp"
 
@@ -40,7 +40,7 @@ bool bring_up() {
     xhci::host::Tuning tuning[kFunctions]{};
     const auto mask = bootdev::usb_interrupts(tuning);
     if (!mask) return false;
-    const auto base = rp1::acquire().base;
+    const auto base = pectin_rp1_acquire_base();
     if (!base || !rp1::msi::prepare(base)) return false;
     for (unsigned i = 0; i < kFunctions; ++i) {
         if (!(mask & (1u << i))) continue;

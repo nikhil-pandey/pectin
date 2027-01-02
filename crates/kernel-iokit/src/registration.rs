@@ -84,6 +84,25 @@ pub unsafe fn with_module<T>(name: &CStr, register: impl FnOnce() -> T) -> T {
     }
 }
 
+/// The RP1 endpoint requires a load handle and a successful post-load.
+///
+/// # Safety
+/// Supply a valid module name, register only on the startup thread and
+/// return synchronously without unwinding.
+#[cfg(feature = "registration")]
+pub unsafe fn with_required_module(name: &CStr, register: impl FnOnce() -> bool) -> bool {
+    // SAFETY: Pair each load with post on the same thread, including
+    // when class construction fails. Null means begin released its lock.
+    unsafe {
+        let handle = begin(name.as_ptr());
+        if handle.is_null() {
+            return false;
+        }
+        let ready = register();
+        end(handle) == 0 && ready
+    }
+}
+
 #[cfg(all(feature = "native", target_os = "none"))]
 // SAFETY: Native callers supply a valid name and pair a successful load
 // with post on the same thread.

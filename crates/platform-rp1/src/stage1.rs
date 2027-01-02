@@ -27,7 +27,7 @@ mod entry {
 
     impl Pcie2 {
         fn register(offset: u32) -> *mut u32 {
-            core::ptr::without_provenance_mut(0x10_0012_0000 + offset as usize)
+            core::ptr::without_provenance_mut(endpoint::PCIE2_BASE as usize + offset as usize)
         }
     }
 

@@ -57,6 +57,7 @@ rust_library(
         "//crates/driver-nvram:__pkg__",
         "//crates/driver-rtc:__pkg__",
         "//crates/driver-wifi:__pkg__",
+        "//crates/platform-rp1:__pkg__",
     ],
     deps = ["//crates/kernel-io-pages"],
 )

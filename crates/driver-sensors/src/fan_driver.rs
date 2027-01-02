@@ -261,15 +261,15 @@ unsafe extern "C" fn worker(arg: *mut c_void) {
 
 /// # Safety
 /// Call once during board discovery, before service publication. Keep the
-/// configuration, mailbox, AVS mapping and RP1 base reader valid for
-/// boot. Supply RP1's enumerated BAR or zero. Native calls must not unwind.
+/// configuration, mailbox and AVS mapping valid for boot. Supply RP1's
+/// enumerated BAR or zero. Native calls must not unwind.
 // SAFETY: root_search.cpp starts this after boot device, mailbox and RP1 setup.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_fan_init(
     config: &'static Config,
     mailbox: &'static Channel,
     avs: &'static Mapping,
-    rp1_base: extern "C" fn() -> u64,
+    rp1_base: u64,
 ) -> bool {
     let mut mode = 3_u32;
     // SAFETY: The key is static and the output is a private four-byte word.
@@ -303,7 +303,7 @@ pub unsafe extern "C" fn pectin_fan_init(
             // SAFETY: One lock allocation at startup. It lives for boot.
             fan.lock = unsafe { kpi_IOLockAlloc() };
             Board {
-                base: rp1_base(),
+                base: rp1_base,
                 page_mask: 16383,
                 has_lock: !fan.lock.is_null(),
             }

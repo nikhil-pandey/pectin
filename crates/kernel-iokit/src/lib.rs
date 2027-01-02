@@ -30,6 +30,8 @@ pub use lifetime_mutex::{LifetimeMutex, LockGuard};
 pub use mmio::Mapping;
 #[cfg(all(target_os = "none", any(feature = "native", feature = "registration")))]
 pub use registration::log_words;
+#[cfg(feature = "registration")]
+pub use registration::with_required_module;
 #[cfg(any(feature = "registration", all(feature = "native", target_os = "none")))]
 pub use registration::{log_word, with_module};
 pub use segment::physical_segment;

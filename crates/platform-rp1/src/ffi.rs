@@ -1,15 +1,13 @@
 //! Synchronous C++ interfaces in native/registers.hpp and native/firmware.hpp.
 #![allow(
     unsafe_code,
-    reason = "C linkage, MMIO and relay callbacks, and borrowed FDT properties"
+    reason = "C linkage, PCIe1 callbacks, and borrowed FDT properties"
 )]
 
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
-use pectin_kernel_io_pages::IoPages;
 use pectin_platform_firmware::{Tree, usb::Tuning};
 
-use crate::endpoint::{self, Endpoint};
 use crate::firmware::{self, BoardSettings};
 use crate::msi;
 use crate::pcie::{self, Registers};
@@ -56,80 +54,12 @@ pub unsafe extern "C" fn pectin_rp1_inbound(host: &Callbacks) {
 }
 
 /// # Safety
-/// Supply a live PCIe2 bank including both configuration selectors and the
-/// data window under exclusive configuration access. Callbacks must not throw.
-// SAFETY: rp1_endpoint.hpp checks the by-value result layout.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_discover(host: &Callbacks) -> Endpoint {
-    endpoint::discover(host).unwrap_or_default()
-}
-
-/// # Safety
 /// Supply live synchronous, non-throwing callbacks covering both BAR7 pairs
 /// with exclusive access during configuration.
 // SAFETY: NVMe supplies the PCIe1 register bank for the duration of setup_msix.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rp1_map_message_window(host: &Callbacks, mip: u64) -> bool {
     msi::map_nvme_message_window(host, mip)
-}
-
-type MsiBanks = msi::Banks<Callbacks>;
-
-const _: () = {
-    assert!(size_of::<MsiBanks>() == 72 && align_of::<MsiBanks>() == 8);
-    assert!(offset_of!(MsiBanks, table) == 0 && offset_of!(MsiBanks, bridge) == 24);
-    assert!(offset_of!(MsiBanks, mip) == 48);
-};
-
-/// # Safety
-/// Lend the exclusive, initially zeroed state under the configuration lock.
-/// Supply distinct MMIO contexts with immutable, non-throwing callbacks. The
-/// mapper must consume each range synchronously and make that bank accessible
-/// on success. Keep the table, bridge and MIP mappings live across calls.
-// SAFETY: rp1.cpp owns the lock, state and the exact banks the mapper initializes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_prepare(
-    state: &mut msi::State,
-    host: &Callbacks,
-    banks: &MsiBanks,
-    host_base: u64,
-    base: u64,
-    last_source: u32,
-    page_mask: u64,
-    map: unsafe extern "C" fn(*mut c_void, &IoPages, usize) -> bool,
-) -> bool {
-    let setup = msi::Setup {
-        host_base,
-        base,
-        last_source,
-        page_mask,
-    };
-    state.prepare(host, banks, setup, |bank, pages, size| {
-        // SAFETY: The bank context is the caller's live MmioRegion. The
-        // mapper borrows the matching range only until it returns.
-        unsafe { map(bank.context, pages, size) }
-    })
-}
-
-/// # Safety
-/// Hold the configuration lock and lend the same exclusive state and banks
-/// as in prepare. Supply synchronous, non-throwing register and relay callbacks
-/// that cannot reenter configuration or access the borrowed state.
-// SAFETY: rp1.cpp keeps all three banks live and passes a scalar EL2 relay.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_route(
-    state: &mut msi::State,
-    banks: &MsiBanks,
-    line: u32,
-    vector: u32,
-    level: bool,
-    lines: u32,
-    relay: unsafe extern "C" fn(u32, bool) -> bool,
-) -> bool {
-    state.route(banks, line, vector, level, lines, |vector, enabled| {
-        // SAFETY: The relay takes a validated vector and a boolean by value.
-        unsafe { relay(vector, enabled) }
-    })
 }
 
 const _: () = {

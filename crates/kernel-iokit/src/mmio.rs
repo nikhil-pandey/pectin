@@ -20,6 +20,12 @@ const _: () = {
 };
 
 impl Mapping {
+    /// Unmapped storage for boot-lifetime device banks.
+    pub const EMPTY: Self = Self {
+        base: core::ptr::null_mut(),
+        bytes: 0,
+    };
+
     /// Map the complete 16 KiB pages covering a register window. Never
     /// replace a previous mapping if the page request or callback fails.
     pub fn map(

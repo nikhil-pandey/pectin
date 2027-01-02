@@ -12,7 +12,19 @@ use pectin_platform_pcie as pcie;
 #[cfg(test)]
 mod boot;
 mod console;
+#[cfg(target_os = "none")]
+mod controller;
+#[cfg_attr(
+    not(target_os = "none"),
+    allow(dead_code, reason = "Only the driver configures PCIe2 and MSI-X")
+)]
 mod endpoint;
 mod ffi;
 mod firmware;
+#[cfg_attr(
+    not(target_os = "none"),
+    allow(dead_code, reason = "Only the driver configures PCIe2 and MSI-X")
+)]
 mod msi;
+#[cfg(target_os = "none")]
+mod service;

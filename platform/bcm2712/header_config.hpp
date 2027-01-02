@@ -30,6 +30,7 @@ constexpr unsigned source(unsigned vector) {
     return vector == 0 ? 0 : vector == 1 ? 25 : vector == kI2cVector ? 8 : vector == kSpiVector ? 19 : 40 + vector;
 }
 static_assert(source(kI2cVector) == 8 && source(kSpiVector) == 19);
+static_assert(source(5) == 45, "last MSI-X source in platform-rp1");
 
 inline Config discover(firmware::Tree t, Target *targets) {
     Config config{};

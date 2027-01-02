@@ -10,6 +10,7 @@ exports_files(
 )
 
 RP1_SRCS = [
+    "src/controller.rs",
     "src/console.rs",
     "src/endpoint.rs",
     "src/ffi.rs",
@@ -17,6 +18,7 @@ RP1_SRCS = [
     "src/firmware/header.rs",
     "src/lib.rs",
     "src/msi.rs",
+    "src/service.rs",
 ]
 
 RP1_DEPS = [
@@ -31,7 +33,10 @@ rust_static_library(
     crate_name = "pectin_platform_rp1",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = RP1_DEPS,
+    deps = RP1_DEPS + select({
+        "@platforms//os:none": ["//crates/kernel-iokit:registration"],
+        "//conditions:default": [],
+    }),
 )
 
 # No driver objects, KPI imports or post-MMU services enter the boot image.

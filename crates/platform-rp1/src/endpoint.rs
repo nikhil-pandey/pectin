@@ -17,15 +17,16 @@ const BAR_ADDRESS: u32 = !15;
 const MSIX_ENABLED: u32 = 1 << 31;
 
 pub const TABLE_OFFSET: u32 = 0x410000;
+pub const PCIE2_BASE: u64 = 0x10_0012_0000;
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Endpoint {
     pub(crate) base: u64,
-    id: u32,
-    class_revision: u32,
-    subsystem: u32,
-    link: u16,
+    pub(crate) id: u32,
+    pub(crate) class_revision: u32,
+    pub(crate) subsystem: u32,
+    pub(crate) link: u16,
 }
 
 const _: () = {

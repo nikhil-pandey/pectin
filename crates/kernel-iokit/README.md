@@ -67,6 +67,9 @@ all 32 table words and both published pointers.
 [Registration](src/registration.rs) holds the optional OSKext recursive lock across a successful
 OSMetaClass pre-load and its matching post-load. Acquiring the OSKext lock first follows the kernel's
 lock order during concurrent driver registration. A failed pre-load releases it immediately.
+The [RP1 service](../platform-rp1/src/service.rs) requires a successful pre-load before constructing its
+class and checks the post-load result. The [Ethernet service](../driver-ethernet/src/registry.rs) still
+attempts class construction when no load handle is available.
 
 The freestanding ARM64 driver keeps the two native registration entry names and the Darwin logging
 trampoline. The logger places all variadic words on the aligned stack before calling IOLog. The

@@ -31,6 +31,10 @@ fn config(line: u32) -> u32 {
     8 + 4 * line
 }
 
+pub fn acknowledge(bridge: &impl Registers, line: u32) {
+    bridge.write(SET + config(line), 1 << 2);
+}
+
 fn message_window(mip: u64) -> Window {
     Window {
         bar: 7,
@@ -76,8 +80,7 @@ pub fn map_nvme_message_window(host: &impl Registers, mip: u64) -> bool {
     host.read(remap) & !0xfff == MIP1_BASE as u32 && host.read(remap) & 1 != 0
 }
 
-// The native endpoint owns this zero-initialized storage. Only setup and
-// routing borrow it, both under the same PCIe configuration lock.
+// Only setup and routing borrow this under the PCIe configuration lock.
 #[repr(C)]
 pub struct State {
     active: u64,
@@ -127,7 +130,7 @@ impl Setup {
         let (cap, entries) = endpoint.msix(self.last_source, VECTOR_COUNT)?;
         let table = self.base.wrapping_add(u64::from(TABLE_OFFSET));
         let bridge = self.base.wrapping_add(0x108000);
-        // Keep earlier mappings if a later bank fails. The native mapper
+        // Keep earlier mappings if a later bank fails. The mapper
         // rejects an empty range only when it reaches that bank.
         if !map_region(&banks.table, table, BANK_SIZE)
             || !map_region(&banks.bridge, bridge, BANK_SIZE)
@@ -154,6 +157,12 @@ impl Setup {
 }
 
 impl State {
+    pub const EMPTY: Self = Self {
+        active: 0,
+        window: 0,
+        count: 0,
+    };
+
     pub fn prepare<R: Registers>(
         &mut self,
         host: &R,

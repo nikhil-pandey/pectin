@@ -12,3 +12,6 @@ crate-type = ["staticlib"]
 pectin-kernel-io-pages = { path = "../kernel-io-pages" }
 pectin-platform-firmware = { path = "../platform-firmware" }
 pectin-platform-pcie = { path = "../platform-pcie" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }

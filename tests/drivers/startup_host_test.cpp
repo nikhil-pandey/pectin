@@ -88,7 +88,7 @@ void bootdev::init() noexcept { record("tree"); }
 void header::prepare() noexcept { record("console"); }
 void header::start() noexcept { record("pins"); }
 void eth::prepare_boot_mac() noexcept { record("mac"); }
-void rp1::initialize() noexcept { record("rp1"); }
+extern "C" void pectin_rp1_initialize(const uint32_t (*)[6]) noexcept { record("rp1"); }
 bool eth::register_timesync_stub() noexcept { return record("sync"); }
 const keystore::BoardKeys &keystore::init() noexcept {
     static const keystore::BoardKeys k{};
@@ -144,9 +144,9 @@ const fan::Config &bootdev::cooling() noexcept {
 }
 const mbox::property::Channel *mbox::board_channel() noexcept { return nullptr; }
 const IoMapping *mbox::avs_mapping() noexcept { return nullptr; }
-uint64_t rp1::base() noexcept { return 0; }
+extern "C" uint64_t pectin_rp1_base() noexcept { return 0; }
 extern "C" bool pectin_fan_init(const fan::Config *, const mbox::property::Channel *, const IoMapping *,
-                                uint64_t (*)() noexcept) noexcept {
+                                uint64_t) noexcept {
     return record("fan");
 }
 void wifi::probe() noexcept { record("wifi"); }
