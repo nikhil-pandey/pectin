@@ -3,7 +3,7 @@
 //! See third_party/licenses/mesa.txt.
 use super::super::layout::binary16;
 
-// SAFETY: job_packets.c exposes Mesa's inline reference directly. It
+// SAFETY: job_packets.h exposes Mesa's inline reference directly. It
 // reads three floats synchronously and retains no pointer.
 unsafe extern "C" {
     safe static pectin_mesa_rgb9e5: extern "C" fn(&[f32; 3]) -> u32;

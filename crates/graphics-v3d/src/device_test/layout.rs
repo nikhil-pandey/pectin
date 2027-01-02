@@ -12,11 +12,11 @@ use core::mem::MaybeUninit;
 use pectin_graphics_layout::image::{self, Miptree};
 use pectin_graphics_layout::transfer::{Surface, miptree_surface, raster_surface, uif_surface};
 
-// SAFETY: job_packets.c calls Mesa's inline helpers with the five supported
+// SAFETY: job_packets.h exposes Mesa's inline helpers for the five supported
 // bytes-per-element values from the table below.
 unsafe extern "C" {
-    safe fn pectin_mesa_utile_width(cpp: i32) -> u32;
-    safe fn pectin_mesa_utile_height(cpp: i32) -> u32;
+    safe static pectin_mesa_utile_width: extern "C" fn(i32) -> u32;
+    safe static pectin_mesa_utile_height: extern "C" fn(i32) -> u32;
 }
 
 // Use the signed exponent and round the significand by adding just below

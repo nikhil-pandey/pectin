@@ -21,7 +21,7 @@ native layouts and Mesa parameter IDs at compile time.
 ## Device and frame counters
 
 The [device workload](src/device_test.rs) in `//crates/graphics-v3d:device_test` runs the pinned
-[Mesa probe](../../tests/graphics/job_packets.c) against the offline registers. Four threads each issue
+[Mesa probe](../../tests/graphics/BUILD.bazel) against the offline registers. Four threads each issue
 256 probes for V3D 4.2. The workload checks compiler rejection and [cache teardown](src/device_test/compiler.rs),
 then verifies V3D 7.1 revisions 7 through 10, mapping requests and the legacy allocator. Copied tables use Rust
 callbacks for allocation, release and parameter queries. The native Mesa ioctl callback remains in the probe.
@@ -40,7 +40,7 @@ from the [original comparison](https://github.com/nikhil-pandey/pectin/blob/8d8e
 It builds the expected bytes directly from the
 [original format and blend mappings](https://github.com/nikhil-pandey/pectin/blob/8d8e538c/graphics/v3d/mfv3d_shader.c)
 and checks the RGB10A2 clamp mask separately. The disk cache hashes all 296 bytes, including padding.
-The [native checks](../../tests/graphics/job_packets.c) verify the field offsets against Mesa 26.3.2
+The [native checks](../../tests/graphics/job_packets.h) verify the field offsets against Mesa 26.3.2
 and the [shader adapter](native/mfv3d_shader_abi.c) checks the format IDs against Mesa's generated enums.
 
 ## Compute dispatch
@@ -54,19 +54,25 @@ buffer order, synchronization masks and byte totals. Dispatches follow the devic
 
 The [expected texture and sampler records](src/device_test/compute_packets.rs) follow Mesa 26.3.2
 `src/broadcom/cle/v3d_packet.xml` and `src/broadcom/vulkan/v3dvx_device.c`.
-The [native adapter](../../tests/graphics/job_packets.c) checks their layouts and calls the generated
-V3D 7.1 packers. The reference also uses Mesa's workgroup selection and the existing UIF padding query.
+The [host declarations](../../tests/graphics/job_packets.h) check their layouts and publish the addresses of
+the generated V3D 7.1 packers. The reference also uses Mesa's workgroup selection and the existing UIF padding query.
 See the [Mesa license](../../third_party/licenses/mesa.txt).
 
 ## Mesa packet bindings
 
 The [build tool](test_support/packet_bindings.rs) reads the V3D 7.1 packer header generated from Mesa 26.3.2
 `src/broadcom/cle/v3d_packet.xml`. Bazel builds `//crates/graphics-v3d:mesa_packets` from `@mesa//:job_packets`
-for the comparison workloads. It generates [Rust packet records](src/device_test/packets.rs) and the
-[native adapter's](../../tests/graphics/job_packets.c) calls to Mesa's actual packers. Both languages check
-the size, alignment and field offsets of every record. Packet defaults retain the native opcodes and sub-IDs.
-The comparison supplies resolved GPU addresses and checks buffer residency separately. The generated files
-stay in Bazel's output tree. See the [Mesa license](../../third_party/licenses/mesa.txt).
+for the comparison workloads. The generated [Rust records](src/device_test/packets.rs) call the packers
+directly. The [host declarations](../../tests/graphics/job_packets.h) expose the addresses of the original
+inline functions when compiling Mesa's `src/broadcom/common/v3d_device_info.c`. Both languages check the size,
+alignment and field offsets of every record. Packet defaults retain the native opcodes and sub-IDs.
+The comparison supplies resolved GPU addresses and checks buffer residency separately.
+
+The [test build](../../third_party/mesa/mesa.BUILD.bazel) extracts Mesa 26.3.2's integer and fixed-point
+packers from `src/util/bitpack_helpers.h` with their dependencies in `src/util/macros.h` and `src/util/u_math.h`.
+It preserves each source notice. Rust also checks the fixture's exact LOD increments, zero bias and viewport
+range before invoking the packers. The generated files stay in Bazel's output tree.
+See the [Mesa license](../../third_party/licenses/mesa.txt).
 
 ## Draw commands
 

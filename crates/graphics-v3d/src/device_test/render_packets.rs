@@ -6,11 +6,12 @@ use crate::job::Surface;
 use crate::job_ffi::render::tests::expected_grid;
 use crate::mesa_packets::*;
 
-// SAFETY: job_packets.c wraps Mesa's scalar inline helpers for tile
-// sizes 8 through 64 and internal BPP classes 0, 1 and 2.
+// SAFETY: job_packets.h exposes the exact Mesa functions. Every call
+// uses a tile width from 8 through 64 and an internal BPP class in 0..=2.
 unsafe extern "C" {
-    safe fn pectin_mesa_log2_tile_size(size: u32) -> u32;
-    safe fn pectin_mesa_rt_stride(tile_width: u32, class: u32) -> u32;
+    safe static pectin_mesa_log2_tile_size: extern "C" fn(u32) -> u8;
+    safe static pectin_mesa_bpp_words: extern "C" fn(u32) -> u32;
+    safe static pectin_mesa_row_stride: extern "C" fn(u32, u32) -> u32;
 }
 
 impl Reference {
@@ -27,8 +28,8 @@ impl Reference {
             &TileBinningModeCfg {
                 width_in_pixels: job.width,
                 height_in_pixels: job.height,
-                log2_tile_width: pectin_mesa_log2_tile_size(job.tile_w),
-                log2_tile_height: pectin_mesa_log2_tile_size(job.tile_h),
+                log2_tile_width: pectin_mesa_log2_tile_size(job.tile_w).into(),
+                log2_tile_height: pectin_mesa_log2_tile_size(job.tile_h).into(),
                 ..TileBinningModeCfg::default()
             }
             .pack(),
@@ -59,8 +60,8 @@ impl Reference {
                 image_height_pixels: job.height,
                 number_of_render_targets: targets,
                 multisample_mode_4x: job.msaa,
-                log2_tile_width: pectin_mesa_log2_tile_size(job.tile_w),
-                log2_tile_height: pectin_mesa_log2_tile_size(job.tile_h),
+                log2_tile_width: pectin_mesa_log2_tile_size(job.tile_w).into(),
+                log2_tile_height: pectin_mesa_log2_tile_size(job.tile_h).into(),
                 ..TileRenderingModeCfgCommon::default()
             }
             .pack(),
@@ -88,7 +89,7 @@ impl Reference {
             };
             let class = clear::class(format);
             let [lo, mid, hi, top] = clear::clear(format, color);
-            let stride = pectin_mesa_rt_stride(job.tile_w, class);
+            let stride = pectin_mesa_row_stride(job.tile_w, pectin_mesa_bpp_words(class));
             self.rcl.write(
                 &TileRenderingModeCfgRenderTargetPart1 {
                     clear_color_low_bits: lo,

@@ -12,7 +12,7 @@ fn target(format: u32, mut factor: u8) -> u8 {
         .unwrap_or(255)
 }
 
-// tests/graphics/job_packets.c checks these pipe_blendfactor values and
+// tests/graphics/job_packets.h checks these pipe_blendfactor values and
 // the operation order against the same pinned Mesa headers as the driver.
 fn shader(c: Color) -> Blend {
     fn factor(f: u8) -> u8 {

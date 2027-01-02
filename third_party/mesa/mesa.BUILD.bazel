@@ -33,7 +33,9 @@ genrule(
     """,
 )
 
-# Probe the real Mesa identity path without the rest of the compiler.
+# Compile the real Mesa identity path with the host packet declarations.
+exports_files(["src/broadcom/common/v3d_device_info.c"])
+
 cc_library(
     name = "device_probe",
     testonly = True,
@@ -43,7 +45,6 @@ cc_library(
         ":job_sizing",
     ],
     strip_include_prefix = "src/broadcom",
-    textual_hdrs = ["src/broadcom/common/v3d_device_info.c"],
     visibility = ["//visibility:public"],
 )
 
@@ -156,6 +157,29 @@ genrule(
     """,
 )
 
+# Keep the packers' real integer assertions and fixed-point rounding with
+# their notices. Only the build-time inline and unused annotations change.
+genrule(
+    name = "packet_helpers",
+    testonly = True,
+    srcs = [
+        "src/util/bitpack_helpers.h",
+        "src/util/macros.h",
+        "src/util/u_math.h",
+    ],
+    outs = ["mesa_bitpack.h"],
+    cmd = r"""
+        sed -n '1,/^ \*\//p;
+                /^#define BITFIELD64_BIT(/,/^u_uintN_max(/p;
+                /^u_uintN_max(/,/^}/ { /^u_uintN_max(/!p; }' $(location src/util/macros.h) > $@
+        sed -n '1,/^ \**\//p; /^union fi {/,/^};/p; /^fui( float f )/,/^}/p' $(location src/util/u_math.h) |
+            sed 's/^fui(/static inline unsigned fui(/' >> $@
+        sed -n -E '1,/^ \*\//p; /^#define util_bitpack_validate_value\(x\)$$/p;
+                   /^util_bitpack_[us](int|fixed)\(/,/^}/p' $(location src/util/bitpack_helpers.h) |
+            sed 's/^util_bitpack_/static inline uint64_t util_bitpack_/; s/UNUSED //; s/ASSERTED //' >> $@
+    """,
+)
+
 cc_library(
     name = "job_headers",
     testonly = True,
@@ -164,6 +188,7 @@ cc_library(
         "src/broadcom/common/v3d_macros.h",
         ":job_declarations",
         ":job_packets",
+        ":packet_helpers",
         ":rgb9e5_header",
     ],
     includes = [".", "src"],

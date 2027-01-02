@@ -20,7 +20,7 @@ mod binning;
 mod records;
 
 // Build independent Mesa records for the production metadata reader.
-// job_packets.c checks the stage suffixes and the clipper granularity.
+// job_packets.h checks the stage suffixes and the clipper granularity.
 #[repr(C)]
 struct Vertex {
     base: ProgramData,

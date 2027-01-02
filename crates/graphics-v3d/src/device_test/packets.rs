@@ -8,6 +8,25 @@
     reason = "Mesa also emits the unused no-guardband clipper variant"
 )]
 
+// The original fixture restricted the generated fixed-point fields more
+// narrowly than Mesa. Verify those restrictions before packing each record.
+macro_rules! check_fixed_point {
+    (SAMPLER_STATE, $input:expr) => {
+        for level in [$input.min_level_of_detail, $input.max_level_of_detail] {
+            let scaled = level * 256.0;
+            assert!((0.0..=4095.0).contains(&scaled));
+            assert_eq!(scaled, (scaled as u32) as f32);
+        }
+        assert_eq!($input.fixed_bias, 0.0);
+    };
+    (VIEWPORT_OFFSET, $input:expr) => {
+        for fine in [$input.fine_x, $input.fine_y] {
+            assert!((0.0..=4194303.0).contains(&(fine * 256.0)));
+        }
+    };
+    ($packet:ident, $input:expr) => {};
+}
+
 macro_rules! packet {
     ($name:ident, $native:ident, $len:literal, $size:literal, $align:literal;
       $($field:ident: $ty:ty = $default:expr, $offset:literal;)+) => {
@@ -30,16 +49,21 @@ macro_rules! packet {
 
         impl $name {
             pub(crate) fn pack(&self) -> [u8; $len] {
-                // SAFETY: job_packets.c checks every field offset and packet
+                check_fixed_point!($native, self);
+                // SAFETY: job_packets.h checks every field offset and packet
                 // length against the same generated Mesa header.
                 unsafe extern "C" {
                     #[link_name = concat!("pectin_mesa_", stringify!($native))]
-                    fn pack(out: &mut [u8; $len], input: &$name);
+                    safe static PACK: unsafe extern "C" fn(
+                        *mut core::ffi::c_void, &mut [u8; $len], &$name,
+                    );
                 }
                 let mut out = [0; $len];
                 // SAFETY: The destination is exclusive, disjoint from the
                 // input and exactly the size of the native packed record.
-                unsafe { pack(&mut out, self) };
+                // Addresses are resolved and the build disables relocations,
+                // so the generated packer never dereferences user data.
+                unsafe { PACK(core::ptr::null_mut(), &mut out, self) };
                 out
             }
         }
