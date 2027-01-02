@@ -1877,6 +1877,24 @@ rp_air_stage(const struct rp_translate_context *ctx, bool fragment)
 
 static const struct pectin_creation_ops rp_creation_ops;
 
+#ifdef PECTIN_COMPILER_COMPARISON
+/* The standalone capture owner borrows the live compiler's tables. Only
+ * this adapter reads g_ok and the Mesa blob backing the registry key. */
+const struct pectin_creation_ops *
+pectin_mfcs_creation(bool *ready)
+{
+   if (ready)
+      *ready = g_ok;
+   return &rp_creation_ops;
+}
+
+bool
+pectin_mfcs_shared(const struct mfrp_pipeline *p)
+{
+   return p->share_key.b != NULL;
+}
+#endif
+
 struct mfrp_pipeline *
 mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
 {

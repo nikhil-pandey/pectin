@@ -130,6 +130,9 @@ The standalone [compute and render workload](src/mfcs_test.rs) uses `:mfcs_test`
 with the [remaining native cases](../../tests/graphics/test_mfcs.c), the [compiler adapter](native/compiler_abi.c),
 the [packet decoder](../graphics-v3d/src/decoder.rs) and the same renderer libraries as the other
 compiler fixtures. The [device](../../graphics/metal/device.m) reads the aggregate properties and layouts.
+The [capture pipeline owner](src/mfcs_test/render.rs) uses the shared Rust creation and release functions
+directly. Native code supplies the live compiler operations and reads the pipeline's registry key before
+release.
 The [threadgroup workload](src/mfcs_test/threadgroup.rs) reads the advertised thread count and argument
 sizes directly and checks all four dispatches at the dynamic memory limits. The
 [tile workload](src/mfcs_test/tile.rs) checks render target zero for the 13 QuartzCore kernels and compares

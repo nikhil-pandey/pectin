@@ -5,6 +5,8 @@
 pub(crate) mod parity;
 
 mod lifetime;
+#[cfg(native_mfcs_test)]
+pub(crate) use lifetime::{capture_close, capture_create};
 mod translation;
 pub(crate) mod variants;
 

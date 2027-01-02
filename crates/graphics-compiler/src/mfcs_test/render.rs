@@ -2,15 +2,12 @@
 use super::{Error, Ptr, Run, message, read};
 use crate::pass::{Texture, creation::Descriptor as Pass};
 use crate::pass_ffi::DrawState;
-use crate::render_ffi::Descriptor;
+use crate::render_ffi::{Descriptor, capture_close, capture_create};
 use core::ffi::c_int;
 use core::ptr::NonNull;
 
-// SAFETY: The native pipeline copies the AIR descriptors at creation.
-// A successful begin owns one pass until aborted or consumed by end.
+// SAFETY: A successful begin owns one pass until aborted or consumed by end.
 unsafe extern "C" {
-    fn mfrp_pipeline_create(desc: &Descriptor, error: *mut u8, capacity: usize) -> Ptr;
-    fn mfrp_pipeline_destroy(pipeline: Ptr);
     fn mfrp_pass_begin(desc: &Pass, error: *mut u8, capacity: usize) -> Ptr;
     fn mfrp_pass_abort(pass: Ptr);
     fn mfrp_pass_end(pass: Ptr, gpu_us: &mut u64, error: *mut u8, capacity: usize) -> c_int;
@@ -23,7 +20,7 @@ impl Pipeline {
     /// Retain the descriptor's stage names, AIR and constants during creation.
     pub(super) unsafe fn create(desc: &Descriptor, error: &mut Error) -> Option<Self> {
         // SAFETY: All descriptor inputs remain stationary for translation.
-        let ptr = unsafe { mfrp_pipeline_create(desc, error.as_mut_ptr(), error.len()) };
+        let ptr = unsafe { capture_create(desc, error) };
         NonNull::new(ptr).map(Self)
     }
 
@@ -35,7 +32,7 @@ impl Pipeline {
 impl Drop for Pipeline {
     fn drop(&mut self) {
         // SAFETY: Each successful creation has one owner through the last draw.
-        unsafe { mfrp_pipeline_destroy(self.raw()) }
+        unsafe { capture_close(self.raw()) }
     }
 }
 

@@ -494,6 +494,46 @@ impl Creation {
     }
 }
 
+// SAFETY: The C adapter owns the immutable operations, compiler-ready
+// flag and pipeline share key. The main thread initializes the device
+// before creating pipelines and retains a creator reference during close.
+#[cfg(native_mfcs_test)]
+unsafe extern "C" {
+    fn pectin_mfcs_creation(ready: *mut bool) -> &'static Creation;
+    fn pectin_mfcs_shared(pipeline: Pipeline) -> bool;
+}
+
+#[cfg(native_mfcs_test)]
+/// # Safety
+/// Retain all AIR, names and selected constants until creation returns.
+pub(crate) unsafe fn capture_create(descriptor: &Descriptor, error: &mut [u8; 512]) -> Pipeline {
+    let mut ready = false;
+    // SAFETY: The writable slot and diagnostic are disjoint. The compiler
+    // and its table live until exit. The caller retains the entire input.
+    unsafe {
+        let ops = pectin_mfcs_creation(&raw mut ready);
+        create(
+            ready,
+            descriptor,
+            error.as_mut_ptr().cast(),
+            error.len(),
+            ops,
+        )
+    }
+}
+
+#[cfg(native_mfcs_test)]
+/// # Safety
+/// Release a single reference returned by capture_create outside locks.
+pub(crate) unsafe fn capture_close(pipeline: Pipeline) {
+    // SAFETY: The native key is read before consuming the reference and
+    // the creation table supplies the matching lifetime operations.
+    unsafe {
+        let ops = pectin_mfcs_creation(core::ptr::null_mut());
+        close(ops.lifetime, pipeline, pectin_mfcs_shared(pipeline));
+    }
+}
+
 /// # Safety
 /// When ready, retain the immutable descriptor, stage names, bitcode and
 /// selected constant rows through creation. Lend a separate diagnostic span
@@ -503,6 +543,21 @@ impl Creation {
 // SAFETY: Sole production creation entry in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_create(
+    ready: bool,
+    descriptor: *const Descriptor,
+    error: *mut c_char,
+    size: usize,
+    ops: &Creation,
+) -> Pipeline {
+    // SAFETY: Forward the same descriptor, native state and error span.
+    unsafe { create(ready, descriptor, error, size, ops) }
+}
+
+/// # Safety
+/// The descriptor and all selected fields must stay live during creation.
+/// The native operations must use this initialized device and the error
+/// span must have a writable first byte even at a zero formatting limit.
+unsafe fn create(
     ready: bool,
     mut descriptor: *const Descriptor,
     error: *mut c_char,
@@ -618,6 +673,14 @@ unsafe extern "C" fn pectin_render_create(
 // SAFETY: Sole production pipeline release entry in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_pipeline_release(ops: &Ops, pipeline: Pipeline, shared: bool) {
+    // SAFETY: Forward one live creator reference and its sharing state.
+    unsafe { close(ops, pipeline, shared) }
+}
+
+/// # Safety
+/// Release one creator reference with no native locks held. The pipeline
+/// must belong to this registry and shared must reflect its native key.
+unsafe fn close(ops: &Ops, pipeline: Pipeline, shared: bool) {
     let registry = shared.then(|| {
         // SAFETY: Prevent a new match until the last creator unlinks.
         unsafe { (ops.lock_registry)() }
