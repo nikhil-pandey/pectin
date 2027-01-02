@@ -3,8 +3,8 @@ use super::{Counts, Ptr, VariantKey, format};
 use crate::sampling_nir::Def;
 use crate::sampling_nir::fixture::workgroup::{Scenario, pectin_fixture_load_ubo};
 use crate::sampling_nir::fixture::{
-    Fixture, pectin_fixture_imageblock_store, pectin_fixture_local_index,
-    pectin_texture_fixture_source, pectin_texture_fixture_tex,
+    Fixture, pectin_fixture_imageblock_store, pectin_texture_fixture_source,
+    pectin_texture_fixture_tex,
 };
 
 // SAFETY: These are inline Mesa operations from compiler_abi.c. The
@@ -115,7 +115,7 @@ impl Counts {
                                 // The offset is less than its power-of-two
                                 // alignment and mask selects live components.
                                 unsafe {
-                                    let p = pectin_fixture_local_index(b);
+                                    let p = fixture.alu().local_index();
                                     let v = pectin_variant_read(
                                         b, count, bits, p, base, alignment, offset,
                                     );

@@ -2,6 +2,9 @@
 //! coarsening. Independently inspect the first merge phi in escaping cases.
 use super::{Alu, Def, OfflineDevice, Ptr};
 use crate::coarsen_ffi::passes::workload::hoist;
+use crate::sampling_nir::imageblock::{
+    Jump, nir_pop_if, nir_pop_loop, nir_push_loop, pectin_ib_jump,
+};
 use crate::sampling_nir::{Pred, fixture::*};
 
 // SAFETY: The adapter walks the first leading phi and counts the block's
@@ -80,7 +83,7 @@ fn condition(b: Alu<'_>, kind: Condition) -> Pred<'_> {
     // SAFETY: The compute builder owns these system values. Each scalar
     // comparison and cast takes 32-bit inputs belonging to this shader.
     unsafe {
-        let tid = pectin_fixture_local_index(b.nir);
+        let tid = b.local_index();
         let lid = pectin_fixture_local_id(b.nir);
         let x = b.channel(lid, 0);
         let y = b.channel(lid, 1);
@@ -145,7 +148,7 @@ impl Probe {
         // shader. The destination and origin are four-component vectors.
         unsafe {
             if shape == IndirectInside {
-                slot = pectin_fixture_local_index(b.nir);
+                slot = b.local_index();
             }
             let wg = pectin_fixture_group_id(b.nir);
             let dst = b.vec4(
@@ -182,12 +185,12 @@ impl Probe {
                 (b.ops.push_if)(b.nir, b.ieq_imm(b.channel(group, 1), 0));
             }
             if shape == InLoop {
-                pectin_fixture_push_loop(b.nir);
+                nir_push_loop(b.nir);
             }
             let other = (shape == PredefinedMerge).then(|| b.iadd_imm(base, 2));
             let guard = (b.ops.push_if)(b.nir, test);
             if shape == OtherSide {
-                pectin_fixture_push_else(b.nir, guard);
+                nir_push_else(b.nir, guard);
             }
             if shape == SideEffect {
                 side_effect(b, base);
@@ -199,7 +202,7 @@ impl Probe {
                 pectin_fixture_barrier(b.nir);
             }
             if shape == LoopInside {
-                pectin_fixture_push_loop(b.nir);
+                nir_push_loop(b.nir);
             }
             let out = matches!(shape, Escape | EscapeThenFlush).then(|| b.iadd_imm(base, 2));
             self.flush(b, shape, base);
@@ -207,35 +210,35 @@ impl Probe {
                 self.flush(b, Simple, base);
             }
             if shape == LoopInside {
-                pectin_fixture_break(b.nir);
-                pectin_fixture_pop_loop(b.nir);
+                pectin_ib_jump(b.nir, Jump::Break);
+                nir_pop_loop(b.nir, core::ptr::null_mut());
             }
             if shape == Nested {
-                pectin_fixture_pop_if(b.nir, core::ptr::null_mut());
+                nir_pop_if(b.nir, core::ptr::null_mut());
             }
             if shape == TwoSided {
-                pectin_fixture_push_else(b.nir, guard);
+                nir_push_else(b.nir, guard);
                 side_effect(b, base);
             }
-            pectin_fixture_pop_if(b.nir, guard);
+            nir_pop_if(b.nir, guard);
             if let Some(other) = other {
-                let merged = pectin_fixture_phi(b.nir, other, base);
+                let merged = nir_if_phi(b.nir, other, base);
                 pectin_fixture_barrier(b.nir);
                 side_effect(b, merged);
             }
             if let Some(out) = out {
-                let merged = pectin_fixture_phi(b.nir, out, base);
+                let merged = nir_if_phi(b.nir, out, base);
                 if shape == EscapeThenFlush {
                     self.flush(b, Simple, base);
                 }
                 side_effect(b, merged);
             }
             if shape == InLoop {
-                pectin_fixture_break(b.nir);
-                pectin_fixture_pop_loop(b.nir);
+                pectin_ib_jump(b.nir, Jump::Break);
+                nir_pop_loop(b.nir, core::ptr::null_mut());
             }
             if shape == UniformOuter {
-                pectin_fixture_pop_if(b.nir, core::ptr::null_mut());
+                nir_pop_if(b.nir, core::ptr::null_mut());
             }
         }
     }
@@ -248,7 +251,7 @@ impl Probe {
         unsafe {
             pectin_fixture_shared(b.nir, shared);
             let test = condition(b, self.kind);
-            let base = pectin_fixture_local_index(b.nir);
+            let base = b.local_index();
             if self.context == PreBarrier {
                 pectin_fixture_barrier(b.nir);
             }
@@ -259,7 +262,7 @@ impl Probe {
             match self.context {
                 PostBarrier => pectin_fixture_barrier(b.nir),
                 PostMemory => side_effect(b, b.imm_int(4)),
-                PostReturn => pectin_fixture_return(b.nir),
+                PostReturn => pectin_ib_jump(b.nir, Jump::Return),
                 NextFlush => self.flush(b, Simple, base),
                 NextGuard => self.guarded(b, test, base, Simple),
                 End | PreBarrier => {}

@@ -87,6 +87,52 @@ cs_finish_guard(void *storage, nir_def *predicate)
    nir_progress(true, wg->impl, nir_metadata_none);
 }
 
+struct pectin_ib_flush {
+   struct pectin_sample_builder builder;
+   const struct ib_scalar_ops *scalars;
+   nir_def *dst_size, *member, *origin, *lod;
+   uint32_t format, physical, width, base, pixel_bytes;
+   bool coherent;
+};
+
+_Static_assert(sizeof(struct pectin_ib_flush) == 128 && _Alignof(struct pectin_ib_flush) == 8, "pectin_ib_flush");
+_Static_assert(offsetof(struct pectin_ib_flush, builder) == 0, "builder");
+_Static_assert(offsetof(struct pectin_ib_flush, scalars) == 64, "scalars");
+_Static_assert(offsetof(struct pectin_ib_flush, dst_size) == 72, "dst_size");
+_Static_assert(offsetof(struct pectin_ib_flush, member) == 80, "member");
+_Static_assert(offsetof(struct pectin_ib_flush, origin) == 88, "origin");
+_Static_assert(offsetof(struct pectin_ib_flush, lod) == 96, "lod");
+_Static_assert(offsetof(struct pectin_ib_flush, format) == 104, "format");
+_Static_assert(offsetof(struct pectin_ib_flush, physical) == 108, "physical");
+_Static_assert(offsetof(struct pectin_ib_flush, width) == 112, "width");
+_Static_assert(offsetof(struct pectin_ib_flush, base) == 116, "base");
+_Static_assert(offsetof(struct pectin_ib_flush, pixel_bytes) == 120, "pixel_bytes");
+_Static_assert(offsetof(struct pectin_ib_flush, coherent) == 124, "coherent");
+
+/* Mesa exposes these operations inline. The Rust flush builder owns the
+ * widening decision, pixel loop and all control flow. */
+typedef struct _nir_load_shared_indices ib_shared_indices;
+_Static_assert(sizeof(ib_shared_indices) == 20 && _Alignof(ib_shared_indices) == 4 &&
+               offsetof(ib_shared_indices, _) == 0 && offsetof(ib_shared_indices, base) == 4 &&
+               offsetof(ib_shared_indices, access) == 8 && offsetof(ib_shared_indices, align_mul) == 12 &&
+               offsetof(ib_shared_indices, align_offset) == 16, "shared load indices");
+_Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8 && offsetof(nir_builder, impl) == 32,
+               "imageblock builder");
+_Static_assert(sizeof(nir_jump_type) == 4 && nir_jump_break == 3 && nir_jump_return == 0 && sizeof(nir_op) == 4,
+               "imageblock operations");
+const uint32_t pectin_ib_udiv = nir_op_udiv;
+const uint32_t pectin_ib_uge = nir_op_uge;
+__typeof__(&_nir_build_load_shared) const pectin_ib_load = _nir_build_load_shared;
+#define IB_INLINE(name) __typeof__(&nir_##name) const pectin_ib_##name = nir_##name
+IB_INLINE(load_local_invocation_index);
+IB_INLINE(f2f32);
+IB_INLINE(u2u32);
+IB_INLINE(pad_vec4);
+IB_INLINE(store_var);
+IB_INLINE(load_var);
+IB_INLINE(jump);
+#undef IB_INLINE
+
 /* The Rust pass collects all original stores before emitting replacements. */
 static const struct lower_ctx *
 cs_begin_flushes(void *storage)
@@ -124,7 +170,7 @@ cs_flush_input(void *storage, nir_intrinsic_instr *in, const struct fmt_desc *fo
    *b = nir_builder_at(nir_before_instr(&in->instr));
    *out = (struct pectin_ib_flush){
       .builder = sample_builder(b, &ctx->lc, format, slot),
-      .ops = &ib_ops,
+      .scalars = &ib_scalars,
       .dst_size = in->src[1].ssa, .member = in->src[2].ssa,
       .origin = in->src[3].ssa, .lod = in->src[4].ssa,
       .format = nir_intrinsic_format(in),

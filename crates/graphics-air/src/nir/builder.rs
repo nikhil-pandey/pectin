@@ -2,7 +2,7 @@
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}, compiler/shader_info.h.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom, © 2016 Intel Corporation.
 //! Mesa src/compiler/list.h, Copyright © 2008, 2010 Intel Corporation.
-//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 use super::{Builder, Def, Pred};
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;

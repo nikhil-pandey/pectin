@@ -20,7 +20,6 @@ unsafe extern "C" {
     fn pectin_texture_fixture_create(name: *const c_char, fragment: bool) -> Fixture;
     pub(crate) fn pectin_texture_fixture_shader(nir: Ptr, label: *const c_char) -> Ptr;
     fn pectin_texture_fixture_destroy(nir: Ptr);
-    pub(crate) fn pectin_fixture_local_index<'a>(b: Ptr) -> Def<'a>;
     #[cfg(any(native_coarsen_test, native_texture_test))]
     pub(crate) fn pectin_fixture_clone(source: Ptr) -> Fixture;
     #[link_name = "pectin_fixture_slice_formats"]
@@ -104,21 +103,13 @@ impl Drop for Fixture {
 unsafe extern "C" {
     pub(crate) fn pectin_fixture_local_id<'a>(b: Ptr) -> Def<'a>;
     pub(crate) fn pectin_fixture_group_id<'a>(b: Ptr) -> Def<'a>;
-    pub(crate) fn pectin_fixture_push_else(b: Ptr, guard: Ptr);
-    pub(crate) fn pectin_fixture_pop_if(b: Ptr, guard: Ptr);
-    #[cfg(native_texture_test)]
-    pub(crate) fn pectin_fixture_push_loop(b: Ptr);
-    pub(crate) fn pectin_fixture_break(b: Ptr);
-    #[cfg(native_texture_test)]
-    pub(crate) fn pectin_fixture_pop_loop(b: Ptr);
-    #[cfg(native_texture_test)]
-    pub(crate) fn pectin_fixture_return(b: Ptr);
+    pub(crate) fn nir_push_else(b: Ptr, guard: Ptr) -> Ptr;
     pub(crate) fn pectin_fixture_barrier(b: Ptr);
     #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_shared(b: Ptr, shared: u32);
     #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_shared_size(b: Ptr) -> u32;
-    pub(crate) fn pectin_fixture_phi<'a>(b: Ptr, x: Def<'a>, y: Def<'a>) -> Def<'a>;
+    pub(crate) fn nir_if_phi<'a>(b: Ptr, x: Def<'a>, y: Def<'a>) -> Def<'a>;
     #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_eq<'a>(b: Ptr, x: Def<'a>, y: Def<'a>) -> super::Pred<'a>;
     pub(crate) fn pectin_fixture_ne_zero<'a>(b: Ptr, x: Def<'a>) -> super::Pred<'a>;

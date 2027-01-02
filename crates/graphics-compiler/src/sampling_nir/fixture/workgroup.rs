@@ -2,22 +2,21 @@
 //! Keep instruction order, including unused uniform expressions, because
 //! both workloads compare complete serialized Mesa graphs.
 use super::{
-    Alu, Def, Fixture, MESA_SLICE_FORMATS, Ptr, pectin_fixture_barrier, pectin_fixture_break,
+    Alu, Def, Fixture, MESA_SLICE_FORMATS, Ptr, nir_if_phi, nir_push_else, pectin_fixture_barrier,
     pectin_fixture_group_id, pectin_fixture_imageblock_store, pectin_fixture_local_id,
-    pectin_fixture_local_index, pectin_fixture_ne_zero, pectin_fixture_phi, pectin_fixture_pop_if,
-    pectin_fixture_push_else,
+    pectin_fixture_ne_zero,
 };
 use crate::coarsen_ffi::check_uniform;
 use crate::sampling_nir::Pred;
+use crate::sampling_nir::imageblock::{
+    Jump, nir_pop_if, nir_pop_loop, nir_push_if, nir_push_loop, pectin_ib_jump,
+};
 use core::ptr;
 
 // SAFETY: nir_builder.h supplies the native control-flow cursors.
 // compiler_abi.c exposes inline Mesa loads, stores and local variables
 // whose definitions remain live under the owning compute shader.
 unsafe extern "C" {
-    fn nir_push_if(b: Ptr, condition: Pred<'_>) -> Ptr;
-    fn nir_push_loop(b: Ptr) -> Ptr;
-    fn nir_pop_loop(b: Ptr, node: Ptr);
     fn pectin_fixture_setup(nir: Ptr, shared: u32, physical: u32);
     pub(crate) fn pectin_fixture_load_ubo<'a>(
         b: Ptr,
@@ -36,11 +35,6 @@ unsafe extern "C" {
     fn pectin_fixture_array(b: Ptr, count: u32) -> Ptr;
     fn pectin_fixture_array_store(b: Ptr, var: Ptr, index: Def<'_>, value: Def<'_>);
     fn pectin_fixture_array_load<'a>(b: Ptr, var: Ptr, index: Def<'a>) -> Def<'a>;
-    fn pectin_fixture_iteration(b: Ptr) -> Ptr;
-    fn pectin_fixture_load_var<'a>(b: Ptr, var: Ptr) -> Def<'a>;
-    fn pectin_fixture_store_var(b: Ptr, var: Ptr, value: Def<'_>);
-    #[cfg(native_coarsen_test)]
-    fn pectin_fixture_uge<'a>(b: Ptr, x: Def<'a>, y: Def<'a>) -> Pred<'a>;
     fn pectin_fixture_uge_imm<'a>(b: Ptr, x: Def<'a>, y: u64) -> Pred<'a>;
     fn pectin_fixture_memory_barrier(b: Ptr);
 }
@@ -109,7 +103,7 @@ impl Scenario {
             let wg = pectin_fixture_group_id(b.nir);
             let condition = b.ieq_imm(b.channel(wg, 0), 0);
             let uniform = pectin_fixture_load_ubo(b.nir, 1, b.imm_int(0), b.imm_int(0), 4);
-            let tid = pectin_fixture_local_index(b.nir);
+            let tid = b.local_index();
             (condition, uniform, tid)
         };
         let value = b.iadd(tid, uniform);
@@ -162,8 +156,8 @@ impl Scenario {
                     save(b, value);
                     pectin_fixture_barrier(b.nir);
                     save(b, b.iadd_imm(value, 1));
-                    pectin_fixture_pop_if(b.nir, ptr::null_mut());
-                    pectin_fixture_pop_if(b.nir, ptr::null_mut());
+                    nir_pop_if(b.nir, ptr::null_mut());
+                    nir_pop_if(b.nir, ptr::null_mut());
                 }
             }
             IndirectLocal => {
@@ -216,7 +210,7 @@ impl Scenario {
             if self == NestedPrefix {
                 nir_push_if(b.nir, pectin_fixture_ne_zero(b.nir, tid));
                 save(b, x);
-                pectin_fixture_pop_if(b.nir, ptr::null_mut());
+                nir_pop_if(b.nir, ptr::null_mut());
             } else {
                 save(b, x);
             }
@@ -224,15 +218,15 @@ impl Scenario {
             let left = b.imul_imm(if self == Escape { x } else { value }, 2);
             save(b, left);
             if matches!(self, Phi | TwoSided) {
-                pectin_fixture_push_else(b.nir, branch);
+                nir_push_else(b.nir, branch);
                 let right = b.iadd_imm(tid, 2);
                 save(b, right);
-                pectin_fixture_pop_if(b.nir, branch);
+                nir_pop_if(b.nir, branch);
                 if self == Phi {
-                    save(b, pectin_fixture_phi(b.nir, left, right));
+                    save(b, nir_if_phi(b.nir, left, right));
                 }
             } else {
-                pectin_fixture_pop_if(b.nir, branch);
+                nir_pop_if(b.nir, branch);
             }
         }
     }
@@ -241,22 +235,22 @@ impl Scenario {
         // SAFETY: The scalar iteration variable belongs to this entry point.
         // The branch breaks from the active loop, with no live cursor after pop.
         unsafe {
-            let iter = pectin_fixture_iteration(b.nir);
-            pectin_fixture_store_var(b.nir, iter, b.imm_int(0));
+            let iter = b.counter(c"iteration");
+            iter.store(b.imm_int(0));
             let node = nir_push_loop(b.nir);
-            let step = pectin_fixture_load_var(b.nir, iter);
+            let step = iter.load();
             nir_push_if(b.nir, pectin_fixture_uge_imm(b.nir, step, 3));
-            pectin_fixture_break(b.nir);
-            pectin_fixture_pop_if(b.nir, ptr::null_mut());
+            pectin_ib_jump(b.nir, Jump::Break);
+            nir_pop_if(b.nir, ptr::null_mut());
             let sum = b.iadd(value, step);
             if self != OrdinaryLoop {
                 pectin_fixture_barrier(b.nir);
             }
             save(b, sum);
-            pectin_fixture_store_var(b.nir, iter, b.iadd_imm(step, 1));
+            iter.store(b.iadd_imm(step, 1));
             nir_pop_loop(b.nir, node);
             if self == LoopPhi {
-                save(b, pectin_fixture_load_var(b.nir, iter));
+                save(b, iter.load());
             }
         }
     }
@@ -288,11 +282,10 @@ fn many_phis<'a>(b: Alu<'a>, condition: Pred<'a>, value: Def<'a>, tid: Def<'a>) 
         let branch = nir_push_if(b.nir, condition);
         pectin_fixture_barrier(b.nir);
         let left: [_; 18] = core::array::from_fn(|i| b.iadd_imm(value, i as u64 + 1));
-        pectin_fixture_push_else(b.nir, branch);
+        nir_push_else(b.nir, branch);
         let right: [_; 18] = core::array::from_fn(|i| b.iadd_imm(tid, i as u64 + 2));
-        pectin_fixture_pop_if(b.nir, branch);
-        let merged: [_; 18] =
-            core::array::from_fn(|i| pectin_fixture_phi(b.nir, left[i], right[i]));
+        nir_pop_if(b.nir, branch);
+        let merged: [_; 18] = core::array::from_fn(|i| nir_if_phi(b.nir, left[i], right[i]));
         pectin_fixture_barrier(b.nir);
         for v in merged {
             save(b, v);
@@ -308,26 +301,26 @@ pub(crate) fn control(flags: u32) -> Fixture {
     // select the loop bound and place barriers before or after its break.
     unsafe {
         let group = b.channel(pectin_fixture_group_id(b.nir), 0);
-        let tid = pectin_fixture_local_index(b.nir);
+        let tid = b.local_index();
         nir_push_if(b.nir, b.ieq_imm(group, 0));
-        let iter = pectin_fixture_iteration(b.nir);
-        pectin_fixture_store_var(b.nir, iter, b.imm_int(0));
+        let iter = b.counter(c"iteration");
+        iter.store(b.imm_int(0));
         let node = nir_push_loop(b.nir);
-        let step = pectin_fixture_load_var(b.nir, iter);
+        let step = iter.load();
         let limit = if flags & 1 != 0 { tid } else { b.imm_int(3) };
-        nir_push_if(b.nir, pectin_fixture_uge(b.nir, step, limit));
+        nir_push_if(b.nir, b.unsigned_ge(step, limit));
         if flags & 2 != 0 {
             pectin_fixture_barrier(b.nir);
         }
-        pectin_fixture_break(b.nir);
-        pectin_fixture_pop_if(b.nir, ptr::null_mut());
+        pectin_ib_jump(b.nir, Jump::Break);
+        nir_pop_if(b.nir, ptr::null_mut());
         if flags & 4 != 0 {
             pectin_fixture_barrier(b.nir);
         }
         save(b, tid);
-        pectin_fixture_store_var(b.nir, iter, b.iadd_imm(step, 1));
+        iter.store(b.iadd_imm(step, 1));
         nir_pop_loop(b.nir, node);
-        pectin_fixture_pop_if(b.nir, ptr::null_mut());
+        nir_pop_if(b.nir, ptr::null_mut());
     }
     fixture
 }

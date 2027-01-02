@@ -1,25 +1,126 @@
-//! Synchronous Mesa operations supplied by graphics/compiler/mfcs_imageblock.h.
-
-use super::{Builder, Def, Ptr};
+//! Imageblock loads and pixel loops from mfcs_imageblock.h at f7c43834.
+//! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h,nir_builder_opcodes_h.py}.
+//! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+use super::{Alu, Builder, Def, Pred, Ptr};
 use crate::coarsen::hoist;
 use crate::coarsen_ffi::hoist::ScalarOps;
-use core::mem::offset_of;
+use core::ffi::{CStr, c_char, c_void};
+use core::mem::{MaybeUninit, offset_of};
+use core::ptr::null_mut;
 
 #[repr(C)]
-struct Ops<'a> {
-    scalars: &'a ScalarOps<Def<'a>>,
-    invocation: unsafe extern "C" fn(Ptr) -> Option<Def<'a>>,
-    udiv: unsafe extern "C" fn(Ptr, Def<'a>, Def<'a>) -> Option<Def<'a>>,
-    load: unsafe extern "C" fn(Ptr, Def<'a>, u32, u32, u32, bool) -> Option<Def<'a>>,
-    pad: unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>,
-    begin_loop: unsafe extern "C" fn(Ptr, Def<'a>, Def<'a>, *mut Ptr) -> Option<Def<'a>>,
-    end_loop: unsafe extern "C" fn(Ptr, Ptr, Def<'a>),
+struct MesaBuilder {
+    _cursor_and_shader: [MaybeUninit<u64>; 4],
+    implementation: Ptr,
+}
+
+#[repr(C)]
+struct SharedIndices {
+    _reserved: i32,
+    base: i32,
+    access: u32,
+    align_mul: u32,
+    align_offset: u32,
+}
+
+#[repr(u32)]
+pub(crate) enum Jump {
+    #[cfg(native_texture_test)]
+    Return = 0,
+    Break = 3,
+}
+
+// SAFETY: compute_pass.h verifies the live builder and indices, and exposes
+// Mesa's inline operations. Only the address of the GLSL singleton is used.
+unsafe extern "C" {
+    static glsl_type_builtin_uint: u8;
+    fn nir_local_variable_create(
+        implementation: Ptr,
+        ty: *const c_void,
+        name: *const c_char,
+    ) -> Ptr;
+    pub(crate) fn nir_push_loop(b: Ptr) -> Ptr;
+    pub(crate) fn nir_pop_loop(b: Ptr, node: Ptr);
+    pub(crate) fn nir_push_if(b: Ptr, condition: Pred<'_>) -> Ptr;
+    pub(crate) fn nir_pop_if(b: Ptr, node: Ptr);
+    fn nir_build_alu2<'a>(b: Ptr, op: u32, x: Def<'a>, y: Def<'a>) -> Option<Def<'a>>;
+    safe static pectin_ib_uge: u32;
+    safe static pectin_ib_udiv: u32;
+    safe static pectin_ib_load_local_invocation_index:
+        unsafe extern "C" fn(Ptr) -> Option<core::ptr::NonNull<c_void>>;
+    safe static pectin_ib_load:
+        for<'a> unsafe extern "C" fn(Ptr, u32, u32, Def<'a>, SharedIndices) -> Option<Def<'a>>;
+    safe static pectin_ib_f2f32: for<'a> unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>;
+    safe static pectin_ib_u2u32: for<'a> unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>;
+    safe static pectin_ib_pad_vec4: for<'a> unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>;
+    safe static pectin_ib_store_var: unsafe extern "C" fn(Ptr, Ptr, Def<'_>, u32);
+    safe static pectin_ib_load_var:
+        unsafe extern "C" fn(Ptr, Ptr) -> Option<core::ptr::NonNull<c_void>>;
+    pub(crate) safe static pectin_ib_jump: unsafe extern "C" fn(Ptr, Jump);
+}
+
+// A writable uint local whose storage belongs to the active compute shader.
+pub(crate) struct Counter<'a> {
+    builder: Alu<'a>,
+    variable: Ptr,
+}
+
+impl<'a> Counter<'a> {
+    pub(crate) fn store(&self, value: Def<'a>) {
+        // SAFETY: The local and scalar value belong to this shader. Write lane zero.
+        unsafe { pectin_ib_store_var(self.builder.nir, self.variable, value, 1) };
+    }
+
+    pub(crate) fn load(&self) -> Def<'a> {
+        // SAFETY: The builder created this variable in the active implementation.
+        let raw = unsafe { pectin_ib_load_var(self.builder.nir, self.variable) }
+            .expect("Mesa could not begin the imageblock loop");
+        Def(raw, core::marker::PhantomData)
+    }
+}
+
+impl<'a> Alu<'a> {
+    pub(crate) fn counter(self, name: &CStr) -> Counter<'a> {
+        // SAFETY: Mesa copies the name and owns the local through shader teardown.
+        let variable = unsafe {
+            let implementation = (*self.nir.cast::<MesaBuilder>()).implementation;
+            nir_local_variable_create(
+                implementation,
+                (&raw const glsl_type_builtin_uint).cast(),
+                name.as_ptr(),
+            )
+        };
+        assert!(
+            !variable.is_null(),
+            "Mesa could not begin the imageblock loop"
+        );
+        Counter {
+            builder: self,
+            variable,
+        }
+    }
+
+    pub(crate) fn unsigned_ge(self, x: Def<'a>, y: Def<'a>) -> Pred<'a> {
+        // SAFETY: Both inputs are scalar unsigned loop operands. Mesa's uge
+        // result is a one-bit predicate belonging to this builder.
+        let result = unsafe { nir_build_alu2(self.nir, pectin_ib_uge, x, y) }
+            .expect("Mesa could not begin the imageblock loop");
+        Pred(result.0, result.1)
+    }
+
+    pub(crate) fn local_index(self) -> Def<'a> {
+        // SAFETY: The imageblock builder or fixture is emitting a compute shader.
+        let index = unsafe { pectin_ib_load_local_invocation_index(self.nir) }
+            .expect("Mesa returned null for the local invocation index");
+        Def(index, core::marker::PhantomData)
+    }
 }
 
 #[repr(C)]
 pub(crate) struct Flush<'a> {
     pub(crate) builder: Builder<'a>,
-    ops: &'a Ops<'a>,
+    scalars: &'a ScalarOps<Def<'a>>,
     pub(crate) dst_size: Def<'a>,
     pub(crate) member: Def<'a>,
     pub(crate) origin: Def<'a>,
@@ -33,17 +134,16 @@ pub(crate) struct Flush<'a> {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, scalars) == 0);
-    assert!(offset_of!(Ops, invocation) == 8);
-    assert!(offset_of!(Ops, udiv) == 16);
-    assert!(offset_of!(Ops, load) == 24);
-    assert!(offset_of!(Ops, pad) == 32);
-    assert!(offset_of!(Ops, begin_loop) == 40);
-    assert!(offset_of!(Ops, end_loop) == 48);
+    assert!(size_of::<MesaBuilder>() == 40 && align_of::<MesaBuilder>() == 8);
+    assert!(offset_of!(MesaBuilder, implementation) == 32);
+    assert!(size_of::<SharedIndices>() == 20 && align_of::<SharedIndices>() == 4);
+    assert!(offset_of!(SharedIndices, _reserved) == 0 && offset_of!(SharedIndices, base) == 4);
+    assert!(offset_of!(SharedIndices, access) == 8 && offset_of!(SharedIndices, align_mul) == 12);
+    assert!(offset_of!(SharedIndices, align_offset) == 16);
+    assert!(size_of::<Jump>() == 4);
     assert!(size_of::<Flush>() == 128 && align_of::<Flush>() == 8);
     assert!(offset_of!(Flush, builder) == 0);
-    assert!(offset_of!(Flush, ops) == 64);
+    assert!(offset_of!(Flush, scalars) == 64);
     assert!(offset_of!(Flush, dst_size) == 72);
     assert!(offset_of!(Flush, member) == 80);
     assert!(offset_of!(Flush, origin) == 88);
@@ -61,19 +161,18 @@ impl<'a> Flush<'a> {
         hoist::constant(value, channel, 0, |def, channel| {
             // SAFETY: The shader and all mixed-width producers remain live
             // and unchanged through this read-only walk.
-            unsafe { self.ops.scalars.step(def, channel) }
+            unsafe { self.scalars.step(def, channel) }
         })
     }
 
     pub(crate) fn invocation(&self) -> Def<'a> {
-        // SAFETY: This builder is exclusively borrowed from the compute shader.
-        unsafe { (self.ops.invocation)(self.builder.nir) }
-            .expect("Mesa returned null for the local invocation index")
+        self.builder.local_index()
     }
 
     pub(crate) fn udiv(&self, x: Def<'a>, y: Def<'a>) -> Def<'a> {
         // SAFETY: Both definitions are 32-bit operands in this shader.
-        unsafe { (self.ops.udiv)(self.builder.nir, x, y) }.expect("Mesa returned null for udiv")
+        unsafe { nir_build_alu2(self.builder.nir, pectin_ib_udiv, x, y) }
+            .expect("Mesa returned null for udiv")
     }
 
     pub(crate) fn shared(
@@ -87,15 +186,35 @@ impl<'a> Flush<'a> {
     ) -> Def<'a> {
         assert!((1..=4).contains(&count));
         assert!(matches!(bits, 16 | 32) && matches!(align, 4 | 8));
-        // SAFETY: The shader owns the offset and receives a valid load shape.
-        // ib_load widens 16-bit elements before returning.
-        let v = unsafe { (self.ops.load)(self.builder.nir, offset, count, bits, align, float) }
-            .expect("Mesa returned null for the imageblock load");
+        let b = self.builder.nir;
+        let indices = SharedIndices {
+            _reserved: 0,
+            base: 0,
+            access: 0,
+            align_mul: align,
+            align_offset: 0,
+        };
+        // SAFETY: The offset belongs to this shader. Use the checked width
+        // and alignment and widen 16-bit lanes before exposing the result.
+        let v = unsafe {
+            let value = pectin_ib_load(b, count, bits, offset, indices)
+                .expect("Mesa returned null for the imageblock load");
+            if bits == 32 {
+                value
+            } else {
+                let convert = if float {
+                    pectin_ib_f2f32
+                } else {
+                    pectin_ib_u2u32
+                };
+                convert(b, value).expect("Mesa returned null for the imageblock load")
+            }
+        };
         if !pad {
             return v;
         }
         // SAFETY: The definition has the checked count of 1..=4 components.
-        unsafe { (self.ops.pad)(self.builder.nir, v) }.expect("Mesa returned null for pad_vec4")
+        unsafe { pectin_ib_pad_vec4(b, v) }.expect("Mesa returned null for pad_vec4")
     }
 
     pub(crate) fn pixel_loop(
@@ -106,17 +225,23 @@ impl<'a> Flush<'a> {
         body: impl FnOnce(Def<'a>),
     ) {
         let b = self.builder;
-        let mut counter = core::ptr::null_mut();
-        // SAFETY: Both operands belong to this builder. ib_begin_loop writes
-        // a shader-owned variable to the stack slot and retains no pointer to it.
-        let i = unsafe { (self.ops.begin_loop)(b.nir, start, total, &mut counter) }
-            .expect("Mesa could not begin the imageblock loop");
-        assert!(!counter.is_null());
+        let counter = b.counter(c"ib_i");
+        counter.store(start);
+        // SAFETY: This builder opens a loop whose scalar unsigned termination
+        // check and conditional break precede the first body instruction.
+        let i = unsafe {
+            nir_push_loop(b.nir);
+            let i = counter.load();
+            nir_push_if(b.nir, b.unsigned_ge(i, total));
+            pectin_ib_jump(b.nir, Jump::Break);
+            nir_pop_if(b.nir, null_mut());
+            i
+        };
         body(i);
         let next = b.iadd_imm(i, step as i32 as u64);
-        // SAFETY: Only this scope can use the counter or end this loop. All
-        // nested branches and loops have closed on return from the callback.
-        unsafe { (self.ops.end_loop)(b.nir, counter, next) }
+        counter.store(next);
+        // SAFETY: Body emission closed every nested construct.
+        unsafe { nir_pop_loop(b.nir, null_mut()) };
     }
 }
 
@@ -125,6 +250,6 @@ impl<'a> Flush<'a> {
     pub(crate) fn reference_constant(&self, def: Def<'a>, channel: u32) -> Option<u32> {
         // SAFETY: The store and its producers stay linked and unchanged
         // throughout this read-only walk of the selected component.
-        unsafe { self.ops.scalars.fixture_constant(def, channel, 0) }
+        unsafe { self.scalars.fixture_constant(def, channel, 0) }
     }
 }

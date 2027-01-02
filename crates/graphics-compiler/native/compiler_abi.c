@@ -559,23 +559,13 @@ emit_wg_shared_barrier(nir_builder *b)
 
 #include "mfcs_hoist.h"
 
-#include "mfcs_imageblock.h"
-
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Mesa inline builders and shader fields used by the offline compute probes. */
-nir_def *pectin_fixture_local_index(nir_builder *b) { return nir_load_local_invocation_index(b); }
 nir_def *pectin_fixture_local_id(nir_builder *b) { return nir_load_local_invocation_id(b); }
 nir_def *pectin_fixture_group_id(nir_builder *b) { return nir_load_workgroup_id(b); }
-void pectin_fixture_push_else(nir_builder *b, nir_if *guard) { nir_push_else(b, guard); }
-void pectin_fixture_pop_if(nir_builder *b, nir_if *guard) { nir_pop_if(b, guard); }
-void pectin_fixture_push_loop(nir_builder *b) { nir_push_loop(b); }
-void pectin_fixture_break(nir_builder *b) { nir_jump(b, nir_jump_break); }
-void pectin_fixture_pop_loop(nir_builder *b) { nir_pop_loop(b, NULL); }
-void pectin_fixture_return(nir_builder *b) { nir_jump(b, nir_jump_return); }
 void pectin_fixture_barrier(nir_builder *b) { emit_wg_shared_barrier(b); }
 void pectin_fixture_shared(nir_builder *b, uint32_t size) { b->shader->info.shared_size = size; }
 uint32_t pectin_fixture_shared_size(nir_builder *b) { return b->shader->info.shared_size; }
-nir_def *pectin_fixture_phi(nir_builder *b, nir_def *x, nir_def *y) { return nir_if_phi(b, x, y); }
 nir_def *pectin_fixture_eq(nir_builder *b, nir_def *x, nir_def *y) { return nir_ieq(b, x, y); }
 nir_def *pectin_fixture_ne_zero(nir_builder *b, nir_def *x) { return nir_ine_imm(b, x, 0); }
 nir_def *pectin_fixture_u8_to_u32(nir_builder *b, nir_def *x) { return nir_u2u32(b, nir_u2u8(b, x)); }
@@ -940,7 +930,6 @@ nir_def *pectin_fixture_group_count(nir_builder *b) { return nir_load_num_workgr
 nir_def *pectin_fixture_subgroup_id(nir_builder *b) { return nir_load_subgroup_id(b); }
 nir_def *pectin_fixture_subgroup_count(nir_builder *b) { return nir_load_num_subgroups(b); }
 nir_def *pectin_fixture_half(nir_builder *b, nir_def *x) { return nir_u2u16(b, x); }
-nir_def *pectin_fixture_uge(nir_builder *b, nir_def *x, nir_def *y) { return nir_uge(b, x, y); }
 nir_def *pectin_fixture_uge_imm(nir_builder *b, nir_def *x, uint64_t y) { return nir_uge_imm(b, x, y); }
 
 void
@@ -966,15 +955,6 @@ pectin_fixture_array_load(nir_builder *b, nir_variable *var, nir_def *index)
 {
    return nir_load_array_var(b, var, index);
 }
-
-nir_variable *
-pectin_fixture_iteration(nir_builder *b)
-{
-   return nir_local_variable_create(b->impl, glsl_uint_type(), "iteration");
-}
-
-nir_def *pectin_fixture_load_var(nir_builder *b, nir_variable *var) { return nir_load_var(b, var); }
-void pectin_fixture_store_var(nir_builder *b, nir_variable *var, nir_def *value) { nir_store_var(b, var, value, 1); }
 
 void
 pectin_fixture_memory_barrier(nir_builder *b)
