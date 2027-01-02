@@ -52,11 +52,8 @@ struct Trial {
     unsigned hits{}, words{}, starts{}, stale{}, sleeps{}, busy{}, polls{};
     bool changed{}, transient{}, fail_dma{};
     unsigned dma_reads{}, pauses{}, resets{}, shutdown_writes{};
-    bool stuck{}, after_reset_busy{}, change_clock_on_acquire{};
-    unsigned busy_on_dma_error{};
-    unsigned drop_word{}, drop_config{}, configs{}, arms{}, other_writes{};
-    unsigned change_on_poll{}, corrupt_after{}, clock_on_read{}, packet_reads{};
-    bool refuse_active{};
+    bool stuck{}, after_reset_busy{};
+    unsigned arms{}, other_writes{};
 } trial{};
 
 void signal(Event event) {
@@ -105,21 +102,15 @@ uint32_t MmioRegion::rd32(uint32_t offset) const noexcept {
     if (this == &g_dma && offset == kDmaCs && (regs[base + offset] & kDmaActive))
         signal(Event::confirmation);
     if (this == &g_hdmi && offset == kPacketStatus) {
-        if (trial.change_clock_on_acquire && trial.polls == 0) regs[g_rm.base + kRmOffset] ^= 1;
         ++trial.polls;
         value = regs[base + kPacketConfig] & 0xffff;
-        if (trial.refuse_active) value &= ~kAudioSlotMask;
-        if (trial.change_on_poll == trial.polls) regs[g_packet.base + kAudioSlotOffset + 32] ^= 1;
         if (trial.busy) {
             --trial.busy;
             value |= kAudioSlotMask;
         }
         signal(Event::status);
     }
-    if (this == &g_packet) {
-        if (++trial.packet_reads == trial.clock_on_read) regs[g_phy.base + kPhyVco] ^= 1;
-        signal(Event::saved_word);
-    }
+    if (this == &g_packet) signal(Event::saved_word);
     if (this == &g_hdmi && offset == kPacketConfig) signal(Event::config);
     if (this == &g_phy && offset == kPhyVco) signal(Event::clock);
     if (this == &g_clock) signal(Event::gate);
@@ -132,15 +123,11 @@ void MmioRegion::wr32(uint32_t offset, uint32_t value) const noexcept {
     if (trial.changed && this != &g_dma) ++trial.stale;
     assert(mock_lock.held);
     if (this != &g_dma) ++trial.other_writes;
-    if (this == &g_hdmi && offset == kPacketConfig) {
-        if (++trial.configs == trial.drop_config) return;
-        if (value & kAudioSlotMask) ++trial.arms;
-    }
+    if (this == &g_hdmi && offset == kPacketConfig && (value & kAudioSlotMask)) ++trial.arms;
     if (this == &g_packet) {
         assert(!(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask));
         assert(regs[g_hdmi.base + kPacketConfig] & kPacketEnable);
-        if (++trial.words == trial.drop_word) return;
-        if (trial.words == trial.corrupt_after) regs[base + kAudioSlotOffset] ^= 1;
+        ++trial.words;
     }
     regs[base + offset] = value;
     if (this == &g_packet) signal(Event::packet);
@@ -159,7 +146,7 @@ void MmioRegion::wr32(uint32_t offset, uint32_t value) const noexcept {
     } else {
         assert(offset == kDmaDebug && (value & kDmaReset) && trial.shutdown_writes == 2);
         ++trial.resets;
-        if (trial.fail_dma) trial.busy = trial.busy_on_dma_error;
+        if (trial.fail_dma) trial.busy = 0;
         if (!trial.stuck) regs[base + kDmaCb] = 0;
         if (trial.after_reset_busy) regs[base + kDmaCs] |= kDmaOutstanding;
     }
@@ -491,26 +478,9 @@ int main() {
         original_packet();
         ++cases;
 
-        // A missing payload store must not be hidden by a successful control write.
+        // Dropped writes and retries run directly against Rust in link/tests/packet.rs.
+        // Keep the link replacement and lock checks on the native notification path.
         for (unsigned word = 1; word <= 9; ++word) {
-            init();
-            trial.drop_word = word;
-            assert(!start(hz) && !trial.starts && !pending());
-            assert(trial.words == word + 9 && trial.arms == unsigned(armed));
-            original_packet();
-            ++cases;
-
-            init();
-            assert(start(hz));
-            trial = {};
-            trial.drop_word = word;
-            assert(!stop() && pending() && trial.words == word && !trial.arms);
-            assert(!(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask));
-            trial = {};
-            assert(stop() && !trial.resets && trial.words == 9 && !pending());
-            original_packet();
-            ++cases;
-
             // Interference before the first return must not even clear the flag.
             init();
             assert(start(hz));
@@ -522,202 +492,7 @@ int main() {
             reconnect_sink(port, g_boot_edid, g_boot_edid_length);
             assert(stop() && !trial.other_writes && !pending());
             ++cases;
-
-            // The clock moved during the parked snapshot, without a generation change.
-            init();
-            trial.clock_on_read = word + 9;
-            assert(!start(hz) && !trial.words && !trial.starts && !trial.arms);
-            assert(pending() == armed);
-            invalidate_link();
-            assert(stop() && !pending());
-            ++cases;
         }
-        for (unsigned foreign = 0; foreign < 4; ++foreign) {
-            init();
-            assert(start(hz));
-            if (foreign == 0) regs[g_hdmi.base + kPacketConfig] &= ~kAudioSlotMask;
-            if (foreign == 1) regs[g_hdmi.base + kPacketConfig] &= ~kPacketEnable;
-            if (foreign == 2) regs[g_rm.base + kRmOffset] ^= 1;
-            if (foreign == 3) regs[g_phy.base + kPhyVco] ^= 1;
-            trial = {};
-            assert(!stop_transport() && !trial.other_writes && pending());
-            assert(!start(hz) && !trial.other_writes && !trial.starts);
-            invalidate_link();
-            assert(stop() && !trial.other_writes && !pending());
-            ++cases;
-        }
-        for (unsigned poll : {1, 2}) {
-            init();
-            trial.change_on_poll = poll;
-            assert(!start(hz) && !trial.words && !trial.arms && !trial.starts);
-            assert(pending() == (poll == 2 || armed));
-            invalidate_link();
-            assert(stop() && !pending());
-            ++cases;
-        }
-        for (bool during_stop : {false, true}) {
-            init();
-            if (during_stop) assert(start(hz));
-            trial = {};
-            trial.corrupt_after = 9; // Earlier verified word changed beneath us.
-            assert(!(during_stop ? stop() : start(hz)));
-            assert(!trial.arms && !trial.starts && pending());
-            trial = {};
-            assert(!start(hz) && !trial.other_writes);
-            invalidate_link();
-            assert(stop() && !trial.other_writes);
-            ++cases;
-        }
-
-        init();
-        trial.drop_config = 2;
-        assert(!start(hz) && !trial.starts && !pending());
-        original_packet();
-        ++cases;
-
-        init();
-        assert(start(hz));
-        trial = {};
-        trial.drop_config = 1;
-        assert(!stop_transport() && !trial.words && !g_session.slot.quiesced && pending());
-        assert(!start(hz) && trial.configs == 1 && trial.resets == 1);
-        invalidate_link();
-        assert(stop() && !pending());
-        ++cases;
-
-        if (armed) {
-            init();
-            trial.drop_config = 1;
-            assert(!start(hz) && !trial.words && !trial.starts);
-            original_packet();
-            ++cases;
-
-            init();
-            assert(start(hz));
-            trial = {};
-            trial.drop_config = 2;
-            assert(!stop() && trial.words == 9 && pending() && !trial.arms);
-            trial = {};
-            assert(stop() && !trial.resets && !pending());
-            original_packet();
-            ++cases;
-        }
-
-        init();
-        trial.refuse_active = true;
-        assert(!start(hz) && !trial.starts && trial.sleeps == 100);
-        original_packet();
-        ++cases;
-
-        init();
-        assert(start(hz));
-        trial = {};
-        trial.change_on_poll = 1;
-        assert(!stop() && !trial.words && !trial.arms);
-        invalidate_link();
-        assert(stop() && !trial.words);
-        ++cases;
-
-        init();
-        trial.busy = 101;
-        assert(!start(hz) && !trial.words && !g_session.owned);
-        original_packet();
-        ++cases;
-
-        init();
-        trial.change_clock_on_acquire = true;
-        assert(!start(hz) && !trial.words && !g_session.owned);
-        assert(pending() == armed);
-        regs[g_rm.base + kRmOffset] ^= 1;
-        if (armed) {
-            regs[g_packet.base + kAudioSlotOffset] ^= 1;
-            const auto changed = regs;
-            assert(!stop() && !start(hz) && regs == changed);
-            regs[g_hdmi.base + kPacketConfig] |= kAudioSlotMask;
-            const auto rearmed = regs;
-            assert(stop() && !trial.words && regs == rearmed);
-        } else {
-            assert(stop() && !trial.words);
-            original_packet();
-        }
-        ++cases;
-
-        for (auto reg : {kHotplug, kScheduler}) {
-            init();
-            assert(start(hz));
-            const auto saved = regs[g_hdmi.base + reg];
-            regs[g_hdmi.base + reg] = 0;
-            assert(!stop_transport() && !g_session.slot.quiesced);
-            regs[g_hdmi.base + reg] = saved;
-            regs[g_packet.base + kAudioSlotOffset] ^= 1;
-            const auto changed = regs;
-            trial = {};
-            assert(!stop() && !start(hz) && !trial.words && !trial.resets && regs == changed);
-            invalidate_link();
-            assert(stop() && regs == changed);
-            ++cases;
-        }
-
-        init();
-        trial.fail_dma = true;
-        trial.busy_on_dma_error = 100;
-        assert(!start(hz) && pending() && !g_session.owned);
-        trial = {};
-        assert(stop() && !trial.resets && trial.words == 9);
-        original_packet();
-        ++cases;
-
-        init();
-        assert(start(hz));
-        trial = {};
-        trial.busy = 100;
-        assert(!stop() && pending());
-        trial = {};
-        assert(start(hz) && trial.starts == 1 && trial.words == 18);
-        assert(stop());
-        original_packet();
-        ++cases;
-
-        // Refuse to overwrite any changed word, a rearmed slot, a disabled
-        // packet bank, or the same receiver on a different clock.
-        for (unsigned change = 0; change < 12; ++change) {
-            init();
-            assert(start(hz));
-            trial = {};
-            trial.busy = 100;
-            assert(!stop());
-            if (change < 9) regs[g_packet.base + kAudioSlotOffset + 4*change] ^= 1;
-            if (change == 9) regs[g_hdmi.base + kPacketConfig] |= kAudioSlotMask;
-            if (change == 10) regs[g_hdmi.base + kPacketConfig] &= ~kPacketEnable;
-            if (change == 11) regs[g_rm.base + kRmOffset] ^= 1;
-            const auto snapshot = regs;
-            trial = {};
-            assert(!stop() && !start(hz) && pending());
-            assert(!trial.words && !trial.resets && !trial.starts && regs == snapshot);
-            invalidate_link();
-            assert(stop() && !pending() && regs == snapshot);
-            ++cases;
-        }
-        init();
-        assert(start(hz));
-        trial = {};
-        trial.busy = 100;
-        assert(stop_transport() && !g_session.owned && !g_session.dma_stuck && pending());
-        trial = {};
-        assert(start(hz) && stop_transport() && !pending());
-        original_packet();
-        ++cases;
-
-        init();
-        assert(start(hz));
-        trial = {};
-        trial.stuck = true;
-        trial.busy = 100;
-        assert(!stop_transport() && g_session.dma_stuck && pending());
-        trial = {};
-        assert(!stop_transport() && !pending() && !start(hz));
-        original_packet();
-        ++cases;
 
         // A notification during any delayed data read cancels the retry.
         for (unsigned word = 1; word <= 9; ++word) {

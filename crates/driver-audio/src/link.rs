@@ -9,6 +9,9 @@ pub mod dma;
 pub mod packet;
 pub mod session;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy)]
 pub enum Bank {
     Hdmi,
@@ -127,6 +130,7 @@ impl Wait {
     }
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Running {
     pub state: u32,

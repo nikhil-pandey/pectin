@@ -64,6 +64,10 @@ floating-point calculation across all three depths.
 The [ring cases](src/transport/tests.rs) translate the PCM16 and surround sweeps from
 `tests/drivers/hdmi_audio_slot_test.cpp` and `stereo_reader.hpp` at `0022adac`. They check every PCM16
 value and every generated surround frame against independent channel, parity and status expectations.
-The native slot fixture keeps startup silence, ring boundaries, descriptor retention, register traces
-and fault injection. Check live rate changes and teardown during the
+The [register fixture](src/link/tests.rs) and [packet retries](src/link/tests/packet.rs) translate the
+portable failure cases from `tests/drivers/hdmi_audio_slot_test.cpp` at `2dd95007`. Both ports, both chip
+revisions, both original enable states and all seven rates exercise dropped words, changed clocks,
+interference, timeouts and retries. The native slot fixture keeps startup silence, ring boundaries,
+descriptor retention, notification injection, lock checks and both diagnostic outputs.
+Check live rate changes and teardown during the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

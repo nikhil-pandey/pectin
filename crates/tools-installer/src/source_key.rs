@@ -73,6 +73,8 @@ const TREES: &[&str] = &[
 // here when it gains a production consumer, including through a header.
 const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/driver-audio/src/format/tests.rs",
+    "crates/driver-audio/src/link/tests.rs",
+    "crates/driver-audio/src/link/tests/packet.rs",
     "crates/driver-audio/src/loan/tests.rs",
     "crates/driver-audio/src/transport/tests.rs",
     "crates/driver-audio/src/volume/tests.rs",
