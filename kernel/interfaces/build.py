@@ -1140,7 +1140,9 @@ def check_startup_owners(
         owner_imports = KERNEL_IMPORTS[name]
         if name == "driver-wifi":
             if native_wifi:
-                owner_imports |= SKYWALK_IMPORTS | WCL_IMPORTS | {"pectin_wifi_start_station"}
+                owner_imports |= SKYWALK_IMPORTS | WCL_IMPORTS | {
+                    "kpi_mach_absolute_time", "pectin_wifi_start_station",
+                }
             else:
                 owner_imports |= WIFI_DEBUG_IMPORTS
             if synthetic:

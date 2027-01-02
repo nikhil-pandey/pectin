@@ -7,8 +7,6 @@ use crate::dat1_ffi::{Filter, Registration};
 #[cfg(native_wifi_link)]
 use crate::link_host::radio;
 use crate::station::TARGETED_BYTES;
-#[cfg(all(target_os = "none", not(feature = "debug-station")))]
-use core::ffi::c_void;
 use core::mem::MaybeUninit;
 #[cfg(all(target_os = "none", not(feature = "debug-station")))]
 use core::mem::offset_of;
@@ -30,9 +28,9 @@ pub(super) enum Consumer<'a> {
 
 #[repr(C)]
 #[cfg(all(target_os = "none", not(feature = "debug-station")))]
-pub(super) struct Dat1View {
-    filter: *const c_void,
-    registration: *mut c_void,
+pub(super) struct Dat1View<'a> {
+    pub(super) filter: Option<&'a Filter>,
+    pub(super) registration: Option<&'a mut Registration>,
 }
 
 #[cfg(all(target_os = "none", not(feature = "debug-station")))]
@@ -45,7 +43,7 @@ struct Interrupt<'a> {
     #[cfg(target_os = "none")]
     filter: &'a Filter,
     #[cfg(target_os = "none")]
-    registration: *mut Registration,
+    registration: &'a mut Registration,
     #[cfg(native_wifi_link)]
     host: &'a radio::Interrupt,
 }
@@ -58,7 +56,7 @@ impl Interrupt<'_> {
             // registration only during rearm. Interrupts access just the filter.
             unsafe {
                 self.filter
-                    .rearm(&mut *self.registration, &mut *worker.transport().host)
+                    .rearm(self.registration, &mut *worker.transport().host)
             }
         }
         #[cfg(native_wifi_link)]
@@ -379,16 +377,18 @@ impl Active<'_> {
     /// worker and lend its registration exclusively until the scan returns.
     pub(super) unsafe fn native_scan(
         &mut self,
-        dat1: Dat1View,
+        dat1: Dat1View<'_>,
         active: bool,
         channels: &[u16],
         names: &[&[u8]],
     ) -> (bool, Option<u32>) {
-        // SAFETY: A non-null view borrows the station's stable shared filter.
-        let interrupt = unsafe { dat1.filter.cast::<Filter>().as_ref() }.map(|filter| Interrupt {
-            filter,
-            registration: dat1.registration.cast(),
-        });
+        let interrupt = dat1
+            .filter
+            .zip(dat1.registration)
+            .map(|(filter, registration)| Interrupt {
+                filter,
+                registration,
+            });
         let mut request = Request {
             interrupt,
             completion: None,

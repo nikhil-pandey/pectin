@@ -66,7 +66,12 @@ impl Endpoint {
         }
     }
 
-    fn run_scan(&self, worker: &Worker, dat1: Dat1View, request: &ScanRequest<'_>) -> Option<()> {
+    fn run_scan(
+        &self,
+        worker: &Worker,
+        dat1: Dat1View<'_>,
+        request: &ScanRequest<'_>,
+    ) -> Option<()> {
         let mut slots = [MaybeUninit::uninit(); FIRMWARE_CHANNELS];
         // SAFETY: Only this worker changes the published channel list.
         // It does so before checking for a pending scan.
@@ -146,7 +151,11 @@ impl Endpoint {
 // SAFETY: The station lends its unique worker and matching DAT1 view.
 // The registry and its WCL gate remain registered through delivery.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_service_scan(worker: Worker, endpoint: &Endpoint, dat1: Dat1View) {
+unsafe extern "C" fn pectin_wifi_service_scan(
+    worker: Worker,
+    endpoint: &Endpoint,
+    dat1: Dat1View<'_>,
+) {
     let pending = endpoint.locked(|fields| {
         // SAFETY: The request, busy bit and pending bit share this lock.
         unsafe {

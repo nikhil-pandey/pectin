@@ -14,10 +14,11 @@ struct FailedJoin {
     bool radio_up, leave, abort, requested;
 };
 
-struct WorkerSchedule {
-    uint16_t interrupt_ms;
-    uint8_t poll_up_ms, poll_down_ms;
-    uint32_t telemetry_us;
+struct StationEndpoint;
+
+struct WorkerActivity {
+    uint64_t tx, rx;
+    uint64_t reported_us, reported_tx, reported_rx, last_telemetry_us;
 };
 
 static_assert(sizeof(FailedJoin) == 8 && alignof(FailedJoin) == 1);
@@ -25,9 +26,10 @@ static_assert(offsetof(FailedJoin, connect_complete) == 0 && offsetof(FailedJoin
 static_assert(offsetof(FailedJoin, saved) == 2 && offsetof(FailedJoin, retries) == 3);
 static_assert(offsetof(FailedJoin, radio_up) == 4 && offsetof(FailedJoin, leave) == 5);
 static_assert(offsetof(FailedJoin, abort) == 6 && offsetof(FailedJoin, requested) == 7);
-static_assert(sizeof(WorkerSchedule) == 8 && alignof(WorkerSchedule) == 4);
-static_assert(offsetof(WorkerSchedule, interrupt_ms) == 0 && offsetof(WorkerSchedule, poll_up_ms) == 2);
-static_assert(offsetof(WorkerSchedule, poll_down_ms) == 3 && offsetof(WorkerSchedule, telemetry_us) == 4);
+static_assert(sizeof(WorkerActivity) == 48 && alignof(WorkerActivity) == 8);
+static_assert(offsetof(WorkerActivity, tx) == 0 && offsetof(WorkerActivity, rx) == 8);
+static_assert(offsetof(WorkerActivity, reported_us) == 16 && offsetof(WorkerActivity, reported_tx) == 24);
+static_assert(offsetof(WorkerActivity, reported_rx) == 32 && offsetof(WorkerActivity, last_telemetry_us) == 40);
 static_assert(static_cast<unsigned>(ControlLink::Station::Joining) == 1 &&
               static_cast<unsigned>(ControlLink::Station::Associated) == 2 &&
               static_cast<unsigned>(ControlLink::Station::Connected) == 3);
@@ -38,7 +40,7 @@ static_assert(static_cast<unsigned>(ControlLink::TxRing::Idle) == 0 &&
 extern "C" JoinSource pectin_wifi_join_source(bool requested, bool associated, bool connected,
                                               bool pending_retry, bool saved, bool radio_up) noexcept;
 extern "C" JoinFailure pectin_wifi_join_failure(FailedJoin) noexcept;
-extern "C" WorkerSchedule pectin_wifi_worker_schedule(ControlLink::Station, ControlLink::TxRing,
-                                                       bool rx_more, bool retry_pending) noexcept;
+extern "C" void pectin_wifi_finish_pass(LinkWorker, StationEndpoint *, WorkerActivity *, sdio::Dat1View,
+                                        ControlLink::TxRing, bool rx_more, bool retry_pending) noexcept;
 
 } // namespace pectin::wifi::native

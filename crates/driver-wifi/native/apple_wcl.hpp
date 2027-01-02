@@ -56,7 +56,6 @@ static_assert(kWclScanRequestBytes == 0x1550 && kWclAssociateBytes == 0x6fc);
 static_assert(kWclBeaconHeaderBytes == 0x44 && kWclBeaconIeMax == 2048);
 struct IO80211Controller;
 struct IO80211SkywalkInterface;
-struct LinkQuality;
 
 struct WclKernelTarget {
     IO80211Controller *controller;
@@ -99,7 +98,6 @@ static_assert(static_cast<unsigned>(JoinRequestResult::Valid) == 0 &&
 extern "C" {
 bool pectin_wifi_read_wcl_scan_request(ByteView, WclScanRequest *) noexcept;
 void pectin_wifi_notify(const WclKernelTarget *, WclNotice, const uint8_t *, uint16_t) noexcept;
-void pectin_wifi_post_quality(const WclKernelTarget *, const LinkQuality *) noexcept;
 bool pectin_wifi_prepare_wcl_join(ByteView, WclJoinPlan *) noexcept;
 JoinRequestResult pectin_wifi_read_wcl_join_request(ByteView, WclJoinRequest *) noexcept;
 }

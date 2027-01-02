@@ -11,7 +11,7 @@ use crate::station;
 #[cfg(target_os = "none")]
 use crate::station::StationBss;
 use crate::station_ffi::ByteView;
-use crate::worker::{self, FailedJoin, Failure, JoinSource, WorkerSchedule};
+use crate::worker::{self, FailedJoin, Failure, JoinSource};
 
 #[cfg(all(target_os = "none", not(feature = "debug-station")))]
 #[repr(C)]
@@ -45,15 +45,6 @@ const _: () = {
     assert!(offset_of!(FailedJoin, saved) == 2 && offset_of!(FailedJoin, retries) == 3);
     assert!(offset_of!(FailedJoin, radio_up) == 4 && offset_of!(FailedJoin, leave) == 5);
     assert!(offset_of!(FailedJoin, abort) == 6 && offset_of!(FailedJoin, requested) == 7);
-    assert!(size_of::<WorkerSchedule>() == 8 && align_of::<WorkerSchedule>() == 4);
-    assert!(
-        offset_of!(WorkerSchedule, interrupt_ms) == 0
-            && offset_of!(WorkerSchedule, poll_up_ms) == 2
-    );
-    assert!(
-        offset_of!(WorkerSchedule, poll_down_ms) == 3
-            && offset_of!(WorkerSchedule, telemetry_us) == 4
-    );
     assert!(size_of::<FirmwareChannel>() == 6 && align_of::<FirmwareChannel>() == 2);
     assert!(offset_of!(FirmwareChannel, chanspec) == 0 && offset_of!(FirmwareChannel, flags) == 2);
     assert!(offset_of!(FirmwareChannel, widths) == 4);
@@ -290,15 +281,4 @@ pub extern "C" fn pectin_wifi_join_source(
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_wifi_join_failure(join: FailedJoin) -> Failure {
     join.action()
-}
-
-// SAFETY: The worker supplies byte-valued states and receives a pointer-free schedule.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_worker_schedule(
-    station: u8,
-    tx: u8,
-    rx_more: bool,
-    retry_pending: bool,
-) -> WorkerSchedule {
-    worker::schedule(station, tx, rx_more, retry_pending)
 }

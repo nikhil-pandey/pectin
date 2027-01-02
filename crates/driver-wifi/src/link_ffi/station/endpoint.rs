@@ -15,6 +15,8 @@ use pectin_kernel_iokit::log_words;
 #[cfg(not(feature = "debug-station"))]
 mod scan;
 #[cfg(not(feature = "debug-station"))]
+mod telemetry;
+#[cfg(not(feature = "debug-station"))]
 pub(in crate::link_ffi) use scan::Delivery;
 
 type Object = *mut c_void;
@@ -46,9 +48,12 @@ struct Fields {
     connected: bool,
     connect_complete_sent: bool,
     channels: Inventory,
-    association: [MaybeUninit<u8>; 3610 - 1120],
+    association: [MaybeUninit<u8>; 3608 - 1120],
+    cached_rssi: i16,
     cached_noise: i16,
-    rates: [MaybeUninit<u8>; 3640 - 3612],
+    cached_rate_mbps: u32,
+    cached_nrate: u32,
+    counters: [MaybeUninit<u8>; 3640 - 3620],
     scan_request: [u8; crate::apple::SCAN_BYTES],
     scan_event: [MaybeUninit<u8>; crate::apple::BEACON_HEADER + crate::apple::BEACON_IE_MAX],
     join: [MaybeUninit<u8>; 13752 - 11212],
@@ -74,6 +79,10 @@ const _: () = {
     assert!(offset_of!(Fields, channels) == 48 && offset_of!(Fields, association) == 1120);
     assert!(offset_of!(Fields, accepting) == 27 && offset_of!(Fields, scan_pending) == 36);
     assert!(offset_of!(Fields, scan_running) == 37 && offset_of!(Fields, cached_noise) == 3610);
+    assert!(
+        offset_of!(Fields, cached_rssi) == 3608 && offset_of!(Fields, cached_rate_mbps) == 3612
+    );
+    assert!(offset_of!(Fields, cached_nrate) == 3616);
     assert!(offset_of!(Fields, scan_request) == 3640 && offset_of!(Fields, scan_event) == 9096);
     assert!(offset_of!(Fields, join) == 11212);
     assert!(offset_of!(Fields, wcl) == 13752 && offset_of!(Fields, queues) == 13776);

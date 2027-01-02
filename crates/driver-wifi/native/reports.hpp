@@ -24,20 +24,10 @@ struct RateDetails {
 // The single-measurement path returns the same dBm at offsets 0x0c and 0x1c.
 inline constexpr size_t kRssiBytes = 52;
 
-struct LinkQuality {
-    int16_t rssi;
-    int16_t noise;
-    uint32_t tx_packets; // Packets since the previous report.
-    uint32_t rx_packets;
-};
-
 static_assert(sizeof(RateDetails) == 8 && alignof(RateDetails) == 2);
 static_assert(offsetof(RateDetails, kind) == 0 && offsetof(RateDetails, mcs) == 1);
 static_assert(offsetof(RateDetails, streams) == 2 && offsetof(RateDetails, width_mhz) == 4);
 static_assert(offsetof(RateDetails, guard_ns) == 6);
-static_assert(sizeof(LinkQuality) == 12 && alignof(LinkQuality) == 4);
-static_assert(offsetof(LinkQuality, rssi) == 0 && offsetof(LinkQuality, noise) == 2);
-static_assert(offsetof(LinkQuality, tx_packets) == 4 && offsetof(LinkQuality, rx_packets) == 8);
 static_assert(kCardCapabilityBytes == 28 && kRssiBytes == 52);
 static_assert(kChannelDataBytes == 16 && kRateDataBytes == 24 && kDriverAvailabilityBytes == 248);
 

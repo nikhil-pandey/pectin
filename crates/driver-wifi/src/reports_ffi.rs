@@ -4,7 +4,7 @@
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::apple::BEACON_HEADER;
-use crate::reports::{self, Quality, Rate};
+use crate::reports::{self, Rate};
 use crate::station_ffi::ByteView;
 
 const _: () = {
@@ -12,9 +12,6 @@ const _: () = {
     assert!(offset_of!(Rate, kind) == 0 && offset_of!(Rate, mcs) == 1);
     assert!(offset_of!(Rate, streams) == 2 && offset_of!(Rate, width_mhz) == 4);
     assert!(offset_of!(Rate, guard_ns) == 6);
-    assert!(size_of::<Quality>() == 12 && align_of::<Quality>() == 4);
-    assert!(offset_of!(Quality, rssi) == 0 && offset_of!(Quality, noise) == 2);
-    assert!(offset_of!(Quality, tx_packets) == 4 && offset_of!(Quality, rx_packets) == 8);
 };
 
 fn zero<const N: usize>(record: &mut MaybeUninit<[u8; N]>) -> &mut [u8; N] {

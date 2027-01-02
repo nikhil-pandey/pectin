@@ -2,7 +2,6 @@
 #include "wifi_native_registry.hpp"
 
 #include "aes_accel.hpp"
-#include "reports.hpp"
 #include "wpa2.hpp"
 #include "apple_wcl.hpp"
 #include "worker.hpp"
@@ -41,11 +40,7 @@ struct NativeStation {
     bool join_retry_pending{};
     uint8_t join_retries{};
     bool roam_pending{};
-    uint64_t tx_ok{};
-    uint64_t rx_ok{};
-    uint64_t reported_us{};
-    uint64_t reported_tx{};
-    uint64_t reported_rx{};
+    WorkerActivity activity{};
     StationEndpoint endpoint;
     TxService tx_service{};
 };
@@ -135,8 +130,8 @@ void receive_frame(void *context, ByteView frame) noexcept {
         endpoint.pool && endpoint.rx) {
         const bool ok = pectin_wifi_skywalk_receive(endpoint.pool, endpoint.rx, frame);
         if (ok) {
-            ++station.rx_ok;
-            endpoint.rx_packets = station.rx_ok;
+            ++station.activity.rx;
+            endpoint.rx_packets = station.activity.rx;
         }
         if (is_eapol) klog("[pectin:wifi] native EAPOL RX bytes=%zu enqueued=%u\n", frame.count, ok);
     }
@@ -529,24 +524,9 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
     prev_state = cur;
 }
 
-void service_link_quality(NativeStation &station, int16_t rssi, uint64_t now) noexcept {
-    constexpr uint64_t interval_us = 5000000;
-    if (now - station.reported_us < interval_us || !pectin_wifi_link_confirms_peer(station.radio.worker())) return;
-    auto &endpoint = station.endpoint;
-    kpi_IOLockLock(endpoint.lock);
-    const int16_t noise = endpoint.cached_noise;
-    kpi_IOLockUnlock(endpoint.lock);
-    const LinkQuality link{rssi, noise, static_cast<uint32_t>(station.tx_ok - station.reported_tx),
-                           static_cast<uint32_t>(station.rx_ok - station.reported_rx)};
-    pectin_wifi_post_quality(&endpoint.wcl, &link);
-    station.reported_us = now;
-    station.reported_tx = station.tx_ok;
-    station.reported_rx = station.rx_ok;
-}
-
 bool start_firmware(NativeStation &station) noexcept {
     auto &endpoint = station.endpoint;
-    station.tx_service = {endpoint.lock, &endpoint.tx, &endpoint.tx_rings, &station.tx_ok, &endpoint.tx_packets};
+    station.tx_service = {endpoint.lock, &endpoint.tx, &endpoint.tx_rings, &station.activity.tx, &endpoint.tx_packets};
     return pectin_wifi_start_firmware(station.radio.worker(), &station.firmware.mapping(), &station.descriptor,
                                       &endpoint, &station.tx_service, receive_frame, on_roam_started, &station);
 }
@@ -622,12 +602,6 @@ void wake_native_station(void *context) noexcept {
     if (context) static_cast<sdio::Dat1Interrupt *>(context)->wake();
 }
 
-uint64_t make_deadline_ms(uint64_t ms) noexcept {
-    uint64_t delta = 0;
-    kpi_nanoseconds_to_absolutetime(ms * 1000000ULL, &delta);
-    return kpi_mach_absolute_time() + delta;
-}
-
 void worker(void *context) noexcept {
     auto *station = static_cast<NativeStation *>(context);
     if (!start_mac80211_service(station->endpoint)) {
@@ -641,7 +615,6 @@ void worker(void *context) noexcept {
         station->endpoint.wake_worker = wake_native_station;
     }
     auto prev_state = ControlLink::Station::Idle;
-    uint64_t last_telemetry_us = 0;
     for (;;) {
         station->host.begin_firmware_probe();
         service_leave_and_abort(*station, prev_state);
@@ -651,8 +624,8 @@ void worker(void *context) noexcept {
         pectin_wifi_service_address(station->radio.worker(), &station->endpoint);
         service_cipher_keys(*station);
         service_join(*station, prev_state);
-        const uint64_t rx_before = station->rx_ok;
-        const uint64_t tx_before = station->tx_ok;
+        const uint64_t rx_before = station->activity.rx;
+        const uint64_t tx_before = station->activity.tx;
         if (!pectin_wifi_link_service(station->radio.worker())) {
             if (restart_firmware(*station, irq_ok, prev_state)) continue;
             kpi_IOLockLock(station->endpoint.lock);
@@ -666,7 +639,7 @@ void worker(void *context) noexcept {
         service_station_state(*station, prev_state);
         const auto tx_state = pectin_wifi_skywalk_service(station->radio.worker());
         const bool rx_more = station->radio.has_rx_pending();
-        if (irq_ok && (station->rx_ok != rx_before || station->tx_ok != tx_before))
+        if (irq_ok && (station->activity.rx != rx_before || station->activity.tx != tx_before))
             station->irq.note_progress();
         const auto cur_st = station->radio.station();
         if (cur_st != ControlLink::Station::Joining && cur_st != ControlLink::Station::Associated &&
@@ -676,44 +649,9 @@ void worker(void *context) noexcept {
                                      irq_ok ? station->irq.view() : sdio::Dat1View{});
         }
 
-        const auto st = station->radio.station();
-        const auto schedule = pectin_wifi_worker_schedule(st, tx_state, rx_more, station->join_retry_pending);
-        if (st == ControlLink::Station::Connected) {
-            const uint64_t now = now_usec();
-            const uint64_t elapsed = now - last_telemetry_us;
-            if (elapsed >= schedule.telemetry_us) {
-                last_telemetry_us = now;
-                int16_t rssi = 0, noise = 0;
-                uint32_t rate = 0, nrate = 0;
-                const bool got_rssi = pectin_wifi_link_read_rssi(station->radio.worker(), &rssi);
-                const bool got_noise = pectin_wifi_link_read_noise(station->radio.worker(), &noise);
-                const bool got_rate = pectin_wifi_link_read_rate(station->radio.worker(), &rate);
-                const bool got_nrate = pectin_wifi_link_read_nrate(station->radio.worker(), &nrate);
-                if (got_rssi || got_noise || got_rate || got_nrate) {
-                    kpi_IOLockLock(station->endpoint.lock);
-                    if (got_rssi) station->endpoint.cached_rssi = rssi;
-                    if (got_noise) station->endpoint.cached_noise = noise;
-                    if (got_rate) station->endpoint.cached_rate_mbps = rate;
-                    if (got_nrate) station->endpoint.cached_nrate = nrate;
-                    kpi_IOLockUnlock(station->endpoint.lock);
-                }
-                if (got_rssi) service_link_quality(*station, rssi, now);
-            }
-        } else {
-            station->reported_us = now_usec();
-            station->reported_tx = station->tx_ok;
-            station->reported_rx = station->rx_ok;
-        }
-        if (irq_ok) {
-            if (!schedule.interrupt_ms) continue;
-            if (station->irq.rearm_after_drain()) {
-                (void)station->irq.wait(make_deadline_ms(schedule.interrupt_ms));
-                continue;
-            }
-        }
-        // Only sample radio power when the idle polling intervals differ.
-        const bool poll_up = schedule.poll_up_ms == schedule.poll_down_ms || station->endpoint.radio_up;
-        kpi_IOSleep(poll_up ? schedule.poll_up_ms : schedule.poll_down_ms);
+        pectin_wifi_finish_pass(station->radio.worker(), &station->endpoint, &station->activity,
+                                irq_ok ? station->irq.view() : sdio::Dat1View{},
+                                tx_state, rx_more, station->join_retry_pending);
     }
     kpi_IOExitThread();
 }

@@ -167,7 +167,12 @@ The raw target arrays from `cyw43455_scan.hpp` remain in the malformed-input fix
 The [schedule](src/worker.rs) selects the telemetry interval and the next wait. With DAT1 enabled, queued
 receive work, more transmit work or a pending join retry takes another pass before interrupt rearming.
 Blocked transmit waits 1 ms. The existing polling intervals apply if interrupts are unavailable or rearming
-fails. Native code owns the clock, interrupt operations and packet and key storage.
+fails. The [worker wait](src/link_ffi/station/endpoint/telemetry.rs) follows `wifi_native_boot.cpp` at
+`fc923d14`. It updates the cached signal and rates only for successful queries and confirms the current peer
+before posting quality. Packet delivery can advance the worker's counters during a query. The worker takes
+the reporting baseline again after the post. It converts a DAT1 deadline before sampling the absolute clock.
+When idle polling depends on radio power, the worker now reads that flag under the setter's lock. The original
+unsynchronized read would race a registry setter in Rust. The worker releases the lock before sleeping.
 [Notifications](src/notifications.rs) preserve the association, SSID, link and connection event order.
 The [WCL gate](src/wcl_ffi.rs) keeps each message live until the work loop copies the payload. Both
 the gate action and message post require the 26B131 kernel bindings. A failed gate logs the event and

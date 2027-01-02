@@ -19,6 +19,51 @@ impl Active<'_> {
         use crate::station::unicast_bssid;
         self.query(23, None, current, false, &[]).is_some() && unicast_bssid(current)
     }
+
+    pub(super) fn read_rssi(&mut self) -> Option<i16> {
+        if !self.associated() {
+            return None;
+        }
+        // WLC_GET_RSSI returns the signal word in a 12-byte SCB record.
+        self.signal(127, &mut [0; 12])
+    }
+
+    pub(super) fn read_noise(&mut self) -> Option<i16> {
+        self.signal(135, &mut [0; 4])
+    }
+
+    #[cfg(target_os = "none")]
+    pub(super) fn read_rate(&mut self) -> Option<u32> {
+        if !self.associated() {
+            return None;
+        }
+        let mut raw = [0; 4];
+        self.query(12, None, &mut raw, true, &[])?;
+        let half_mbps = u32::from_le_bytes(raw);
+        (half_mbps != 0).then_some(half_mbps.wrapping_add(1) / 2)
+    }
+
+    #[cfg(target_os = "none")]
+    pub(super) fn read_nrate(&mut self) -> Option<u32> {
+        if self.events().phase != 3 || self.transport().nrate_refused {
+            return None;
+        }
+        let mut raw = [0; 4];
+        if !self.get(c"nrate", &mut raw) {
+            let transport = self.transport();
+            transport.nrate_refused = transport.firmware_status != 0;
+            return None;
+        }
+        Some(u32::from_le_bytes(raw))
+    }
+
+    #[cfg(all(target_os = "none", not(feature = "debug-station")))]
+    pub(super) fn confirms_peer(&mut self) -> bool {
+        let mut current = [0; 6];
+        self.events().phase == 3
+            && self.read_bssid(&mut current)
+            && current == self.events().association.bssid
+    }
 }
 
 impl Worker {
@@ -26,18 +71,13 @@ impl Worker {
     /// The station worker lends its live controller exclusively through
     /// any events received during the synchronous query.
     pub(crate) unsafe fn read_rssi(&self) -> Option<i16> {
-        let mut active = Active::new(self);
-        if !active.associated() {
-            return None;
-        }
-        // WLC_GET_RSSI returns the signal word in a 12-byte SCB record.
-        active.signal(127, &mut [0; 12])
+        Active::new(self).read_rssi()
     }
 
     /// # Safety
     /// As for read_rssi, including a query before association.
     pub(crate) unsafe fn read_noise(&self) -> Option<i16> {
-        Active::new(self).signal(135, &mut [0; 4])
+        Active::new(self).read_noise()
     }
 }
 
@@ -78,16 +118,10 @@ unsafe extern "C" fn pectin_wifi_link_read_rate(
     worker: Worker,
     out: &mut MaybeUninit<u32>,
 ) -> bool {
-    let mut active = Active::new(&worker);
-    let mut raw = [0; 4];
-    if !active.associated() || active.query(12, None, &mut raw, true, &[]).is_none() {
+    let Some(value) = Active::new(&worker).read_rate() else {
         return false;
-    }
-    let half_mbps = u32::from_le_bytes(raw);
-    if half_mbps == 0 {
-        return false;
-    }
-    out.write(half_mbps.wrapping_add(1) / 2);
+    };
+    out.write(value);
     true
 }
 
@@ -99,17 +133,10 @@ unsafe extern "C" fn pectin_wifi_link_read_nrate(
     worker: Worker,
     out: &mut MaybeUninit<u32>,
 ) -> bool {
-    let mut active = Active::new(&worker);
-    if active.events().phase != 3 || active.transport().nrate_refused {
+    let Some(value) = Active::new(&worker).read_nrate() else {
         return false;
-    }
-    let mut raw = [0; 4];
-    if !active.get(c"nrate", &mut raw) {
-        let transport = active.transport();
-        transport.nrate_refused = transport.firmware_status != 0;
-        return false;
-    }
-    out.write(u32::from_le_bytes(raw));
+    };
+    out.write(value);
     true
 }
 
@@ -128,17 +155,6 @@ unsafe extern "C" fn pectin_wifi_link_read_chanspec(
     let value = u16::from_le_bytes([raw[0], raw[1]]);
     out.write(value);
     value != 0
-}
-
-// SAFETY: The station worker checks its own active association.
-#[cfg(target_os = "none")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_confirms_peer(worker: Worker) -> bool {
-    let mut active = Active::new(&worker);
-    let mut current = [0; 6];
-    active.events().phase == 3
-        && active.read_bssid(&mut current)
-        && current == active.events().association.bssid
 }
 
 #[cfg(all(target_os = "none", feature = "debug-station"))]

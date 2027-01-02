@@ -7,11 +7,14 @@
 #[cfg(not(feature = "debug-station"))]
 use crate::apple;
 use crate::notifications::{self, Notice};
+#[cfg(not(feature = "debug-station"))]
 use crate::reports::{self, Quality};
 #[cfg(not(feature = "debug-station"))]
 use crate::station::ScanBss;
 use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of};
+#[cfg(not(feature = "debug-station"))]
+use core::mem::MaybeUninit;
+use core::mem::offset_of;
 use core::ptr;
 
 type Object = *mut c_void;
@@ -151,9 +154,8 @@ pub(crate) unsafe fn notify(target: &Target, notice: Notice, peer: Option<&[u8; 
 
 /// # Safety
 /// Retain the station target and the initialized measurement until return.
-// SAFETY: The worker owns this private snapshot across the synchronous post.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_post_quality(target: &Target, link: &Quality) {
+#[cfg(not(feature = "debug-station"))]
+pub(crate) unsafe fn post_quality(target: &Target, link: &Quality) {
     let mut payload = MaybeUninit::uninit();
     if reports::quality(&mut payload, link) {
         // SAFETY: The encoder initialized the complete fixed-size record.

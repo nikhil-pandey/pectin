@@ -84,6 +84,8 @@ static_assert(offsetof(StationEndpoint, associated) == 42 && offsetof(StationEnd
 static_assert(offsetof(StationEndpoint, channels) == 48 && offsetof(StationEndpoint, active_bss) == 1120);
 static_assert(offsetof(StationEndpoint, accepting) == 27 && offsetof(StationEndpoint, scan_pending) == 36);
 static_assert(offsetof(StationEndpoint, scan_running) == 37 && offsetof(StationEndpoint, cached_noise) == 3610);
+static_assert(offsetof(StationEndpoint, cached_rssi) == 3608 && offsetof(StationEndpoint, cached_rate_mbps) == 3612);
+static_assert(offsetof(StationEndpoint, cached_nrate) == 3616);
 static_assert(offsetof(StationEndpoint, scan_request) == 3640 && offsetof(StationEndpoint, scan_event) == 9096);
 static_assert(offsetof(StationEndpoint, join_request) == 11212);
 static_assert(static_cast<uint32_t>(kIOReturnBadArgument) == 0xe00002c2u);

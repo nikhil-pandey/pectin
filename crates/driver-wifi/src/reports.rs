@@ -18,7 +18,7 @@ pub struct Rate {
     pub guard_ns: u16,
 }
 
-#[repr(C)]
+#[cfg(any(test, all(target_os = "none", not(feature = "debug-station"))))]
 pub struct Quality {
     pub rssi: i16,
     pub noise: i16,
@@ -247,7 +247,7 @@ pub fn rssi(out: Option<&mut [MaybeUninit<u8>]>, dbm: i16) -> bool {
 }
 
 // WCLNetManager requires both the beacon and traffic indications.
-#[cfg(any(test, target_os = "none"))]
+#[cfg(any(test, all(target_os = "none", not(feature = "debug-station"))))]
 pub fn quality(out: &mut MaybeUninit<[u8; 592]>, link: &Quality) -> bool {
     let data = out.write([0; 592]);
     if !valid_dbm(link.rssi) {

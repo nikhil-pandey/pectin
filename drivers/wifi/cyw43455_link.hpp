@@ -184,8 +184,7 @@ extern "C" bool pectin_wifi_link_read_nrate(LinkWorker, uint32_t *word) noexcept
 extern "C" bool pectin_wifi_link_read_chanspec(LinkWorker, uint16_t *chanspec) noexcept;
 extern "C" unsigned pectin_wifi_link_association_rsn(LinkWorker, uint8_t *, uint8_t *, unsigned *) noexcept;
 extern "C" bool pectin_wifi_link_confirm_roam(LinkWorker, StationBss *, uint8_t *, unsigned *) noexcept;
-// The firmware still holds the association, so it received a beacon within its beacon timeout.
-extern "C" bool pectin_wifi_link_confirms_peer(LinkWorker) noexcept;
+
 static_assert(unsigned(ControlLink::Station::Joining) == 1 && unsigned(ControlLink::Station::Associated) == 2 &&
               unsigned(ControlLink::Station::Connected) == 3 && sizeof(ControlLink::Station) == 1);
 static_assert(unsigned(ControlLink::Tx::Sent) == 0 && unsigned(ControlLink::Tx::Blocked) == 1 &&

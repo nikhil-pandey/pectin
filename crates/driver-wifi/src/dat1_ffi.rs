@@ -329,29 +329,21 @@ pub unsafe extern "C" fn pectin_wifi_dat1_pause(filter: &Filter) {
     }
 }
 
-// SAFETY: The worker lends the active registration and host after a drain
-// or a successful restart. Only the latter resets the card interrupt bits.
+// SAFETY: The worker lends the active registration and host after
+// successful restart. Restore the saved card interrupt bits first.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_dat1_rearm(
+pub unsafe extern "C" fn pectin_wifi_dat1_resume(
     filter: &Filter,
     registration: &mut Registration,
     host: &mut Radio,
-    restarted: bool,
 ) -> bool {
-    if restarted
-        && host
-            .write(0, IEN, registration.original | MASTER_AND_FUNCTIONS)
-            .is_none()
+    if host
+        .write(0, IEN, registration.original | MASTER_AND_FUNCTIONS)
+        .is_none()
     {
         return false;
     }
     filter.rearm(registration, host)
-}
-
-// SAFETY: One registered worker waits on the filter until its absolute deadline.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_dat1_wait(filter: &Filter, deadline: u64) -> bool {
-    filter.wait(deadline)
 }
 
 impl Filter {

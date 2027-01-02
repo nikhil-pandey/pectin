@@ -36,13 +36,12 @@ extern "C" {
 bool pectin_wifi_dat1_start(Dat1Filter *, Dat1Registration *, HostStorage *, const IoMapping *) noexcept;
 void pectin_wifi_dat1_release(Dat1Filter *, const Dat1Registration *, HostStorage *) noexcept;
 void pectin_wifi_dat1_pause(Dat1Filter *) noexcept;
-bool pectin_wifi_dat1_rearm(Dat1Filter *, Dat1Registration *, HostStorage *, bool) noexcept;
-bool pectin_wifi_dat1_wait(Dat1Filter *, uint64_t) noexcept;
+bool pectin_wifi_dat1_resume(Dat1Filter *, Dat1Registration *, HostStorage *) noexcept;
 void pectin_wifi_dat1_wake(Dat1Filter *) noexcept;
 }
 
 // The worker lends the registration separately from the shared filter
-// while a scan waits for firmware events.
+// for synchronous scans and worker waits.
 struct Dat1View {
     const Dat1Filter *filter;
     Dat1Registration *registration;
@@ -61,13 +60,9 @@ public:
     bool start() noexcept {
         return pectin_wifi_dat1_start(&filter_, &registration_, &host_.state_, &host_.controller_);
     }
-    bool rearm_after_drain() noexcept {
-        return pectin_wifi_dat1_rearm(&filter_, &registration_, &host_.state_, false);
-    }
     void pause() noexcept { pectin_wifi_dat1_pause(&filter_); }
-    bool resume() noexcept { return pectin_wifi_dat1_rearm(&filter_, &registration_, &host_.state_, true); }
+    bool resume() noexcept { return pectin_wifi_dat1_resume(&filter_, &registration_, &host_.state_); }
     void note_progress() noexcept { registration_.busy = 0; }
-    bool wait(uint64_t deadline_abs) noexcept { return pectin_wifi_dat1_wait(&filter_, deadline_abs); }
     void wake() noexcept { pectin_wifi_dat1_wake(&filter_); }
     unsigned count() const noexcept { return __atomic_load_n(&filter_.count, __ATOMIC_RELAXED); }
 
