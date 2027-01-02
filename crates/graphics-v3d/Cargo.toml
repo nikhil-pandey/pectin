@@ -17,8 +17,6 @@ hosted = []
 diagnostic = ["hosted"]
 # The compiler fixtures compare mip layouts, fragment inputs and setup times.
 compiler-test = []
-# The standalone command-list fixture uses private backend operations.
-prepared-test = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_byte_dot)', 'cfg(native_device_test)', 'cfg(native_failure_test)', 'cfg(native_prepared_test)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_byte_dot)', 'cfg(native_command_list)', 'cfg(native_device_test)', 'cfg(native_failure_test)', 'cfg(native_prepared_test)'] }

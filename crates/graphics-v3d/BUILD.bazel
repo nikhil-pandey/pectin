@@ -199,16 +199,23 @@ rust_library(
     visibility = ["//crates/graphics-air:__pkg__", "//crates/tools-gpu-test:__pkg__"],
 )
 
-# The command-list fixture still links the standalone entry points.
+# Independent decoder and CLIF outputs for the offline V3D 7.1 jobs.
 rust_static_library(
     name = "command_list",
     testonly = True,
-    srcs = V3D_SRCS,
-    crate_features = ["prepared-test"],
+    srcs = V3D_SRCS + [
+        "src/command_list.rs",
+        "src/command_list/draw.rs",
+        "src/command_list/output.rs",
+        "src/command_list/quad.rs",
+        "src/command_list/targets.rs",
+        "src/decoder.rs",
+    ],
+    crate_features = ["hosted"],
     crate_name = "pectin_graphics_command_list",
     edition = "2024",
     deps = ["//crates/graphics-layout"],
-    rustc_flags = V3D_FLAGS,
+    rustc_flags = ["--cfg=native_command_list"] + V3D_FLAGS,
 )
 
 # The cache workload calls preparation and cache methods directly.

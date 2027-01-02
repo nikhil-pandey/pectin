@@ -173,6 +173,11 @@ impl From<Rect> for [i32; 4] {
 }
 
 impl Rect {
+    #[cfg(native_command_list)]
+    pub(crate) fn coordinates(self) -> [i32; 4] {
+        [self.x0, self.y0, self.x1, self.y1]
+    }
+
     #[cfg(any(native_device_test, not(test)))]
     fn intersects(self, other: Self) -> bool {
         self.x0 < other.x1 && other.x0 < self.x1 && self.y0 < other.y1 && other.y0 < self.y1

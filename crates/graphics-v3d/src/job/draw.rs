@@ -4,6 +4,9 @@
 //! and © 2021 Raspberry Pi Ltd. MIT, see third_party/licenses/mesa.txt.
 
 mod binning;
+#[cfg(native_command_list)]
+#[path = "../command_list/draw.rs"]
+mod command_list;
 #[cfg(native_device_test)]
 #[path = "../device_test/draw_inputs.rs"]
 pub(crate) mod fixture;

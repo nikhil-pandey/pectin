@@ -18,6 +18,95 @@ void pectin_test_live_edges(struct ra_graph *g, unsigned count, int *start, int 
    };
    add_live_edges(&compiler);
 }
+#elif defined(PECTIN_COMMAND_LIST_TEST)
+#include "mfv3d.h"
+#include "broadcom/common/v3d_device_info.h"
+#include "broadcom/common/v3d_tiling.h"
+#include "pipe/p_state.h"
+#include "compiler/nir/nir_builder.h"
+#include "texel_fetch.h"
+
+/* The shader builders and instruction layouts are private to Mesa. */
+_Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8, "NIR builder");
+_Static_assert(sizeof(struct mf_cl_stats) == 152 && offsetof(struct mf_cl_stats, called) == 32 &&
+               offsetof(struct mf_cl_stats, samplers) == 44 &&
+               offsetof(struct mf_cl_stats, sampler_max_aniso) == 60 &&
+               offsetof(struct mf_cl_stats, load_addr) == 84, "command decoder statistics");
+_Static_assert(MF_LOAD_CLEAR == 2 && MF_COMPARE_LESS == 1 && MF_PRIM_LINES == 3 &&
+               MF_PRIM_POINTS == 5 && MF_GS_PRIM_POINTS == 0 && MF_GS_PRIM_TRIANGLES == 2,
+               "command-list inputs");
+#define CL_ENTRY(name) __typeof__(&nir_##name) const pectin_cl_##name = nir_##name
+CL_ENTRY(load_var);
+CL_ENTRY(store_var);
+CL_ENTRY(load_instance_id);
+CL_ENTRY(load_local_invocation_index);
+CL_ENTRY(imm_float);
+CL_ENTRY(imm_int);
+CL_ENTRY(imm_ivec2);
+CL_ENTRY(channel);
+CL_ENTRY(vec4);
+
+const uint32_t pectin_cl_vertex = MESA_SHADER_VERTEX, pectin_cl_fragment = MESA_SHADER_FRAGMENT,
+               pectin_cl_compute = MESA_SHADER_COMPUTE;
+const uint32_t pectin_cl_pos = VERT_ATTRIB_GENERIC0, pectin_cl_uv = VERT_ATTRIB_GENERIC1,
+               pectin_cl_position = VARYING_SLOT_POS, pectin_cl_varying = VARYING_SLOT_VAR0,
+               pectin_cl_layer = VARYING_SLOT_LAYER, pectin_cl_size = VARYING_SLOT_PSIZ,
+               pectin_cl_color = FRAG_RESULT_DATA0;
+const uint32_t pectin_cl_flat = INTERP_MODE_FLAT, pectin_cl_smooth = INTERP_MODE_SMOOTH,
+               pectin_cl_default = INTERP_MODE_NONE;
+
+nir_shader *pectin_cl_builder(nir_builder *b, struct mf_device *dev, uint32_t stage, const char *name)
+{
+    *b = nir_builder_init_simple_shader(stage, mf_nir_options(dev), "%s", name);
+    return b->shader;
+}
+
+void pectin_cl_append(nir_builder *b, nir_shader *shader)
+{
+    *b = nir_builder_at(nir_after_impl(nir_shader_get_entrypoint(shader)));
+}
+
+nir_variable *pectin_cl_variable(nir_shader *s, const char *name, bool input, uint32_t width,
+                                 uint32_t slot, uint32_t interpolation)
+{
+    const struct glsl_type *type = width == 0 ? glsl_uint_type() :
+                                   width == 1 ? glsl_float_type() : glsl_vec_type(width);
+    nir_variable *v = nir_variable_create(s, input ? nir_var_shader_in : nir_var_shader_out, type, name);
+    v->data.location = slot;
+    v->data.interpolation = interpolation;
+    return v;
+}
+
+nir_def *pectin_cl_sample(nir_builder *b, nir_def *uv)
+{
+    nir_tex_instr *tex = nir_tex_instr_create(b->shader, 1);
+    tex->sampler_dim = GLSL_SAMPLER_DIM_2D;
+    tex->op = nir_texop_tex;
+    tex->dest_type = nir_type_float32;
+    tex->coord_components = 2;
+    tex->texture_index = tex->sampler_index = 0;
+    tex->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, uv);
+    nir_def_init(&tex->instr, &tex->def, 4, 32);
+    nir_builder_instr_insert(b, &tex->instr);
+    return &tex->def;
+}
+
+bool pectin_cl_base(nir_tex_instr *tex, bool fetch, bool lod, nir_def *source)
+{
+    tex->op = fetch ? nir_texop_txf : nir_texop_txl;
+    tex->src[0] = nir_tex_src_for_ssa(lod ? nir_tex_src_lod : nir_tex_src_coord, source);
+    return fetches_base_level(tex);
+}
+
+float pectin_cl_granularity(const struct v3d_device_info *info) { return info->clipper_xy_granularity; }
+
+void pectin_cl_tile(const struct mf_surface *dst, const struct mf_surface *src)
+{
+    struct pipe_box box = {.width = src->width, .height = src->height, .depth = 1};
+    v3d_store_tiled_image(dst->bo->map, dst->stride, src->bo->map, src->stride,
+                          dst->tiling == MF_TILING_UIF_XOR ? V3D_TILING_UIF_XOR : V3D_TILING_UIF_NO_XOR,
+                          4, dst->padded_height_ub * 8, &box);
+}
 #elif defined(PECTIN_PREPARED_TEST)
 #include "mfv3d.h"
 #include "compiler/nir/nir_builder.h"

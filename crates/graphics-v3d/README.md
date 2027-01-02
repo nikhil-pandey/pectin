@@ -160,6 +160,13 @@ The two forms can yield different codes at half steps. The RGB9E5 conversion sti
 
 ## Native consumers
 
+The [offline command lists](src/command_list.rs) cover clear, a textured quad, multisample resolve,
+layered rendering, point size, depth bias and sampler state. The [staged pipeline inputs](src/command_list/quad.rs)
+use Rust compilation directly, including separate fragment and vertex stages. The shared
+[decoder interface](src/decoder.rs) passes the 14 ASTC block dimensions to the independent packet
+validator and dumps each job through Mesa CLIF. The offline TFU records the submission. Mesa tiles
+the pixels before any draw reads them, as in the C workload at `80058580`.
+
 The [prepared shader workload](src/shader/nir/prepared_test.rs) counts misses in the same Rust
 closure that runs each preparation pass. It compares serialized fragments across two devices,
 overwrites seven bytes at payload offset eight and checks the repaired shader.

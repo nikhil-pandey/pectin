@@ -26,6 +26,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 mod abi;
 #[cfg(native_byte_dot)]
 mod byte_dot;
+#[cfg(native_command_list)]
+mod command_list;
 #[cfg(not(test))]
 pub mod compiler {
     //! Rust interfaces for the Metal render compiler.
@@ -63,7 +65,7 @@ pub mod compositor;
 mod compute;
 #[cfg(any(not(test), native_device_test))]
 mod compute_ffi;
-#[cfg(all(feature = "diagnostic", not(test)))]
+#[cfg(any(native_command_list, all(feature = "diagnostic", not(test))))]
 mod decoder;
 mod device;
 mod device_ffi;

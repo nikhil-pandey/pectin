@@ -553,66 +553,9 @@ impl Fragment {
     }
 }
 
-/// # Safety
-/// Follow compile's contract for the transferred fragment shader, callback
-/// and output. The formats array supplies min(n,8) values if n is nonzero.
-// SAFETY: The standalone command-list fixture retains the original mfv3d.h call.
-#[cfg(feature = "prepared-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_pipeline_compile_fs_targets_cb(
-    dev: *mut Device,
-    fs: Ptr,
-    count: u32,
-    attrs: *const u8,
-    formats: *const u32,
-    n: u32,
-    mask: u32,
-    samples: *const Samples,
-    callback: Option<unsafe extern "C" fn(Ptr, *const Inputs)>,
-    ctx: Ptr,
-    out: *mut RenderPipeline,
-    log: Ptr,
-) -> bool {
-    let predict = callback.map(|cb| {
-        move |input: &Inputs| {
-            // SAFETY: The caller guarantees a live matching callback and context.
-            unsafe { cb(ctx, input) }
-        }
-    });
-    // SAFETY: All caller borrows last through this synchronous fragment compile.
-    unsafe {
-        compile(
-            dev,
-            null_mut(),
-            fs,
-            count,
-            attrs,
-            targets(formats, n, mask),
-            samples,
-            predict,
-            out,
-            log,
-        )
-    }
-}
-
-/// # Safety
-/// Lend the exclusive FS-only pipeline, its device and an optional FILE.
-/// Transfer the prepared VS root including its layer varying.
-// SAFETY: Unique layered compiler declared by mfv3d.h.
-#[cfg(feature = "prepared-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_pipeline_compile_layered_vertex(
-    dev: *mut Device,
-    vs: Ptr,
-    prim: u8,
-    out: *mut RenderPipeline,
-    log: Ptr,
-) -> bool {
-    // SAFETY: The standalone command-list fixture lends the device and
-    // supplies the same exclusive shader inputs as the renderer.
-    unsafe { compile_layered(dev, vs, prim, out, log) }
-}
+#[cfg(native_command_list)]
+#[path = "../command_list/quad.rs"]
+pub(crate) mod quad;
 
 /// # Safety
 /// Lend the exclusive FS-only pipeline, its device and an optional FILE.
@@ -626,33 +569,6 @@ unsafe fn compile_layered(
 ) -> bool {
     // SAFETY: The transferred root is independent of the initialized pipeline.
     unsafe { Nir::take(vs).is_some_and(|vs| Pipeline::open(dev, log, out).layered(vs, prim)) }
-}
-
-/// # Safety
-/// Lend the exclusive FS-only pipeline, device and optional log, and
-/// transfer a valid unprepared vertex shader.
-// SAFETY: Unique staged vertex compiler declared by mfv3d.h.
-#[cfg(feature = "prepared-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_pipeline_compile_vs_stage(
-    dev: *mut Device,
-    vs: Ptr,
-    out: *mut RenderPipeline,
-    log: Ptr,
-) -> bool {
-    // SAFETY: The transferred root is independent of the initialized pipeline.
-    unsafe { Nir::take(vs).is_some_and(|vs| Pipeline::open(dev, log, out).vertices(vs, 0)) }
-}
-
-/// # Safety
-/// Lend a live device and exclusive VS root. Ownership stays with the caller.
-// SAFETY: Unique mfv3d.h preparation entry point.
-#[cfg(feature = "prepared-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_vs_prepare(dev: *mut Device, vs: Ptr) {
-    // SAFETY: The standalone command-list fixture lends the device and
-    // supplies the same exclusive shader inputs as the renderer.
-    unsafe { prepare_vertex(dev, vs) }
 }
 
 /// # Safety

@@ -262,7 +262,8 @@ pub(crate) unsafe fn begin_depth(
 }
 
 /// # Safety
-/// Supply the same inputs as mf_job_begin_targets_layers with one layer.
+/// Lend a live device, stationary job output, optional idle pool and count
+/// initialized render targets. Keep the targets' buffers live through completion.
 // SAFETY: Unique mfv3d.h general-pass entry point.
 #[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
@@ -278,38 +279,6 @@ unsafe extern "C" fn mf_job_begin_targets(
 ) -> bool {
     // SAFETY: All borrowed inputs and output lifetimes are unchanged.
     unsafe { begin_targets(dev, raw, pool, (rts, count), [width, height], samples, 1) }
-}
-
-/// # Safety
-/// Supply a live device, stationary job output and nullable idle pool. For
-/// accepted dimensions provide count initialized, immutable render targets
-/// outside the output, with all non-null BOs retained through completion.
-// SAFETY: Unique mfv3d.h layered-pass entry point.
-#[cfg(feature = "prepared-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_begin_targets_layers(
-    dev: *mut Device,
-    raw: *mut Job,
-    pool: *mut Pool,
-    rts: *const Target,
-    count: u32,
-    width: u32,
-    height: u32,
-    samples: u32,
-    layers: u32,
-) -> bool {
-    // SAFETY: The caller keeps the target array and its BOs live.
-    unsafe {
-        begin_targets(
-            dev,
-            raw,
-            pool,
-            (rts, count),
-            [width, height],
-            samples,
-            layers,
-        )
-    }
 }
 
 #[cfg(not(test))]

@@ -37,7 +37,6 @@ renderer_native=("${v3d_native[@]}" "$out"/obj/{compositor,stream}_abi.o)
 xcrun libtool -static -o libmfv3d_standalone.a "${renderer_native[@]}" \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor.a
 compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
-v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_command_list.a "${v3d_native[@]}")
 
 # Exercise damage, history, uploads, scheduling, stages, validation, pipeline caching,
 # parameter writes, geometry, display pairing, draw plans, submission order, pooled jobs,
@@ -256,20 +255,19 @@ xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -DPEC
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./byte_dot
 
-for name in v3d71_cl mfws; do
-    v3d=(libmfv3d_standalone.a)
-    if [[ $name == v3d71_cl ]]; then v3d=("${v3d_comparison[@]}"); fi
-    xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_$name.c" -o "$name" \
-        "${v3d[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
-    if [[ "$name" == mfws ]]; then
-        python3 -B - <<'REPLAY'
+# Decode the Rust jobs using the same Mesa CLIF and packet libraries.
+xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -Wl,-dead_strip \
+    -DPECTIN_COMMAND_LIST_TEST "$root/tests/graphics/device_mesa.c" -o v3d71_cl \
+    bazel-bin/crates/graphics-v3d/libpectin_graphics_command_list.a "${v3d_native[@]}" \
+    libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+./v3d71_cl
+
+xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_mfws.c" -o mfws \
+    libmfv3d_standalone.a libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+python3 -B - <<'REPLAY'
 import subprocess
 import tempfile
 with tempfile.TemporaryDirectory(dir=".") as cache:
     for mode in ("--cold", "--warm"):
         subprocess.run(["./mfws", mode, cache], check=True)
 REPLAY
-    else
-        "./$name"
-    fi
-done

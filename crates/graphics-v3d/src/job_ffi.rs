@@ -6,9 +6,9 @@
 )]
 
 use crate::abi::Buffer;
-#[cfg(any(not(test), feature = "prepared-test"))]
+#[cfg(not(test))]
 use crate::abi::Device;
-#[cfg(any(not(test), native_device_test, feature = "prepared-test"))]
+#[cfg(any(not(test), native_device_test))]
 use crate::abi::SubmitTfu;
 use crate::job::{self, Surface};
 #[cfg(any(native_device_test, feature = "compiler-test"))]
@@ -114,26 +114,9 @@ pub(crate) fn write_miptree(
 }
 
 /// # Safety
-/// Lend two initialized, immutable mf_surface descriptors and their live
-/// buffer metadata. They may share a buffer. Supply a disjoint, exclusive
-/// mf_submit_tfu output. No mappings are read and no work is submitted.
-// SAFETY: Unique mfv3d.h export with the native descriptor layouts.
-#[cfg(feature = "prepared-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_tfu_raster_to_uif(
-    _dev: *mut Device,
-    src: *const Surface,
-    dst: *const Surface,
-    out: *mut SubmitTfu,
-) -> bool {
-    // SAFETY: Both surface descriptors and their BOs stay live through this call.
-    unsafe { encode_tfu(&*src, &*dst, out) }
-}
-
-/// # Safety
 /// Keep the source and destination BOs live through encoding and provide
 /// separate, exclusively writable storage for an accepted descriptor.
-#[cfg(any(native_device_test, feature = "prepared-test"))]
+#[cfg(any(native_device_test, native_command_list))]
 pub(crate) unsafe fn encode_tfu(src: &Surface, dst: &Surface, out: *mut SubmitTfu) -> bool {
     // SAFETY: The owner keeps any non-null buffer records initialized and
     // shared read-only. Only the transfer metadata is used.

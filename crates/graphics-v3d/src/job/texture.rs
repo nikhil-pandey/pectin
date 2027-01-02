@@ -31,6 +31,19 @@ pub(crate) struct TextureBinding {
     max_aniso: u8,
 }
 
+#[cfg(native_command_list)]
+impl TextureBinding {
+    pub(crate) fn lod_clamps(&mut self) {
+        self.sampler_explicit = true;
+        self.min_linear = 1;
+        self.mag_linear = 1;
+        self.mip_filter = 2;
+        self.min_lod = 384;
+        self.max_lod = 640;
+        self.max_aniso = 16;
+    }
+}
+
 const _: () = {
     assert!(size_of::<TextureBinding>() == 32 && align_of::<TextureBinding>() == 8);
     assert!(offset_of!(TextureBinding, linear_filter) == 8);

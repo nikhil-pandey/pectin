@@ -193,13 +193,6 @@ struct mf_render_pipeline {
  * Read the layer from input 1 to select vertex i as Metal requires. */
 enum { MF_GS_PRIM_POINTS = 0, MF_GS_PRIM_LINES = 1, MF_GS_PRIM_TRIANGLES = 2, MF_GS_PRIM_TRIANGLE_STRIP = 3 };
 
-/* The vertex stage of a layered pipeline, after the FS of 'out' is compiled: 'vs' (gone
- * through mf_vs_prepare, consumed) writes VARYING_SLOT_LAYER; a pass-through geometry shader
- * for 'gs_prim' primitives is made from its outputs and the coordinate, vertex, GS bin and GS
- * render programs compiled and linked; the pipeline is finished (VPM configuration). */
-bool mf_pipeline_compile_layered_vertex(struct mf_device *dev, struct nir_shader *vs, uint8_t gs_prim,
-                                        struct mf_render_pipeline *out, FILE *log);
-
 /* Compile a VS/FS pair. Both NIR shaders are consumed (ralloc-freed).
  * The VS is compiled twice: once as coordinate shader, once as render VS.
  * 'swap_rb' asks the FS to write BGRA render targets. */
@@ -443,19 +436,14 @@ struct mf_miptree {
 };
 bool mf_miptree_layout(struct mf_miptree *mt, uint32_t width, uint32_t height, enum mf_format fmt, uint32_t levels);
 
-/* Lay out a single-level UIF texture in 'bo' (allocated by the caller with
- * mf_surface_uif_size / mf_surface_uif_size_fmt bytes). */
+/* Lay out a single-level UIF texture in caller-allocated storage.
+ * mf_surface_uif_size computes the allocation for RGBA8. */
 uint32_t mf_surface_uif_size(uint32_t width, uint32_t height);
 uint32_t mf_surface_uif_size_fmt(uint32_t width, uint32_t height, enum mf_format fmt);
 void mf_surface_init_uif(struct mf_surface *s, struct mf_bo *bo, uint32_t offset,
                          uint32_t width, uint32_t height, enum mf_format fmt);
 void mf_surface_init_raster(struct mf_surface *s, struct mf_bo *bo, uint32_t offset,
                             uint32_t width, uint32_t height, uint32_t stride, enum mf_format fmt);
-
-/* TFU: convert a raster surface into a UIF surface (what IOSurface-backed
- * textures need before the TMU can sample them). */
-bool mf_tfu_raster_to_uif(struct mf_device *dev, const struct mf_surface *src,
-                          const struct mf_surface *dst, struct mf_submit_tfu *out);
 
 /* ------------------------------------------------------------------------ */
 /* Render pass encoder                                                      */
@@ -483,7 +471,7 @@ struct mf_rt_target {
     * stride the 2x-wide rows'. With resolve.bo the tile buffer is also stored averaged (the
     * TLB's 4x decimation, a box filter of the four samples) into 'resolve' (pixel size) */
    struct mf_surface resolve;
-   /* layered passes (mf_job_begin_targets_layers): bytes from one layer of 'surf' to the next */
+   /* layered passes: bytes from one layer of 'surf' to the next */
    uint32_t layer_stride;
 };
 
@@ -568,13 +556,8 @@ struct mf_job {
 bool mf_job_begin_targets(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
                           const struct mf_rt_target *rts, uint32_t nrt, uint32_t width, uint32_t height,
                           uint32_t samples);
-/* Same, 'layers' layers (1 .. MF_MAX_LAYERS; single-sampled): tile lists and tile state for
- * each, every target's layer k at k * its layer_stride (mf_job.zs[i].layer_stride for depth/stencil) */
+/* Single-sample layered passes allocate separate tile lists and tile state per layer. */
 #define MF_MAX_LAYERS 256
-bool mf_job_begin_targets_layers(struct mf_device *dev, struct mf_job *job, struct mf_job_pool *pool,
-                                 const struct mf_rt_target *rts, uint32_t nrt, uint32_t width, uint32_t height,
-                                 uint32_t samples, uint32_t layers);
-
 bool mf_job_begin(struct mf_device *dev, struct mf_job *job, const struct mf_surface *color,
                   enum mf_load_action load, const float clear_color[4]);
 /* What a job's submission tells the owner of a part: 0 not submitted yet, a queue number, or one of these. */
@@ -697,20 +680,12 @@ struct mf_draw {
    uint32_t counter_offset;
 };
 
-/* The command-list comparison archive retains the separate stage calls.
- * Compile the FS (consumes fs), then compile the vertex stage against it
- * (consumes vs). On failure the pipeline is destroyed. */
-bool mf_pipeline_compile_vs_stage(struct mf_device *dev, struct nir_shader *vs, struct mf_render_pipeline *out,
-                                  FILE *log);
-void mf_vs_prepare(struct mf_device *dev, struct nir_shader *vs);
-/* The compiling thread hands the predicted input slots from the prepared
- * fragment shader to inputs_cb before compilation starts. */
+/* Predicted input slots from the prepared fragment shader. */
 struct mf_fs_inputs {
    bool valid;
    uint32_t n;
    uint8_t slots[64]; /* v3d_varying_slot.slot_and_component, V3D_MAX_FS_INPUTS */
 };
-typedef void (*mf_fs_inputs_cb)(void *ctx, const struct mf_fs_inputs *in);
 /* Multisampling state of a fragment stage (NULL: single-sampled, no alpha to one): msaa:
  * compiled for 4x passes (struct mf_job.msaa), with alpha to coverage (alpha of output 0 ANDs
  * the coverage mask); alpha to one (output 0's alpha written as 1, the other outputs' kept)
@@ -729,14 +704,6 @@ struct mf_fs_ms {
       uint8_t src_rgb, dst_rgb, op_rgb, src_a, dst_a, op_a;
    } blend[8];
 };
-/* For mf_job_begin_targets passes, FS output n maps to colour target n.
- * Blending and write masks are per-draw state (struct mf_draw_rt). */
-bool mf_pipeline_compile_fs_targets_cb(struct mf_device *dev, struct nir_shader *fs,
-                                       uint32_t num_vattrs, const uint8_t *vattr_components,
-                                       const enum mf_format *rt_formats, uint32_t nrt, uint32_t tex_32bit_mask,
-                                       const struct mf_fs_ms *ms, mf_fs_inputs_cb inputs_cb, void *cb_ctx,
-                                       struct mf_render_pipeline *out, FILE *log);
-
 /* Per render target state of a draw in a general pass. */
 struct mf_draw_rt {
    bool blend;
