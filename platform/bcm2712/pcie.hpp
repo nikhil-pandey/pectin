@@ -27,23 +27,6 @@ inline uint32_t link_speed_limit(const uint8_t *cell, uint32_t size) noexcept {
     return rp1::pectin_rp1_link_speed(cell, size);
 }
 
-// Encode an inbound window from its bus address, CPU address and size.
-// BAR2 predates the extra windows and has only a low remap register.
-// BAR4..7 use consecutive 64-bit configuration and remap register pairs.
-struct Window {
-    unsigned bar;
-    uint64_t bus;
-    uint64_t host;
-    unsigned log2_size;
-
-    constexpr uint32_t config() const noexcept {
-        return bar == 2 ? 0x4034 : 0x40d4 + 8 * (bar - 4);
-    }
-    constexpr uint32_t remap() const noexcept {
-        return bar == 2 ? 0x40b4 : 0x410c + 8 * (bar - 4);
-    }
-};
-
 template<class Registers>
 void inbound(Registers &regs) noexcept {
     const auto io = rp1::registers(regs);

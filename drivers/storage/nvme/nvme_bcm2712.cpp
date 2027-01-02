@@ -475,11 +475,7 @@ bool setup_msix(NvmeDriver &d) noexcept {
     mip.wr32(msi::mip0::vpuMask, mip.rd32(msi::mip0::vpuMask) | bit);
     mip.wr32(msi::mip0::hostConfig, mip.rd32(msi::mip0::hostConfig) | bit);
     mip.wr32(msi::mip0::hostMask, mip.rd32(msi::mip0::hostMask) & ~bit);
-    if (!msi::map_message_window(d.rc, msi::mip1Base)) {
-        constexpr platform::pcie::Window page{7, msi::messageAddress, msi::mip1Base, 12};
-        if ((d.rc.rd32(page.remap()) & ~0xFFFu) != uint32_t(msi::mip1Base) || !(d.rc.rd32(page.remap()) & 1u))
-            return false;   // the firmware left a different window there
-    }
+    if (!msi::map_message_window(d.rc, msi::mip1Base)) return false;
 
     d.irq_lock = kpi_IOSimpleLockAlloc();
     auto *node = kpi_IOBSDRegistryEntryForDeviceTree("/arm-io/nvme-msi");

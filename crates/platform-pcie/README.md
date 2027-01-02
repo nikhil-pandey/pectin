@@ -1,7 +1,8 @@
 # Pectin BCM2712 PCIe windows
 
 [RP1](../platform-rp1/src/ffi.rs) and [NVMe](../driver-nvme/src/controller.rs) share the BCM2712 inbound
-window definitions and DMA address calculation from [pcie.hpp](../../platform/bcm2712/pcie.hpp).
+window definitions and DMA address calculation in [Rust](src/lib.rs). The [native adapter](../../platform/bcm2712/pcie.hpp)
+passes the PCIe register callbacks to RP1.
 This safe `no_std` library has no native exports or panic handler. Each driver keeps its own static archive.
 
 The 64 GiB BAR4 window on both root complexes exposes physical memory at bus address `1 << 36`. The existing

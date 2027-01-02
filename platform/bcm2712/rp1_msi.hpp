@@ -22,8 +22,7 @@ constexpr uint64_t messageAddress = 0xff'ffff'f000;
 constexpr uint64_t mip1Base = 0x10'0013'1000;
 constexpr uint32_t mipSize = 0xc0;
 
-// BAR7 maps the 4 KiB MSI page. BCM2712 uses a special size code
-// for this aperture. Set the enable bit last, after both high words.
+// PCIe1 may reuse an enabled BAR7 that firmware mapped to the MIP1 page.
 template <class IO> bool map_message_window(IO &host, uint64_t mip) {
     const auto io = registers(host);
     return pectin_rp1_map_message_window(&io, mip);

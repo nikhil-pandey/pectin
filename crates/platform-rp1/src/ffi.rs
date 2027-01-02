@@ -81,10 +81,10 @@ pub unsafe extern "C" fn pectin_rp1_discover(host: &Callbacks) -> Endpoint {
 /// # Safety
 /// Supply live synchronous, non-throwing callbacks covering both BAR7 pairs
 /// with exclusive access during configuration.
-// SAFETY: Both root complexes use the same native register contract.
+// SAFETY: NVMe supplies the PCIe1 register bank for the duration of setup_msix.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rp1_map_message_window(host: &Callbacks, mip: u64) -> bool {
-    msi::map_message_window(host, mip)
+    msi::map_nvme_message_window(host, mip)
 }
 
 /// # Safety

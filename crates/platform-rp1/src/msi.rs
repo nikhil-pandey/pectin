@@ -1,4 +1,5 @@
 //! PCIe MSI windows and RP1 MSI-X setup from rp1_msi.{hpp,cpp} at fa7c578.
+//! NVMe BAR7 reuse follows nvme_bcm2712.cpp at 3f5d1430.
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
@@ -30,12 +31,16 @@ fn config(line: u32) -> u32 {
     8 + 4 * line
 }
 
-pub fn map_message_window(host: &impl Registers, mip: u64) -> bool {
-    let page = Window {
+fn message_window(mip: u64) -> Window {
+    Window {
         bar: 7,
         bus: MESSAGE_ADDRESS,
         host: mip,
-    };
+    }
+}
+
+fn map_message_window(host: &impl Registers, mip: u64) -> bool {
+    let page = message_window(mip);
     let config = page.config();
     let remap = page.remap();
     // BAR7 uses a special code for the 4 KiB aperture.
@@ -56,6 +61,19 @@ pub fn map_message_window(host: &impl Registers, mip: u64) -> bool {
         && host.read(config + 4) == (page.bus >> 32) as u32
         && host.read(remap + 4) == (page.host >> 32) as u32
         && host.read(remap) == remap_value
+}
+
+pub fn map_nvme_message_window(host: &impl Registers, mip: u64) -> bool {
+    if map_message_window(host, mip) {
+        return true;
+    }
+    if mip != MIP1_BASE {
+        return false;
+    }
+    // PCIe1 can reuse firmware's BAR7. Read the low remap word again for
+    // the enable bit only if the first read identifies the MIP1 page.
+    let remap = message_window(mip).remap();
+    host.read(remap) & !0xfff == MIP1_BASE as u32 && host.read(remap) & 1 != 0
 }
 
 pub fn prepare(

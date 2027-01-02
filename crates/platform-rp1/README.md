@@ -4,6 +4,10 @@ The [endpoint probe](src/endpoint.rs) identifies RP1 through PCIe. The [interrup
 message window and MSI-X routes. [Firmware queries](src/firmware.rs) check the interrupt descriptions for USB,
 Ethernet and PCIe1. [Header discovery](src/firmware/header.rs) checks clocks, pin assignments and bus conflicts.
 
+RP1 requires an unused BAR7. If programming BAR7 fails on PCIe1, [NVMe](../../drivers/storage/nvme/nvme_bcm2712.cpp)
+can reuse the firmware window. The driver checks the MIP1 page in the low remap word and reads that word again
+for the enable bit only when the page matches.
+
 Run `bazelisk test //crates/platform-rp1:tests` for the [portable firmware cases](src/firmware/header/tests.rs)
 and [PCIe register traces](../platform-pcie/src/tests.rs). The [endpoint checks](src/endpoint/tests.rs)
 exercise bus selection and restoration. The [interrupt workloads](src/msi/tests.rs) cover BAR7 programming,
