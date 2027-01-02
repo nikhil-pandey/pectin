@@ -74,20 +74,6 @@ _Static_assert(sizeof(struct pectin_wrappers) == 8 && _Alignof(struct pectin_wra
 _Static_assert(sizeof(struct mfrp_ticket) == 12 && _Alignof(struct mfrp_ticket) == 4 &&
                offsetof(struct mfrp_ticket, outstanding) == 0 && offsetof(struct mfrp_ticket, failed) == 4 &&
                offsetof(struct mfrp_ticket, fault) == 8, "render ticket");
-_Static_assert(sizeof(_Atomic unsigned) == 4 && _Alignof(_Atomic unsigned) == 4, "render queue count");
-struct pectin_chunk {
-   const void *current;
-   const struct mf_bo *bindings;
-   uint32_t count;
-};
-struct pectin_cache_targets {
-   const struct mf_rt_target (*colors)[8];
-   uint32_t count, sid;
-};
-_Static_assert(sizeof(struct pectin_cache_targets) == 16 && _Alignof(struct pectin_cache_targets) == 8 &&
-               offsetof(struct pectin_cache_targets, colors) == 0 && offsetof(struct pectin_cache_targets, count) == 8 &&
-               offsetof(struct pectin_cache_targets, sid) == 12,
-               "pectin_cache_targets");
 /* The compiler lock protects the current IOKit client slot. */
 struct mf_iokit;
 struct pectin_render_queue {
@@ -105,14 +91,6 @@ _Static_assert(offsetof(struct mfrp_output, damage) == 24, "damage sink");
 /* The locked pass retains its output and first job target. Read the
  * bounds only for a partial store. A tracked output retains its damage
  * lock and table through dequeue. */
-struct pectin_damage {
-   struct pectin_pass_job job;
-   bool failed;
-   uint32_t width, height;
-   const struct mfrp_output *output;
-   const struct mf_rect *bounds;
-   const struct mf_rt_target *target;
-};
 _Static_assert(sizeof(struct mfrp_damage) == 32 && _Alignof(struct mfrp_damage) == 8 &&
                offsetof(struct mfrp_damage, table) == 0 && offsetof(struct mfrp_damage, lock) == 8 &&
                offsetof(struct mfrp_damage, acquire) == 16 && offsetof(struct mfrp_damage, release) == 24,
@@ -120,31 +98,15 @@ _Static_assert(sizeof(struct mfrp_damage) == 32 && _Alignof(struct mfrp_damage) 
 _Static_assert(sizeof(struct mf_rect) == 16 && _Alignof(struct mf_rect) == 4 &&
                offsetof(struct mf_rect, x0) == 0 && offsetof(struct mf_rect, y0) == 4 &&
                offsetof(struct mf_rect, x1) == 8 && offsetof(struct mf_rect, y1) == 12, "mf_rect");
-_Static_assert(sizeof(struct pectin_damage) == 56 && _Alignof(struct pectin_damage) == 8 &&
-               offsetof(struct pectin_damage, job) == 0 && offsetof(struct pectin_damage, failed) == 20 &&
-               offsetof(struct pectin_damage, width) == 24 && offsetof(struct pectin_damage, height) == 28 &&
-               offsetof(struct pectin_damage, output) == 32 && offsetof(struct pectin_damage, bounds) == 40 &&
-               offsetof(struct pectin_damage, target) == 48, "pectin_damage");
 struct pectin_pass_storage;
 struct pectin_pending_ops {
-   _Atomic unsigned *count;
-   bool (*server)(void);
-   struct mfrp_pass *(*slots)[RP_MAX_POOLS - 1];
-   struct pectin_chunk (*chunk)(void *, const void *previous, bool waits);
    const struct pectin_pass_storage *storage;
    const struct pectin_render_queue *queue;
-   struct pectin_cache_targets (*targets)(void *);
-   struct pectin_damage (*damage)(void *);
    bool diagnostics;
 };
-_Static_assert(sizeof(struct pectin_chunk) == 24 && offsetof(struct pectin_chunk, bindings) == 8 &&
-               offsetof(struct pectin_chunk, count) == 16, "pectin_chunk");
-_Static_assert(sizeof(struct pectin_pending_ops) == 72 && _Alignof(struct pectin_pending_ops) == 8 &&
-               offsetof(struct pectin_pending_ops, count) == 0 && offsetof(struct pectin_pending_ops, server) == 8 &&
-               offsetof(struct pectin_pending_ops, slots) == 16 && offsetof(struct pectin_pending_ops, chunk) == 24 &&
-               offsetof(struct pectin_pending_ops, storage) == 32 && offsetof(struct pectin_pending_ops, queue) == 40 &&
-               offsetof(struct pectin_pending_ops, targets) == 48 && offsetof(struct pectin_pending_ops, damage) == 56 &&
-               offsetof(struct pectin_pending_ops, diagnostics) == 64, "pectin_pending_ops");
+_Static_assert(sizeof(struct pectin_pending_ops) == 24 && _Alignof(struct pectin_pending_ops) == 8 &&
+               offsetof(struct pectin_pending_ops, storage) == 0 && offsetof(struct pectin_pending_ops, queue) == 8 &&
+               offsetof(struct pectin_pending_ops, diagnostics) == 16, "pectin_pending_ops");
 
 enum { RP_MAX_COUNTERS = 32768, RP_BO_COUNTERS = 1024, RP_COUNTER_BYTES = 65536 };
 /* The caller holds the compiler lock and lends the pass slots exclusively.

@@ -119,7 +119,7 @@ impl Fixture<'_> {
     }
 
     fn count(&self) -> u32 {
-        self.globals.count.load(SeqCst)
+        tickets::COUNT.load(SeqCst)
     }
 
     fn pending_renders(&self) -> u32 {
@@ -136,8 +136,8 @@ impl Fixture<'_> {
             tickets::enqueue(pass.raw, ticket);
             ticket.outstanding.fetch_add(1, SeqCst);
             *pass.receipt = receipt;
-            *self.globals.waiting.add(index as usize) = pass.raw;
-            self.globals.count.fetch_add(1, SeqCst);
+            tickets::SLOTS[index as usize].store(pass.raw.cast(), SeqCst);
+            tickets::COUNT.fetch_add(1, SeqCst);
             (*self.globals.pending).fetch_add(1, SeqCst);
         }
     }

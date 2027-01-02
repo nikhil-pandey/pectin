@@ -12,7 +12,7 @@ use pectin_graphics_layout::transfer::Buffer as Bo;
 
 #[repr(C)]
 pub(super) struct Chunk {
-    next: *mut Chunk,
+    pub(super) next: *mut Chunk,
     used: u32,
     capacity: u32,
     buffers: [Bo; 0],
@@ -30,6 +30,21 @@ const _: () = {
     assert!(size_of::<Wrappers>() == 8 && align_of::<Wrappers>() == 8);
     assert!(offset_of!(Wrappers, head) == 0);
 };
+
+impl Chunk {
+    /// # Safety
+    /// Lend an initialized wrapper chunk under the compiler lock. End
+    /// the borrow of its active prefix before any wait or mutation.
+    pub(super) unsafe fn bindings<T>(chunk: *const Self, read: impl FnOnce(&[Binding]) -> T) -> T {
+        // SAFETY: The flexible array follows this header. Every active
+        // wrapper has a checked BO layout with initialized binding fields.
+        let prefix = unsafe {
+            let first = (&raw const (*chunk).buffers).cast::<Binding>();
+            core::slice::from_raw_parts(first, (*chunk).used as usize)
+        };
+        read(prefix)
+    }
+}
 
 impl Wrappers {
     /// # Safety

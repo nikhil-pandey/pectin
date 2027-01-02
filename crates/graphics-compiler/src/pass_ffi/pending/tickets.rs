@@ -8,9 +8,16 @@ use crate::resources::Access;
 use core::ffi::{c_int, c_void};
 use core::mem::offset_of;
 use core::sync::atomic::{
-    AtomicU32,
+    AtomicPtr, AtomicU32,
     Ordering::{Acquire, Relaxed, Release, SeqCst},
 };
+
+// One pool remains available to record the next pass. Only the compiler
+// lock grants access to a published pointer. The independent count also
+// serves as a fast check before taking the lock for a storage wait.
+pub(in crate::pass_ffi) static SLOTS: [AtomicPtr<Record>; 15] =
+    [const { AtomicPtr::new(core::ptr::null_mut()) }; 15];
+pub(in crate::pass_ffi) static COUNT: AtomicU32 = AtomicU32::new(0);
 
 #[repr(C)]
 #[derive(Default)]
@@ -42,8 +49,8 @@ impl Pending<'_> {
         // A nonempty count publishes a complete slot and ticket reference.
         unsafe {
             (*(*pass).ticket).outstanding.fetch_add(1, Release);
-            (*self.0.slots)[self.count() as usize] = pass;
-            self.0.count.fetch_add(1, SeqCst);
+            SLOTS[self.count() as usize].store(pass, Relaxed);
+            COUNT.fetch_add(1, SeqCst);
             self.queue().add_render();
         }
     }
@@ -52,11 +59,13 @@ impl Pending<'_> {
     /// The pass is the front of the nonempty locked queue and all device
     /// accesses have finished. Keep it live until its ticket is updated.
     pub(super) unsafe fn dequeue(self, pass: *mut Record) {
-        let remaining = self.0.count.fetch_sub(1, SeqCst) - 1;
+        let remaining = COUNT.fetch_sub(1, SeqCst) - 1;
         // SAFETY: The queue remains exclusive even after publishing the
         // smaller count. The client and ticket stay live until the last step.
         unsafe {
-            (*self.0.slots).copy_within(1..1 + remaining as usize, 0);
+            for index in 0..remaining as usize {
+                SLOTS[index].store(SLOTS[index + 1].load(Relaxed), Relaxed);
+            }
             self.queue().remove_render();
             (*(*pass).ticket).outstanding.fetch_sub(1, Release);
         }
@@ -64,7 +73,7 @@ impl Pending<'_> {
 }
 
 pub(crate) fn count() -> u32 {
-    startup::state().pending.count.load(SeqCst)
+    COUNT.load(SeqCst)
 }
 
 /// # Safety

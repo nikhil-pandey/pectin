@@ -11,14 +11,6 @@ type Message = [u8; 256];
 
 struct OpenPass(NonNull<c_void>);
 
-// SAFETY: compiler_abi.c supplies its private globals. Only the main
-// thread of this fixture accesses them.
-unsafe extern "C" {
-    fn pectin_fixture_device() -> *mut c_void;
-    fn pectin_open_pass_pools() -> *const Pools;
-
-}
-
 struct Fixture {
     pools: NonNull<Pools>,
     desc: Descriptor,
@@ -91,13 +83,16 @@ impl Fixture {
 // SAFETY: Sole entry in the standalone pass comparison executable.
 #[unsafe(export_name = "main")]
 extern "C" fn run() -> c_int {
-    // SAFETY: The private storage has no prior users. All native calls finish
-    // before the color buffer and then the offline device drop at exit.
-    let device = unsafe { OfflineDevice::open(pectin_fixture_device()) }.expect("offline device");
-    // SAFETY: Publish readiness after initialization. The result is either
-    // the stable pool array or null for WindowServer, which this test rejects.
-    let pools = NonNull::new(unsafe { pectin_open_pass_pools() }.cast_mut())
-        .expect("expected application pools");
+    let state = crate::compiler_ffi::startup::state();
+    // SAFETY: The fixture exclusively owns this compiler device.
+    let device = unsafe { OfflineDevice::open(state.device) }.expect("offline device");
+    // SAFETY: Publish readiness on the sole fixture thread after device setup.
+    unsafe { *state.ready = true };
+    assert!(
+        !super::pending::window_server(),
+        "expected application pools"
+    );
+    let pools = NonNull::new(state.pending.storage.pools).expect("expected application pools");
     let color = device
         .buffer(64 * 1024, c"color")
         .expect("color allocation");

@@ -458,12 +458,22 @@ pub unsafe fn job_buffer_count(job: *const c_void) -> u32 {
 }
 
 /// # Safety
-/// Supply a live job under the compiler lock. Retain its optional buffer
-/// through the output tracking check.
+/// Keep the job and its first target alive under the compiler lock.
+/// An empty attachment has a zeroed slot and a null buffer.
 #[cfg(not(test))]
-pub unsafe fn job_first_buffer(job: *const c_void) -> *const Buffer {
-    // SAFETY: Empty attachments also have an initialized first slot.
-    unsafe { (*job.cast::<Job>()).rt[0].surf.bo }
+pub unsafe fn job_first_target(
+    job: *const c_void,
+) -> *const pectin_graphics_layout::transfer::RenderTarget {
+    // SAFETY: The job owns all eight slots regardless of the active count.
+    unsafe { &raw const (*job.cast::<Job>()).rt[0] }
+}
+
+/// # Safety
+/// Supply a completed or queued partial store with stable damage bounds.
+#[cfg(not(test))]
+pub unsafe fn job_store_bounds(job: *const c_void) -> [i32; 4] {
+    // SAFETY: Only the encoder updates this region before publication.
+    unsafe { (*job.cast::<Job>()).store_bounds.coordinates() }
 }
 
 /// # Safety

@@ -24,8 +24,6 @@ struct Globals {
     used: *mut Ptr,
     queued: *mut bool,
     pending: *mut AtomicU32,
-    waiting: *mut Ptr,
-    count: &'static AtomicU32,
     ops: &'static pending::Ops,
     shadow: &'static acquisition::Ops,
 }
@@ -47,7 +45,7 @@ struct Request {
 }
 
 const _: () = {
-    assert!(size_of::<Globals>() == 64);
+    assert!(size_of::<Globals>() == 48);
     assert!(size_of::<Request>() == 24);
 };
 
@@ -148,7 +146,7 @@ extern "C" fn run() -> c_int {
     let device = unsafe { OfflineDevice::open(pectin_fixture_device()) }.expect("offline device");
     // SAFETY: The initialized device may now be used by the compiler.
     let globals = unsafe { pectin_mip_ready() };
-    mip::install(globals.client, globals.count);
+    mip::install(globals.client, &pending::tickets::COUNT);
     let fixture = Fixture {
         device: &device,
         globals,

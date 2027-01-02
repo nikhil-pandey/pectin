@@ -34,6 +34,13 @@ const _: () = {
 
 impl RenderQueue {
     /// # Safety
+    /// Hold the compiler lock through the active client check.
+    pub unsafe fn has_client(&self) -> bool {
+        // SAFETY: The locked compiler retains the slot even when empty.
+        unsafe { !(*self.client).is_null() }
+    }
+
+    /// # Safety
     /// Hold the compiler lock with an active client and a newly queued pass.
     pub unsafe fn add_render(&self) {
         // SAFETY: The locked client remains live during this atomic update.

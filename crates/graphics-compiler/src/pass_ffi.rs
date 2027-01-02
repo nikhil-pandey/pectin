@@ -117,20 +117,13 @@ unsafe fn read_visibility(
 use crate::resources::{self, Binding};
 use core::ffi::c_void;
 
-/// # Safety
-/// Lend one immutable, aligned wrapper chunk under the compiler lock.
-/// The disjoint, writable output has space for one value per wrapper.
-/// Both pointers are non-null even for empty chunks.
-unsafe fn binding_plan<T>(
-    wrappers: *const Binding,
-    count: u32,
-    output: *mut core::mem::MaybeUninit<T>,
+// Snapshot the initialized wrappers before a storage wait can retire a
+// different pass. Every caller provides one slot per possible input.
+fn binding_plan<T>(
+    bindings: &[Binding],
+    slots: &mut [core::mem::MaybeUninit<T>],
     plan: impl Fn(&Binding) -> Option<T>,
-) -> u32 {
-    // SAFETY: The caller lends the initialized prefix and disjoint output.
-    let bindings = unsafe { core::slice::from_raw_parts(wrappers, count as usize) };
-    // SAFETY: The output can receive all count items, including duplicates.
-    let slots = unsafe { core::slice::from_raw_parts_mut(output, count as usize) };
+) -> usize {
     let mut used = 0;
     for (slot, value) in slots.iter_mut().zip(bindings.iter().filter_map(plan)) {
         slot.write(value);

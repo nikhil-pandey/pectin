@@ -2619,24 +2619,11 @@ _Static_assert(sizeof(struct rp_shadow) == 736 && _Alignof(struct rp_shadow) == 
 /* A pass has a pool from mfrp_pass_begin until it retires. An application that encodes on several threads can have
  * many passes open, so only its submitted passes stay below RP_APP_POOLS. One pool is left for building the next pass.
  * Submitted passes retain their job, tile memory, uploads, pinned images and BO wrappers. */
-static struct mfrp_pass *in_flight[RP_MAX_POOLS - 1];
-static _Atomic unsigned in_flight_count;
 static struct mf_job_pool *g_rp_pools[RP_MAX_POOLS];
 static bool g_rp_pool_busy[RP_MAX_POOLS];
 
-static bool
-rp_window_server(void)
-{
-   static int known = -1;
-   if (known < 0) {
-      const char *prog = getprogname();
-      known = prog && !strcmp(prog, "WindowServer");
-   }
-   return known;
-}
-
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
-#if defined(PECTIN_ATTRIBUTE_TEST) || defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_OPEN_PASSES_TEST) || \
+#if defined(PECTIN_ATTRIBUTE_TEST) || defined(PECTIN_TEXTURE_TEST) || \
     defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_MIP_CACHE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Lend the actual compiler storage to the offline Rust fixture. */
 struct mf_device *
@@ -2751,15 +2738,6 @@ nir_def *
 pectin_attribute_fetch(nir_builder *b, nir_def *target, unsigned component)
 {
    return nir_load_tlb_color_brcm(b, 1, 32, target, .base = 0, .component = component);
-}
-#endif
-
-#ifdef PECTIN_OPEN_PASSES_TEST
-struct mf_job_pool *const *
-pectin_open_pass_pools(void)
-{
-   g_ok = true;
-   return rp_window_server() ? NULL : g_rp_pools;
 }
 #endif
 
@@ -3363,46 +3341,12 @@ rp_job_shape(const struct mfrp_pass *ps)
    return (struct pectin_pass_job){ps->nrt, ps->samples, ps->layers, ps->njobs, ps->zs_on};
 }
 
-/* Damage brackets the actual GPU write, including a queued job's lifetime.
- * A failed store invalidates the region even if a different thread has
- * already consumed the first mark. */
-
-static struct pectin_damage
-rp_damage(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   return (struct pectin_damage){
-      .job = rp_job_shape(ps), .failed = ps->failed, .width = ps->width, .height = ps->height,
-      .output = &ps->output, .bounds = &ps->job.store_bounds, .target = &ps->job.rt[0],
-   };
-}
-
 _Static_assert(MF_PART_FAILED == UINT64_MAX && PECTIN_FAULT_NONE == 0 && PECTIN_FAULT_OTHER == 4,
                "Rust render retirement status");
 
-static struct pectin_chunk
-rp_next_chunk(void *data, const void *previous, bool waits)
-{
-   const struct mfrp_pass *ps = data;
-   const struct rp_chunk *last = previous;
-   const struct rp_chunk *c = last ? last->next : ps->wraps;
-   _Static_assert(RP_CHUNK_CAPACITY == 128, "Rust binding snapshot capacity");
-   if (!c || (waits && !g_kio_used))
-      return (struct pectin_chunk){0};
-   return (struct pectin_chunk){c, c->bo, c->used};
-}
-
-static struct pectin_cache_targets
-rp_cache_targets(void *pass)
-{
-   const struct mfrp_pass *ps = pass;
-   return (struct pectin_cache_targets){&ps->rts, ps->nrt, ps->output.sid};
-}
-
+_Static_assert(RP_CHUNK_CAPACITY == 128, "Rust binding snapshot capacity");
 static const struct pectin_pending_ops rp_pending_ops = {
-   .count = &in_flight_count, .server = rp_window_server, .slots = &in_flight,
-   .chunk = rp_next_chunk, .storage = &rp_storage_ops,
-   .queue = &rp_queue, .targets = rp_cache_targets, .damage = rp_damage,
+   .storage = &rp_storage_ops, .queue = &rp_queue,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    .diagnostics = true,
 #endif
@@ -3989,8 +3933,6 @@ struct pectin_mip_globals {
    struct mf_iokit *client, **used;
    bool *queued;
    unsigned *pending;
-   struct mfrp_pass **waiting;
-   _Atomic unsigned *count;
    const struct pectin_pending_ops *ops;
    const struct pectin_shadow_ops *shadow;
 };
@@ -4000,7 +3942,7 @@ struct pectin_mip_pipeline {
    uint32_t *vertex_mask, *fragment_mask;
    int *translation;
 };
-_Static_assert(sizeof(struct pectin_mip_globals) == 64 &&
+_Static_assert(sizeof(struct pectin_mip_globals) == 48 &&
                sizeof(struct pectin_mip_pipeline) == 56, "mip fixture views");
 _Static_assert(sizeof(struct shadow_request) == 24 && offsetof(struct shadow_request, err) == 8 &&
                offsetof(struct shadow_request, err_size) == 16, "locked mip requests");
@@ -4010,7 +3952,7 @@ pectin_mip_ready(void)
 {
    g_ok = true;
    return (struct pectin_mip_globals){&g_kio, &g_kio_used, &g_kio.queued_compute, &g_kio.render_pending,
-                                      in_flight, &in_flight_count, &rp_pending_ops, &pectin_shadow_ops};
+                                      &rp_pending_ops, &pectin_shadow_ops};
 }
 
 void

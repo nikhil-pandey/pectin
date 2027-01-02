@@ -4,33 +4,35 @@
 
 pub(crate) mod tickets;
 
-use super::{binding_plan, record::Record};
+use super::{binding_plan, record::Record, wrappers::Chunk};
 use crate::compiler_ffi::startup;
-use crate::pass::targets::Color;
 use crate::resources::{self, Access, Binding, Job, Store, retirement};
 use crate::shadow_ffi::storage::{Cache, PassOps};
-use core::ffi::c_void;
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
-use core::ptr;
 use core::sync::atomic::{
-    AtomicU32, AtomicU64,
-    Ordering::{Acquire, SeqCst},
+    AtomicU64,
+    Ordering::{Acquire, Relaxed},
 };
 use pectin_graphics_layout::{image::RASTER, transfer::Buffer};
-use pectin_graphics_v3d::compiler::RenderQueue;
+use pectin_graphics_v3d::compiler::{self as v3d, RenderQueue};
+use std::sync::OnceLock;
 
-#[repr(C)]
-struct Chunk {
-    current: *const c_void,
-    bindings: *const Binding,
-    count: u32,
+// SAFETY: Darwin's stdlib.h returns the borrowed process name or null.
+unsafe extern "C" {
+    fn getprogname() -> *const c_char;
 }
 
-#[repr(C)]
-struct Targets {
-    colors: *const [Color; 8],
-    count: u32,
-    sid: u32,
+pub(super) fn window_server() -> bool {
+    static KNOWN: OnceLock<bool> = OnceLock::new();
+    *KNOWN.get_or_init(|| {
+        // SAFETY: The first pool request follows process initialization.
+        // Compare the borrowed name immediately and retain only the result.
+        unsafe {
+            let name = getprogname();
+            !name.is_null() && CStr::from_ptr(name) == c"WindowServer"
+        }
+    })
 }
 
 #[cfg(not(native_mip_cache))]
@@ -46,6 +48,7 @@ struct DamageSink {
 type DamageSink = [usize; 4];
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(super) struct Output {
     pub(super) sid: u32,
     handle: u32,
@@ -53,17 +56,6 @@ pub(super) struct Output {
     height: u32,
     pitch: u32,
     sink: Option<&'static DamageSink>,
-}
-
-#[repr(C)]
-struct Damage {
-    job: Job,
-    failed: bool,
-    width: u32,
-    height: u32,
-    output: *const Output,
-    bounds: *const [i32; 4],
-    target: *const Color,
 }
 
 #[cfg(not(native_mip_cache))]
@@ -78,11 +70,6 @@ const _: () = {
     assert!(offset_of!(Output, sid) == 0 && offset_of!(Output, handle) == 4);
     assert!(offset_of!(Output, width) == 8 && offset_of!(Output, height) == 12);
     assert!(offset_of!(Output, pitch) == 16 && offset_of!(Output, sink) == 24);
-    assert!(size_of::<Damage>() == 56 && align_of::<Damage>() == 8);
-    assert!(offset_of!(Damage, job) == 0 && offset_of!(Damage, failed) == 20);
-    assert!(offset_of!(Damage, width) == 24 && offset_of!(Damage, height) == 28);
-    assert!(offset_of!(Damage, output) == 32 && offset_of!(Damage, bounds) == 40);
-    assert!(offset_of!(Damage, target) == 48);
 };
 
 /// # Safety
@@ -127,7 +114,7 @@ unsafe extern "C" fn mfrp_pass_share(pass: *mut c_void, surface: *const c_void) 
 impl Output {
     #[cfg(native_mip_cache)]
     pub(super) fn scripted(sid: u32, handle: u32) -> Self {
-        // The C pass only retains this non-null token. Damage is recorded in Rust.
+        // The offline pass uses a non-null token and records damage directly.
         static TRACKED: DamageSink = [0; 4];
         Self {
             sid,
@@ -153,32 +140,39 @@ impl Output {
     }
 }
 
-impl Damage {
+impl Output {
     /// # Safety
     /// The locked job owns the first color slot and any bound BO.
-    unsafe fn partial(self, output: &Output) -> bool {
-        // SAFETY: Every job initializes its first color slot, including
-        // a zeroed attachment when there is no color target.
-        let target = unsafe { &*self.target };
+    unsafe fn partial(&self, pass: *const Record) -> bool {
+        // SAFETY: Every job initializes its first slot. Read the pass
+        // shape and dimensions before taking the damage lock.
+        let (job, width, height, target) = unsafe {
+            (
+                Record::shape(pass),
+                (*pass).width,
+                (*pass).height,
+                &*v3d::job_first_target((&raw const (*pass).job).cast()),
+            )
+        };
         let bo = target.surf.bo;
         if bo.is_null() {
             return false;
         }
         let surface = &target.surf;
         Store {
-            job: self.job,
+            job,
             // SAFETY: A bound attachment retains its BO through marking.
             handle: unsafe { (*bo).handle },
             offset: surface.offset,
             stride: surface.stride,
             width: surface.width,
             height: surface.height,
-            pass_width: self.width,
-            pass_height: self.height,
-            output_handle: output.handle,
-            output_pitch: output.pitch,
-            output_width: output.width,
-            output_height: output.height,
+            pass_width: width,
+            pass_height: height,
+            output_handle: self.handle,
+            output_pitch: self.pitch,
+            output_width: self.width,
+            output_height: self.height,
             store: target.stored(),
             load: target.loaded(),
             resolve: target.resolves(),
@@ -190,32 +184,15 @@ impl Damage {
 
 #[repr(C)]
 pub(crate) struct Ops {
-    count: &'static AtomicU32,
-    server: unsafe extern "C" fn() -> bool,
-    slots: *mut [*mut Record; 15],
-    chunk: unsafe extern "C" fn(*mut c_void, *const c_void, bool) -> Chunk,
     pub(super) storage: &'static PassOps,
     queue: &'static RenderQueue,
-    targets: unsafe extern "C" fn(*mut c_void) -> Targets,
-    damage: unsafe extern "C" fn(*mut c_void) -> Damage,
     diagnostics: bool,
 }
 
 const _: () = {
-    assert!(
-        size_of::<Chunk>() == 24
-            && offset_of!(Chunk, bindings) == 8
-            && offset_of!(Chunk, count) == 16
-    );
-    assert!(size_of::<Targets>() == 16 && align_of::<Targets>() == 8);
-    assert!(offset_of!(Targets, colors) == 0 && offset_of!(Targets, count) == 8);
-    assert!(offset_of!(Targets, sid) == 12);
-    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, count) == 0 && offset_of!(Ops, server) == 8);
-    assert!(offset_of!(Ops, slots) == 16 && offset_of!(Ops, chunk) == 24);
-    assert!(offset_of!(Ops, storage) == 32 && offset_of!(Ops, queue) == 40);
-    assert!(offset_of!(Ops, targets) == 48 && offset_of!(Ops, damage) == 56);
-    assert!(offset_of!(Ops, diagnostics) == 64);
+    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, storage) == 0 && offset_of!(Ops, queue) == 8);
+    assert!(offset_of!(Ops, diagnostics) == 16);
 };
 
 #[derive(Clone, Copy)]
@@ -251,7 +228,7 @@ impl<'a> Pending<'a> {
     }
 
     pub(crate) fn count(self) -> u32 {
-        self.0.count.load(SeqCst)
+        tickets::count()
     }
 
     pub(super) fn diagnostics(self) -> bool {
@@ -262,8 +239,7 @@ impl<'a> Pending<'a> {
     /// Supply an index within the active prefix and finish using the
     /// returned pointer before a wait can retire it.
     unsafe fn at(self, index: u32) -> *mut Record {
-        // SAFETY: The compiler lock keeps the selected slot live.
-        unsafe { (*self.0.slots)[index as usize] }
+        tickets::SLOTS[index as usize].load(Relaxed)
     }
 
     /// # Safety
@@ -325,22 +301,16 @@ impl<'a> Pending<'a> {
 
     fn conflicts(self, index: u32, access: Access) -> bool {
         // SAFETY: All scans finish before the first retirement.
-        let pass = unsafe { self.at(index).cast() };
-        let mut previous = ptr::null();
-        loop {
-            // SAFETY: The queued pass retains each chunk until release.
-            let chunk = unsafe { (self.0.chunk)(pass, previous, false) };
-            if chunk.current.is_null() {
-                return false;
-            }
-            previous = chunk.current;
-            // SAFETY: Each chunk lends its initialized wrapper prefix.
-            let bindings =
-                unsafe { core::slice::from_raw_parts(chunk.bindings, chunk.count as usize) };
-            if access.conflicts(bindings) {
+        let mut chunk = unsafe { (*self.at(index)).wraps };
+        while !chunk.is_null() {
+            // SAFETY: Every queued pass retains an initialized wrapper list.
+            if unsafe { Chunk::bindings(chunk, |prefix| access.conflicts(prefix)) } {
                 return true;
             }
+            // SAFETY: The current pass retains every link across the scan.
+            chunk = unsafe { (*chunk).next };
         }
+        false
     }
 
     pub(crate) fn wait(self, access: Access) {
@@ -357,13 +327,8 @@ impl<'a> Pending<'a> {
         while self.retire_if_pending() {}
     }
 
-    pub(super) fn window_server(self) -> bool {
-        // SAFETY: The native query reads the current process name.
-        unsafe { (self.0.server)() }
-    }
-
     pub(super) fn make_room(self) {
-        let limit = resources::in_flight_limit(self.window_server());
+        let limit = resources::in_flight_limit(window_server());
         if self.count() == limit {
             self.retire();
         }
@@ -426,21 +391,24 @@ impl Pass<'_> {
 
     pub(super) fn invalidate_colors(&self) {
         // SAFETY: The locked pass owns all bound attachments through release.
-        let targets = unsafe { (self.pending.0.targets)(self.context) };
+        let (colors, count, sid) = unsafe {
+            let pass = self.context.cast::<Record>();
+            (&(*pass).rts, (*pass).nrt as usize, (*pass).output.sid)
+        };
         // Read every original handle before any invalidation can release BOs.
         // Keep holes and duplicates in the same order as the pass.
         let mut handles = [None; 8];
-        for (i, handle) in handles[..targets.count as usize].iter_mut().enumerate() {
+        for (i, handle) in handles[..count].iter_mut().enumerate() {
             // SAFETY: All initialized color slots retain any attached BO.
             unsafe {
-                let bo = (*targets.colors)[i].surf.bo;
+                let bo = colors[i].surf.bo;
                 if !bo.is_null() {
                     *handle = Some((*bo).handle);
                 }
             }
         }
         for handle in handles.into_iter().flatten() {
-            self.pending.cache().invalidate(handle, targets.sid);
+            self.pending.cache().invalidate(handle, sid);
         }
     }
 
@@ -451,16 +419,17 @@ impl Pass<'_> {
     }
 
     pub(super) fn mark(&self, ok: bool) {
-        // SAFETY: The locked pass retains the output through retirement.
-        let damage = unsafe { (self.pending.0.damage)(self.context) };
-        // SAFETY: Copy the current output before invoking any mark hook.
-        let output = unsafe { damage.output.read() };
+        let pass = self.context.cast::<Record>();
+        // SAFETY: The locked pass retains its output until retirement.
+        let output = unsafe { (*pass).output };
         let Some(sink) = output.sink else { return };
-        let bounds = damage.bounds;
+        // Damage brackets the GPU write. Even a failed store must invalidate
+        // the region if another thread has consumed the first mark.
         // SAFETY: Only a successful tracked write examines the job target.
-        let bounds = if ok && !damage.failed && unsafe { damage.partial(&output) } {
+        let bounds = if ok && unsafe { !(*pass).failed && output.partial(pass) } {
             // SAFETY: Only a partial store supplies initialized bounds.
-            unsafe { bounds.read() }.map(|coordinate| coordinate as u32)
+            unsafe { v3d::job_store_bounds((&raw const (*pass).job).cast()) }
+                .map(|coordinate| coordinate as u32)
         } else {
             [0; 4]
         };
@@ -487,27 +456,29 @@ impl Pass<'_> {
         plan: impl Fn(&Binding) -> Option<T>,
         mut apply: impl FnMut(T) -> bool,
     ) -> bool {
-        let mut previous = ptr::null();
+        // SAFETY: The locked recording retains each chunk across waits.
+        let mut chunk = unsafe { (*self.context.cast::<Record>()).wraps };
         let mut values = [const { MaybeUninit::<T>::uninit() }; 128];
-        loop {
-            // SAFETY: The locked pass retains every wrapper chunk even
-            // across waits. Null selects the first chunk in each traversal.
-            let chunk = unsafe { (self.pending.0.chunk)(self.context, previous, waits) };
-            if chunk.current.is_null() {
-                return true;
+        while !chunk.is_null() {
+            // SAFETY: The lock protects the active IOKit client slot.
+            if waits && !unsafe { self.pending.queue().has_client() } {
+                break;
             }
-            previous = chunk.current;
-            // SAFETY: Each chunk has at most RP_CHUNK_CAPACITY initialized
-            // wrappers. The stack array is disjoint from native storage.
-            let count =
-                unsafe { binding_plan(chunk.bindings, chunk.count, values.as_mut_ptr(), &plan) };
-            for value in &mut values[..count as usize] {
+            // SAFETY: Each initialized prefix has at most 128 wrappers.
+            // Finish borrowing it before a wait can change other passes.
+            let count = unsafe {
+                Chunk::bindings(chunk, |prefix| binding_plan(prefix, &mut values, &plan))
+            };
+            for value in &mut values[..count] {
                 // SAFETY: binding_plan initialized exactly this prefix.
                 if !apply(unsafe { value.assume_init_read() }) {
                     return false;
                 }
             }
+            // SAFETY: The current pass retains every link across the scan.
+            chunk = unsafe { (*chunk).next };
         }
+        true
     }
 }
 

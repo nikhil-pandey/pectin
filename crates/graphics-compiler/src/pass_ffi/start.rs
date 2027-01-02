@@ -297,7 +297,7 @@ pub(crate) unsafe fn begin_pass(
                     pools: state.pending.storage.pools,
                     busy: state.pending.storage.busy,
                     device: state.device,
-                    window_server: pending::Pending::locked(state.pending).window_server(),
+                    window_server: pending::window_server(),
                 }
             };
             let compact = descriptor

@@ -540,7 +540,7 @@ impl Completion {
                         (*self.record).output.queues(
                             &Record::shape(self.record),
                             queued,
-                            v3d::job_first_buffer(self.job),
+                            (*v3d::job_first_target(self.job)).surf.bo,
                         )
                     }
                 }

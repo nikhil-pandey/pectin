@@ -61,18 +61,9 @@ impl Wrapper {
 
 pub(crate) fn input_waits(wrappers: &[Wrapper; 5]) -> Vec<InputWait> {
     let mut plan = [const { MaybeUninit::uninit() }; 5];
-    // SAFETY: The initialized five-wrapper input and disjoint five-slot
-    // output stay live for the synchronous projection.
-    let count = unsafe {
-        binding_plan(
-            Wrapper::bindings(wrappers).as_ptr(),
-            5,
-            plan.as_mut_ptr(),
-            Binding::input_wait,
-        )
-    };
+    let count = binding_plan(Wrapper::bindings(wrappers), &mut plan, Binding::input_wait);
     plan.into_iter()
-        .take(count as usize)
+        .take(count)
         .map(|slot| {
             // SAFETY: binding_plan initialized the returned prefix.
             unsafe { slot.assume_init() }

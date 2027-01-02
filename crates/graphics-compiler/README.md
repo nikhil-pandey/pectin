@@ -468,8 +468,10 @@ Rust logs the final job with the pass still live, then releases an unqueued pass
 remains queued even while the compositor has yet to publish its receipt.
 
 The [pending queue](src/pass_ffi/pending.rs) applies the same [dependency rules](src/resources/retirement.rs)
-to render and compute work. A storage wait finds the newest conflict before retiring jobs in submission order
-through that pass. Each retirement checks all queued copies, resolves the render receipt and publishes any fault
+to render and compute work. Rust caches the first exact `getprogname()` match against `WindowServer` and
+reserves one pool for the next recording. Only the queue count can be read outside the compiler lock.
+A storage wait finds the newest conflict before retiring jobs in submission order through that pass.
+Each retirement checks all queued copies, resolves the render receipt and publishes any fault
 before removing the pass and releasing its storage. The [command buffer ticket](src/pass_ffi/pending/tickets.rs)
 records the first fault and publishes failure before dropping the last outstanding reference. A ticket wait stops
 when that ticket has no outstanding jobs.
