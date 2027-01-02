@@ -58,18 +58,6 @@ pub extern "C" fn pectin_storage_direct(address: u64, write: bool) -> bool {
     block::direct(address, write)
 }
 
-// SAFETY: apple_block_raw.cpp passes both byte counts by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_storage_raw_blocks(size: u64, block_size: u64) -> u64 {
-    block::raw_blocks(size, block_size)
-}
-
-// SAFETY: The native disk and transfer extents are copied by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_storage_raw_range(lba: u64, count: u32, total: u64) -> bool {
-    block::raw_range(lba, count, total)
-}
-
 // SAFETY: Only a firmware code is passed. The returned string has static storage.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_storage_mode_name(mode: u32) -> *const c_char {

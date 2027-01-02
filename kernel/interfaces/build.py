@@ -77,7 +77,6 @@ SOURCES = [
     "boot_device.cpp",
     "header.cpp",
     "pl011.cpp",
-    "apple_block_raw.cpp",
     "keystore_identity.cpp",
     "nvstore_ean.cpp",
     "apple_usb.cpp",
@@ -367,7 +366,26 @@ SENSOR_IMPORTS = frozenset({
     "kpi_kauth_getuid",
     "kpi_ml_io_map",
 })
+# Synchronous Apple block storage calls from apple_block_raw.cpp.
+STORAGE_IMPORTS = frozenset({
+    "kpi_IOBlockStorageDriver_synchronize",
+    "kpi_IOBufferMemoryDescriptor_getBytesNoCopy",
+    "kpi_IOBufferMemoryDescriptor_withOptions",
+    "kpi_IOGeneralMemoryDescriptor_complete",
+    "kpi_IOGeneralMemoryDescriptor_prepare",
+    "kpi_IORegistryEntry_copyParentEntry",
+    "kpi_IORegistryEntry_copyProperty",
+    "kpi_IOService_isInactive",
+    "kpi_IOStorage_read",
+    "kpi_IOStorage_write",
+    "kpi_OSMetaClassBase_metaCast",
+    "kpi_OSNumber_unsigned64BitValue",
+    "kpi_OSObject_release",
+    "kpi_OSObject_retain",
+    "kpi_gIOServicePlane",
+})
 KERNEL_IMPORTS = {
+    "driver-storage": STORAGE_IMPORTS,
     "driver-sensors": SENSOR_IMPORTS,
     "kernel-iokit": IOKIT_IMPORTS,
     "driver-gpu": GPU_IMPORTS,

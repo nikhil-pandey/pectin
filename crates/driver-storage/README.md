@@ -6,6 +6,13 @@ into the bounce buffer before transfer. Reads copy out after a successful transf
 includes only chunks that finish both operations. The [NVMe driver](../driver-nvme/README.md) calls the chunk
 loop directly for buffered and raw I/O. Its native mapping check still uses `pectin_storage_direct`.
 
+The [Apple block provider](src/apple_block.rs) binds the retained IOBlockStorageDriver to its whole-disk
+IOMedia after finding the USB device and validating the geometry. It rechecks attachment and activity
+before each request. A successful prepare always pairs with completion, including on short transfers or
+I/O failure. Reads copy only fully returned chunks. Each descriptor covers at most 256 KiB and uses the
+same 4 KiB alignment as the original provider. The startup probe owns discovery and the first reads.
+The store lock serializes access after publication.
+
 The [portable block cases](../driver-block/src/block/tests.rs) verify alignment and geometry directly.
 The [media fixture](../driver-nvme/src/ffi/media/tests.rs) also checks the installed IOBlockStorageDevice
 methods, return codes and output pointers. The [request fixture](../kernel-iokit/src/segment/tests.rs)

@@ -7,6 +7,7 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+mod apple_block;
 mod boot;
 mod fdt;
 mod ffi;

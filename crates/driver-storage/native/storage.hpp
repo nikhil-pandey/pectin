@@ -14,8 +14,6 @@ static_assert(offsetof(Progress, bytes) == 0 && offsetof(Progress, complete) == 
 
 extern "C" {
 bool pectin_storage_direct(uint64_t address, bool write) noexcept;
-uint64_t pectin_storage_raw_blocks(uint64_t size, uint64_t block_size) noexcept;
-bool pectin_storage_raw_range(uint64_t lba, uint32_t count, uint64_t total) noexcept;
 }
 
 namespace gpt {

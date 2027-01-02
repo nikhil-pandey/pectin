@@ -107,7 +107,6 @@ filegroup(
     name = "nvstore_headers",
     testonly = True,
     srcs = [
-        "drivers/storage/apple_block_raw.hpp",
         "platform/bcm2712/io_sync.hpp",
         "platform/bcm2712/pcie.hpp",
         "platform/bcm2712/platform.hpp",

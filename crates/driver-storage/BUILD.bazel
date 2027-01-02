@@ -10,6 +10,7 @@ exports_files(
 )
 
 STORAGE_SRCS = [
+    "src/apple_block.rs",
     "src/boot.rs",
     "src/fdt.rs",
     "src/ffi.rs",

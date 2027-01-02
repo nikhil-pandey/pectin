@@ -24,7 +24,7 @@
 
 #include "boot_device.hpp"
 #include "platform.hpp"
-#include "apple_block_raw.hpp"
+#include "raw_disk.hpp"
 #include "nvme_bcm2712.hpp"
 #include "sdhci_bcm2712.hpp"
 
@@ -667,11 +667,11 @@ const char *resolve_root_disk(StartupDisk &ref, uint8_t (&uuid)[16]) noexcept {
             ref.read = sdhci::raw_read;
             ref.write = sdhci::raw_write;
             ref.sync = sdhci::raw_sync_cache;
-        } else if (apple_block::raw_disk_for_driver(entry, whole, ref)) {
+        } else if (storage::pectin_storage_usb_open(entry, whole, ref)) {
             ref.name = "USB";
-            ref.read = apple_block::raw_read;
-            ref.write = apple_block::raw_write;
-            ref.sync = apple_block::raw_sync_cache;
+            ref.read = storage::pectin_storage_usb_read;
+            ref.write = storage::pectin_storage_usb_write;
+            ref.sync = storage::pectin_storage_usb_sync;
         }
     }
     release_registry_object(provider);
