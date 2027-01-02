@@ -2,13 +2,16 @@
 //! The stream worker and Metal tint thread inherit the caller's fixed
 //! priority because WindowServer may wait for either of them.
 
+// Only Darwin supplies Mach scheduling information. Linux stream workers
+// have always kept the policy inherited from pthread_create.
+#[cfg(target_vendor = "apple")]
 mod priority;
 
 use super::Thread;
 use core::ffi::{c_char, c_void};
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicBool, AtomicIsize, Ordering::*};
+use core::sync::atomic::{AtomicBool, Ordering::*};
 
 type Attributes = [u64; 8];
 const STACK_SIZE: usize = 8 << 20; // Shaders compile on these threads.
@@ -22,7 +25,8 @@ const DETACHED: i32 = 2;
 #[cfg(not(target_vendor = "apple"))]
 const DETACHED: i32 = 1;
 
-static ONCE: AtomicIsize = AtomicIsize::new(0);
+#[cfg(target_vendor = "apple")]
+static ONCE: core::sync::atomic::AtomicIsize = core::sync::atomic::AtomicIsize::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 #[cfg(target_vendor = "apple")]
 static WORKER: core::sync::atomic::AtomicPtr<c_void> =
@@ -32,8 +36,8 @@ static WORKER: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize
 
 // SAFETY: dispatch/once.h, pthread.h and stdlib.h on LP64. stream_abi.c
 // checks the opaque storage bounds against both platforms.
-// The Linux fixture exports the same synchronous once signature.
 unsafe extern "C" {
+    #[cfg(target_vendor = "apple")]
     fn dispatch_once_f(
         predicate: *mut isize,
         ctx: *mut c_void,
@@ -59,6 +63,7 @@ unsafe extern "C" {
 
 struct Start<T> {
     name: *const c_char,
+    #[cfg(target_vendor = "apple")]
     priority: i32,
     job: T,
 }
@@ -81,6 +86,7 @@ pub(super) unsafe fn take<T>(arg: *mut c_void) -> T {
     }
     #[cfg(not(target_vendor = "apple"))]
     let _ = start.name;
+    #[cfg(target_vendor = "apple")]
     priority::inherit(start.priority);
     start.job
 }
@@ -104,6 +110,7 @@ unsafe fn spawn<T: Copy>(name: *const c_char, job: T, entry: Thread, id: *mut Th
     unsafe {
         record.write(Start {
             name,
+            #[cfg(target_vendor = "apple")]
             priority: priority::fixed_priority(),
             job,
         });
@@ -120,10 +127,8 @@ unsafe fn spawn<T: Copy>(name: *const c_char, job: T, entry: Thread, id: *mut Th
 }
 
 /// # Safety
-/// Only dispatch_once_f may call this with the live consumer supplied to start.
-unsafe extern "C" fn start_once<T: Copy>(ctx: *mut c_void) {
-    // SAFETY: start lends this exact entry and job for the synchronous callback.
-    let (entry, job) = unsafe { ctx.cast::<(Thread, T)>().read() };
+/// Call once with the matching entry and process-lifetime job supplied to start.
+unsafe fn launch<T: Copy>(entry: Thread, job: T) {
     // SAFETY: This is the only creator of the process-lifetime ring.
     if !unsafe { super::create_ring() } {
         return;
@@ -136,14 +141,30 @@ unsafe extern "C" fn start_once<T: Copy>(ctx: *mut c_void) {
     }
 }
 
+#[cfg(target_vendor = "apple")]
+/// # Safety
+/// Only dispatch_once_f may call this with the live consumer supplied to start.
+unsafe extern "C" fn start_once<T: Copy>(ctx: *mut c_void) {
+    // SAFETY: start lends this exact entry and job for the synchronous callback.
+    let (entry, job) = unsafe { ctx.cast::<(Thread, T)>().read() };
+    // SAFETY: libdispatch admits exactly one caller with the matched job.
+    unsafe { launch(entry, job) };
+}
+
 /// # Safety
 /// Supply a process-lifetime consumer. The entry must take its Start<T>
 /// exactly once and the job must remain valid on the detached worker.
 pub(super) unsafe fn start<T: Copy>(entry: Thread, job: T) -> bool {
-    let mut launch = (entry, job);
-    // SAFETY: libdispatch exclusively manages the static predicate. The
-    // synchronous callback copies the job before a detached worker can run.
-    unsafe { dispatch_once_f(ONCE.as_ptr(), (&raw mut launch).cast(), start_once::<T>) };
+    #[cfg(target_vendor = "apple")]
+    {
+        let mut consumer = (entry, job);
+        // SAFETY: libdispatch exclusively manages the static predicate. The
+        // synchronous callback copies the job before a detached worker can run.
+        unsafe { dispatch_once_f(ONCE.as_ptr(), (&raw mut consumer).cast(), start_once::<T>) };
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    // SAFETY: The startup mutex admits a single attempt with this entry and job.
+    super::linux::once(|| unsafe { launch(entry, job) });
     RUNNING.load(Acquire)
 }
 

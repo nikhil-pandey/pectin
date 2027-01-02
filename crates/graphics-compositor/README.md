@@ -23,7 +23,8 @@ If startup fails, later calls observe that result. The Metal tint thread uses th
 inherits the caller’s fixed priority. Rust [queries Mach](src/stream_ffi/startup/priority.rs) for the caller’s
 round-robin priority and adjusts each new thread after disabling timesharing. The [stream](src/stream_ffi.rs)
 keeps the wake semaphore for the life of the process. The [native adapter](native/stream_abi.c) initializes the
-locks and condition variable, checks SDK layouts and provides the Linux fixture’s inline operations.
+locks and condition variable and checks SDK layouts. The [Linux fixture](src/stream_ffi/linux.rs) runs startup
+once under a pthread mutex and waits on a POSIX semaphore. Mach priority and suspension checks stay on Darwin.
 
 The [display tint wait](src/tint.rs) keeps a separate connection so a sleeping thread cannot
 block memory mapping on the drawing connection. The [native pthread entry](../../graphics/metal/device.m)

@@ -9,23 +9,13 @@ const THREAD_PRECEDENCE_POLICY: u32 = 3;
 
 // SAFETY: mach/thread_act.h describes the records as arrays of integer_t.
 // stream_abi.c checks each flavor, word count and field offset against the
-// SDK. The Linux fixture has no Mach thread and returns failed queries.
+// SDK.
 unsafe extern "C" {
-    #[cfg(target_vendor = "apple")]
     fn pthread_mach_thread_np(thread: super::ThreadId) -> u32;
-    #[cfg(not(target_vendor = "apple"))]
-    #[link_name = "pectin_stream_thread"]
-    safe fn current_thread() -> u32;
-    #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_stream_thread_info")]
     fn thread_info(thread: u32, flavor: u32, info: *mut i32, count: *mut u32) -> i32;
-    #[cfg_attr(
-        not(target_vendor = "apple"),
-        link_name = "pectin_stream_thread_policy_set"
-    )]
     fn thread_policy_set(thread: u32, flavor: u32, policy: *mut i32, count: u32) -> i32;
 }
 
-#[cfg(target_vendor = "apple")]
 fn current_thread() -> u32 {
     // SAFETY: pthread_self returns a live handle for the calling thread.
     unsafe { pthread_mach_thread_np(super::pthread_self()) }

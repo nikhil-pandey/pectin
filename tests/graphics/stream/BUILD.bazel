@@ -1,17 +1,6 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
 cc_library(
-    name = "linux_headers",
-    testonly = True,
-    hdrs = [
-        "dispatch/dispatch.h",
-        "mach/mach.h",
-        "os/lock.h",
-    ],
-    includes = ["."],
-)
-
-cc_library(
     name = "stream_abi",
     testonly = True,
     srcs = ["//crates/graphics-compositor:native/stream_abi.c"],
@@ -28,8 +17,4 @@ cc_library(
         "//crates/graphics-compositor:__pkg__",
         "//tests/graphics:__pkg__",
     ],
-    deps = select({
-        "@platforms//os:linux": [":linux_headers"],
-        "//conditions:default": [],
-    }),
 )

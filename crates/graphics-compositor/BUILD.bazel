@@ -27,6 +27,7 @@ DAMAGE_SRCS = [
 STREAM_SRCS = [
     "src/stream.rs",
     "src/stream_ffi.rs",
+    "src/stream_ffi/linux.rs",
     "src/stream_ffi/replay.rs",
     "src/stream_ffi/startup.rs",
     "src/stream_ffi/startup/priority.rs",

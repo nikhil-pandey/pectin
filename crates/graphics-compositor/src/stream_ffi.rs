@@ -5,6 +5,8 @@
     reason = "C ring storage and callbacks shared with WindowServer"
 )]
 
+#[cfg(not(target_vendor = "apple"))]
+mod linux;
 mod replay;
 mod startup;
 #[cfg(test)]
@@ -51,7 +53,7 @@ const _: () = {
 
 // SAFETY: stream_abi.c checks the LP64 layout and initializes the locks
 // for the life of the process. These signatures match stdlib.h, pthread.h,
-// os/lock.h, time.h and dispatch/semaphore.h or the Linux stream fixture.
+// os/lock.h, time.h and dispatch/semaphore.h.
 unsafe extern "C" {
     #[link_name = "pectin_stream_locks"]
     static LOCKS: Locks;
@@ -66,22 +68,20 @@ unsafe extern "C" {
     fn os_unfair_lock_unlock(lock: *mut c_void);
     #[cfg(target_vendor = "apple")]
     fn clock_gettime_nsec_np(clock: u32) -> u64;
-    #[cfg(not(target_vendor = "apple"))]
-    #[link_name = "pectin_stream_time"]
-    safe fn now_ns() -> u64;
-    #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_stream_semaphore")]
+    #[cfg(target_vendor = "apple")]
     fn dispatch_semaphore_create(value: isize) -> *mut c_void;
-    #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_stream_signal")]
+    #[cfg(target_vendor = "apple")]
     fn dispatch_semaphore_signal(semaphore: *mut c_void) -> isize;
     #[cfg(target_vendor = "apple")]
     fn dispatch_semaphore_wait(semaphore: *mut c_void, deadline: u64) -> isize;
-    #[cfg(not(target_vendor = "apple"))]
-    fn pectin_stream_sleep(semaphore: *mut c_void);
 }
 
-// The fixture's os/lock.h uses pthread mutexes for both unfair locks.
+// The Linux fixture uses pthread mutexes for both unfair locks.
 #[cfg(not(target_vendor = "apple"))]
-use {pthread_mutex_lock as os_unfair_lock_lock, pthread_mutex_unlock as os_unfair_lock_unlock};
+use {
+    linux::now_ns, pthread_mutex_lock as os_unfair_lock_lock,
+    pthread_mutex_unlock as os_unfair_lock_unlock,
+};
 
 #[cfg(target_vendor = "apple")]
 fn now_ns() -> u64 {
@@ -111,7 +111,11 @@ fn wake() {
     if wake_needed() {
         // SAFETY: Only the worker can set ASLEEP, after semaphore creation.
         unsafe {
-            dispatch_semaphore_signal(WAKE.load(Relaxed));
+            let wake = WAKE.load(Relaxed);
+            #[cfg(target_vendor = "apple")]
+            dispatch_semaphore_signal(wake);
+            #[cfg(not(target_vendor = "apple"))]
+            linux::sem_post(wake);
         }
     }
 }
@@ -133,7 +137,7 @@ fn idle(tail: u64) {
             #[cfg(target_vendor = "apple")]
             dispatch_semaphore_wait(wake, u64::MAX); // DISPATCH_TIME_FOREVER
             #[cfg(not(target_vendor = "apple"))]
-            pectin_stream_sleep(wake);
+            linux::sleep(wake);
         }
     }
 }
@@ -223,8 +227,12 @@ unsafe fn create_ring() -> bool {
     // SAFETY: 4 MiB is a multiple of 16 KiB. The stream has process lifetime.
     let base = unsafe { aligned_alloc(16384, RING as usize) };
     RING_BASE.store(base, Relaxed);
+    #[cfg(target_vendor = "apple")]
     // SAFETY: Only this once callback creates the semaphore, before use.
     let wake = unsafe { dispatch_semaphore_create(0) };
+    #[cfg(not(target_vendor = "apple"))]
+    // SAFETY: The startup mutex protects the one initialization attempt.
+    let wake = unsafe { linux::create_semaphore() };
     WAKE.store(wake, Relaxed);
     !wake.is_null() && !base.is_null()
 }
