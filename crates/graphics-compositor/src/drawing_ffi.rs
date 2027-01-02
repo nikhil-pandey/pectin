@@ -6,10 +6,13 @@
 )]
 
 mod client;
+mod descriptor;
 #[cfg(not(feature = "comparison"))]
 mod frame;
 #[cfg(not(feature = "comparison"))]
 pub(crate) mod inputs;
+#[cfg(not(feature = "comparison"))]
+mod parameters;
 mod render;
 #[cfg(not(feature = "comparison"))]
 pub(crate) use render::submit_clear;
@@ -31,15 +34,16 @@ use crate::{
     order::Jobs,
     schedule::Pending,
 };
-use client::ClientDraw;
-#[cfg(not(feature = "comparison"))]
-pub(crate) use client::Source;
-use core::ffi::{c_char, c_void};
+use core::ffi::c_char;
 use core::ptr::NonNull;
 #[cfg(feature = "comparison")]
-use core::{ffi::CStr, ptr::null};
-
-type Draw = *const c_void;
+use core::{
+    ffi::{CStr, c_void},
+    ptr::null,
+};
+#[cfg(not(feature = "comparison"))]
+pub(crate) use descriptor::Source;
+use descriptor::{ClientDraw, Draw};
 
 #[repr(C)]
 struct Operations<'a> {

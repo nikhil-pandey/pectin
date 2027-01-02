@@ -270,7 +270,7 @@ impl NativePixels {
     /// Lend the emitted ranges and their live bindings for this draw.
     /// Every bound CPU upload must retain its admitted packed mapping.
     pub(crate) unsafe fn emitted(
-        vertices: *const crate::geometry_ffi::Vertex,
+        vertices: *const crate::geometry::Vertex,
         params: *const crate::params::Params,
         bindings: &Bindings,
         samples: [Sample; 2],

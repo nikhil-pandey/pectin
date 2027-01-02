@@ -255,7 +255,6 @@ parameter_fields(const struct mfws_draw *d, const struct stage_draw *n, uint64_t
 }
 
 void pectin_write_params(struct draw_params *out, uint32_t bytes, const struct pectin_param_input *in);
-void pectin_blur_crop(struct draw_params *out, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 
 static inline void
 write_params(struct draw_params *out, uint32_t bytes, const struct mfws_draw *d, const struct stage_draw *n,

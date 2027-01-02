@@ -10,13 +10,7 @@ pub(crate) mod display;
 
 const LOG_FLOOR: f32 = f32::from_bits(0x1f80_0000); // 2^-64
 
-const PROGRAM_OPS: u32 = 6;
-const TONE: u32 = 31; // MFWS_CP_TONE in mfws.h, applied before linearization.
-
-// The compositor has no texture-backed curve or cube instructions.
-pub(crate) fn program_supported(program: u32) -> bool {
-    (0..PROGRAM_OPS).all(|i| matches!((program >> (5 * i)) & 31, 0..=6 | 13..=17 | 20 | TONE))
-}
+use crate::pipeline::{PROGRAM_OPS, TONE, program_supported};
 
 // Reject a wide opcode before it can spill into the following instruction.
 pub(crate) fn pack_program(steps: &[u8; PROGRAM_OPS as usize]) -> Option<u32> {

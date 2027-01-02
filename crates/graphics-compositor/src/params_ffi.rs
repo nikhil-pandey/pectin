@@ -37,13 +37,3 @@ pub(crate) unsafe fn write(out: *mut Params, bytes: u32, input: &Input<'_>) {
     };
     block.write(input, programs);
 }
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// After a successful tiled transfer, lend the same initialized base block
-/// exclusively until the crop has been written. Opaque slots may be unwritten.
-// SAFETY: The sole definition of the matching params.h declaration.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_blur_crop(out: &mut Params, x: u32, y: u32, width: u32, height: u32) {
-    out.crop(x, y, width, height);
-}

@@ -3,8 +3,7 @@
 
 use crate::color_nir::{Builder, VariableKind};
 
-// NDC xy, two pairs of texture coordinates and the vertex color.
-pub(crate) const COMPONENTS: [u8; 3] = [2, 4, 4];
+use crate::pipeline::COMPONENTS;
 
 impl Builder<'_> {
     pub(crate) fn build_vertex(self) {

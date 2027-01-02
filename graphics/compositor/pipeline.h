@@ -3,33 +3,20 @@
 #define PECTIN_PIPELINE_H
 #include "stage.h"
 
-/* Native storage of compiled pipelines is separate from this metadata.
- * A full cache or failed compile returns PECTIN_PIPELINE_SLOTS. */
+/* Native storage of compiled pipelines is separate from this metadata. */
 #define PECTIN_PIPELINE_SLOTS 1024
 struct pectin_pipeline_slot {
    bool tried, ok;
    uint64_t key;
 };
 
-enum { PECTIN_PIPE_COLOR, PECTIN_PIPE_BLEND, PECTIN_PIPE_XR10, PECTIN_PIPE_XR10_2P, PECTIN_PIPE_ONEPASS };
-struct pectin_compile_plan {
-   uint8_t components[3];
-   uint8_t target;
-};
-
 _Static_assert(sizeof(struct pectin_pipeline_slot) == 16 && _Alignof(struct pectin_pipeline_slot) == 8 &&
                offsetof(struct pectin_pipeline_slot, tried) == 0 && offsetof(struct pectin_pipeline_slot, ok) == 1 &&
                offsetof(struct pectin_pipeline_slot, key) == 8, "pipeline slot");
-_Static_assert(sizeof(struct pectin_compile_plan) == 4 && _Alignof(struct pectin_compile_plan) == 1 &&
-               offsetof(struct pectin_compile_plan, components) == 0 && offsetof(struct pectin_compile_plan, target) == 3,
-               "compile plan");
 
 struct pectin_pipelines;
 struct mf_render_pipeline;
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-typedef bool (*pectin_compile_fn)(uint32_t slot, uint64_t key, struct pectin_compile_plan plan);
-uint32_t pectin_cached_pipeline(struct pectin_pipeline_slot slots[PECTIN_PIPELINE_SLOTS], uint64_t key,
-                                pectin_compile_fn compile);
 const struct mf_render_pipeline *pectin_pipeline_lookup(const struct pectin_pipelines *, uint64_t key);
 #endif
 
@@ -151,12 +138,6 @@ pipeline_settings(const struct mfws_draw *d, const struct stage_draw *n, int hw,
       break;
    }
    return p;
-}
-
-static inline uint64_t
-pipeline_key(const struct mfws_draw *d, const struct stage_draw *n, int hw, int sb)
-{
-   return pectin_pipeline_key(pipeline_settings(d, n, hw, sb));
 }
 
 static inline struct pectin_key_texture

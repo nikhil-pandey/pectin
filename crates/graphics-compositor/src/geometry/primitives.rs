@@ -19,6 +19,21 @@ const _: () = {
 
 pub type Point = [f32; 2];
 
+// Access only the fields used by this operation. Inactive attributes and
+// rejected vertices need not contain initialized floats.
+#[repr(C)]
+pub(crate) struct Vertex {
+    pub(crate) xy: Point,
+    pub(crate) uv: Point,
+    unused: [f32; 6],
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Vertex>() == 40 && align_of::<Vertex>() == 4);
+    assert!(offset_of!(Vertex, xy) == 0 && offset_of!(Vertex, uv) == 8);
+};
+
 pub fn triangles(count: usize, strip: bool) -> impl Iterator<Item = [usize; 3]> {
     let n = if strip {
         count.saturating_sub(2)

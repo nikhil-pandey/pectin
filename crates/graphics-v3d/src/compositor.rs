@@ -61,16 +61,8 @@ pub unsafe fn job_view(open: *const JobStorage, selected: *const JobStorage) -> 
     }
 }
 
-/// The three vertex attributes use the same encoding for every target.
-/// The discriminants match the compositor comparison in pipeline.h.
-#[repr(u8)]
-pub enum PipelineTarget {
-    Color = 0,
-    Blend = 1,
-    Xr10 = 2,
-    Xr10TwoPlane = 3,
-    OnePass = 4,
-}
+mod target;
+pub use target::PipelineTarget;
 
 /// # Safety
 /// Supply a stationary native mf_render_pipeline array containing slot.

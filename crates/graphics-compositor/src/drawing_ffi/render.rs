@@ -4,7 +4,7 @@
 #[cfg(feature = "comparison")]
 use super::Native;
 #[cfg(not(feature = "comparison"))]
-use super::client::{ClientDraw, Source};
+use super::descriptor::{ClientDraw, Source};
 use super::{Draw, Operations, SourceDraw};
 use crate::batch::SurfaceRef;
 use crate::display::Target;
@@ -148,7 +148,7 @@ pub(super) struct Commands<'a> {
 // never references to the stream allocations across a producer wait.
 #[cfg(not(feature = "comparison"))]
 struct Emitted {
-    vertices: *const crate::geometry_ffi::Vertex,
+    vertices: *const crate::geometry::Vertex,
     params: *mut Params,
     coverage: crate::geometry_ffi::CoverageInputs,
 }
@@ -234,8 +234,9 @@ impl Renderer for Encoder<'_> {
         // SAFETY: The raster and normalized stages belong to this draw.
         // The diagnostic switch cache is available under the lock.
         unsafe {
+            let jobs = self.ops.textures.order.driver();
             self.fields
-                .settings(self.stages, raster, &self.ops.textures.order.driver())
+                .settings(self.stages, raster, |name| jobs.off(name))
         }
     }
 
@@ -277,7 +278,7 @@ impl Renderer for Encoder<'_> {
         // reads no program table entries while assigning IDs for this draw.
         let (key, blocks) = unsafe {
             self.ops.pipelines.keys(self.stages, |slot, format| {
-                self.fields.texture(slot, format, &jobs)
+                self.fields.texture(slot, format, |name| jobs.off(name))
             })
         };
         (key, blocks, unbounded)
@@ -356,7 +357,15 @@ impl Renderer for Encoder<'_> {
         // SAFETY: The nonempty draw supplies the active scalar inputs and
         // lends opaque arrays until write has copied the reserved blocks.
         unsafe {
-            let input = ClientDraw::parameters(self.draw, self.stages, raster, bound, key);
+            let input = ClientDraw::parameters(
+                self.draw,
+                self.stages,
+                raster,
+                bound.pitch,
+                bound.alpha_offset,
+                bound.alpha_pitch,
+                key,
+            );
             crate::params_ffi::write(params, bytes, &input);
         }
         self.emitted = Some(Emitted {

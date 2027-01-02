@@ -4,7 +4,7 @@
     reason = "C vertex arrays, libSystem math and ARM64 FP contraction"
 )]
 
-use crate::geometry::{self, MAX_TRIANGLES, Point, Rect};
+use crate::geometry::{self, MAX_TRIANGLES, Point, Rect, Vertex};
 #[cfg(not(feature = "comparison"))]
 use crate::{batch::SurfaceRef, drawing_ffi::inputs::Inputs, order::Raster};
 #[cfg(feature = "comparison")]
@@ -58,21 +58,6 @@ impl Transform {
         }
     }
 }
-
-// Access only the fields used by this operation. Inactive attributes and
-// rejected vertices need not contain initialized floats.
-#[repr(C)]
-pub(crate) struct Vertex {
-    xy: Point,
-    uv: Point,
-    unused: [f32; 6],
-}
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Vertex>() == 40 && align_of::<Vertex>() == 4);
-    assert!(offset_of!(Vertex, xy) == 0 && offset_of!(Vertex, uv) == 8);
-};
 
 #[cfg(feature = "comparison")]
 /// # Safety

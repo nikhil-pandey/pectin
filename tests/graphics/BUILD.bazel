@@ -180,7 +180,7 @@ cc_test(
             component + "_reference.inc",
             "//graphics/compositor:mfws.h",
             "//graphics/compositor:" + component + ".h",
-        ] + (["//graphics/compositor:stage.h"] if component in ["display", "draw_plan", "drawing", "order", "params", "pipeline", "pool", "recording", "scanout"] else []) + ([
+        ] + (["//graphics/compositor:stage.h"] if component in ["display", "draw_plan", "drawing", "order", "pool", "recording", "scanout"] else []) + ([
             "//graphics/compositor:batch.h",
             "//graphics/compositor:rings.h",
             "//graphics/compositor:storage.h",
@@ -223,5 +223,5 @@ cc_test(
             ["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "drawing", "flight", "order", "pool", "recording", "runtime", "scanout"] else []
         ),
     )
-    for component in ["display", "draw_plan", "drawing", "flight", "geometry", "order", "params", "pipeline", "pool", "recording", "runtime", "scanout"]
+    for component in ["display", "draw_plan", "drawing", "flight", "geometry", "order", "pool", "recording", "runtime", "scanout"]
 ]

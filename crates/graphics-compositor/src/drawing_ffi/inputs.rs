@@ -1,17 +1,22 @@
 //! Borrow field addresses once for the normalized draw. Inactive
 //! slots, program fields and unused matrix coefficients may be uninitialized.
 
-use super::client::{ClientDraw, Source};
+#![allow(unsafe_code, reason = "Borrowing active fields of a native draw")]
+
+#[cfg(test)]
+#[path = "keys_test.rs"]
+mod tests;
+
+use super::descriptor::{ClientDraw, Draw, Source};
 use crate::batch::SurfaceRef;
 use crate::compositor::{RGBA16F, X420, YCC_2P};
-use crate::drawing::Stages;
-use crate::geometry::Point;
-use crate::geometry_ffi::Vertex;
-use crate::order::Jobs;
+use crate::geometry::{Point, Vertex};
 use crate::pipeline::{self, Pipeline, Texture};
+use crate::stage::Stages;
 use crate::stage::{
     BLUR, COPY_CLAMP, CS_BLUR, CS_CAP_DS, GLASS_TEX, HDR_BACKDROP_QUARTER, Raster, VBLUR,
 };
+use core::ffi::CStr;
 
 pub(crate) struct Inputs {
     pub(crate) dst: SurfaceRef,
@@ -37,7 +42,7 @@ impl Inputs {
     /// # Safety
     /// Keep the validated draw alive through recording. Stage selection
     /// initialized texfn and target validation inspected the destination.
-    pub(super) unsafe fn project(draw: super::Draw) -> Self {
+    pub(super) unsafe fn project(draw: Draw) -> Self {
         let draw = draw.cast::<ClientDraw>();
         // SAFETY: Lend addresses for every other field, including the
         // vertices and both textures. Their consumers check which are active.
@@ -68,18 +73,6 @@ impl Inputs {
     }
 
     /// # Safety
-    /// Supply the first recorded blur's validated tap pairs and first
-    /// texture. Unused trailing tap storage may be uninitialized.
-    pub(super) unsafe fn blur_reach(&self) -> i32 {
-        let source = self.textures[0];
-        // SAFETY: Only the first recorded blur reaches this diagnostic.
-        let (count, width, height) = unsafe { (*self.taps, (*source).width, (*source).height) };
-        // SAFETY: The normalized blur provides one through eight pairs.
-        let offsets = unsafe { core::slice::from_raw_parts(self.offsets, count as usize) };
-        crate::draw_plan::blur_reach(offsets, width, height)
-    }
-
-    /// # Safety
     /// Supply the normalized stages and accepted raster for this live draw.
     /// Each operation initializes only its selected fields. The diagnostic
     /// reader holds g_lock and cannot mutate client data.
@@ -87,7 +80,7 @@ impl Inputs {
         &self,
         stages: &Stages,
         raster: &Raster,
-        jobs: &impl Jobs,
+        off: impl FnOnce(&CStr) -> bool,
     ) -> Pipeline {
         let mut settings = Pipeline {
             op: stages.op,
@@ -124,7 +117,7 @@ impl Inputs {
                 // SAFETY: All three copy modes expose the edge selector.
                 settings.edge = unsafe { *self.edge } as u32;
                 if pipeline::copy_trim(stages.op, settings.edge, stages.formats[0], || {
-                    jobs.off(c"copytrim")
+                    off(c"copytrim")
                 }) {
                     settings.trim = 1;
                     let source = self.textures[0];
@@ -161,13 +154,17 @@ impl Inputs {
     /// # Safety
     /// Supply a used slot and its normalized format from this locked draw.
     /// Only two-plane linear inputs require the filter's matrix coefficients.
-    pub(super) unsafe fn texture(&self, slot: usize, format: i32, jobs: &impl Jobs) -> Texture {
+    pub(super) unsafe fn texture(
+        &self,
+        slot: usize,
+        format: i32,
+        off: impl FnOnce(&CStr) -> bool,
+    ) -> Texture {
         let source = self.textures[slot];
         // SAFETY: A used texture exposes its parameter pointer. The opcode
         // list is initialized only if that pointer is present.
         let program = unsafe {
-            if !(*source).parameters.is_null() && crate::color::program_supported((*source).program)
-            {
+            if !(*source).parameters.is_null() && pipeline::program_supported((*source).program) {
                 (*source).program
             } else {
                 0
@@ -192,7 +189,7 @@ impl Inputs {
                 // SAFETY: The filter reads only initialized coefficients
                 // in the original short-circuit order.
                 |i| unsafe { (*source).matrix[i] },
-                || jobs.off(c"videofilter"),
+                || off(c"videofilter"),
             )
         };
         // SAFETY: Every used texture exposes the mip mix. Only a valid,

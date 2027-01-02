@@ -23,7 +23,7 @@ extern "C" fn pectin_pipeline_key(settings: Pipeline) -> u64 {
 // SAFETY: Unique by-value validator for the compositor and color fixtures.
 #[unsafe(no_mangle)]
 extern "C" fn mfws_cprog_ok(program: u32) -> i32 {
-    i32::from(crate::color::program_supported(program))
+    i32::from(pipeline::program_supported(program))
 }
 
 /// # Safety
@@ -225,26 +225,4 @@ unsafe extern "C" fn pectin_pipeline_lookup(
 ) -> crate::storage::Handle {
     // SAFETY: The caller holds g_lock throughout this cache request.
     unsafe { pipelines.lookup(key) }
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Under g_lock, lend an aligned, initialized, exclusive table of CACHE_SIZE
-/// entries through the call. The synchronous compiler must accept the given
-/// slot, key and plan without accessing the table or reentering this lookup.
-// SAFETY: Unique definition of the pipeline.h export.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cached_pipeline(
-    slots: *mut [CacheSlot; CACHE_SIZE],
-    key: u64,
-    compile: unsafe extern "C" fn(u32, u64, CompilePlan) -> bool,
-) -> u32 {
-    // SAFETY: The caller exclusively lends all initialized slots under g_lock.
-    let slots = unsafe { &mut *slots };
-    pipeline::cached_pipeline(slots, key, |index, plan| {
-        // SAFETY: The live callback receives a bounded index and a by-value
-        // plan. Its compiled pipeline storage is disjoint from the metadata.
-        unsafe { compile(index, key, plan) }
-    })
-    .unwrap_or(CACHE_SIZE as u32)
 }

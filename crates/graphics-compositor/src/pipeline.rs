@@ -4,6 +4,20 @@
 use crate::compositor::{RGBA16F, RGBA16F_RAW, XR10, XR10_1P, XR10_2P};
 use crate::stage::{BLUR, COPY_CLAMP, CS_BLUR, CS_CAP_DS, GLASS_TEX, HDR_BACKDROP_QUARTER, VBLUR};
 
+#[cfg(test)]
+mod tests;
+
+// NDC xy, two pairs of texture coordinates and the vertex color.
+pub(crate) const COMPONENTS: [u8; 3] = [2, 4, 4];
+
+pub(crate) const PROGRAM_OPS: u32 = 6;
+pub(crate) const TONE: u32 = 31; // MFWS_CP_TONE in mfws.h, applied before linearization.
+
+// The compositor has no texture-backed curve or cube instructions.
+pub(crate) fn program_supported(program: u32) -> bool {
+    (0..PROGRAM_OPS).all(|i| matches!((program >> (5 * i)) & 31, 0..=6 | 13..=17 | 20 | TONE))
+}
+
 #[derive(Default)]
 #[repr(C)]
 pub struct Pipeline {
@@ -180,7 +194,7 @@ const _: () = {
 
 pub(crate) fn texture_keys(
     table: &mut [u32; 31],
-    stages: &crate::drawing::Stages,
+    stages: &crate::stage::Stages,
     source: impl Fn(usize, i32) -> Texture,
 ) -> (u64, u32) {
     let mut key = 0;
@@ -210,7 +224,6 @@ pub(crate) struct CacheSlot {
 
 use crate::v3d::PipelineTarget as Target;
 
-#[repr(C)]
 pub(crate) struct CompilePlan {
     pub(crate) components: [u8; 3],
     pub(crate) target: Target,
@@ -222,9 +235,6 @@ const _: () = {
     assert!(offset_of!(CacheSlot, tried) == 0);
     assert!(offset_of!(CacheSlot, ok) == 1);
     assert!(offset_of!(CacheSlot, key) == 8);
-    assert!(size_of::<CompilePlan>() == 4 && align_of::<CompilePlan>() == 1);
-    assert!(offset_of!(CompilePlan, components) == 0);
-    assert!(offset_of!(CompilePlan, target) == 3);
 };
 
 impl CompilePlan {
@@ -243,7 +253,7 @@ impl CompilePlan {
             Target::Color
         };
         Self {
-            components: crate::vertex::COMPONENTS,
+            components: COMPONENTS,
             target,
         }
     }

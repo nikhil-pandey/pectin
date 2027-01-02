@@ -71,8 +71,9 @@ The [damage tracker](src/damage.rs) records 128 × 64 cells and coalesces matchi
 Untracked writes, a new IOSurface seed or a change in dimensions force a full conversion. The
 [scanout fixture](src/damage_ffi/tests.rs) uses a private table and the same strided triangle reader as
 the plug-in. It checks edge clipping, combined draw and store damage, reset between conversions and
-invalidation. The [unit target](src/unit.rs) shares [rectangle and triangle types](src/geometry/primitives.rs)
-with the renderer and builds independently of V3D.
+invalidation. The [unit target](src/unit.rs) shares [geometry types](src/geometry/primitives.rs) with the
+renderer. Its only V3D input is the [compiler target enum](../graphics-v3d/src/compositor/target.rs).
+This keeps the IOKit callback tables out of the portable test link under AddressSanitizer.
 
 The [WindowServer AIR encoder](../graphics-compiler/src/pass_ffi/window.rs) enters the compositor before drawing,
 with both locks free. A shared target keeps its recording open. A draw that writes memory submits earlier work,
@@ -93,10 +94,11 @@ The hardware attempt releases the mutex before the fallback draw probes availabi
 destination into a zeroed [draw frame](src/drawing_ffi/frame.rs), preserving uninitialized fields, and lends
 the six vertices to the same submission function used by the public draw entries.
 
-The [client adapter](src/drawing_ffi/client.rs) checks both descriptor layouts against
-[drawing.h](../../graphics/compositor/drawing.h). It reads active fields through raw pointers because clients
-may leave unused fields uninitialized. Rust [resolves the texture slots](src/stage.rs) before reading the
-blend mode, [validates the destination](src/validation.rs), then reads the full target key. The Rust encoder
+The [draw and surface layouts](src/drawing_ffi/descriptor.rs) match the checks in
+[drawing.h](../../graphics/compositor/drawing.h). The [client adapter](src/drawing_ffi/client.rs) reads
+active fields through raw pointers because clients may leave unused fields uninitialized. Rust
+[resolves the texture slots](src/stage.rs) before reading the blend mode,
+[validates the destination](src/validation.rs), then reads the full target key. The Rust encoder
 keeps the normalized stages through recording. Only the comparison archive uses a native draw frame and
 exports the individual decisions.
 
@@ -127,6 +129,8 @@ host compiler settings. Production vertices and blur crops also run in the offli
 
 The [draw fields](src/drawing_ffi/inputs.rs) also supply the active shader settings. Rust reads only the
 parameters required by the selected stages, including the copy rectangle and two-plane video matrix.
+The [parameter projection](src/drawing_ffi/parameters.rs) borrows partially initialized arrays as opaque
+words until the [writer](src/params.rs) copies them into the reserved blocks.
 The [pipeline cache](src/pipeline.rs) assigns color program IDs before lookup. Both draws and scanout use
 the same locked cache, including cached compilation failures. The [Metal adapter](../../graphics/compositor/mfws_glue.inc)
 lends the six opcode bytes to [Rust](src/color.rs) for packing and validation. A wide opcode or an unsupported
@@ -221,6 +225,13 @@ blend factors, write masks and clipping. The [bounds workload](src/validation/te
 reason the client sees first. The [presentation workload](src/validation/presentation/tests.rs) compares
 every float bit in clear colors and vertex arrays. The drawing, display and scanout comparisons still call
 the raster, clear and presentation operations through the comparison archive.
+
+The [key workload](src/drawing_ffi/keys_test.rs) projects real [draw descriptors](src/drawing_ffi/descriptor.rs)
+and checks the bit fields, program IDs and block counts against the original key layout. The
+[cache workload](src/pipeline/tests.rs) checks every slot after each lookup, including collisions across
+slot zero and failed compilations in a full table. The [parameter workload](src/drawing_ffi/parameters_test.rs)
+checks the entire reservation against the original byte offsets, including blur crop updates, unwritten
+program tails and a fourth guard block. For partially initialized draws it checks only defined words.
 
 The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
 `standalone` for the `mfws_init_backend` entry. The [shared-job fixture](../../tests/graphics/test_shared_jobs.c)

@@ -6,6 +6,8 @@
 
 extern crate std;
 
+use pectin_graphics_pipeline_target as v3d;
+
 mod batch;
 #[allow(
     dead_code,
@@ -14,10 +16,23 @@ mod batch;
 mod compositor;
 mod damage;
 mod damage_ffi;
+#[path = "drawing_ffi/descriptor.rs"]
+mod descriptor;
 #[path = "geometry/primitives.rs"]
 mod geometry;
+#[allow(
+    dead_code,
+    reason = "only the renderer needs the vertex and job fields"
+)]
+#[path = "drawing_ffi/inputs.rs"]
+mod inputs;
+#[path = "drawing_ffi/parameters.rs"]
+mod parameters;
+mod params;
+mod params_ffi;
 #[allow(dead_code, reason = "the recording workload checks picture hashing")]
 mod picture;
+mod pipeline;
 #[path = "upload_ffi/planes.rs"]
 mod planes;
 mod rings;

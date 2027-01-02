@@ -85,6 +85,7 @@ BACKEND_SRCS = DEVICE_SRCS + [
 
 V3D_SRCS = BACKEND_SRCS + IOKIT_SRCS + [
     "src/compositor.rs",
+    "src/compositor/target.rs",
     "src/shader/cache.rs",
     "src/shader/ffi.rs",
     "src/shader/files.rs",
@@ -129,6 +130,18 @@ rust_library(
     edition = "2024",
     deps = ["//crates/graphics-layout"],
     rustc_flags = BACKEND_FLAGS,
+    visibility = ["//crates/graphics-compositor:__pkg__"],
+)
+
+# Use the real target discriminants without pulling IOKit callbacks into
+# the portable compositor tests when sanitizers retain global tables.
+rust_library(
+    name = "pipeline_target",
+    testonly = True,
+    srcs = ["src/compositor/target.rs"],
+    crate_name = "pectin_graphics_pipeline_target",
+    crate_root = "src/compositor/target.rs",
+    edition = "2024",
     visibility = ["//crates/graphics-compositor:__pkg__"],
 )
 
@@ -240,7 +253,7 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":backend_test", ":comparison_backend", ":diagnostic", ":graphics-v3d", ":iokit_test", ":offline_unit", ":prepared_test", ":renderer", ":renderer_comparison"],
+    targets = [":backend", ":backend_test", ":comparison_backend", ":diagnostic", ":graphics-v3d", ":iokit_test", ":offline_unit", ":pipeline_target", ":prepared_test", ":renderer", ":renderer_comparison"],
 )
 
 rustfmt_test(

@@ -4,6 +4,7 @@
 use crate::geometry_ffi::{Transform, ceilf, floorf};
 
 mod primitives;
+pub(crate) use primitives::Vertex;
 pub use primitives::{Point, Rect, triangles};
 
 #[derive(Clone, Copy)]
