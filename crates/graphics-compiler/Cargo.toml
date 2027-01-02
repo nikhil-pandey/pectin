@@ -23,4 +23,4 @@ comparison = [
 ]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_config_test)', 'cfg(native_depth_stencil)', 'cfg(native_open_passes)', 'cfg(native_pipeline_test)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_config_test)', 'cfg(native_depth_stencil)', 'cfg(native_open_passes)', 'cfg(native_pipeline_test)', 'cfg(native_texture_test)'] }

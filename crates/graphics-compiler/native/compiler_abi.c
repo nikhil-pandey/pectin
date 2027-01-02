@@ -615,6 +615,116 @@ _Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_1D == 1 && MFCS_TEX_1D_ARRAY == 2 &&
 #include "mfcs_tmu.h"
 #include "nir_pass.h"
 
+#ifdef PECTIN_TEXTURE_TEST
+/* Keep Mesa's inline builders, shader ownership and cursor storage here.
+ * The Rust workload supplies the operands and compares serialized graphs. */
+struct pectin_texture_fixture {
+   nir_builder builder;
+   struct pectin_nir_cursor cursor;
+};
+
+_Static_assert(nir_tex_src_coord == 0 && nir_tex_src_comparator == 2 && nir_tex_src_offset == 3 &&
+               nir_tex_src_bias == 4 && nir_tex_src_lod == 5 && nir_tex_src_min_lod == 6 &&
+               nir_tex_src_ms_index == 9 && nir_tex_src_ddx == 11 && nir_tex_src_ddy == 12,
+               "memory texture operands");
+_Static_assert(GLSL_SAMPLER_DIM_MS == 8, "multisample dimension");
+
+struct pectin_nir_alu
+pectin_texture_fixture_create(const char *name, bool fragment)
+{
+   struct pectin_texture_fixture *fixture = calloc(1, sizeof(*fixture));
+   if (!fixture)
+      abort();
+   fixture->builder = nir_builder_init_simple_shader(fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_COMPUTE,
+                                                      mf_nir_options(&g_dev), "%s", name);
+   return nir_alu_builder(&fixture->builder);
+}
+
+nir_shader *
+pectin_texture_fixture_shader(nir_builder *b, const char *label)
+{
+   nir_validate_shader(b->shader, label);
+   return b->shader;
+}
+
+void
+pectin_texture_fixture_destroy(nir_builder *b)
+{
+   ralloc_free(b->shader);
+   free(b);
+}
+
+nir_def *
+pectin_texture_fixture_undef(nir_builder *b, unsigned count)
+{
+   return nir_undef(b, count, 32);
+}
+
+nir_tex_instr *
+pectin_texture_fixture_tex(nir_builder *b, uint32_t opcode, uint32_t dim, bool array, bool shadow,
+                           uint32_t slot, uint32_t type, uint32_t coords, uint32_t component, unsigned capacity)
+{
+   nir_tex_instr *tex = nir_tex_instr_create(b->shader, capacity);
+   tex->num_srcs = 0;
+   tex->op = opcode;
+   tex->sampler_dim = dim;
+   tex->is_array = array;
+   tex->is_shadow = shadow;
+   tex->texture_index = tex->sampler_index = slot;
+   tex->dest_type = type;
+   tex->coord_components = coords;
+   tex->component = component;
+   return tex;
+}
+
+void
+pectin_texture_fixture_source(nir_tex_instr *tex, uint32_t source, nir_def *value)
+{
+   tex->src[tex->num_srcs++] = nir_tex_src_for_ssa(source, value);
+}
+
+nir_instr *
+pectin_texture_fixture_insert(nir_builder *b, nir_tex_instr *tex, uint32_t count)
+{
+   nir_def_init(&tex->instr, &tex->def, count, 32);
+   nir_builder_instr_insert(b, &tex->instr);
+   nir_mov(b, &tex->def);
+   return &tex->instr;
+}
+
+nir_instr *
+pectin_texture_fixture_store(nir_builder *b, uint32_t dim, bool array, uint32_t type, nir_def *index,
+                             nir_def *coord, nir_def *sample, nir_def *value, nir_def *lod)
+{
+   enum pipe_format format = type == nir_type_float32 ? PIPE_FORMAT_R32G32B32A32_FLOAT :
+                             type == nir_type_int32 ? PIPE_FORMAT_R32G32B32A32_SINT : PIPE_FORMAT_R32G32B32A32_UINT;
+   return &nir_image_store(b, index, coord, sample, value, lod, .image_dim = dim, .image_array = array,
+                            .format = format, .src_type = type)->instr;
+}
+
+void
+pectin_texture_fixture_begin(nir_builder *b, struct pectin_nir_pass *pass)
+{
+   struct pectin_texture_fixture *fixture = (struct pectin_texture_fixture *)b;
+   pectin_nir_begin(pass, &fixture->cursor, b->shader, false, nir_metadata_none, &texture_ops,
+                    "memory texture lowering");
+}
+
+void
+pectin_texture_fixture_before(nir_builder *b, nir_instr *instr)
+{
+   b->cursor = nir_before_instr(instr);
+}
+
+void
+pectin_texture_fixture_replace(nir_instr *instr, nir_def *result)
+{
+   if (result)
+      nir_def_rewrite_uses(&nir_instr_as_tex(instr)->def, result);
+   nir_instr_remove(instr);
+}
+#endif
+
 #ifdef PECTIN_COMPILER_COMPARISON
 static bool
 lower_instr(nir_builder *b, nir_instr *instr, void *data)
@@ -2464,7 +2574,7 @@ rp_window_server(void)
 }
 
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
-#if defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST) || defined(PECTIN_DEPTH_STENCIL_TEST)
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST) || defined(PECTIN_DEPTH_STENCIL_TEST)
 /* Lend the actual compiler storage to the offline Rust fixture. */
 struct mf_device *
 pectin_fixture_device(void)

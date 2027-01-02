@@ -1,6 +1,9 @@
 //! Lower one linked Mesa instruction. The parent pass keeps the shader,
 //! its builder and all stage tables alive until the traversal finishes.
 
+#[cfg(native_texture_test)]
+mod workload;
+
 use super::{Alu, Builder, Def, Key, Ptr, SampleReader};
 use crate::compiler::variant;
 use crate::texture::{

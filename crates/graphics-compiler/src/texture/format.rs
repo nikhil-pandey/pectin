@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 mod read;
+#[cfg(native_texture_test)]
+pub(crate) mod reference;
 mod write;
 
 use core::mem::offset_of;

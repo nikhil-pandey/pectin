@@ -212,6 +212,10 @@ The [Mesa adapter](../../graphics/compiler/mfcs_tmu.h) looks them up again for e
 sees the combined unit and final sampler dimension. Only ordinary bound stores read the texel operands.
 An imageblock store stays in place for the later collective flush.
 
+The [texel workload](src/sampling_nir/lower/workload/texel.rs) compares serialized Mesa shaders and
+render mip masks against an [independent memory reference](src/texture/format/reference.rs). It covers
+fetches, multisample reads, stores, direct imageblock writes and size and level queries before optimization.
+
 The [texture opcode decoder](src/texture/tmu.rs) supplies the resource scan, TMU planner and
 [memory sampler](src/texture/sampling.rs). The [native source reader](../../graphics/compiler/mfcs_sample.h)
 looks up the comparator only for shadow operations and the level or bias only for the matching opcode.

@@ -24,7 +24,7 @@ metal_headers=(
         //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test \
         //crates/graphics-compiler:depth_stencil //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
-        //crates/graphics-compiler:texture_access \
+        //crates/graphics-compiler:texel_nir //crates/graphics-compiler:texture_access \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
         //crates/graphics-metal:device_unit //crates/graphics-metal:fixed_test \
@@ -82,6 +82,7 @@ for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     case "$name" in
         depth_stencil) fixture=PECTIN_DEPTH_STENCIL_TEST ;;
         open_passes) fixture=PECTIN_OPEN_PASSES_TEST ;;
+        texel_nir) fixture=PECTIN_TEXTURE_TEST ;;
         *) fixture= ;;
     esac
     if [[ -n $fixture ]]; then
