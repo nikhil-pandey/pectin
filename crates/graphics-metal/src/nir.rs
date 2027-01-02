@@ -48,7 +48,7 @@ pub(crate) enum Output {
 // The Mesa compiler consumes the builder once, freeing its owning shader.
 pub(crate) struct Shader {
     stage: Stage,
-    builder: Ptr,
+    root: Ptr,
 }
 
 #[derive(Clone, Copy)]
@@ -83,7 +83,7 @@ impl Shader {
         });
         Self {
             stage,
-            builder: raw,
+            root: shader,
         }
     }
 }

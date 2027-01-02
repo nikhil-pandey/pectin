@@ -854,8 +854,9 @@ Neither tool ships in the Metal bundle.
   stage keys and links each render vertex program to the fragment inputs. The [Rust NIR builder](src/nir.rs)
   creates the variables, buffer accesses, samples and arithmetic in recipe order. The [V3D adapter](native/fixed.c)
   checks the [NIR layouts](src/nir/mesa.rs) and exposes Mesa's generated opcode IDs and inline builders.
-  Rust fills locations, interpolation, texture sources and memory indices. The adapter fills private keys, runs the
-  lowering passes and reads the program and VPM metadata. Rust translates supported uniforms to
+  Rust fills the [device profile and stage keys](src/nir/compiler/layout.rs). Mesa's native pass macros
+  preserve validation and debug hooks for the standalone tool. Rust issues the compile and VPM calls,
+  reads the returned stage metadata and translates supported uniforms to
   [persisted binding IDs](../../graphics/metal/shaders/bindings.h) before releasing the compiled program.
   With the [manifest](../../graphics/metal/shaders/programs.sha256) and output path as arguments, the
   [linker](src/link.rs) checks all 29 program hashes before replacing the header used by every architecture.

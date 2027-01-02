@@ -1,103 +1,78 @@
 //! Synchronous Mesa compilation. No NIR definition survives compilation.
-//! Adapted from graphics/metal/shaders/compile.cpp at fa7c578.
+//! Adapted from graphics/metal/shaders/compile.cpp at fa7c578 and native/fixed.c
+//! at 34d96eee.
+mod layout;
+
 use super::{Ptr, Shader, Stage};
-use core::ffi::c_void;
+use core::ffi::{c_char, c_int, c_void};
 use core::marker::PhantomData;
-use core::mem::{align_of, offset_of, size_of};
 use core::ptr;
+use layout::{DeviceInfo, ProgramData, Vpm};
 use std::io;
 
-#[repr(C)]
-struct Key {
-    linked: Ptr,
-    stage: Stage,
-    id: i32,
-    cbufs: u8,
-    swap_rb: u8,
-    last_geometry: bool,
-    coord: bool,
-    logicop: u32,
-}
-
-impl Key {
-    fn new(stage: Stage, fragment: Option<&Program>) -> Self {
-        let linked = match fragment {
-            Some(program) => {
-                assert!(program.stage == Stage::Fragment && stage == Stage::Vertex);
-                program.data.info
-            }
-            None => ptr::null_mut(),
-        };
-        const PIPE_LOGICOP_COPY: u32 = 12;
-        let color = u8::from(stage == Stage::Fragment);
-        Self {
-            linked,
-            stage,
-            // Only the render vertex shader exports the fragment inputs.
-            id: if fragment.is_some() { 2 } else { 1 },
-            cbufs: color,
-            swap_rb: color,
-            last_geometry: stage == Stage::Vertex,
-            coord: stage == Stage::Vertex && fragment.is_none(),
-            logicop: PIPE_LOGICOP_COPY,
-        }
-    }
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct Data {
-    info: Ptr,
-    words: *mut u64,
-    kinds: *const u32,
-    values: *const u32,
-    bytes: u32,
-    uniforms: u32,
-    state: [u32; 16],
-    separate_segments: bool,
-}
-
-const _: () = {
-    assert!(size_of::<Key>() == 24 && align_of::<Key>() == 8);
-    assert!(offset_of!(Key, stage) == 8 && offset_of!(Key, id) == 12);
-    assert!(offset_of!(Key, cbufs) == 16 && offset_of!(Key, coord) == 19);
-    assert!(offset_of!(Key, logicop) == 20);
-    assert!(size_of::<Data>() == 112 && align_of::<Data>() == 8);
-    assert!(offset_of!(Data, words) == 8 && offset_of!(Data, kinds) == 16);
-    assert!(offset_of!(Data, values) == 24 && offset_of!(Data, bytes) == 32);
-    assert!(offset_of!(Data, uniforms) == 36 && offset_of!(Data, state) == 40);
-    assert!(offset_of!(Data, separate_segments) == 104);
-};
-
 pub(crate) struct Compiler<'a> {
-    device: Ptr,
+    device: *mut DeviceInfo,
     backend: *const c_void,
-    scope: PhantomData<&'a mut ()>,
+    scope: PhantomData<&'a mut DeviceInfo>,
 }
 
 pub(crate) struct Program {
     stage: Stage,
-    data: Data,
+    info: *mut ProgramData,
+    words: *mut u64,
+    bytes: u32,
+    state: [u32; 16],
 }
 
-// SAFETY: native/fixed.c checks the layouts for the two adapter calls.
-// The remaining signatures match glsl_types.h, v3d_compiler.h, ralloc.h
-// and stdlib.h. Mesa transfers the words and program metadata separately.
+// SAFETY: native/fixed.c checks the Mesa records, binds the entrypoint
+// accessor and invokes the NIR_PASS macros. The remaining functions match
+// glsl_types.h, v3d_compiler.h, nir.h, ralloc.h, stdio.h and stdlib.h.
 unsafe extern "C" {
     fn glsl_type_singleton_init_or_ref();
     fn glsl_type_singleton_decref();
-    fn v3d_compiler_init(device: *const c_void, inline_buffers: u32) -> *const c_void;
+    fn v3d_compiler_init(device: *const DeviceInfo, inline_buffers: u32) -> *const c_void;
     fn v3d_compiler_free(backend: *const c_void);
-    fn pectin_fixed_compile(backend: *const c_void, builder: Ptr, key: &Key, data: &mut Data);
-    fn pectin_fixed_layout(device: Ptr, coord: &mut Data, vertex: &mut Data) -> bool;
+    fn pectin_recipe_lower(shader: Ptr, fragment: bool);
+    safe static pectin_recipe_shader_get_entrypoint: unsafe extern "C" fn(*const c_void) -> Ptr;
+    fn nir_shader_gather_info(shader: Ptr, entry: Ptr);
+    fn v3d_compile(
+        compiler: *const c_void,
+        key: Ptr,
+        output: *mut *mut ProgramData,
+        shader: Ptr,
+        log: unsafe extern "C" fn(*const c_char, Ptr),
+        data: Ptr,
+        program_id: c_int,
+        variant_id: c_int,
+        bytes: *mut u32,
+    ) -> *mut u64;
+    fn v3d_compute_vpm_config(
+        device: *mut DeviceInfo,
+        coordinate: *mut ProgramData,
+        vertex: *mut ProgramData,
+        geometry_bin: Ptr,
+        geometry: Ptr,
+        bin: *mut Vpm,
+        render: *mut Vpm,
+    ) -> bool;
     fn free(ptr: Ptr);
     fn ralloc_free(ptr: Ptr);
+    #[cfg_attr(target_vendor = "apple", link_name = "__stderrp")]
+    static mut stderr: Ptr;
+    fn fprintf(stream: Ptr, format: *const c_char, ...) -> c_int;
+}
+
+/// # Safety
+/// Mesa supplies a terminated string while the compiler is live.
+unsafe extern "C" fn log_message(message: *const c_char, _: Ptr) {
+    // SAFETY: The host retains stderr and the one argument matches %s.
+    unsafe { fprintf(stderr, c"%s\n".as_ptr(), message) };
 }
 
 impl Drop for Compiler<'_> {
     fn drop(&mut self) {
         // SAFETY: The compiler and the singleton reference belong to this
-        // invocation. The native device remains live until we return to main.
+        // invocation. The borrowed device remains live through teardown.
         unsafe {
             v3d_compiler_free(self.backend);
             glsl_type_singleton_decref();
@@ -105,35 +80,81 @@ impl Drop for Compiler<'_> {
     }
 }
 
-impl Compiler<'_> {
+impl<'a> Compiler<'a> {
+    fn new(device: &'a mut DeviceInfo) -> Option<Self> {
+        let device = ptr::from_mut(device);
+        // SAFETY: Initialization is single-threaded. The compiler retains
+        // the device address until it is released at the end of the build.
+        let backend = unsafe {
+            glsl_type_singleton_init_or_ref();
+            v3d_compiler_init(device, 4)
+        };
+        if backend.is_null() {
+            return None;
+        }
+        Some(Self {
+            device,
+            backend,
+            scope: PhantomData,
+        })
+    }
+
     pub(crate) fn compile(
         &mut self,
         name: &str,
         shader: Shader,
         fragment: Option<&Program>,
     ) -> io::Result<Program> {
-        let key = Key::new(shader.stage, fragment);
+        // Only the render vertex shader exports the fragment inputs.
+        let id = if fragment.is_some() { 2 } else { 1 };
+        let mut info = ptr::null_mut();
+        let mut bytes = 0;
+        let words = layout::with_key(shader.stage, fragment, |key| {
+            // SAFETY: This consumes the private shader and attached builder.
+            // The key matches the stage and is exclusive throughout the
+            // synchronous compile. The compiler transfers both allocations.
+            unsafe {
+                pectin_recipe_lower(shader.root, shader.stage == Stage::Fragment);
+                nir_shader_gather_info(
+                    shader.root,
+                    pectin_recipe_shader_get_entrypoint(shader.root),
+                );
+                let words = v3d_compile(
+                    self.backend,
+                    key,
+                    &mut info,
+                    shader.root,
+                    log_message,
+                    ptr::null_mut(),
+                    id,
+                    0,
+                    &mut bytes,
+                );
+                ralloc_free(shader.root);
+                words
+            }
+        });
         let mut program = Program {
             stage: shader.stage,
-            data: Data::default(),
+            info,
+            words,
+            bytes,
+            state: [0; 16],
         };
-        // The default As and Ve are one until VPM layout replaces them for
-        // the coordinate and vertex programs.
-        program.data.state[4] = 1;
-        program.data.state[5] = 1;
-        // SAFETY: This consumes the unique shader and its attached builder.
-        // The key matches the shader stage, and the optional fragment
-        // metadata remains live throughout the synchronous link.
-        unsafe { pectin_fixed_compile(self.backend, shader.builder, &key, &mut program.data) };
-        let data = &program.data;
-        if data.words.is_null()
-            || data.info.is_null()
-            || data.bytes == 0
-            || !data.bytes.is_multiple_of(8)
-            || (data.uniforms != 0 && (data.kinds.is_null() || data.values.is_null()))
-        {
+        // SAFETY: The common metadata prefix is readable after success.
+        // The owning program cleans up both pointers on partial failure.
+        let valid = !words.is_null()
+            && !info.is_null()
+            && bytes != 0
+            && bytes.is_multiple_of(8)
+            && unsafe {
+                (*info).uniforms == 0 || (!(*info).kinds.is_null() && !(*info).values.is_null())
+            };
+        if !valid {
             return Err(io::Error::other(format!("Could not compile {name}")));
         }
+        // SAFETY: This stage owns the complete metadata returned above.
+        unsafe { program.read_state() };
         Ok(program)
     }
 
@@ -144,15 +165,27 @@ impl Compiler<'_> {
         vertex: &mut Program,
     ) -> io::Result<()> {
         assert!(coord.stage == Stage::Vertex && vertex.stage == Stage::Vertex);
-        // SAFETY: Both unique outputs contain live Mesa vertex program metadata.
-        if !unsafe { pectin_fixed_layout(self.device, &mut coord.data, &mut vertex.data) } {
+        let mut bin = Vpm::default();
+        let mut render = Vpm::default();
+        // SAFETY: Both unique outputs contain live vertex metadata. The
+        // fixed pipelines have no geometry stage. Mesa fills disjoint records.
+        if !unsafe {
+            v3d_compute_vpm_config(
+                self.device,
+                coord.info,
+                vertex.info,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                &mut bin,
+                &mut render,
+            )
+        } {
             return Err(io::Error::other(format!("No VPM layout for {name}")));
         }
-        for program in [coord, vertex] {
-            if !program.data.separate_segments {
-                // A shared VPM segment has no separate input allocation.
-                program.data.state[2] = 0;
-            }
+        // SAFETY: The two records belong to these same live programs.
+        unsafe {
+            coord.vertex_state(bin);
+            vertex.vertex_state(render);
         }
         Ok(())
     }
@@ -163,8 +196,8 @@ impl Drop for Program {
         // SAFETY: The QPU words belong to malloc and the metadata, including
         // both uniform arrays, belongs to ralloc. Both accept null on failure.
         unsafe {
-            free(self.data.words.cast());
-            ralloc_free(self.data.info);
+            free(self.words.cast());
+            ralloc_free(self.info.cast());
         }
     }
 }
@@ -173,46 +206,38 @@ impl Program {
     pub(crate) fn words(&self) -> &[u64] {
         // SAFETY: Successful compilation gives a nonempty, aligned array of
         // bytes/8 QPU words that stays live until this program is dropped.
-        unsafe { std::slice::from_raw_parts(self.data.words, self.data.bytes as usize / 8) }
+        unsafe { std::slice::from_raw_parts(self.words, self.bytes as usize / 8) }
     }
 
     pub(crate) fn mesa_uniforms(&self) -> impl Iterator<Item = (u32, u32)> {
-        (0..self.data.uniforms as usize).map(|i| {
+        // SAFETY: Every successful stage owns a live, checked common prefix.
+        let info = unsafe { &*self.info };
+        (0..info.uniforms as usize).map(|i| {
             // SAFETY: Both arrays belong to the live program metadata and
             // contain the reported number of entries. Empty tables are skipped.
-            unsafe { (*self.data.kinds.add(i), *self.data.values.add(i)) }
+            unsafe { (*info.kinds.add(i), *info.values.add(i)) }
         })
     }
 
     pub(crate) fn state(&self) -> &[u32; 16] {
-        &self.data.state
+        &self.state
     }
 }
 
-/// # Safety
-/// The native entry lends one initialized v3d_device_info for the whole call.
-// SAFETY: Unique host-tool entry point matching the declaration in native/fixed.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_fixed_programs(device: Ptr) -> bool {
-    // SAFETY: Initialization is single-threaded. The backend borrows this
-    // device until Compiler is dropped before returning to the native entry.
-    let backend = unsafe {
-        glsl_type_singleton_init_or_ref();
-        v3d_compiler_init(device, 4)
-    };
-    if backend.is_null() {
-        return false;
-    }
-    let compiler = Compiler {
-        device,
-        backend,
-        scope: PhantomData,
+// SAFETY: The fixed compiler archive supplies the tool's only entry point.
+// A Rust test harness supplies its own main.
+#[cfg_attr(not(test), unsafe(export_name = "main"))]
+#[cfg_attr(test, expect(dead_code, reason = "the test harness supplies main"))]
+extern "C" fn compile_fixed() -> c_int {
+    let mut device = DeviceInfo::fixed();
+    let Some(compiler) = Compiler::new(&mut device) else {
+        return 1;
     };
     match crate::run(compiler) {
-        Ok(()) => true,
+        Ok(()) => 0,
         Err(error) => {
             eprintln!("{error}");
-            false
+            1
         }
     }
 }

@@ -248,6 +248,7 @@ BUILDER(load_var); BUILDER(store_var); BUILDER(channel); BUILDER(load_global_inv
 BUILDER(imm_vec4); BUILDER(imm_float); BUILDER(imm_int); BUILDER(fmul_imm);
 BUILDER(iadd_imm); BUILDER(iand_imm); BUILDER(ine_imm); BUILDER(ishl_imm); BUILDER(ushr_imm);
 BUILDER(tex_src_for_ssa);
+BUILDER(shader_get_entrypoint);
 #undef BUILDER
 
 _Static_assert(offsetof(nir_variable, data) == 32 && _Alignof(nir_variable) == 8 &&
@@ -305,131 +306,60 @@ CHECK_BINDING(WORK_GROUP_BASE, WORK_GROUP_BASE, 29);
 CHECK_BINDING(INLINE_UBO_0, INLINE_UBO, 37);
 #undef CHECK_BINDING
 
-/* Corresponds to Key and Data in src/nir/compiler.rs. Stage order also
- * matches src/nir.rs. The program owns both uniform arrays. */
-enum { FIXED_VERTEX, FIXED_FRAGMENT, FIXED_COMPUTE };
-struct key {
-   const struct v3d_fs_prog_data *linked;
-   unsigned stage;
-   int id;
-   uint8_t cbufs, swap_rb;
-   bool last_geometry, coord;
-   uint32_t logicop;
-};
-_Static_assert(PIPE_LOGICOP_COPY == 12 && offsetof(struct key, logicop) == 20, "logic operation");
-_Static_assert(sizeof(struct key) == 24 && _Alignof(struct key) == 8, "key layout");
-_Static_assert(offsetof(struct key, stage) == 8 && offsetof(struct key, id) == 12 &&
-               offsetof(struct key, cbufs) == 16 && offsetof(struct key, coord) == 19, "key offsets");
+/* Stage metadata is shared with the renderer and comparison fixtures. */
+#include "../../graphics-v3d/native/program_layout.h"
 
-struct program {
-   struct v3d_prog_data *info;
-   uint64_t *words;
-   const enum quniform_contents *kinds;
-   const uint32_t *values;
-   uint32_t bytes, uniforms;
-   uint32_t threads, single_seg, input, output, as, ve;
-   uint32_t inputs, writes_z, disable_ez, center_w, wait, implicit;
-   uint32_t attributes[4];
-   bool separate_segments;
-};
-_Static_assert(sizeof(struct program) == 112 && _Alignof(struct program) == 8, "program layout");
-_Static_assert(offsetof(struct program, words) == 8 && offsetof(struct program, kinds) == 16 &&
-               offsetof(struct program, values) == 24 && offsetof(struct program, bytes) == 32 &&
-               offsetof(struct program, uniforms) == 36 && offsetof(struct program, threads) == 40 &&
-               offsetof(struct program, attributes) == 88 && offsetof(struct program, separate_segments) == 104,
-               "program offsets");
+#define SIZE(record, bytes) \
+   _Static_assert(sizeof(struct record) == bytes && _Alignof(struct record) == 4, #record)
+#define FIELD(record, field, offset, bytes) \
+   _Static_assert(offsetof(struct record, field) == offset && \
+                  sizeof(((struct record *)0)->field) == bytes, #record "." #field)
+SIZE(v3d_device_info, 36);
+FIELD(v3d_device_info, ver, 0, 1);
+FIELD(v3d_device_info, rev, 1, 1);
+FIELD(v3d_device_info, compat_rev, 2, 1);
+FIELD(v3d_device_info, vpm_size, 4, 4);
+FIELD(v3d_device_info, qpu_count, 8, 4);
+FIELD(v3d_device_info, clipper_xy_granularity, 16, 4);
+FIELD(v3d_device_info, cle_readahead, 20, 4);
+FIELD(v3d_device_info, page_size, 24, 4);
+_Static_assert(_Generic(((struct v3d_device_info *)0)->clipper_xy_granularity, float: 1, default: 0),
+               "V3D clipper scale");
+SIZE(v3d_key, 12);
+FIELD(v3d_key, is_last_geometry_stage, 4, 1);
+SIZE(v3d_vs_key, 88);
+FIELD(v3d_vs_key, base, 0, 12);
+FIELD(v3d_vs_key, used_outputs, 12, 64);
+FIELD(v3d_vs_key, num_used_outputs, 76, 1);
+FIELD(v3d_vs_key, is_coord, 84, 1);
+SIZE(v3d_fs_key, 296);
+FIELD(v3d_fs_key, base, 0, 12);
+FIELD(v3d_fs_key, cbufs, 22, 1);
+FIELD(v3d_fs_key, swap_color_rb, 23, 1);
+FIELD(v3d_fs_key, logicop_func, 284, 4);
+_Static_assert(PIPE_LOGICOP_COPY == 12 && sizeof(struct v3d_varying_slot) == 1 &&
+               V3D_MAX_FS_INPUTS == 64 && V3D_MAX_ANY_STAGE_INPUTS == 64, "V3D pipeline keys");
+SIZE(vpm_config, 28);
+FIELD(vpm_config, As, 0, 4);
+FIELD(vpm_config, Ve, 20, 4);
+FIELD(v3d_vs_prog_data, separate_segments, 84, 1);
+#undef FIELD
+#undef SIZE
 
+/* Mesa's pass macro supplies validation, progress and debug hooks to the
+ * standalone tool. It has no dependency on the runtime V3D driver. */
 static unsigned slots(const struct glsl_type *type, bool bindless)
 {
    return glsl_count_attribute_slots(type, false);
 }
 
-static void log_message(const char *message, void *data)
+void pectin_recipe_lower(nir_shader *nir, bool fragment)
 {
-   fprintf(stderr, "%s\n", message);
-}
-
-void pectin_fixed_compile(const struct v3d_compiler *compiler, nir_builder *builder,
-                          const struct key *key, struct program *out)
-{
-   nir_shader *nir = builder->shader;
-   struct v3d_key compute = {0};
-   struct v3d_fs_key color = {
-      .logicop_func = key->logicop, .cbufs = key->cbufs, .swap_color_rb = key->swap_rb,
-   };
-   struct v3d_vs_key geometry = {
-      .base.is_last_geometry_stage = key->last_geometry, .is_coord = key->coord,
-   };
-   struct v3d_key *keys[] = {
-      [FIXED_VERTEX] = &geometry.base, [FIXED_FRAGMENT] = &color.base, [FIXED_COMPUTE] = &compute,
-   };
-   if (key->stage >= ARRAY_SIZE(keys))
-      abort();
-   if (key->linked) {
-      geometry.num_used_outputs = key->linked->num_inputs;
-      for (unsigned i = 0; i < key->linked->num_inputs; ++i)
-         geometry.used_outputs[i] = key->linked->input_slots[i];
-   }
    NIR_PASS(_, nir, nir_lower_vars_to_ssa);
    NIR_PASS(_, nir, nir_lower_system_values);
-   if (key->stage == FIXED_FRAGMENT)
+   if (fragment)
       NIR_PASS(_, nir, nir_lower_io, nir_var_shader_in | nir_var_shader_out, slots, 0);
    NIR_PASS(_, nir, nir_opt_copy_prop);
    NIR_PASS(_, nir, nir_opt_dce);
-   nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
-   out->words = v3d_compile(compiler, keys[key->stage], &out->info, nir, log_message, NULL,
-                            key->id, 0, &out->bytes);
-   ralloc_free(nir);
-   if (!out->info)
-      return;
-   out->kinds = out->info->uniforms.contents;
-   out->values = out->info->uniforms.data;
-   out->uniforms = out->info->uniforms.count;
-   out->threads = out->info->threads;
-   out->single_seg = out->info->single_seg;
-   if (key->stage == FIXED_FRAGMENT) {
-      const struct v3d_fs_prog_data *fs = (const struct v3d_fs_prog_data *)out->info;
-      out->inputs = fs->num_inputs;
-      out->writes_z = fs->writes_z;
-      out->disable_ez = fs->disable_ez;
-      out->center_w = fs->uses_center_w;
-      out->wait = fs->lock_scoreboard_on_first_thrsw;
-      out->implicit = fs->uses_implicit_point_line_varyings;
-   }
-}
-
-static void vertex_data(struct program *out, const struct v3d_vs_prog_data *vs,
-                        const struct vpm_config *config)
-{
-   out->separate_segments = vs->separate_segments;
-   out->input = vs->vpm_input_size;
-   out->output = vs->vpm_output_size;
-   out->as = config->As;
-   out->ve = config->Ve;
-   for (unsigned i = 0; i < 4; ++i)
-      out->attributes[i] = vs->vattr_sizes[i];
-}
-
-bool pectin_fixed_layout(struct v3d_device_info *device, struct program *coord, struct program *vertex)
-{
-   struct v3d_vs_prog_data *cs = (struct v3d_vs_prog_data *)coord->info;
-   struct v3d_vs_prog_data *vs = (struct v3d_vs_prog_data *)vertex->info;
-   struct vpm_config bin = {0}, render = {0};
-   if (!v3d_compute_vpm_config(device, cs, vs, NULL, NULL, &bin, &render))
-      return false;
-   vertex_data(coord, cs, &bin);
-   vertex_data(vertex, vs, &render);
-   return true;
-}
-
-extern bool pectin_fixed_programs(struct v3d_device_info *);
-
-int main(void)
-{
-   struct v3d_device_info device = {
-      .ver = 71, .rev = 7, .compat_rev = 7, .qpu_count = 16, .vpm_size = 16384,
-      .clipper_xy_granularity = 64, .cle_readahead = 1024, .page_size = 4096,
-   };
-   return pectin_fixed_programs(&device) ? 0 : 1;
 }
 #endif
