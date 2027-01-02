@@ -46,13 +46,6 @@ extern "C" fn pectin_valid_target(target: Target) -> bool {
     target.valid()
 }
 
-#[cfg(feature = "comparison")]
-// SAFETY: The comparison fixture supplies two complete targets by value.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_same_storage(a: Target, b: Target) -> bool {
-    a.same_storage(&b)
-}
-
 // SAFETY: Unique clipping entry with copied target and window fields.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_metal_fixed_clip(target: Target, window: Window) -> Window {

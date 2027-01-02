@@ -97,8 +97,8 @@ and [job cases](https://github.com/nikhil-pandey/pectin/blob/83634774/tests/grap
 It checks all 256 × 256 input pairs with both budgets and computes pixel intersections for 20 combinations of
 frame size and tile width. It verifies copy bounds, both coverage masks, part merges, the two command-space
 limits, depth attachment, buffer aliases and pool cleanup. Two 64-buffer submissions check the complete
-568-byte record and combined synchronization totals. The native fixed-function workload still uses
-the prepared archive's grid entry.
+568-byte record and combined synchronization totals. The [fixed-function workload](../graphics-metal/src/fixed_test/draw.rs)
+also uses the layout crate directly. Native packet writers still use the grid record.
 
 ## Render lists
 

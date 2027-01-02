@@ -29,7 +29,7 @@ done
         //crates/graphics-compiler:texture_access \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
-        //crates/graphics-metal:comparison //crates/graphics-metal:device_unit \
+        //crates/graphics-metal:comparison //crates/graphics-metal:device_unit //crates/graphics-metal:fixed_test \
         //crates/graphics-v3d:prepared_test //crates/tools-gpu-test:reference
 )
 air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
@@ -45,13 +45,12 @@ v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a
 # parameter writes, geometry, display pairing, draw plans, submission order, pooled jobs,
 # recording ownership, queue completion, scanout and recovery.
 bazel-bin/crates/graphics-compositor/unit
-# The fixed draw workload gets the Rust grid from the prepared V3D archive.
+# The fixed renderer uses the resident program table and Mesa's inline packet writers.
 metal_comparison=(-DPECTIN_METAL_PASS_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-    "${metal_headers[@]}" "$root/tests/graphics/test_draw.c" \
-    "${metal_comparison[@]}" bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a \
-    -o draw_grid_rust
-./draw_grid_rust
+    -DPECTIN_FIXED_TEST "${metal_headers[@]}" "$root/crates/graphics-metal/native/fixed.c" \
+    bazel-bin/crates/graphics-metal/libpectin_graphics_metal_fixed_test.a -o fixed_renderer
+./fixed_renderer
 bazel-bin/crates/graphics-compiler/texture_access
 ROOT="$root/graphics"
 OUT="$out"

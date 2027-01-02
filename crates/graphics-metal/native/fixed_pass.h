@@ -55,9 +55,6 @@ _Static_assert(sizeof(PectinClBatch) == 180 && _Alignof(PectinClBatch) == 4 &&
 _Static_assert(sizeof(((PectinRenderPass *)0)->dependencies) == 28 * sizeof(uint32_t), "Pass dependencies");
 
 bool pectin_valid_target(PectinRenderTarget);
-#ifdef PECTIN_METAL_PASS_COMPARISON
-bool pectin_same_storage(PectinRenderTarget, PectinRenderTarget);
-#endif
 PectinFixedWindow pectin_metal_fixed_clip(PectinRenderTarget, PectinFixedWindow);
 PectinFixedTiles pectin_metal_fixed_tiles(PectinRenderTarget);
 PectinClBatch pectin_metal_fixed_batch(PectinFixedSubmission, PectinRenderTarget, const uint32_t (*)[28]);

@@ -121,17 +121,6 @@ static inline PectinFixedBindings pectin_fixed_bindings(const PectinRenderer *ct
     };
 }
 
-#ifdef PECTIN_METAL_PASS_COMPARISON
-uint32_t pectin_metal_fixed_uniforms(PectinFixedStream *, PectinFixedBindings, PectinFixedRange);
-static inline uint32_t pectin_uniforms(PectinRenderer *ctx, const PectinProgram *shader,
-                                       const PectinBindings *bindings) {
-    PectinFixedStream stream = pectin_fixed_stream(ctx);
-    const uint32_t gpu = pectin_metal_fixed_uniforms(&stream, pectin_fixed_bindings(ctx, bindings),
-                                                     pectin_fixed_range(shader));
-    ctx->pass.indirect_bytes = stream.used;
-    return gpu;
-}
-#endif
 
 static inline void pectin_fixed_attributes(uint8_t *out, const PectinDraw *draw,
                                            const PectinPipeline *pipe, const PectinFixedState *plan) {

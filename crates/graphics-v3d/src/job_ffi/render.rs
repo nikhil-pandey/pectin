@@ -14,14 +14,6 @@ use core::ptr::null_mut;
 #[path = "../device_test/coverage.rs"]
 pub(crate) mod tests;
 
-// SAFETY: The fixed draw workload calls graphics/v3d/grid.h.
-// Both production encoders use the layout crate directly.
-#[cfg(feature = "prepared-test")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_grid(x: u32, y: u32, budget: u32) -> pectin_graphics_layout::Grid {
-    pectin_graphics_layout::Grid::new(x, y, budget)
-}
-
 /// # Safety
 /// The caller lends an initialized array valid and immutable for 'a. A zero
 /// count accepts a null pointer. The 32-bit count fits an LP64 slice.

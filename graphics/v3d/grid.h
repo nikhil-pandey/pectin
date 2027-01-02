@@ -8,5 +8,3 @@ typedef struct {
     uint32_t width, height;   // tiles in one supertile
     uint32_t columns, rows;   // supertiles in the frame
 } PectinGrid;
-
-PectinGrid pectin_grid(uint32_t x, uint32_t y, uint32_t budget);

@@ -128,6 +128,22 @@ rust_static_library(
     deps = ["//crates/graphics-layout"],
 )
 
+# The macOS runner supplies the generated resident programs and Mesa packet headers.
+rust_static_library(
+    name = "fixed_test",
+    testonly = True,
+    srcs = DEVICE_SRCS + [
+        "src/fixed_test.rs",
+        "src/fixed_test/draw.rs",
+    ],
+    crate_features = ["fixed-test"],
+    crate_name = "pectin_graphics_metal_fixed_test",
+    crate_root = "src/device.rs",
+    edition = "2024",
+    rustc_flags = DEVICE_FLAGS,
+    deps = ["//crates/graphics-layout"],
+)
+
 rust_static_library(
     name = "graphics-metal",
     srcs = [
@@ -202,6 +218,7 @@ rust_clippy_test(
         ":comparison",
         ":device",
         ":device_unit",
+        ":fixed_test",
         ":graphics-metal",
         ":metallib",
         ":prepare-slice",
@@ -215,6 +232,7 @@ rustfmt_test(
         ":comparison",
         ":device",
         ":device_unit",
+        ":fixed_test",
         ":graphics-metal",
         ":metallib",
         ":prepare-slice",

@@ -8,6 +8,10 @@ use crate::fixed_compute::{Compute, Dispatch};
 use crate::fixed_draw::{Allocation, Draw, Layout, Packets, State, Stream, Uniform};
 use core::{mem::offset_of, slice};
 
+#[cfg(feature = "fixed-test")]
+#[path = "fixed_test.rs"]
+mod fixed_test;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Range {
@@ -126,20 +130,6 @@ unsafe extern "C" fn pectin_metal_fixed_compute(
         // SAFETY: The caller lends the stream for this synchronous dispatch.
         unsafe { bindings.write(cursor, range) }
     })
-}
-
-/// # Safety
-/// Supply a writable cursor and the same uniform storage as for a dispatch.
-// SAFETY: Only the comparison fixture inspects a single uniform allocation.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_fixed_uniforms(
-    stream: &mut Stream,
-    bindings: Bindings,
-    range: Range,
-) -> u32 {
-    // SAFETY: The caller retains the program and lends the output for this call.
-    unsafe { bindings.write(stream, range) }
 }
 
 /// # Safety
