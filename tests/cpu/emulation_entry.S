@@ -1,4 +1,4 @@
-// Start, vectors and EL0 programs for emulation.c, on QEMU's virt machine with four Cortex-A76.
+// Start, vectors and EL0 programs for qemu/emulation.rs, on virt with four Cortex-A76.
 .equ CONTEXT, 0x350                     // XNU's arm_context_t: saved state, then the NEON state at 0x130
 .equ SAVED_STATE64, 0x15
 .equ NEON_SAVED_STATE64, 0x17
@@ -99,6 +99,7 @@ from_el0:
     str     w1, [sp, #0x344]
     mov     x0, sp
     bl      user_exception
+    cbnz    x0, leave_user              // all Rust exception frames have returned
 to_el0:
     ldr     w0, [sp, #0x340]
     ldr     w1, [sp, #0x344]
@@ -125,9 +126,9 @@ to_el0:
     b.ne    1b
 .endm
 
-// void run_user(struct context *) runs at EL0 until leave_user is called with the stack pointer that run_user stores
-// at the start of struct thread. The context comes back.
-.global run_user, leave_user
+// run_user continues at EL0 until user_exception returns the stack pointer
+// saved at the start of the thread. The context comes back.
+.global run_user
 run_user:
     stp     x29, x30, [sp, #-0x70]!
     stp     x19, x20, [sp, #0x10]
@@ -182,6 +183,25 @@ recovery:
     ldp     x29, x30, [sp], #16
     ret
 
+// The linker wraps user_swap to change the mapping immediately before the
+// instruction. Keep PAN set for the callback, then tail-call the real routine
+// with the original stack and arguments so recovery still finds its frame.
+.global __wrap_user_swap
+__wrap_user_swap:
+    stp     x29, x30, [sp, #-64]!
+    stp     x0, x1, [sp, #16]
+    stp     x2, x3, [sp, #32]
+    mrs     x4, pan
+    str     x4, [sp, #48]
+    msr     pan, #1
+    bl      before_swap
+    ldr     x4, [sp, #48]
+    ldp     x2, x3, [sp, #32]
+    ldp     x0, x1, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    msr     pan, x4
+    b       __real_user_swap
+
 // Where platform_kernel_fault goes on.
 .global xnu_kernel_fault, xnu_recover_fault, xnu_unknown_fault
 xnu_kernel_fault:
@@ -227,6 +247,9 @@ load_loop:
     b.ne    1b
     svc     #0
 programs_end:
+.if (programs_end - programs) != 26 * 4
+    .error "EL0 program array must match emulation/native.rs"
+.endif
 
 .bss
 .balign 16

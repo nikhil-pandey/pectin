@@ -71,8 +71,8 @@ def fast_path(work):
 
 def emulation(work):
     return run_el1(work, "emulation", b"PASS unaligned atomics and runs of complex instructions\n", 120, "-smp", "4",
-                   flags=["-Os", "-Werror", "-fno-pic", "-Wl,--wrap=user_swap"], archive=el1_archive,
-                   sources=[tests / "emulation_entry.S", tests / "emulation.c", translation / "x86_float.S",
+                   flags=["-Os", "-Werror", "-fno-pic", "-Wl,--wrap=user_swap"], archive=emulation_archive,
+                   sources=[tests / "emulation_entry.S", translation / "x86_float.S",
                             translation / "complex_float.S", translation / "unaligned.S"])
 
 
@@ -85,7 +85,7 @@ def device_memory(work):
 with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as pool:
     entry_archive = pool.submit(build_archive, "kernel-el2", target="qemu_entry")
     fast_archive = pool.submit(build_archive, "kernel-el1", target="qemu_fast_path")
-    el1_archive = pool.submit(build_archive, "kernel-el1")
+    emulation_archive = pool.submit(build_archive, "kernel-el1", target="qemu_emulation")
     device_archive = pool.submit(build_archive, "kernel-el1", target="qemu_device_memory")
     for result in pool.map(lambda test: test(Path(directory)), (entry, fast_path, emulation, device_memory)):
         print(result)

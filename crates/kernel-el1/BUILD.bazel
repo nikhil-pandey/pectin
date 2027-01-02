@@ -86,6 +86,31 @@ rust_static_library(
     deps = ["//crates/kernel-a76"],
 )
 
+rust_static_library(
+    name = "qemu_emulation",
+    testonly = True,
+    srcs = EL1_SRCS + [
+        "src/qemu.rs",
+        "src/qemu/emulation.rs",
+        "src/qemu/emulation/complex.rs",
+        "src/qemu/emulation/forms.rs",
+        "src/qemu/emulation/native.rs",
+        "src/qemu/emulation/workers.rs",
+    ],
+    crate_name = "qemu_emulation",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    rustc_flags = [
+        "--cfg=qemu_emulation",
+        "-Ccodegen-units=1",
+    ],
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:none",
+    ],
+    deps = ["//crates/kernel-a76"],
+)
+
 # Only the value-level EL1 decisions are needed by the Rosetta workload.
 rust_library(
     name = "for_tests",

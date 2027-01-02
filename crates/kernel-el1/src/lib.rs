@@ -49,7 +49,10 @@ mod kept_sites;
 mod lanes;
 #[cfg(target_os = "none")]
 mod memory;
-#[cfg(all(target_os = "none", any(qemu_device_memory, qemu_fast_path)))]
+#[cfg(all(
+    target_os = "none",
+    any(qemu_device_memory, qemu_fast_path, qemu_emulation)
+))]
 mod qemu;
 #[cfg(target_os = "none")]
 mod shim;

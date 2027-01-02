@@ -30,7 +30,7 @@ pub enum Fault {
 
 // SAFETY: el1.py binds the XNU direct-map routine, its RAM bounds and the
 // driver's first data word.
-#[cfg(not(qemu_device_memory))]
+#[cfg(not(any(qemu_device_memory, qemu_emulation)))]
 unsafe extern "C" {
     fn xnu_phystokv(physical: u64) -> u64;
     static gphys_base: u64;
@@ -39,7 +39,11 @@ unsafe extern "C" {
 }
 
 #[cfg(qemu_device_memory)]
-use crate::qemu::device_memory::{
+use crate::qemu::device_memory as fixture;
+#[cfg(qemu_emulation)]
+use crate::qemu::emulation as fixture;
+#[cfg(any(qemu_device_memory, qemu_emulation))]
+use fixture::{
     GPHYS_BASE as gphys_base, KEPT_SITES as pectin_kept_sites, REAL_PHYS_SIZE as real_phys_size,
     xnu_phystokv,
 };
@@ -86,7 +90,7 @@ fn translate_user(address: u64, write: bool) -> u64 {
     }
 }
 
-// DABT_EL0, IL=1, WnR and the six PAR_EL1 fault status bits (saved_state.h).
+// DABT_EL0, IL=1, WnR and the six PAR_EL1 fault status bits.
 pub fn syndrome(par: u64, store: bool) -> u32 {
     (0x24 << 26) | (1 << 25) | (u32::from(store) << 6) | ((par >> 1) as u32 & 63)
 }

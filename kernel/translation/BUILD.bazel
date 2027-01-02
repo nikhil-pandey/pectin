@@ -26,5 +26,4 @@ cc_library(
     includes = ["."],
     target_compatible_with = ["@platforms//cpu:aarch64"],
     visibility = ["//tests/cpu:__pkg__"],
-    deps = [":x86_float"],
 )

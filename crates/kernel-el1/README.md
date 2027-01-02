@@ -46,3 +46,18 @@ floating-point predictors from the
 native scalar FPU runner with EL1. The [execution harness](src/qemu/fast_path/native.rs) preserves the
 [original workload](https://github.com/nikhil-pandey/pectin/blob/533d37be/tests/cpu/fast_path.c)'s translated
 thread, FP access, kept-site and direct-map transitions.
+
+The [four-CPU workload](src/qemu/emulation.rs) in `//crates/kernel-el1:qemu_emulation` replaces
+[`emulation.c` at e89d05e4](https://github.com/nikhil-pandey/pectin/blob/e89d05e4/tests/cpu/emulation.c).
+Its [138 instruction forms](src/qemu/emulation/forms.rs) compare aligned and unaligned accesses, then check
+missing, read-only, copy-on-write and uncached pages, including changes immediately before a swap.
+[Three secondary CPUs](src/qemu/emulation/workers.rs) race their loads, stores and additions against changes
+to the same mapping. The [complex instruction reference](src/qemu/emulation/complex.rs) predicts each of five
+forms independently for 2,000 runs, including single steps and noncontiguous code pages.
+
+The [exception vector](../../tests/cpu/emulation_entry.S) restores the caller's stack only after Rust returns
+from the last exception. The assembly swap wrapper keeps PAN set for the page-table update, restores its prior
+value and branches to the original `user_swap`. The recovery path retains the assembly frame it expects.
+The [mock XNU callbacks](src/qemu/emulation/native.rs) are ordinary Rust functions. The production archive
+continues to import XNU's native callbacks. This workload and its reference calculations retain
+[Cam396's Project Malum credit](../../ACKNOWLEDGMENTS.md) and [license](../../third_party/licenses/cam396.txt).

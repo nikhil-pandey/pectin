@@ -10,12 +10,20 @@ use crate::memory::Fault;
 use crate::unaligned::{self, Access};
 use core::arch::asm;
 
-// SAFETY: el1.py binds the 26B131 XNU routines. unaligned.S reads and writes
-// two consecutive little-endian words, clearing the high word on a short read.
+#[cfg(qemu_emulation)]
+use crate::qemu::emulation::{xnu_alignment_fault, xnu_copyin, xnu_user_abort};
+
+// SAFETY: el1.py binds the 26B131 XNU routines.
+#[cfg(not(qemu_emulation))]
 unsafe extern "C" {
     fn xnu_copyin(user: u64, word: &mut u32, bytes: u64) -> i32;
     fn xnu_alignment_fault(state: *mut Context, result: *mut i32) -> i32;
     fn xnu_user_abort(state: *mut Context, esr: u64, address: u64, status: u32, protection: u32);
+}
+
+// SAFETY: unaligned.S reads and writes two consecutive little-endian words,
+// clearing the high word on a short read.
+unsafe extern "C" {
     fn user_read(address: u64, value: &mut u128, pair: u32) -> u32;
     fn user_swap(address: u64, old: &mut u128, value: &u128, pair: u32) -> u32;
 }
@@ -70,6 +78,14 @@ impl El1 {
 // SAFETY: el1.py redirects XNU's alignment handler call with its original ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn platform_alignment_fault(state: *mut Context, result: *mut i32) -> i32 {
+    // SAFETY: Forward the original exception frame and result pointers.
+    unsafe { alignment_fault(state, result) }
+}
+
+/// # Safety
+/// Same frame, result and thread requirements as `platform_alignment_fault`.
+#[inline(always)]
+pub(crate) unsafe fn alignment_fault(state: *mut Context, result: *mut i32) -> i32 {
     // SAFETY: The flavor and mode checks precede borrowing the complete frame.
     let action = unsafe {
         if (*state).flavor == 0x15 && (*state).cpsr & 0x1f == 0 {

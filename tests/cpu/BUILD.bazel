@@ -31,7 +31,10 @@ cc_library(
         "@platforms//os:macos",
     ],
     visibility = ["//crates/kernel-el1:__pkg__"],
-    deps = ["//kernel/translation:complex_float"],
+    deps = [
+        "//kernel/translation:complex_float",
+        "//kernel/translation:x86_float",
+    ],
 )
 
 cc_library(

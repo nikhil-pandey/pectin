@@ -3,10 +3,12 @@ use core::mem::offset_of;
 
 #[cfg(qemu_device_memory)]
 pub(crate) mod device_memory;
+#[cfg(qemu_emulation)]
+pub(crate) mod emulation;
 #[cfg(qemu_fast_path)]
 mod fast_path;
 
-// Independent description of the entire frame from tests/cpu/context.h.
+// Independent description of the entire frame from tests/cpu/context.h at e89d05e4.
 // The last word pads the assembly save area to the stack alignment.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -44,13 +46,13 @@ const _: () = {
 
 #[cfg(not(qemu_fast_path))]
 const HANDLED: i32 = 0;
-#[cfg(not(qemu_fast_path))]
+#[cfg(qemu_device_memory)]
 const UNHANDLED: i32 = 1;
 
-#[cfg(qemu_fast_path)]
+#[cfg(any(qemu_fast_path, qemu_emulation))]
 struct Random(u64);
 
-#[cfg(qemu_fast_path)]
+#[cfg(any(qemu_fast_path, qemu_emulation))]
 impl Random {
     fn new() -> Self {
         Self(0x2545_f491_4f6c_dd1d)
