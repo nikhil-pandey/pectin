@@ -108,8 +108,6 @@ builders! {
 // SAFETY: These declarations match air_math_abi.c and Mesa's nir_builder.h.
 // Builder, Def, Pred and Local are transparent wrappers for shader-owned pointers.
 unsafe extern "C" {
-    fn pectin_nir_bits(x: *mut c_void) -> u32;
-    fn pectin_nir_components(x: *mut c_void) -> u32;
     fn pectin_nir_math_vector<'a>(b: Builder<'a>, values: *const Def<'a>, n: u32) -> Def<'a>;
     fn pectin_nir_precise(b: Builder<'_>) -> u32;
     pub(super) fn pectin_nir_restore(b: Builder<'_>, flags: u32);
@@ -139,25 +137,8 @@ unsafe extern "C" {
 }
 
 impl Def<'_> {
-    pub(crate) fn bits(self) -> u32 {
-        // SAFETY: This definition remains live for the shader borrow.
-        unsafe { pectin_nir_bits(self.0) }
-    }
-
     pub(super) fn float_width(self) -> bool {
         matches!(self.bits(), 16 | 32 | 64)
-    }
-
-    pub(crate) fn components(self) -> u32 {
-        // SAFETY: This definition remains live for the shader borrow.
-        unsafe { pectin_nir_components(self.0) }
-    }
-}
-
-impl Pred<'_> {
-    pub(crate) fn components(self) -> u32 {
-        // SAFETY: Predicates are live one-bit nir_def values.
-        unsafe { pectin_nir_components(self.0) }
     }
 }
 

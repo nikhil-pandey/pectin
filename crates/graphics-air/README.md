@@ -4,9 +4,10 @@
 native LLVM, Mesa and pipeline adapters in `libair2nir.a`. It links the [LLVM zstd stubs](src/zstd_stubs.rs)
 once with AIR. The [Rust stub workload](src/zstd_stubs/tests.rs) checks all eight operations with both
 null and non-null inputs, including the wraparound and error ranges. Rebuild the Rust renderer,
-[entry adapter](native/air_entry_abi.c),
-[math adapter](native/air_math_abi.c) and [NIR adapter](native/air_nir_abi.c) together after changing a shared
-record or callback signature. An old object can link successfully even when it uses the wrong argument layout.
+[entry adapter](native/air_entry_abi.c) and [math adapter](native/air_math_abi.c) together after changing
+a shared record or callback signature. An old object can link successfully even when it uses the wrong argument
+layout. The [Rust NIR primitives](src/nir/primitives.rs) use the build's generated arithmetic opcodes and
+inline helpers. Their component and bit range checks remain active when Mesa assertions are disabled.
 
 The [public entry points](src/llvm/translate.rs) clear the output record and reserve the first diagnostic before
 parsing. The [entry owner](src/llvm/ir/entry.rs) creates the target layout and lends an aligned stack buffer to

@@ -6,6 +6,48 @@
 
 _Static_assert(NIR_MAX_VEC_COMPONENTS == 16, "update MAX_COMPONENTS in nir/math.rs");
 
+/* src/nir/primitives.rs reads the two scalar fields and uses the generated
+ * opcode IDs with Mesa's exported nir_build_alu1..4 functions. */
+_Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 &&
+               offsetof(nir_def, num_components) == 20 && sizeof(((nir_def *)0)->num_components) == 1 &&
+               offsetof(nir_def, bit_size) == 21 && sizeof(((nir_def *)0)->bit_size) == 1, "NIR definition");
+_Static_assert(sizeof(nir_op) == 4, "NIR opcode");
+#define ALU(name) const uint32_t pectin_air_op_##name = nir_op_##name
+ALU(b2f32);
+ALU(u2f32);
+ALU(i2f32);
+ALU(inot);
+ALU(iand);
+ALU(ior);
+ALU(ishl);
+ALU(ushr);
+ALU(uge);
+ALU(ilt);
+ALU(fmul);
+ALU(fmax);
+ALU(flrp);
+ALU(bcsel);
+ALU(vec4);
+#undef ALU
+
+#define BUILDER(name) __typeof__(&nir_##name) const pectin_air_inline_##name = nir_##name
+BUILDER(imm_false);
+BUILDER(imm_vec3);
+BUILDER(fmul_imm);
+BUILDER(iadd_imm);
+BUILDER(imul_imm);
+BUILDER(isub_imm);
+BUILDER(iand_imm);
+BUILDER(ieq_imm);
+BUILDER(uge_imm);
+BUILDER(ult_imm);
+BUILDER(ishl_imm);
+BUILDER(ushr_imm);
+BUILDER(channel);
+BUILDER(ubitfield_extract_imm);
+BUILDER(ibitfield_extract_imm);
+#undef BUILDER
+
 /* Expose a resolved scalar's constant or iadd sources to nir/offset.rs.
  * Mesa owns move chasing, ALU opcodes and component swizzles. */
 _Static_assert(sizeof(nir_scalar) == 16 && _Alignof(nir_scalar) == 8 &&
@@ -165,8 +207,6 @@ OP(rgb)(nir_builder *b, value x) { return nir_trim_vector(b, x, 3); }
 UNARY(format_linear_to_srgb)
 UNARY(format_srgb_to_linear)
 
-uint32_t pectin_nir_bits(value x) { return x->bit_size; }
-uint32_t pectin_nir_components(value x) { return x->num_components; }
 OP(vector)(nir_builder *b, value *values, uint32_t n) { return nir_vec(b, values, n); }
 
 uint32_t

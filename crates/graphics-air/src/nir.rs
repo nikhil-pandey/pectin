@@ -19,7 +19,7 @@ pub(crate) struct Pred<'a>(*mut c_void, PhantomData<fn(&'a ()) -> &'a ()>);
 #[derive(Clone, Copy)]
 pub(crate) struct Builder<'a>(*mut c_void, PhantomData<fn(&'a ()) -> &'a ()>);
 
-// SAFETY: The wrappers in air_nir_abi.c and air_math_abi.c borrow b and its
+// SAFETY: The wrappers in air_math_abi.c borrow the builder and its
 // definitions synchronously. Results remain owned by the same shader.
 macro_rules! builders {
     ($prefix:literal; $($name:ident($($arg:ident: $ty:ty),*) -> $out:ident $(if $check:expr)?;)*) => {
@@ -40,44 +40,6 @@ macro_rules! builders {
             )*
         }
     };
-}
-
-builders! {
-    "pectin_nir_bc_";
-    imm_false() -> Pred;
-    imm_float(value: f32) -> Def;
-    imm_vec3(x: f32, y: f32, z: f32) -> Def;
-    b2f32(x: Pred<'a>) -> Def;
-    u2f32(x: Def<'a>) -> Def;
-    i2f32(x: Def<'a>) -> Def;
-    inot(x: Pred<'a>) -> Pred;
-    fmul_imm(x: Def<'a>, value: f64) -> Def if x.float_width();
-    iadd_imm(x: Def<'a>, value: i64) -> Def;
-    imul_imm(x: Def<'a>, value: i64) -> Def;
-    isub_imm(value: u64, x: Def<'a>) -> Def;
-    iand_imm(x: Def<'a>, value: u64) -> Def;
-    ieq_imm(x: Def<'a>, value: u64) -> Pred;
-    uge_imm(x: Def<'a>, value: u64) -> Pred;
-    ult_imm(x: Def<'a>, value: u64) -> Pred;
-    ishl_imm(x: Def<'a>, bits: u32) -> Def;
-    ushr_imm(x: Def<'a>, bits: u32) -> Def;
-    channel(x: Def<'a>, index: u32) -> Def;
-    replicate3(x: Def<'a>) -> Def;
-    ubitfield_extract_imm(x: Def<'a>, offset: u32, width: u32) -> Def;
-    ibitfield_extract_imm(x: Def<'a>, offset: u32, width: u32) -> Def;
-    insert_alpha(x: Def<'a>, element: Def<'a>) -> Def;
-    iand(x: Pred<'a>, y: Pred<'a>) -> Pred;
-    ior(x: Def<'a>, y: Def<'a>) -> Def;
-    ishl(x: Def<'a>, y: Def<'a>) -> Def;
-    ushr(x: Def<'a>, y: Def<'a>) -> Def;
-    uge(x: Def<'a>, y: Def<'a>) -> Pred;
-    ilt(x: Def<'a>, y: Def<'a>) -> Pred;
-    fmul(x: Def<'a>, y: Def<'a>) -> Def;
-    fmax(x: Def<'a>, y: Def<'a>) -> Def;
-    flrp(x: Def<'a>, y: Def<'a>, t: Def<'a>) -> Def;
-    bcsel(cond: Pred<'a>, x: Def<'a>, y: Def<'a>) -> Def;
-    vec3(x: Def<'a>, y: Def<'a>, z: Def<'a>) -> Def;
-    vec4(x: Def<'a>, y: Def<'a>, z: Def<'a>, w: Def<'a>) -> Def;
 }
 
 #[cfg(not(test))]
@@ -147,6 +109,7 @@ pub(crate) mod offset;
 mod opencl;
 #[cfg(not(test))]
 pub(crate) mod passes;
+mod primitives;
 #[cfg(not(test))]
 pub(crate) mod simd;
 #[cfg(not(test))]

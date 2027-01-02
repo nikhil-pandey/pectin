@@ -144,7 +144,6 @@ impl Build<'_> {
         };
         let entry = self.compile("crates/graphics-air/native/air_entry_abi.c", &includes)?;
         let math = self.compile("crates/graphics-air/native/air_math_abi.c", &[])?;
-        let nir = self.compile("crates/graphics-air/native/air_nir_abi.c", &[])?;
         let passes = self.out.join("obj/air2nir_passes.o");
         // Match the LLVM build. The adapter links individual passes without PassBuilder.
         let mut cxx = Command::new(clangxx);
@@ -168,7 +167,7 @@ impl Build<'_> {
             .arg("-o")
             .arg(&passes))?;
         let compiler = self.compile("crates/graphics-compiler/native/compiler_abi.c", &[])?;
-        self.archive("libair2nir.a", &[entry, math, nir, passes, compiler])?;
+        self.archive("libair2nir.a", &[entry, math, passes, compiler])?;
         let libraries = if self.arch == "arm64" {
             query(
                 &llvm,
