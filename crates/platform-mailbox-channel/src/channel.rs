@@ -65,7 +65,18 @@ impl Sender<'_> {
     }
 }
 
-const PRIVATE_OTP_REQUEST: [u32; 16] = [64, 0, 0x30081, 40, 40, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const PRIVATE_OTP: u32 = 0x30081;
+
+// Copying a constant 64-byte record pulls in the freestanding memcpy
+// implementation that uses XNU's reserved x18. Build the frame in place.
+fn private_otp_request(words: &mut [u32; 16]) {
+    words.fill(0);
+    words[0] = 64;
+    words[2] = PRIVATE_OTP;
+    words[3] = 40;
+    words[4] = 40;
+    words[6] = 8;
+}
 
 /// Synchronous property requests. Native and simulated channels share the
 /// command encoding, reply checks and FIFO sequencing through static dispatch.
@@ -125,7 +136,7 @@ impl Mailbox for Channel {
         if !self.ready() {
             return false;
         }
-        *words = PRIVATE_OTP_REQUEST;
+        private_otp_request(words);
         (self.lock)();
         let received = self.exchange_locked(words);
         // SAFETY: The mailbox lock still covers the same mapped 16 words.

@@ -37,7 +37,7 @@ impl<F: FnMut(&mut [u32]) -> bool> Simulated<F> {
 
 impl<F: FnMut(&mut [u32]) -> bool> Mailbox for Simulated<F> {
     fn read_private_otp(&self, words: &mut [u32; 16]) -> bool {
-        *words = super::PRIVATE_OTP_REQUEST;
+        super::private_otp_request(words);
         self.send(words)
     }
 
@@ -54,7 +54,7 @@ impl<F: FnMut(&mut [u32]) -> bool> Mailbox for Simulated<F> {
             message: Cell::new(0),
         };
         let received = transport::exchange(&mut device, tag);
-        if tag == super::PRIVATE_OTP_REQUEST[2] {
+        if tag == super::PRIVATE_OTP {
             device.dma.fill(0);
         }
         if received {
