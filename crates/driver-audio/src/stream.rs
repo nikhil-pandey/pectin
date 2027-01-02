@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use crate::format::{self, StreamFormat, StreamWords};
+use crate::hdmi::clock;
 use crate::sink::LpcmRates;
 use crate::transport;
 
@@ -29,25 +30,26 @@ pub struct Mode {
 
 impl Mode {
     fn tmds(&self) -> u32 {
-        let divider = self.vco & 0x3ff;
-        if self.reference & 0x23ff != 0x2036
-            || self.post & 31 != 9
-            || self.vco & (1 << 10) == 0
+        let divider = self.vco & clock::DIVIDER_MASK;
+        if self.reference & 0x23ff != clock::PHY_REFERENCE
+            || self.post & 31 != clock::PHY_POST
+            || self.vco & clock::DIVIDER_TAG == 0
             || divider == 0
-            || self.rm & (1 << 31) == 0
+            || self.rm & clock::COUNT_TAG == 0
         {
             return 0;
         }
         // The unsigned Q9.22 multiplier and ten-bit divider bound both
         // products to u64. Allow 50 Hz at the edges only for audio readback.
-        const SCALE: u64 = 1 << 22;
-        let numerator = 54_000_000 * u64::from(self.rm & 0x7fff_ffff);
-        if !((4_000_000_000 - 50) * SCALE..=(6_000_000_000 + 50) * SCALE).contains(&numerator) {
+        let numerator = clock::REFERENCE_HZ * u64::from(self.rm & clock::COUNT_MASK);
+        if !((clock::LOWER_HZ - 50) * clock::SCALE..=(clock::UPPER_HZ + 50) * clock::SCALE)
+            .contains(&numerator)
+        {
             return 0;
         }
-        let denominator = SCALE * 5 * u64::from(divider);
+        let denominator = clock::SCALE * clock::STRIDE * u64::from(divider);
         let hz = (numerator + denominator / 2) / denominator;
-        if (25_000_000..=600_000_000).contains(&hz) {
+        if (clock::MIN_PIXEL_HZ as u64..=clock::MAX_PIXEL_HZ as u64).contains(&hz) {
             hz as u32
         } else {
             0

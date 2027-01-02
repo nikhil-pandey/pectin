@@ -12,8 +12,8 @@ pub mod prepare;
 pub mod selection;
 pub mod sink;
 
-const MIN_PIXEL_HZ: u32 = 25_000_000;
-const MAX_PIXEL_HZ: u32 = 600_000_000;
+use pectin_driver_audio::hdmi::clock::{self, MAX_PIXEL_HZ, MIN_PIXEL_HZ};
+
 const ORDINARY_MAX_HZ: u32 = 340_000_000;
 
 #[repr(u32)]
@@ -63,20 +63,18 @@ pub struct Plan {
 // a returned image via the compiler's memcpy can clobber XNU's reserved x18.
 #[inline(always)]
 pub fn make_plan(hz: u32) -> Option<Plan> {
-    const REFERENCE: u64 = 54_000_000;
-    const SCALE: u64 = 1 << 22;
-    const LOWER: u64 = 4_000_000_000;
-    const UPPER: u64 = 6_000_000_000;
+    use clock::{COUNT_TAG, DIVIDER_TAG, LOWER_HZ, REFERENCE_HZ, SCALE, UPPER_HZ};
     const MIN_DIVIDER: u64 = 2;
     const MAX_DIVIDER: u64 = 47;
-    const DIVIDER_TAG: u32 = 1 << 10;
-    const COUNT_TAG: u32 = 1 << 31;
     const MID_PROFILE: u32 = 222_000_000;
     const HIGH_PROFILE: u32 = 297_000_000;
     // For this board the count bounds never narrow the oscillator window.
     const _: () = {
-        assert!(LOWER * SCALE >= REFERENCE && UPPER * SCALE <= (COUNT_TAG as u64 - 1) * REFERENCE);
-        assert!(LOWER < UPPER && UPPER <= u64::MAX / 2);
+        assert!(
+            LOWER_HZ * SCALE >= REFERENCE_HZ
+                && UPPER_HZ * SCALE <= (clock::COUNT_MASK as u64) * REFERENCE_HZ
+        );
+        assert!(LOWER_HZ < UPPER_HZ && UPPER_HZ <= u64::MAX / 2);
         assert!(MIN_DIVIDER > 0 && MIN_DIVIDER <= MAX_DIVIDER && MAX_DIVIDER < DIVIDER_TAG as u64);
         assert!(MIN_PIXEL_HZ > 0 && MIN_PIXEL_HZ < MID_PROFILE && MID_PROFILE < HIGH_PROFILE);
         assert!(HIGH_PROFILE <= ORDINARY_MAX_HZ && ORDINARY_MAX_HZ <= MAX_PIXEL_HZ);
@@ -85,17 +83,21 @@ pub fn make_plan(hz: u32) -> Option<Plan> {
     if !(MIN_PIXEL_HZ..=MAX_PIXEL_HZ).contains(&hz) {
         return None;
     }
-    let step = u64::from(hz) * 5;
+    let step = u64::from(hz) * clock::STRIDE;
     // Only the maximum pixel rate includes the upper PLL endpoint.
-    let ceiling = if hz == MAX_PIXEL_HZ { UPPER } else { UPPER - 1 };
-    let first = LOWER.div_ceil(step).max(MIN_DIVIDER);
+    let ceiling = if hz == MAX_PIXEL_HZ {
+        UPPER_HZ
+    } else {
+        UPPER_HZ - 1
+    };
+    let first = LOWER_HZ.div_ceil(step).max(MIN_DIVIDER);
     let last = (ceiling / step).min(MAX_DIVIDER);
     if first > last {
         return None;
     }
     let divider = first + (last - first) / 2;
     let internal = step * divider;
-    let count = (internal * SCALE / REFERENCE) as u32;
+    let count = (internal * SCALE / REFERENCE_HZ) as u32;
     Some(Plan {
         first: first as u32,
         last: last as u32,
@@ -216,7 +218,7 @@ pub fn startup(old: u32, hpositive: bool, vpositive: bool) -> u32 {
     retained | REQUIRED | u32::from(!hpositive) << 27 | u32::from(!vpositive) << 28
 }
 
-pub type AviImage = [u32; 9];
+pub type AviImage = pectin_driver_audio::hdmi::packet::Image;
 
 fn checksum(bytes: &[u8; 17]) -> u8 {
     bytes.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte))

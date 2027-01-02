@@ -3,6 +3,7 @@
 //! stream_transaction.hpp,hdmi_audio_bcm2712.cpp} and drivers/display/ordered_ops.hpp at b6ad2590.
 #![forbid(unsafe_code)]
 
+use crate::hdmi::MODE_ACTIVE;
 use crate::sink::LpcmRates;
 use crate::stream::{Mode, Plan};
 
@@ -83,7 +84,6 @@ impl Register {
 
 const HOTPLUG: Register = Register::new(Bank::Hdmi, 0x1c8);
 const SCHEDULER: Register = Register::new(Bank::Hdmi, 0xe8);
-const MODE_ACTIVE: u32 = 1 << 1;
 const PACKET_CONFIG: Register = Register::new(Bank::Hdmi, 0xc4);
 const PACKET_STATUS: Register = Register::new(Bank::Hdmi, 0xcc);
 const RATE: Register = Register::new(Bank::Rate, 0x18);

@@ -292,7 +292,8 @@ pub unsafe extern "C" fn pectin_display_program(
     })
 }
 
-// SAFETY: receiver_gate.hpp supplies a decoded clock and SCDC flag by value.
+// SAFETY: The paired boot check supplies a progressive RGB8 clock with
+// no repetition, the decoded ceiling (zero if absent) and an SCDC flag.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_permits(hz: u32, limit_millions: u32, scdc: bool) -> bool {
     link::permits(hz, limit_millions, scdc)

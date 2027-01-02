@@ -1,6 +1,5 @@
 #include "hdmi_audio_bcm2712.hpp"
 #include "../../crates/driver-audio/native/format.hpp"
-#include "core_positions.hpp"
 #include "bcm2712_resources.hpp"
 #include "boot_device.hpp"
 #include "platform.hpp"
@@ -23,11 +22,6 @@ constexpr PortRegisters kPorts[] = {
     audio_port(banks::hdmi0, 0x10, 1u << 3),
     audio_port(banks::hdmi1, 0x30, 1u << 4),
 };
-static_assert(pectin::scheduler::mode_active == (1u << 1));
-
-using AudioLocation = pectin::packet::Slot<4, 4>;
-static_assert(pectin::packet::configuration_only_bit == (1u << 16) && AudioLocation::mask == (1u << 4));
-static_assert(AudioLocation::byte_offset == 0x90 && pectin::packet::group_bytes == 36);
 
 IoMapping g_hdmi, g_mai, g_packet, g_clock, g_dma, g_phy, g_rm;
 // Pinned for the boot. In particular, a failed DMA reset can never release an active ring.
@@ -37,7 +31,6 @@ uint32_t g_sink_state;
 DmaRoute g_route{};
 const char *g_controller_compatible;
 Running g_running{};
-static_assert(pectin::packet::words_per_group == 9);
 Session g_session{};
 
 // Keep the native IOLog and UART templates at their original argument types.

@@ -83,6 +83,9 @@ against the actual kernel declarations.
 ## HDMI transmitter
 
 [Link synthesis](src/link.rs) chooses the divider, rate-manager count, word mode and drive profile.
+The transmitter and audio readback use the same [HDMI parameters](../driver-audio/src/hdmi.rs) for
+the 54 MHz reference, divider scale, packet offsets and scheduler status. The paired boot path calls
+the Rust receiver check directly, replacing `drivers/display/receiver_gate.hpp` at `0186cf06`.
 [PHY programming](src/link/phy.rs) applies that plan on either connector. It follows the sequence in
 `drivers/display/phy_sequence.hpp` and `hdmi_kms_bcm2712.cpp` at `1082000a`. The nine PLL calibration words
 and three lane profiles come from `phy_sequence.hpp` and `output_signal.hpp` at `852edf0a`.

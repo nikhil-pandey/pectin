@@ -5,7 +5,6 @@
 
 #include "bcm2712_resources.hpp"
 #include "hdmi_audio_bcm2712.hpp"
-#include "hdmi_clock_bcm2712.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -164,15 +163,7 @@ struct DmaRoute {
     uint32_t dreq, config;
 };
 
-// The audio readback in stream.rs uses the display driver's Q9.22 policy.
 static_assert(bcm2712_resources::dvp_input_hz == 108000000);
-static_assert(hdmi_phy::reference == 0x2036 && hdmi_phy::post == 9);
-static_assert(hdmi_clock::reference_hz == 54'000'000 && hdmi_clock::policy.scale == (1u << 22));
-static_assert(hdmi_clock::policy.count_mask == 0x7fffffff && hdmi_clock::policy.count_tag == (1u << 31));
-static_assert(hdmi_clock::divider_mask == 0x3ff && hdmi_clock::policy.divider_bias == (1u << 10));
-static_assert(hdmi_clock::divisor_scale == 5 && hdmi_clock::policy.lower_hz == 4'000'000'000 &&
-              hdmi_clock::policy.upper_hz == 6'000'000'000);
-static_assert(hdmi_clock::policy.min_pixel_hz == 25'000'000 && hdmi_clock::policy.max_pixel_hz == 600'000'000);
 static_assert(sizeof(DmaRoute) == 8 && alignof(DmaRoute) == 4);
 static_assert(offsetof(DmaRoute, dreq) == 0 && offsetof(DmaRoute, config) == 4);
 static_assert(sizeof(StreamFormat) == 8 && alignof(StreamFormat) == 4);

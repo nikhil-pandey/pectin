@@ -4,6 +4,7 @@
 //! and Linux (https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/gpu/drm/vc4/vc4_hdmi.c).
 #![forbid(unsafe_code)]
 
+use crate::hdmi::clock::{MAX_PIXEL_HZ, MIN_PIXEL_HZ};
 use crate::sink::{BITS, CHANNELS, LpcmRates};
 use crate::transport::RING_FRAMES;
 use core::mem::MaybeUninit;
@@ -253,7 +254,7 @@ const fn valid_n(sample_hz: u32, n: u32) -> bool {
 }
 
 const fn nearest_cts(tmds_hz: u32, sample_hz: u32, n: u32) -> Option<u32> {
-    if tmds_hz < 25_000_000 || tmds_hz > 600_000_000 || !valid_n(sample_hz, n) {
+    if tmds_hz < MIN_PIXEL_HZ || tmds_hz > MAX_PIXEL_HZ || !valid_n(sample_hz, n) {
         return None;
     }
     let numerator = tmds_hz as u64 * n as u64;

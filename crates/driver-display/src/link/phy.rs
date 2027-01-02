@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 use super::Plan;
+use pectin_driver_audio::hdmi::clock::{PHY_POST, PHY_REFERENCE};
 
 struct Lane {
     data: u32,
@@ -75,10 +76,10 @@ const DISABLE: [u32; 2] = [0x04, 0x00];
 const ENABLE: [Op; 18] = [
     Write(DISABLE[0], Fixed(0)),
     Write(DISABLE[1], Fixed(0)),
-    Write(0x1c, Fixed(0x2036)),
+    Write(0x1c, Fixed(PHY_REFERENCE)),
     Calibration(0x60),
     Write(0x44, Fixed(0)),
-    Write(0x28, Fixed(9)),
+    Write(0x28, Fixed(PHY_POST)),
     Write(0x2c, Divider),
     Write(0x54, Mode),
     Write(0x08, Data),

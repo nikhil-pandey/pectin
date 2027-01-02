@@ -4,18 +4,17 @@
 #![forbid(unsafe_code)]
 
 use super::{Bank, Link, PACKET_CONFIG, PACKET_STATUS, Playback, Poll, Register, Registers, Wait};
+pub(super) use crate::hdmi::packet::ENABLE;
+use crate::hdmi::packet::{
+    AUDIO_MASK as SLOT, AUDIO_OFFSET, Image as Packet, WORDS as GROUP_WORDS,
+};
 use crate::loan::Loan;
-
-pub(super) const ENABLE: u32 = 1 << 16;
-const SLOT: u32 = 1 << 4;
-const GROUP: usize = 4;
-type Packet = [u32; 9];
 
 // A packet group includes every unused word. Confirm all nine, even for
 // a shorter InfoFrame, so we never take over a replacement owner's packet.
-const WORDS: [Register; 9] = {
-    let start = (GROUP * size_of::<Packet>()) as u32;
-    let mut words = [Register::new(Bank::Packet, start); 9];
+const WORDS: [Register; GROUP_WORDS] = {
+    let start = AUDIO_OFFSET;
+    let mut words = [Register::new(Bank::Packet, start); GROUP_WORDS];
     let mut index = 0;
     while index < words.len() {
         words[index] = Register::new(Bank::Packet, start + 4 * index as u32);
@@ -26,7 +25,7 @@ const WORDS: [Register; 9] = {
 
 #[repr(C)]
 pub struct Slot {
-    pub loan: Loan<9>,
+    pub loan: Loan<GROUP_WORDS>,
     pub quiesced: bool,
     pub enable_only: bool,
     pub armed: bool,
@@ -92,7 +91,7 @@ impl<R: Registers> Playback<'_, R> {
         }
         let config = self.link.io.read(PACKET_CONFIG);
         let armed = config & SLOT != 0;
-        let mut before = [0; 9];
+        let mut before = [0; GROUP_WORDS];
         if config & ENABLE == 0
             || !self.read_packet(armed, &mut before)
             || !self.change_slot(armed, false)
@@ -100,7 +99,7 @@ impl<R: Registers> Playback<'_, R> {
             return false;
         }
         let idle = self.link.wait_packet(false);
-        let mut parked = [0; 9];
+        let mut parked = [0; GROUP_WORDS];
         let unchanged = self.read_packet(false, &mut parked) && before == parked;
         if !unchanged || !matches!(idle, Poll::Matched) {
             // Only undo a flag change when every word still matches. A retry
@@ -114,7 +113,7 @@ impl<R: Registers> Playback<'_, R> {
     }
 
     fn write_packet(&self, slot: &mut Slot, packet: &Packet) -> bool {
-        let mut observed = [0; 9];
+        let mut observed = [0; GROUP_WORDS];
         if slot.armed || !self.expected_packet(slot, &mut observed) {
             return false;
         }
@@ -141,15 +140,15 @@ impl<R: Registers> Playback<'_, R> {
             && self.write_packet(slot, packet)
             && self.set_enabled(slot, true)
             && matches!(self.link.wait_packet(true), Poll::Matched)
-            && self.expected_packet(slot, &mut [0; 9])
+            && self.expected_packet(slot, &mut [0; GROUP_WORDS])
     }
 
     fn restore(&self, slot: &mut Slot, owned: bool) -> bool {
-        let mut original = [0; 9];
+        let mut original = [0; GROUP_WORDS];
         if !slot.loan.saved(self.link.state, &mut original) {
             return false;
         }
-        let mut observed = [0; 9];
+        let mut observed = [0; GROUP_WORDS];
         if !slot.quiesced {
             if !owned
                 || !self.expected_packet(slot, &mut observed)

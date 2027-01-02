@@ -11,9 +11,9 @@ use super::sink::{Phase, State};
 use super::{AviImage, Plan, Raster, channel, phy, pipeline, startup};
 use crate::hdr;
 use crate::modes::Timing;
+use pectin_driver_audio::hdmi::{MODE_ACTIVE, packet};
 
 const BLANK_PIXELS: u32 = 1 << 18;
-const PACKET_ENABLE: u32 = 1 << 16;
 
 pub trait Bus: phy::Bus {
     fn hdmi(&self) -> impl Region;
@@ -134,14 +134,13 @@ fn poll(
 
 fn schedule(io: &impl Bus, core: &impl Region, hdmi: bool, waits: &mut Waits) -> bool {
     const CONTROL: u32 = 0xe8;
-    const ACTIVE: u32 = 1 << 1;
     core.replace::<CONTROL, 1>(u32::from(hdmi))
         && poll(
             io,
             core,
             CONTROL,
-            ACTIVE,
-            if hdmi { ACTIVE } else { 0 },
+            MODE_ACTIVE,
+            if hdmi { MODE_ACTIVE } else { 0 },
             200,
             Some((waits, Waits::SCHEDULER)),
         )
@@ -156,7 +155,7 @@ fn publish<const OFFSET: u32, const MASK: u32>(
     const CONFIG: u32 = 0xc4;
     const STATUS: u32 = 0xcc;
     let packet = io.packet();
-    if !core.replace::<CONFIG, PACKET_ENABLE>(PACKET_ENABLE)
+    if !core.replace::<CONFIG, { packet::ENABLE }>(packet::ENABLE)
         || !io.separate_packet_bank()
         || !core.valid()
         || !packet.valid()
@@ -222,7 +221,7 @@ fn stop(io: &impl Bus, port: u32, later: bool) -> bool {
     let hvs = io.hvs();
     let control = channel(later, port).control0;
     io.sleep_ms(20);
-    core.write(0xc4, PACKET_ENABLE);
+    core.write(0xc4, packet::ENABLE);
     const BLANK: u32 = (1 << 23) | BLANK_PIXELS;
     io.video().replace_word(0x44 + 4 * port, BLANK, BLANK);
     io.sleep_ms(2);
@@ -295,11 +294,18 @@ pub fn program(
     if start.hdr_peak != 0 {
         let mut frame = [0; 9];
         hdr::infoframe(start.hdr_peak, &mut frame);
-        if !publish::<{ 7 * 36 }, { 1 << 7 }>(io, &core, &frame, None) {
+        if !publish::<{ packet::HDR_OFFSET }, { packet::HDR_MASK }>(io, &core, &frame, None) {
             io.unconfirmed_hdr(port);
         }
     }
-    if start.hdmi && !publish::<{ 2 * 36 }, { 1 << 2 }>(io, &core, start.frame, Some(waits)) {
+    if start.hdmi
+        && !publish::<{ packet::AVI_OFFSET }, { packet::AVI_MASK }>(
+            io,
+            &core,
+            start.frame,
+            Some(waits),
+        )
+    {
         return false;
     }
     if !align_fifo(io, &core, waits) || !waits.confirmed(start.hdmi) {

@@ -31,6 +31,11 @@ the chip revision. Startup requires a generation match after all eleven writes. 
 even if a notification arrives immediately after the second one. The
 [native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp) retains the register mappings and buffer storage.
 
+Audio and display share the [HDMI parameters](src/hdmi.rs) from `drivers/display/hdmi_clock_bcm2712.hpp`
+and `core_positions.hpp` at `0186cf06`. Both use the same Q9.22 multiplier, divider and clock bounds.
+Only audio readback allows 50 Hz of rounding at the oscillator limits. The packet definitions keep the
+AVI, audio and HDR enable bits separate from their packet RAM offsets.
+
 The display lends [boot sink storage](native/format.hpp) exclusively during capture. Following
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `5dba7249`, Rust checks the EDID and HVS revision and
 saves the rates, EDID and up to 31 name bytes before publishing readiness with a release store.

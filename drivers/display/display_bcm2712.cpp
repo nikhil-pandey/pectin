@@ -16,9 +16,6 @@
 #include "../../crates/driver-display/native/edid_modes.hpp"
 #include "../../crates/kernel-iokit/native/storage.hpp"
 #include "scanout.hpp"
-#include "core_positions.hpp"
-#include "hdmi_clock_bcm2712.hpp"
-#include "receiver_gate.hpp"
 #include "bcm2712_resources.hpp"
 #include "hdmi_audio_bcm2712.hpp"
 #include "display_hotplug.hpp"
@@ -102,13 +99,10 @@ static_assert([] {
     }
     return true;
 }());
-static_assert(hdmi_phy::reference == 0x2036 && hdmi_phy::post == 9);
 static_assert(device::hd.size == 0x100 && device::hdmi0.packet.size == 0x200 &&
               device::hdmi1.packet.size == 0x200 && device::hdmi0.hdmi.size == device::hdmi1.hdmi.size);
 static_assert(mbox::kClkM2mc == 13 && mbox::kClkPixelBvb == 14 && mbox::kClkDisp == 16);
 static_assert(display::hvs::context == 0xc0c0c0c0u);
-static_assert(packet::Slot<2, 2>::mask == 4 && packet::Slot<2, 2>::byte_offset == 2 * 36);
-static_assert(packet::Slot<7, 7>::mask == 128 && packet::Slot<7, 7>::byte_offset == 7 * 36);
 
 static void report(uint32_t port, const mbox::EdidTiming *timing, uint8_t chip,
                    const ModeSetResult *result, bool high, bool acknowledged) noexcept {
@@ -2562,7 +2556,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         if (!(t.flags & mbox::kEdidFlagHasDtd) || d.blocked() || d.kms_active ||
             !storage.valid() || storage.size_bytes < bytes ||
             !d.scan1.valid() || d.scan1.size_bytes < bytes ||
-            !display_guard::permits(t.pclk_hz, d.edid_mode.max_tmds_mhz, d.edid_mode.scdc_supported)) return false;
+            !pectin_display_permits(t.pclk_hz, d.edid_mode.max_tmds_mhz, d.edid_mode.scdc_supported)) return false;
         if (!d.fb_lock) d.fb_lock = kpi_IOLockAlloc();
         if (!d.fb_lock) return false;
         timings[i] = t;

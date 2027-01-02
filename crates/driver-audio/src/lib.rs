@@ -8,6 +8,7 @@
 extern crate std;
 
 pub mod generation;
+pub mod hdmi;
 
 #[cfg(feature = "native")]
 mod ffi;
