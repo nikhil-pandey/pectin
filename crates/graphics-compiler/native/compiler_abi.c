@@ -2397,7 +2397,7 @@ _Static_assert(sizeof(struct rp_shadow) == 736 && _Alignof(struct rp_shadow) == 
 #define RP_APP_POOLS 4   /* an application's pools can hold the large lists */
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
 #if defined(PECTIN_ATTRIBUTE_TEST) || defined(PECTIN_TEXTURE_TEST) || \
-    defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_MIP_CACHE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
+    defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Lend the actual compiler storage to the offline Rust fixture. */
 struct mf_device *
 pectin_fixture_device(void)
@@ -2895,12 +2895,6 @@ mfcs_perf_take(struct mfcs_perf_frame *out)
 
 _Static_assert(ARRAY_SIZE(((struct mfrp_pass *)0)->vis_bo) == 32 && RP_MAX_POOLS == 16,
                "Rust pass release tables");
-static struct pectin_pass_job
-rp_job_shape(const struct mfrp_pass *ps)
-{
-   return (struct pectin_pass_job){ps->nrt, ps->samples, ps->layers, ps->njobs, ps->zs_on};
-}
-
 _Static_assert(MF_PART_FAILED == UINT64_MAX && PECTIN_FAULT_NONE == 0 && PECTIN_FAULT_OTHER == 4,
                "Rust render retirement status");
 
@@ -3344,21 +3338,6 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
    return pectin_render_encode(recording, &ctx, &ops);
 }
 
-void
-mfrp_ws_bound_draws(struct mfrp_pass *ps, mfrp_ws_lookup lookup, void *ctx)
-{
-   _Static_assert(RP_BOUND_DRAWS == 64, "Rust WindowServer draw limit");
-   if (!ps || !lookup || ps->failed)
-      return;
-   struct mf_job *job = &ps->job;
-   const struct pectin_pass_bounds bounds = {
-      .shape = rp_job_shape(ps), .width = ps->width, .height = ps->height,
-      .count = job->draw_count, .bbox_only = job->render_bbox_only, .draws = ps->qc,
-      .job = job, .tile_cover = &job->tile_cover, .lookup = lookup, .context = ctx,
-   };
-   (void)pectin_bound_draws(&bounds);
-}
-
 #ifdef PECTIN_DEPTH_STENCIL_TEST
 /* Decode the independent Mesa 7.1 specification after the encoder finishes.
  * Keep generated packet names out of the rest of this translation unit. */
@@ -3405,35 +3384,13 @@ pectin_depth_unpack(const uint8_t *bytes, bool store)
 
 #ifdef PECTIN_MIP_CACHE_TEST
 /* Lend the compiler's private storage to the single-threaded offline fixture. */
-struct pectin_mip_globals {
-   struct mf_iokit *client, **used;
-   bool *queued;
-   unsigned *pending;
-   const struct pectin_pending_ops *ops;
-};
 struct pectin_mip_pipeline {
    struct mfrp_pipeline *pipeline;
    bool *fixed, *vertex_read, *fragment_read;
    uint32_t *vertex_mask, *fragment_mask;
    int *translation;
 };
-_Static_assert(sizeof(struct pectin_mip_globals) == 40 &&
-               sizeof(struct pectin_mip_pipeline) == 56, "mip fixture views");
-struct pectin_mip_globals
-pectin_mip_ready(void)
-{
-   g_ok = true;
-   return (struct pectin_mip_globals){&g_kio, &g_kio_used, &g_kio.queued_compute, &g_kio.render_pending,
-                                      &rp_pending_ops};
-}
-
-void
-pectin_mip_target(struct mfrp_pass *ps, struct mf_surface surface, struct mf_rect bounds)
-{
-   ps->rts[0] = (struct mf_rt_target){.surf = surface, .load = MF_LOAD_LOAD, .store = true};
-   ps->job.rt[0] = ps->rts[0];
-   ps->job.store_bounds = bounds;
-}
+_Static_assert(sizeof(struct pectin_mip_pipeline) == 56, "mip pipeline fields");
 
 struct pectin_mip_pipeline
 pectin_mip_pipeline(void)
@@ -3450,11 +3407,5 @@ pectin_mip_release_pipeline(struct mfrp_pipeline *p)
 {
    pthread_mutex_destroy(&p->lock);
    free(p);
-}
-
-const void *
-pectin_mip_unmapped(void *context, uint32_t handle, uint32_t va, size_t *size)
-{
-   return NULL;
 }
 #endif

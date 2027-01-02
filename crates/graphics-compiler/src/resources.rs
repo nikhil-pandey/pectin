@@ -225,7 +225,6 @@ impl Binding {
 
 // Only a single, non-layered color pass can be queued or report partial
 // damage. The latter additionally needs an exact load/store view.
-#[repr(C)]
 pub(crate) struct Job {
     pub(crate) targets: u32,
     pub(crate) samples: u32,
@@ -346,13 +345,6 @@ pub(crate) fn submit(share: bool, mut perform: impl FnMut(Step) -> bool) -> bool
 }
 
 const _: () = {
-    assert!(size_of::<Job>() == 20 && align_of::<Job>() == 4);
-    assert!(offset_of!(Job, targets) == 0 && offset_of!(Job, samples) == 4);
-    assert!(
-        offset_of!(Job, layers) == 8
-            && offset_of!(Job, jobs) == 12
-            && offset_of!(Job, depth_stencil) == 16
-    );
     assert!(Step::FlushEarlier as u8 == 0);
     assert!(Step::WaitInputs as u8 == 1);
     assert!(Step::Mark as u8 == 2);

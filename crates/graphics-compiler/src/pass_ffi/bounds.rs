@@ -1,8 +1,9 @@
 //! WindowServer bounds from the pass's retained uploads and mirrors.
-//! See mfrp_ws_bound_draws and rp_qc_input in graphics/compiler/mfcs.c.
+//! The encoder owns this recording until it publishes the final job.
 
+use super::Record;
 use crate::render::{self, Position, Transform};
-use crate::resources::{Job, position_offset};
+use crate::resources::position_offset;
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
@@ -31,18 +32,11 @@ pub(super) struct Draw {
     strip: bool,
 }
 
-#[repr(C)]
-struct Bounds {
-    shape: Job,
+struct Bounds<L> {
     width: u32,
     height: u32,
-    count: u32,
-    bbox_only: bool,
-    draws: *const Draw,
     job: *mut c_void,
-    tile_cover: *mut bool,
-    lookup: unsafe extern "C" fn(*mut c_void, u32, u32, *mut usize) -> *const u8,
-    context: *mut c_void,
+    lookup: L,
 }
 
 const _: () = {
@@ -53,18 +47,12 @@ const _: () = {
     assert!(offset_of!(Draw, count) == 36 && offset_of!(Draw, index_bytes) == 40);
     assert!(offset_of!(Draw, vertex_bytes) == 44 && offset_of!(Draw, clip) == 48);
     assert!(offset_of!(Draw, strip) == 64);
-    assert!(size_of::<Bounds>() == 80 && align_of::<Bounds>() == 8);
-    assert!(offset_of!(Bounds, shape) == 0 && offset_of!(Bounds, width) == 20);
-    assert!(offset_of!(Bounds, height) == 24 && offset_of!(Bounds, count) == 28);
-    assert!(offset_of!(Bounds, bbox_only) == 32 && offset_of!(Bounds, draws) == 40);
-    assert!(offset_of!(Bounds, job) == 48 && offset_of!(Bounds, tile_cover) == 56);
-    assert!(offset_of!(Bounds, lookup) == 64 && offset_of!(Bounds, context) == 72);
 };
 
-impl Bounds {
+impl<L: Fn(u32, u32, &mut usize) -> *const u8> Bounds<L> {
     /// # Safety
     /// Each non-null BO and its mapping or uploaded mirror must satisfy
-    /// pectin_bound_draws' contract through the end of this draw.
+    /// bound_draws' contract through the end of this draw.
     unsafe fn input(&self, bo: *const Buffer, offset: u32, need: u32) -> Option<*const u8> {
         if bo.is_null() {
             return None;
@@ -75,7 +63,7 @@ impl Bounds {
             let mut size = (*bo).size as usize;
             let mut map = (*bo).map.cast_const().cast::<u8>();
             if map.is_null() {
-                map = (self.lookup)(self.context, (*bo).handle, (*bo).offset, &mut size);
+                map = (self.lookup)((*bo).handle, (*bo).offset, &mut size);
             }
             (map, size)
         };
@@ -87,7 +75,7 @@ impl Bounds {
     }
 
     /// # Safety
-    /// Uphold pectin_bound_draws' contract for the current immutable record.
+    /// Uphold bound_draws' contract for the current immutable record.
     unsafe fn draw(&self, draw: &Draw) -> bool {
         let publish = |rects: &[Rect]| {
             // SAFETY: V3D consumes only this initialized list, updating the
@@ -166,39 +154,76 @@ impl Bounds {
 }
 
 /// # Safety
-/// The pass owns a live V3D job and its tile_cover field exclusively. Lend
-/// the disjoint initialized 64-record table and retain all referenced BOs
-/// throughout. Mappings and successful lookups cover the reported sizes.
-/// Matrices, active indices and referenced positions must be initialized
-/// and immutable. Callbacks are synchronous and never unwind or retain inputs.
-// SAFETY: Sole implementation of pectin_bound_draws in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bound_draws(bounds: &Bounds) -> bool {
-    if !bounds
-        .shape
-        .can_bound(bounds.count, bounds.width, bounds.height, bounds.bbox_only)
-    {
-        return false;
+/// Supply an unsubmitted pass with exclusive access to the job and its
+/// 64 retained draw records. Keep mappings and successful mirror lookups
+/// valid for the reported lengths. Referenced transforms, positions and
+/// indices must be initialized and immutable throughout.
+unsafe fn bound_draws(pass: *mut Record, lookup: impl Fn(u32, u32, &mut usize) -> *const u8) {
+    // SAFETY: The encoder owns this open pass before publication.
+    if pass.is_null() || unsafe { (*pass).failed } {
+        return;
     }
-    // SAFETY: Admission bounds the prefix to 64 records. No borrow of the
-    // job overlaps a V3D update. Disable coverage on the first failed draw,
-    // preserving the updates from the completed prefix.
+    // SAFETY: Read only the shape, extent and current job fields. No job
+    // reference outlives the snapshot or overlaps later coverage updates.
+    let (shape, width, height, job) = unsafe {
+        (
+            Record::shape(pass),
+            (*pass).width,
+            (*pass).height,
+            (&raw mut (*pass).job).cast(),
+        )
+    };
+    // SAFETY: All draws have completed encoding and this encoder retains
+    // the job exclusively until it finishes publishing its bounds.
+    let (count, bbox_only) = unsafe { (v3d::job_draw_count(job), v3d::job_bbox_only(job)) };
+    if !shape.can_bound(count, width, height, bbox_only) {
+        return;
+    }
+    let bounds = Bounds {
+        width,
+        height,
+        job,
+        lookup,
+    };
+    // SAFETY: Admission bounds the prefix to 64 records, disjoint from the
+    // job. Disable coverage on the first failed draw while preserving the
+    // updates made by the completed prefix.
     unsafe {
-        let draws = core::slice::from_raw_parts(bounds.draws, bounds.count as usize);
-        bounds.tile_cover.write(true);
-        for draw in draws {
+        let draws = &(*pass).qc;
+        v3d::set_job_tile_cover(job, true);
+        for draw in &draws[..count as usize] {
             if !bounds.draw(draw) {
-                bounds.tile_cover.write(false);
-                return false;
+                v3d::set_job_tile_cover(job, false);
+                return;
             }
         }
     }
     if v3d::tracing() {
-        // SAFETY: All admitted draws have updated the retained job's
-        // coverage, and the caller still owns it exclusively.
-        let (count, [x0, y0, x1, y1]) =
-            unsafe { (v3d::job_draw_count(bounds.job), v3d::job_bounds(bounds.job)) };
+        // SAFETY: The job remains exclusive after all coverage updates.
+        let (count, [x0, y0, x1, y1]) = unsafe { (v3d::job_draw_count(job), v3d::job_bounds(job)) };
         render::draw::trace(|dst| write!(dst, "Q{count}/b{x0},{y0},{x1},{y1}"));
     }
-    true
+}
+
+type Lookup = unsafe extern "C" fn(*mut c_void, u32, u32, *mut usize) -> *const c_void;
+
+/// # Safety
+/// Lend a pass satisfying bound_draws or null. A supplied mirror lookup
+/// must be synchronous and retain neither its size slot nor job access.
+// SAFETY: Sole implementation of the WindowServer coverage entry in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_ws_bound_draws(
+    pass: *mut Record,
+    lookup: Option<Lookup>,
+    context: *mut c_void,
+) {
+    if let Some(lookup) = lookup {
+        // SAFETY: The encoder retains the pass and its mirror callback
+        // returns immutable storage for the duration of this call.
+        unsafe {
+            bound_draws(pass, |handle, va, size| {
+                lookup(context, handle, va, size).cast()
+            })
+        };
+    }
 }

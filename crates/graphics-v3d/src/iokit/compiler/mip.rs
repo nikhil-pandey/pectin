@@ -31,6 +31,20 @@ std::thread_local! {
     static QUEUE: RefCell<Option<Script>> = const { RefCell::new(None) };
 }
 
+/// # Safety
+/// Supply the compiler's stationary IOKit client. The fixture owns the
+/// compute flag exclusively and accesses the render count atomically.
+pub unsafe fn client_slots(client: *mut c_void) -> (*mut bool, *mut AtomicU32) {
+    let client = client.cast::<Client>();
+    // SAFETY: These disjoint fields live through the last scripted wait.
+    unsafe {
+        (
+            &raw mut (*client).queued_compute,
+            &raw mut (*client).render_pending,
+        )
+    }
+}
+
 /// Supply the address of the compiler's own connection for identity checks
 /// and its process-lifetime in-flight counter for receipt assignment.
 pub fn install(client: *mut c_void, count: &'static AtomicU32) {

@@ -16,8 +16,8 @@ pub(crate) struct State {
     initialized: *mut bool,
     pub(crate) ready: *mut bool,
     pub(crate) stream: *mut *mut c_void,
-    client: *mut *mut c_void,
-    iokit: *mut c_void,
+    pub(crate) client: *mut *mut c_void,
+    pub(crate) iokit: *mut c_void,
     pub(crate) pending: &'static Ops,
     pub(crate) log: unsafe extern "C" fn(*const c_char, ...),
 }

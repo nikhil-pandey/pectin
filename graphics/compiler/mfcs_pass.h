@@ -12,10 +12,6 @@ _Static_assert(MFCS_MAX_BUFFERS == 31 && sizeof(struct mfcs_buffer) == 48 && _Al
                offsetof(struct mfcs_buffer, bytes) == 16 && offsetof(struct mfcs_buffer, bytes_len) == 24 &&
                offsetof(struct mfcs_buffer, attr_stride) == 28 && offsetof(struct mfcs_buffer, contents) == 40,
                "render stage buffer");
-struct pectin_pass_job {
-   uint32_t targets, samples, layers, jobs;
-   bool depth_stencil;
-};
 struct pectin_fixed_layout {
    uint32_t vertex_bytes;
    uint8_t index_bytes;
@@ -25,33 +21,6 @@ _Static_assert(sizeof(struct pectin_fixed_layout) == 8 && _Alignof(struct pectin
                offsetof(struct pectin_fixed_layout, vertex_bytes) == 0 && offsetof(struct pectin_fixed_layout, index_bytes) == 4 &&
                offsetof(struct pectin_fixed_layout, strip) == 5 && offsetof(struct pectin_fixed_layout, valid) == 6,
                "pectin_fixed_layout");
-/* Lend the pass's exclusive job and retained draw records for synchronous
- * coverage. BO mappings and successful mirror lookups remain live throughout.
- * Only referenced positions, indices and transforms need initialized bytes. */
-struct rp_qc_bounds;
-struct pectin_pass_bounds {
-   struct pectin_pass_job shape;
-   uint32_t width, height, count;
-   bool bbox_only;
-   const struct rp_qc_bounds *draws;
-   struct mf_job *job;
-   bool *tile_cover;
-   mfrp_ws_lookup lookup;
-   void *context;
-};
-_Static_assert(sizeof(struct pectin_pass_bounds) == 80 && _Alignof(struct pectin_pass_bounds) == 8 &&
-               offsetof(struct pectin_pass_bounds, shape) == 0 && offsetof(struct pectin_pass_bounds, width) == 20 &&
-               offsetof(struct pectin_pass_bounds, height) == 24 && offsetof(struct pectin_pass_bounds, count) == 28 &&
-               offsetof(struct pectin_pass_bounds, bbox_only) == 32 && offsetof(struct pectin_pass_bounds, draws) == 40 &&
-               offsetof(struct pectin_pass_bounds, job) == 48 && offsetof(struct pectin_pass_bounds, tile_cover) == 56 &&
-               offsetof(struct pectin_pass_bounds, lookup) == 64 &&
-               offsetof(struct pectin_pass_bounds, context) == 72, "WindowServer draw bounds");
-bool pectin_bound_draws(const struct pectin_pass_bounds *);
-
-_Static_assert(sizeof(struct pectin_pass_job) == 20 && _Alignof(struct pectin_pass_job) == 4 &&
-               offsetof(struct pectin_pass_job, targets) == 0 && offsetof(struct pectin_pass_job, samples) == 4 &&
-               offsetof(struct pectin_pass_job, layers) == 8 && offsetof(struct pectin_pass_job, jobs) == 12 &&
-               offsetof(struct pectin_pass_job, depth_stencil) == 16, "pectin_pass_job");
 #define RP_MAX_POOLS 16
 _Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
                offsetof(struct mf_bo, handle) == 0 && offsetof(struct mf_bo, offset) == 4 &&

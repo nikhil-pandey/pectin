@@ -12,6 +12,19 @@ use pectin_graphics_layout::transfer::Surface;
 use std::boxed::Box;
 use std::vec::Vec;
 
+/// # Safety
+/// Supply an exclusive offline job and keep the surface's backing buffer
+/// live through submission and completion of the scripted queue.
+pub unsafe fn set_offline_target(job: *mut c_void, target: Target, bounds: [i32; 4]) {
+    let job = job.cast::<Job>();
+    // SAFETY: The fixture has initialized one color attachment. It configures
+    // only the output fields consulted by the queue and damage reporting.
+    unsafe {
+        (*job).rt[0] = target;
+        (*job).store_bounds = bounds.into();
+    }
+}
+
 /// The clip workload inspects the published render pipeline before release.
 pub struct FragmentProgram {
     pub pipeline: *const c_void,

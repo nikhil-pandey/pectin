@@ -1,5 +1,6 @@
 //! WindowServer geometry lookup and the actual V3D render lists.
 use super::{Buffer, Draw, c_void, ptr, v3d};
+use crate::compiler_ffi::free;
 use crate::pass_ffi::mip_cache::Pass;
 use crate::resources::partial_clip;
 use core::ffi::c_int;
@@ -22,18 +23,11 @@ struct Pipeline {
 const _: () = assert!(size_of::<Pipeline>() == 56);
 
 // SAFETY: The adapter exposes the native pipeline mutex and acquisition
-// path, an empty mirror lookup, and the pass's original C bounds entry.
+// path used for the pipeline admission checks.
 unsafe extern "C" {
     fn pectin_mip_pipeline() -> Pipeline;
     fn pectin_mip_release_pipeline(pipeline: Ptr);
     fn mfrp_can_join(pipeline: Ptr) -> c_int;
-    fn pectin_mip_unmapped(context: Ptr, handle: u32, va: u32, size: *mut usize) -> *const c_void;
-    fn mfrp_ws_bound_draws(
-        pass: Ptr,
-        lookup: unsafe extern "C" fn(Ptr, u32, u32, *mut usize) -> *const c_void,
-        context: Ptr,
-    );
-    fn free(pass: Ptr);
 }
 
 pub(in crate::pass_ffi) fn joining() {
@@ -162,9 +156,9 @@ pub(in crate::pass_ffi) fn separated_triangles(device: &v3d::OfflineDevice) {
             _ => {}
         }
         // SAFETY: Uploads are immutable and live through lookup and encoding.
-        // The mirror callback never accesses its context.
+        // The fixture supplies no uploaded mirror for missing mappings.
         let (emitted, grid, bounds) = unsafe {
-            mfrp_ws_bound_draws(pass.raw, pectin_mip_unmapped, ptr::null_mut());
+            super::bound_draws(pass.raw.cast(), |_, _, _| ptr::null());
             device.finish_coverage(pass.job).unwrap()
         };
         match mode {

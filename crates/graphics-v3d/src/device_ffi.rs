@@ -441,12 +441,28 @@ pub fn record_shadow_tfu(ns: u64) {
 }
 
 /// # Safety
-/// Keep the current job alive and its draw count stable under the
-/// compiler lock, including on a failed final submission.
+/// Keep the current job and its draw count stable under the compiler
+/// lock or with exclusive encoder ownership before submission.
 #[cfg(not(test))]
 pub unsafe fn job_draw_count(job: *const c_void) -> u32 {
     // SAFETY: The count is initialized before any draw can be recorded.
     unsafe { (*job.cast::<Job>()).draw_count }
+}
+
+/// # Safety
+/// Retain the unsubmitted job with a stable bounding-box mode.
+#[cfg(not(test))]
+pub unsafe fn job_bbox_only(job: *const c_void) -> bool {
+    // SAFETY: The encoder configures the mode before recording any draw.
+    unsafe { (*job.cast::<Job>()).render_bbox_only }
+}
+
+/// # Safety
+/// Lend the job's coverage state exclusively before submission.
+#[cfg(not(test))]
+pub unsafe fn set_job_tile_cover(job: *mut c_void, enabled: bool) {
+    // SAFETY: Only this encoder can publish or discard precise coverage.
+    unsafe { (*job.cast::<Job>()).tile_cover = enabled };
 }
 
 /// # Safety
@@ -488,7 +504,8 @@ pub unsafe fn job_aspects(
 }
 
 /// # Safety
-/// Supply a live locked job after all coverage updates have completed.
+/// Supply a completed coverage update and retain exclusive encoder
+/// ownership of the job or hold the compiler lock.
 #[cfg(not(test))]
 pub unsafe fn job_bounds(job: *const c_void) -> [u32; 4] {
     let job = job.cast::<Job>();

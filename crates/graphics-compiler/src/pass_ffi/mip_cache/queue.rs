@@ -1,6 +1,6 @@
 //! Real render submission and retirement. Only the six IOKit queue
 //! operations are scripted, using the compiler's actual in-flight count.
-use super::{Fixture, Pass, Ptr, RGBA8_UNORM, Surface, Texture, mip, pending::Output};
+use super::{Fixture, Pass, RGBA8_UNORM, Texture, mip, pending::Output};
 use crate::pass_ffi::{
     Buffer,
     pending::{
@@ -13,20 +13,9 @@ use core::cell::Cell;
 use core::ptr;
 use core::sync::atomic::Ordering::SeqCst;
 use pectin_graphics_layout::image::format::BGRA8_UNORM;
-use pectin_graphics_layout::transfer::{Buffer as Bo, raster_surface};
+use pectin_graphics_layout::transfer::{Buffer as Bo, RenderTarget, raster_surface};
 
-#[repr(C)]
-struct Bounds([i32; 4]);
-
-const _: () = {
-    assert!(size_of::<Ticket>() == 12 && align_of::<Ticket>() == 4);
-    assert!(size_of::<Bounds>() == 16 && align_of::<Bounds>() == 4);
-};
-
-// SAFETY: The fixture adapter installs a checked surface and store region.
-unsafe extern "C" {
-    fn pectin_mip_target(pass: Ptr, surface: Surface, bounds: Bounds);
-}
+const _: () = assert!(size_of::<Ticket>() == 12 && align_of::<Ticket>() == 4);
 
 impl Ticket {
     fn count(&self) -> u32 {
@@ -89,7 +78,14 @@ impl Pass {
         // SAFETY: The pass owns this BO and has one color slot. The output
         // is static and the calling scope retains its ticket through finish.
         unsafe {
-            pectin_mip_target(pass.raw, surface, Bounds([3, 4, 31, 17]));
+            let target = RenderTarget {
+                surf: surface,
+                load: 1, // MF_LOAD_LOAD
+                store: true,
+                ..RenderTarget::default()
+            };
+            (*pass.raw.cast::<super::Record>()).rts[0] = target;
+            pectin_graphics_v3d::compiler::set_offline_target(pass.job, target, [3, 4, 31, 17]);
             pending::track_output(pass.raw, Output::scripted(sid, handle));
             tickets::enqueue(pass.raw, ticket);
         }

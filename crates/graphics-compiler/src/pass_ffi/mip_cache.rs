@@ -7,6 +7,7 @@ mod queue;
 mod transfers;
 
 use super::{bounds, pending, record::Record, wrappers::Wrappers};
+use crate::compiler_ffi::startup;
 use crate::pass::Texture;
 use crate::shadow_ffi::{acquisition, storage::Cache};
 use core::ffi::{c_int, c_void};
@@ -18,7 +19,6 @@ pub(super) use queue::mark;
 
 type Ptr = *mut c_void;
 
-#[repr(C)]
 struct Globals {
     client: Ptr,
     used: *mut Ptr,
@@ -34,15 +34,6 @@ pub(super) struct Pass {
     pub(super) draws: Ptr,
     receipt: *mut u64,
     post: *mut bool,
-}
-
-const _: () = assert!(size_of::<Globals>() == 40);
-
-// SAFETY: compiler_abi.c checks these views against the actual private
-// records and lends stationary storage for the duration of the workload.
-unsafe extern "C" {
-    fn pectin_fixture_device() -> Ptr;
-    fn pectin_mip_ready() -> Globals;
 }
 
 struct Fixture<'a> {
@@ -128,10 +119,22 @@ impl Pass {
 // SAFETY: This link has a single native entry point and its own global device.
 #[unsafe(export_name = "main")]
 extern "C" fn run() -> c_int {
+    let state = startup::state();
     // SAFETY: The process owns unused device storage through the final drop.
-    let device = unsafe { OfflineDevice::open(pectin_fixture_device()) }.expect("offline device");
-    // SAFETY: The initialized device may now be used by the compiler.
-    let globals = unsafe { pectin_mip_ready() };
+    let device = unsafe { OfflineDevice::open(state.device) }.expect("offline device");
+    // SAFETY: The sole fixture thread initializes the compiler's actual
+    // process-wide client slots before any submission or worker activity.
+    let (queued, pending) = unsafe {
+        *state.ready = true;
+        mip::client_slots(state.iokit)
+    };
+    let globals = Globals {
+        client: state.iokit,
+        used: state.client,
+        queued,
+        pending,
+        ops: state.pending,
+    };
     mip::install(globals.client, &pending::tickets::COUNT);
     let fixture = Fixture {
         device: &device,

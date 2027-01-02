@@ -117,7 +117,8 @@ const _: () = {
 
 impl Record {
     /// # Safety
-    /// The compiler lock must retain this recording and its current job.
+    /// Retain the recording and its current job under the compiler lock
+    /// or with exclusive encoder ownership before publication.
     pub(super) unsafe fn shape(pass: *const Self) -> crate::resources::Job {
         // SAFETY: Read only the immutable attachment counts and the current
         // job number. A compositor receipt may be published concurrently.

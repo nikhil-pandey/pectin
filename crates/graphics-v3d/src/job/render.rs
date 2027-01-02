@@ -133,13 +133,18 @@ const _: () = {
     assert!(offset_of!(Job, color) == 704 && offset_of!(Job, copy) == 792);
     assert!(offset_of!(Job, zs) == 840 && offset_of!(Job, has_zs) == 936);
     assert!(offset_of!(Job, load) == 952 && offset_of!(Job, width) == 972);
+    assert!(offset_of!(Job, store_bounds) == 0 && offset_of!(Job, draw_count) == 996);
+    assert!(offset_of!(Job, render_bbox_only) == 1002 && offset_of!(Job, tile_cover) == 1048);
     assert!(offset_of!(Job, failed) == 1000 && offset_of!(Job, perf_sync_bytes) == 1008);
     assert!(offset_of!(Job, bb_x0) == 1032 && offset_of!(Job, cover_touch) == 1056);
     assert!(offset_of!(Job, general) == 1120 && offset_of!(Job, rt) == 1128);
     assert!(offset_of!(Job, counting) == 2152 && offset_of!(Job, layers) == 2156);
 };
 
-#[cfg(native_device_test)]
+#[cfg(any(
+    native_device_test,
+    all(feature = "compiler-test", feature = "hosted", not(test))
+))]
 impl From<[i32; 4]> for Rect {
     fn from([x0, y0, x1, y1]: [i32; 4]) -> Self {
         Self { x0, y0, x1, y1 }

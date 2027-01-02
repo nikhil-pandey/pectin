@@ -38,9 +38,10 @@ pub mod compiler {
     pub use crate::compute_ffi::{Dispatch as ComputeDispatch, run_slice};
     pub use crate::device_ffi::record_compute;
     pub use crate::device_ffi::{
-        append_trace, job_aspects, job_bounds, job_buffer_count, job_draw_count, job_first_target,
-        job_store_bounds, job_tiles, now_ns, record_render_pass, record_setup, record_shadow_hit,
-        record_shadow_miss, record_shadow_tfu, record_sync, tracing,
+        append_trace, job_aspects, job_bbox_only, job_bounds, job_buffer_count, job_draw_count,
+        job_first_target, job_store_bounds, job_tiles, now_ns, record_render_pass, record_setup,
+        record_shadow_hit, record_shadow_miss, record_shadow_tfu, record_sync, set_job_tile_cover,
+        tracing,
     };
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::iokit::compiler::mip;
@@ -58,7 +59,7 @@ pub mod compiler {
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::offline_ffi::compiler::{
         FragmentProgram, OfflineDevice, clear_compute_submissions, draw_packets, finish_tile_lists,
-        offline_backend, submitted_buffers,
+        offline_backend, set_offline_target, submitted_buffers,
     };
     #[cfg(native_mfcs_test)]
     pub use crate::offline_ffi::mfcs;
