@@ -817,22 +817,12 @@ _Static_assert(sizeof(struct pectin_variant_ops) == 128 && _Alignof(struct pecti
                offsetof(struct pectin_variant_ops, open) == 120, "pectin_variant_ops");
 
 uint32_t pectin_pipeline_unsampled(const struct pectin_variant_ops *, struct mfrp_pipeline *, bool fragment, void *job);
-#ifdef PECTIN_COMPILER_COMPARISON
-bool pectin_pipeline_ensure(const struct pectin_variant_ops *, struct mfrp_pipeline *, char *, size_t, void *job);
-#endif
 _Noreturn void pectin_pipeline_worker(const struct pectin_variant_ops *, const struct pectin_lifetime_ops *,
                                       void *job, uint32_t *idle, void (*wait)(void));
 int pectin_pipeline_ready(const struct pectin_variant_lookup *, struct mfrp_pipeline *,
                           const struct mfrp_draw_state *, char *, size_t);
 #ifdef PECTIN_COMPILER_COMPARISON
 void pectin_test_attributes(const struct pectin_attribute_ops *, void *job, bool stencil, uint32_t step);
-struct rp_variant *pectin_test_variant(const struct pectin_variant_ops *, struct mfrp_pipeline *, const struct rp_key *,
-                                        char *, size_t, void *job);
-bool pectin_test_prediction(const struct pectin_variant_ops *, struct mfrp_pipeline *, struct rp_key *);
-struct rp_variant *pectin_test_values(const struct pectin_variant_ops *, struct mfrp_pipeline *,
-                                       const struct mfrp_draw_state *, const struct rp_key *);
-bool pectin_render_values_key(struct rp_key *key, const struct rp_field fields[RP_MAX_FIELDS],
-                              uint32_t count, const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS]);
 #endif
 
 /* Individual vertex and blend queries for the render comparison. */

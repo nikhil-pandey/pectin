@@ -3,8 +3,7 @@
 
 use super::{
     Buffer, Descriptor, Fixture, Pass, diagnostic, mfrp_pass_begin, mfrp_pass_end,
-    mfrp_pipeline_create, mfrp_pipeline_destroy, pthread_mutex_lock, pthread_mutex_unlock,
-    rp_get_variant,
+    mfrp_pipeline_create, mfrp_pipeline_destroy, pthread_mutex_lock, pthread_mutex_unlock, variant,
 };
 use crate::pass_ffi::{FixtureInput, fixture_draw};
 use crate::render::stage::VariantKey;
@@ -87,7 +86,7 @@ impl Pipeline {
         // SAFETY: The pipeline retains the compiled entry and both stages
         // through the check. No deferred translation can mutate the result.
         let matches = unsafe {
-            let variant = rp_get_variant(pipeline, key, error.as_mut_ptr(), error.len());
+            let variant = variant(pipeline, key, error);
             !variant.is_null()
                 && check(
                     pectin_fixture_vertex(pipeline),

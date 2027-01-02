@@ -9,6 +9,9 @@ use crate::texture::{INLINE, Key, SLOTS, Sampler, tmu::Unit};
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 
+#[cfg(native_config_test)]
+pub(crate) mod config;
+
 #[repr(C)]
 pub(super) struct Stage {
     pub(super) buffers: Buffers,

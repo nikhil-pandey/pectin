@@ -9,6 +9,8 @@ mod bounds;
 mod comparison;
 mod counters;
 mod draw;
+#[cfg(native_config_test)]
+pub(crate) use draw::state::config::ConfigState;
 #[cfg(native_pipeline_test)]
 pub(crate) use draw::state::{FixtureInput, fixture_draw};
 mod finish;

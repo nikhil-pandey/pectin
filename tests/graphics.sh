@@ -21,7 +21,7 @@ metal_headers=(
         //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison //crates/graphics-air:lower_test \
         //crates/graphics-air:math_test //crates/graphics-air:module_test //crates/graphics-air:stitch_checker \
         //crates/graphics-air:unordered_test //crates/graphics-air:unroll_nir_test \
-        //crates/graphics-compiler:comparison //crates/graphics-compiler:open_passes \
+        //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
         //crates/graphics-compiler:texture_access \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
@@ -161,6 +161,7 @@ link_pipeline_fixture() {
 }
 link_pipeline_fixture pipeline_test
 link_pipeline_fixture pipeline_comparison -DPECTIN_COMPILER_COMPARISON
+link_pipeline_fixture config_test -DPECTIN_COMPILER_COMPARISON -DPECTIN_CONFIG_TEST -DRP_LARGE_FUNCTION=0
 rm -rf config-cache prepared-cache
 reflection_modules=()
 for name in clip config bits grid partial_groups argument_buffer targets address_space read opencl; do
@@ -176,6 +177,10 @@ for name in clip config bits grid partial_groups argument_buffer targets address
     fi
     if [[ $name == argument_buffer || $name == clip ]]; then
         ./pipeline_comparison "$name"
+        continue
+    fi
+    if [[ $name == config ]]; then
+        ./config_test "$name"
         continue
     fi
     # This host-only executable links the local LLVM archives.

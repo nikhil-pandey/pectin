@@ -142,9 +142,6 @@ void mf_device_finish(struct mf_device *dev);
  * memory, so the same shader is compiled once rather than in every process.
  * Programs are only reused for the same input, compiler build and GPU. */
 bool mf_device_set_shader_cache_dir(struct mf_device *dev, const char *dir);
-/* Compiler comparison entry points. Production uses the Rust cache API. */
-void *mf_air_cache_read(struct mf_device *dev, const uint8_t digest[32], size_t *n);
-void mf_air_cache_write(struct mf_device *dev, const uint8_t digest[32], const void *data, size_t n);
 
 struct mf_bo *mf_bo_create(struct mf_device *dev, uint32_t size, const char *name);
 void mf_bo_destroy(struct mf_device *dev, struct mf_bo *bo);

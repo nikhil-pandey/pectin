@@ -123,6 +123,12 @@ PIPELINE_SRCS = [
     "src/pipeline_test/targets.rs",
 ]
 
+PIPELINE_COMPARISON_SRCS = PIPELINE_SRCS + [
+    "src/pipeline_test/argument_buffer.rs",
+    "src/pipeline_test/clip.rs",
+    "src/render_ffi/variants/fixture.rs",
+]
+
 # Individual cache, dispatch and pass decisions and synthetic geometry callbacks.
 [
     rust_static_library(
@@ -155,10 +161,13 @@ PIPELINE_SRCS = [
     for name, sources, flags in [
         ("comparison", [], []),
         ("open_passes", ["src/pass_ffi/open_passes.rs"], ["--cfg=native_open_passes"]),
-        ("pipeline_comparison", PIPELINE_SRCS + [
-            "src/pipeline_test/argument_buffer.rs",
-            "src/pipeline_test/clip.rs",
-        ], ["--cfg=native_pipeline_test"]),
+        ("pipeline_comparison", PIPELINE_COMPARISON_SRCS, ["--cfg=native_pipeline_test"]),
+        ("config_test", PIPELINE_COMPARISON_SRCS + [
+            "src/pass_ffi/draw/state/config.rs",
+            "src/pipeline_test/config.rs",
+            "src/pipeline_test/config/priority.rs",
+            "src/render_ffi/variants/fixture/config.rs",
+        ], ["--cfg=native_pipeline_test", "--cfg=native_config_test"]),
     ]
 ]
 
@@ -192,12 +201,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":graphics-compiler", ":comparison", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":texture_access"],
+    targets = [":graphics-compiler", ":comparison", ":config_test", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":texture_access"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":graphics-compiler", ":comparison", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":texture_access"],
+    targets = [":graphics-compiler", ":comparison", ":config_test", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":texture_access"],
 )
 
 test_suite(

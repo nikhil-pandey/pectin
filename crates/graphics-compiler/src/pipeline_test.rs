@@ -10,6 +10,8 @@ mod address_space;
 mod argument_buffer;
 #[cfg(feature = "comparison")]
 mod clip;
+#[cfg(native_config_test)]
+mod config;
 mod grid;
 mod nir;
 mod targets;
@@ -17,6 +19,8 @@ mod targets;
 use crate::compiler_ffi::Bindings;
 use crate::pass::creation::Descriptor as Pass;
 use crate::render_ffi::Descriptor;
+#[cfg(feature = "comparison")]
+use crate::render_ffi::variants::fixture::variant;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::NonNull;
 use pectin_graphics_layout::transfer::Buffer;
@@ -33,16 +37,17 @@ unsafe extern "C" {
     fn pectin_fixture_device() -> *mut c_void;
 }
 
-// SAFETY: The comparison adapter owns the stack-resident variant compiler
-// job. Mutex references come from live native pass and pipeline storage.
+// SAFETY: Mutex references come from live native pass and pipeline storage.
 #[cfg(feature = "comparison")]
 unsafe extern "C" {
-    fn rp_get_variant(
+    fn pectin_fixture_translation(
         pipeline: *mut c_void,
-        key: &crate::render::stage::VariantKey,
-        error: *mut u8,
-        capacity: usize,
-    ) -> *mut c_void;
+        lock: &mut *mut c_void,
+        cond: &mut *mut c_void,
+        state: &mut *const c_int,
+        error: &mut *const c_char,
+    );
+    fn pthread_cond_wait(cond: *mut c_void, lock: *mut c_void) -> c_int;
     fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
     fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
 }
@@ -110,7 +115,7 @@ impl Fixture {
     fn open(name: &str) -> Option<Self> {
         let path = format!("{name}.bc");
         #[cfg(feature = "comparison")]
-        if name == "clip" {
+        if matches!(name, "clip" | "config") {
             let mut bytes = Vec::new();
             File::open(path)
                 .ok()?
@@ -155,6 +160,8 @@ extern "C" fn run() -> c_int {
         "argument_buffer" => argument_buffer::run,
         #[cfg(feature = "comparison")]
         "clip" => clip::run,
+        #[cfg(native_config_test)]
+        "config" => config::run,
         "grid" => grid::run,
         "targets" => targets::run,
         _ => return 1,

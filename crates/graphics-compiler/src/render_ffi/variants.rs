@@ -4,6 +4,8 @@
 //! stack through publication and any worker joins.
 
 mod attributes;
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
+pub(crate) mod fixture;
 mod fragment;
 mod instructions;
 mod lender;
@@ -844,23 +846,6 @@ pub(crate) unsafe fn ensure(
 }
 
 /// # Safety
-/// The configuration fixture supplies the same retained pipeline, writable
-/// error span and exclusive scratch as an ordinary draw.
-// SAFETY: Comparison-only synchronous translation entry in mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pipeline_ensure(
-    ops: &Ops,
-    pipeline: Pipeline,
-    error: *mut c_char,
-    size: usize,
-    job: Scratch,
-) -> bool {
-    // SAFETY: The fixture retains every input through translation and waits.
-    unsafe { ensure(ops, pipeline, error, size, job) }
-}
-
-/// # Safety
 /// Supply process-lifetime operation tables and the unique native scratch
 /// frame belonging to this thread. The queue lock covers the job list and
 /// idle count. Wait releases and reacquires that same lock without unwinding.
@@ -1006,95 +991,4 @@ unsafe extern "C" fn pectin_pipeline_ready(
             NoWorkers => jobs.no_workers(),
         },
     )
-}
-
-#[cfg(feature = "comparison")]
-mod comparison {
-    use super::*;
-
-    /// # Safety
-    /// Retain the translated pipeline, initialized key, output and job as for a draw.
-    // SAFETY: Only the direct clip, argument buffer and configuration fixtures use this entry.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn pectin_test_variant(
-        ops: &Ops,
-        pipeline: Pipeline,
-        key: &VariantKey,
-        error: *mut c_char,
-        size: usize,
-        job: Scratch,
-    ) -> Entry {
-        Context {
-            lookup: ops.lenders.lookup,
-            pipeline,
-            error,
-            size,
-        }
-        .request(ops, Request::Draw, key, ptr::null_mut(), job)
-    }
-
-    /// # Safety
-    /// Retain a translated pipeline and distinct output storage.
-    // SAFETY: The configuration fixture supplies the usual immutable stage metadata.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn pectin_test_prediction(
-        ops: &Ops,
-        pipeline: Pipeline,
-        output: &mut MaybeUninit<VariantKey>,
-    ) -> bool {
-        Context {
-            lookup: ops.lenders.lookup,
-            pipeline,
-            error: ptr::null_mut(),
-            size: 0,
-        }
-        .predict(ops, output)
-    }
-
-    /// # Safety
-    /// Retain the pipeline, prepared general key and selected immutable buffers.
-    // SAFETY: The configuration fixture performs a nonblocking draw specialization.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn pectin_test_values(
-        ops: &Ops,
-        pipeline: Pipeline,
-        state: State,
-        key: &VariantKey,
-    ) -> Entry {
-        Context {
-            lookup: ops.lenders.lookup,
-            pipeline,
-            error: ptr::null_mut(),
-            size: 0,
-        }
-        .values(ops, state, key)
-    }
-
-    /// # Safety
-    /// Supply the initialized fields and selected bindings required by values_key.
-    // SAFETY: Sole direct values-key probe for the configuration fixture.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn pectin_render_values_key(
-        key: &mut VariantKey,
-        fields: &Fields,
-        count: u32,
-        buffers: &[MaybeUninit<Buffer>; crate::compiler::BUFFERS],
-    ) -> bool {
-        // SAFETY: The caller owns the key and retains all selected bytes.
-        unsafe { values_key(key, fields, count, buffers) }
-    }
-
-    /// # Safety
-    /// Supply an initialized key and the declared configuration prefix.
-    // SAFETY: Sole direct configuration-key probe for the configuration fixture.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn pectin_render_config_key(
-        key: &mut VariantKey,
-        size: u8,
-        config: &[MaybeUninit<u8>; 64],
-        stencil: u8,
-    ) {
-        // SAFETY: The prefix stays immutable while the separate key is updated.
-        unsafe { config_key(key, size, config, stencil) };
-    }
 }

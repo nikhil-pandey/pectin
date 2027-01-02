@@ -32,6 +32,7 @@ enum Kind {
     StoreDeref,
     StoreGlobal,
     GlobalAtomic,
+    StoreOutput,
 }
 
 const _: () = {
@@ -90,10 +91,69 @@ impl Iterator for Cursor {
             4 => Kind::StoreDeref,
             5 => Kind::StoreGlobal,
             6 => Kind::GlobalAtomic,
+            7 => Kind::StoreOutput,
             _ => unreachable!("unknown intrinsic tag"),
         };
         Some((kind, instruction))
     }
+}
+
+#[cfg(native_config_test)]
+pub(super) struct Rest {
+    pub config: u32,
+    pub values: u32,
+    pub loads: u32,
+    pub red: f32,
+}
+
+/// # Safety
+/// Take ownership of a completed private fragment and its allocation tree.
+#[cfg(native_config_test)]
+pub(super) unsafe fn inspect_fragment(shader: Ptr, values: bool) -> Rest {
+    // SAFETY: The adapter invokes Mesa validation in the same debug mode
+    // as the compiler and reads the constant load_ubo source directly.
+    unsafe extern "C" {
+        fn pectin_fixture_validate(shader: Ptr, label: *const core::ffi::c_char);
+        fn pectin_fixture_buffer_index(load: Intrinsic) -> u64;
+    }
+    let label = if values { c"values" } else { c"configuration" };
+    let mut rest = Rest {
+        config: 0,
+        values: 0,
+        loads: 0,
+        red: -1.0,
+    };
+    // SAFETY: This shader belongs to the synchronous inspection. Store
+    // derefs take the value at source 1, output stores at source 0.
+    unsafe {
+        pectin_fixture_validate(shader, label.as_ptr());
+        for (kind, instruction) in Cursor::new(shader) {
+            match kind {
+                Kind::LoadUbo => {
+                    rest.loads += 1;
+                    if !values {
+                        let index = pectin_fixture_buffer_index(instruction);
+                        rest.config += u32::from(index == 0);
+                        rest.values += u32::from(index == 1);
+                    }
+                }
+                Kind::StoreDeref | Kind::StoreOutput => {
+                    let deref = matches!(kind, Kind::StoreDeref);
+                    if !deref && values {
+                        continue;
+                    }
+                    let scalar = pectin_fixture_resolve(instruction, u32::from(deref), 0);
+                    let mut red = -1.0;
+                    if pectin_fixture_constant(scalar, &mut red) || values {
+                        rest.red = red as f32;
+                    }
+                }
+                _ => {}
+            }
+        }
+        ralloc_free(shader);
+    }
+    rest
 }
 
 /// # Safety

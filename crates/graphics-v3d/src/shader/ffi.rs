@@ -1112,6 +1112,15 @@ const _: () = {
 };
 
 impl AirCache {
+    /// Borrow the device and digest retained by an offline compiler fixture.
+    #[cfg(feature = "compiler-test")]
+    pub fn fixture(device: *mut c_void, digest: &[u8; 32]) -> Self {
+        Self {
+            device: device.cast(),
+            digest,
+        }
+    }
+
     /// # Safety
     /// Keep the device live and the initialized 32-byte digest immutable.
     unsafe fn lookup(&self) -> Option<sys::Bytes> {
@@ -1149,50 +1158,4 @@ impl AirCache {
             }
         }
     }
-}
-
-/// # Safety
-/// Lend a live device, a readable 32-byte digest and a disjoint writable
-/// size_t. The returned allocation transfers to the caller for free().
-// SAFETY: Unique mfv3d.h AIR cache read.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_cache_read(
-    dev: *mut Device,
-    key: *const Digest,
-    size: *mut usize,
-) -> Ptr {
-    // SAFETY: Inputs are borrowed only during this call, and the returned
-    // Bytes releases its malloc allocation into the caller's ownership.
-    unsafe {
-        let cache = AirCache {
-            device: dev,
-            digest: key,
-        };
-        let Some(bytes) = cache.lookup() else {
-            return null_mut();
-        };
-        size.write(bytes.len());
-        bytes.into_raw().cast()
-    }
-}
-
-/// # Safety
-/// Lend a live device, readable digest and n initialized input bytes for the
-/// duration of this call. Queued writes copy their inputs.
-// SAFETY: Unique mfv3d.h AIR cache write.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_cache_write(
-    dev: *mut Device,
-    key: *const Digest,
-    data: *const u8,
-    n: usize,
-) {
-    let cache = AirCache {
-        device: dev,
-        digest: key,
-    };
-    // SAFETY: The caller lends the live cache key and complete byte range.
-    unsafe { cache.write(data, n) }
 }

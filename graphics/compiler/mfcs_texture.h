@@ -80,12 +80,6 @@ _Static_assert(sizeof(struct pectin_key_stage) == 48 && _Alignof(struct pectin_k
                offsetof(struct pectin_key_stage, inline_bits) == 24 && offsetof(struct pectin_key_stage, textures) == 32 &&
                offsetof(struct pectin_key_stage, samplers) == 40, "render variant stage");
 
-#ifdef PECTIN_COMPILER_COMPARISON
-struct rp_key;
-/* Only the first min(size, MFRP_MAX_CONFIG) bytes must be initialized. */
-void pectin_render_config_key(struct rp_key *key, uint8_t size, const uint8_t config[MFRP_MAX_CONFIG], uint8_t stencil);
-#endif
-
 struct pectin_cs_usage;
 struct pectin_cs_key_status {
    uint8_t status, slot, expected, level;

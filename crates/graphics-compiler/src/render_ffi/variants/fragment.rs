@@ -197,7 +197,7 @@ impl Ops {
     /// # Safety
     /// Retain the immutable key, published pipeline and device while the
     /// synchronous passes mutate the exclusive fragment stage and digest.
-    unsafe fn specialize(
+    pub(super) unsafe fn specialize(
         &self,
         context: Scratch,
         key: &VariantKey,
@@ -255,22 +255,4 @@ impl Ops {
             unsafe { (self.apply)(context, step) }
         });
     }
-}
-
-/// # Safety
-/// The configuration fixture lends a private stage with the same lifetime
-/// and initialized key as the compiler's fragment job.
-// SAFETY: Unique comparison entry used by rp_fragment_shader in mfcs.c.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_specialize_fragment(
-    ops: &Ops,
-    context: Scratch,
-    key: &VariantKey,
-    cacheable: bool,
-    fields: &Fields,
-    count: u32,
-) {
-    // SAFETY: The fixture retains the pipeline and job until this returns.
-    unsafe { ops.specialize(context, key, cacheable, fields, count) }
 }

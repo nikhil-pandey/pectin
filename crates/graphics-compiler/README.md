@@ -15,6 +15,9 @@ The [argument buffer fixture](src/pipeline_test/argument_buffer.rs) adds the com
 variant compilation. It checks the actual offline submission logs and the
 [AIR reflection tree](../graphics-air/src/reflect/argument_buffer.rs). The [clip fixture](src/pipeline_test/clip.rs)
 compiles paired vertex and fragment stages, examines visibility commands and simulates GPU counter updates.
+The [configuration fixture](src/pipeline_test/config.rs) forces deferred translation with `RP_LARGE_FUNCTION=0`
+and observes priority changes on a real detached Darwin utility thread. The compiler adapter checks the
+Mach thread info layout and the sizes of the stack frames borrowed by the native Mesa callbacks.
 
 [Device initialization](src/compiler_ffi.rs) drains old jobs and clears shadows before replacing an explicit
 backend. A borrowed IOKit connection caches the first setup result. Under the compiler lock, Rust opens the
@@ -333,9 +336,10 @@ individual reference, queue and rendering decisions and synthetic geometry for t
 fixtures use that archive for isolated cache operations, copies, submissions, splits and the open-pass limit check.
 The pass and render comparisons retain the individual capacity, binding, sampler, blend, scheduling and coverage
 queries. The compute variant fixture uses the same cache request as dispatch with a private entry for its synthetic key.
-The clip and argument-buffer fixtures acquire a variant by key. The configuration fixture also probes prediction,
-configuration bytes and fragment specialization. These three use the comparison archive for those private calls.
-The other synthetic AIR modules link the production compiler.
+The clip and argument-buffer fixtures use `:pipeline_comparison` to acquire a variant by key. The separate
+`:config_test` archive also probes prediction, configuration bytes and fragment specialization. All three
+call the Rust variant selector directly with the native compiler's operation table. The grid, address-space
+and target fixtures link `:pipeline_test` with the production compiler settings.
 
 For the manual [split-pass workload](../../tests/graphics/test_mfrp_split.c), link the command decoder and
 `//crates/graphics-compiler:comparison` (`libpectin_graphics_comparison.a`). The fixture defines

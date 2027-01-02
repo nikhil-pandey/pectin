@@ -423,7 +423,7 @@ pub(crate) trait Formats {
 const TEX_2D: u8 = 0;
 
 impl Texture {
-    // rp_predict_key supplies a zeroed 2D binding. A single row also
+    // Key prediction supplies a zeroed 2D binding. A single row also
     // passes the OpenCL 1D exception in Texture::key.
     pub(crate) fn predict(&mut self) {
         self.handle = 1;

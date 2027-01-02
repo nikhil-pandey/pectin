@@ -4,13 +4,14 @@
 use super::{
     Descriptor, Fixture, Pass, diagnostic, mfcs_dispatch, mfcs_pipeline_create,
     mfcs_pipeline_destroy, mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create,
-    mfrp_pipeline_destroy, nir, pthread_mutex_lock, pthread_mutex_unlock, rp_get_variant,
+    mfrp_pipeline_destroy, nir, pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock,
+    pthread_mutex_unlock, variant,
 };
 use crate::compiler_ffi::{Argument, Bindings};
 use crate::pass_ffi::{Buffer, FixtureInput, fixture_draw};
 use crate::render::stage::VariantKey;
 use crate::schedule::Translation;
-use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ffi::{CStr, c_int, c_void};
 use core::ptr::{self, NonNull};
 use pectin_graphics_air::compiler::{Info, check_argument_buffer};
 use pectin_graphics_v3d::compiler::submitted_buffers;
@@ -19,8 +20,7 @@ const MAX_JOB_BOS: usize = 64;
 type Ptr = *mut c_void;
 
 // SAFETY: The private native adapter retains both stages and lends the
-// pipeline's pthread state until destruction. rp_get_variant owns the
-// stack-resident Mesa compiler job. mfcs.h describes the resource query.
+// pipeline's pthread state until destruction. mfcs.h describes the resource query.
 unsafe extern "C" {
     fn mfrp_pipeline_arg_resource(pipeline: Ptr, stage: c_int, i: u32, out: &mut Argument)
     -> c_int;
@@ -31,14 +31,7 @@ unsafe extern "C" {
         textures: &mut u32,
         samplers: &mut u32,
     );
-    fn pectin_fixture_translation(
-        pipeline: Ptr,
-        lock: &mut Ptr,
-        cond: &mut Ptr,
-        state: &mut *const c_int,
-        error: &mut *const c_char,
-    );
-    fn pthread_cond_wait(cond: Ptr, lock: Ptr) -> c_int;
+
 }
 
 /// # Safety
@@ -262,7 +255,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         // variant. Native compilation completes before destroying the owner.
         let selected = unsafe {
             let key: VariantKey = core::mem::zeroed();
-            let variant = rp_get_variant(pipeline, &key, error.as_mut_ptr(), error.len());
+            let variant = variant(pipeline, &key, &mut error);
             mfrp_pipeline_destroy(pipeline);
             !variant.is_null()
         };

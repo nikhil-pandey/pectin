@@ -15,6 +15,9 @@
 
 #include <pthread.h>
 #include <pthread/qos.h>
+#ifdef PECTIN_CONFIG_TEST
+#include <mach/mach.h>
+#endif
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/resource.h>
@@ -1864,19 +1867,6 @@ static const struct pectin_fragment_ops rp_fragment_ops = {
    .stage = rp_fragment_stage, .storage = &rp_template_storage_ops,
 };
 
-#ifdef PECTIN_COMPILER_COMPARISON
-void pectin_specialize_fragment(const struct pectin_fragment_ops *, void *, const struct rp_key *, bool,
-                                const struct rp_field (*)[RP_MAX_FIELDS], uint32_t);
-
-static nir_shader *
-rp_fragment_shader(const struct mfrp_pipeline *p, const struct rp_key *key)
-{
-   struct rp_fragment ctx = { .p = p, .key = key };
-   pectin_specialize_fragment(&rp_fragment_ops, &ctx, key, p->cacheable, &p->field, p->nfields);
-   return ctx.stage.tmpl;
-}
-#endif
-
 static void
 rp_vertex_prepared(void *storage)
 {
@@ -2005,16 +1995,6 @@ rp_compile_stats(const void *storage)
    };
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON /* The priority fixture runs a native translation. */
-static void
-rp_translating_locked(struct mfrp_pipeline *p)
-{
-   p->xlate = RP_X_RUNNING;
-   p->runner = pthread_self();
-}
-
-#endif
-
 /* Waits until something about p changes. The runner may be a compile thread, which gives way to all other work,
  * so it gets the caller's priority for that long. A thread without a QoS class has a fixed one that no class
  * reaches: WindowServer's drawing threads. */
@@ -2063,19 +2043,6 @@ rp_wait_runner(struct mfrp_pipeline *p, const struct rp_variant *v)
    rp_wait_locked(p, v ? v->runner : p->runner);
    return p->xlate;
 }
-
-#ifdef PECTIN_COMPILER_COMPARISON
-#ifdef PECTIN_PIPELINE_TEST
-struct rp_variant *
-#else
-static inline struct rp_variant *
-#endif
-rp_get_variant(struct mfrp_pipeline *p, const struct rp_key *key, char *err, size_t err_size)
-{
-   struct rp_compile_job job;
-   return pectin_test_variant(&rp_variant_ops, p, key, err, err_size, &job);
-}
-#endif
 
 /* ---- background compiles ---------------------------------------------------- */
 
@@ -2151,15 +2118,6 @@ rp_discard_templates(struct mfrp_pipeline *p, const char *error)
    rp_creation_refused(p, error);
    rp_release_templates(p);
 }
-
-#ifdef PECTIN_COMPILER_COMPARISON /* The configuration fixture directly waits for translation. */
-static bool
-rp_ensure_translated(struct mfrp_pipeline *p, char *err, size_t err_size)
-{
-   struct rp_compile_job work;
-   return pectin_pipeline_ensure(&rp_variant_ops, p, err, err_size, &work);
-}
-#endif
 
 uint32_t
 mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
@@ -2310,14 +2268,6 @@ mfrp_can_join(struct mfrp_pipeline *p)
    return ok;
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-static inline void
-rp_config_key(const struct mfrp_draw_state *st, struct rp_key *key)
-{
-   pectin_render_config_key(key, st->fs_config_size, st->fs_config, st->stencil_step);
-}
-#endif
-
 static struct pectin_key_stage
 rp_key_stage(const struct rp_stage *stage, const struct mfrp_stage_bindings *bindings)
 {
@@ -2401,27 +2351,6 @@ static const struct pectin_variant_ops rp_variant_ops = {
    .discard = rp_discard_templates, .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
-
-#ifdef PECTIN_COMPILER_COMPARISON
-/* Which of the values that the fragment function reads are 0 or 1 in this draw. */
-static inline bool
-rp_values_key(const struct mfrp_pipeline *p, const struct mfrp_draw_state *st, struct rp_key *key)
-{
-   return pectin_render_values_key(key, p->field, p->nfields, st->fs.buffers);
-}
-
-static inline struct rp_variant *
-rp_values_variant(struct mfrp_pipeline *p, const struct mfrp_draw_state *st, const struct rp_key *key)
-{
-   return pectin_test_values(&rp_variant_ops, p, st, key);
-}
-
-static inline bool
-rp_predict_key(struct mfrp_pipeline *p, struct rp_key *key)
-{
-   return pectin_test_prediction(&rp_variant_ops, p, key);
-}
-#endif
 
 /* Whether the variant a draw with 'st' needs is compiled (1), still being or
  * waiting to be compiled (0: its compile is queued now if nobody started it),
@@ -2624,6 +2553,7 @@ pectin_fixture_next(struct shader_scan *scan, const nir_intrinsic_instr **out)
          case nir_intrinsic_store_deref: return 4;
          case nir_intrinsic_store_global_2x32: return 5;
          case nir_intrinsic_global_atomic_2x32: return 6;
+         case nir_intrinsic_store_output: return 7;
          default: break;
          }
       }
@@ -2693,6 +2623,70 @@ pectin_fixture_constant(nir_scalar scalar, double *value)
 #ifdef PECTIN_COMPILER_COMPARISON
 _Static_assert(MF_MAX_JOB_BOS == 64, "argument buffer job limit");
 _Static_assert(MF_ATTR_USHORT == 8 && MF_ATTR_UBYTE == 9 && MF_ATTR_UBYTE_SCALED == 10, "vertex formats");
+_Static_assert(sizeof(struct rp_compile_job) == 1808 && _Alignof(struct rp_compile_job) == 8,
+               "offline variant compilation frame");
+
+const struct pectin_variant_ops *
+pectin_fixture_variants(void)
+{
+   return &rp_variant_ops;
+}
+
+#ifdef PECTIN_CONFIG_TEST
+_Static_assert(RP_LARGE_FUNCTION == 0, "configuration fixture specializes every size");
+_Static_assert(sizeof(struct rp_fragment) == 1064 && _Alignof(struct rp_fragment) == 8 &&
+               sizeof(struct blob) == 32 && _Alignof(struct blob) == 8, "offline fragment storage");
+_Static_assert(offsetof(struct mfrp_draw_state, fs_config_size) == 9660 &&
+               offsetof(struct mfrp_draw_state, fs_config) == 9661 &&
+               offsetof(struct mfrp_draw_state, fs_values) == 9725, "draw configuration");
+_Static_assert(THREAD_EXTENDED_INFO == 5 && THREAD_EXTENDED_INFO_COUNT == 28 &&
+               sizeof(thread_extended_info_data_t) == 112 &&
+               offsetof(thread_extended_info_data_t, pth_curpri) == 36, "compiler priority");
+
+bool
+pectin_fixture_start(void *(*worker)(void *), void *arg)
+{
+   pthread_t thread;
+   return rp_thread_start(&thread, worker, arg, true);
+}
+
+nir_shader **
+pectin_fixture_fragment(struct rp_fragment *ctx, const struct mfrp_pipeline *p, const struct rp_key *key,
+                        const struct rp_field (**fields)[RP_MAX_FIELDS], uint32_t *count, bool *cacheable)
+{
+   *ctx = (struct rp_fragment){ .p = p, .key = key };
+   *fields = &p->field;
+   *count = p->nfields;
+   *cacheable = p->cacheable;
+   return &ctx->stage.tmpl;
+}
+
+void
+pectin_fixture_save(struct mfrp_pipeline *p, struct blob *saved, bool hide)
+{
+   *saved = p->fs.packed;
+   if (hide)
+      blob_init(&p->fs.packed);
+}
+
+void
+pectin_fixture_restore(struct mfrp_pipeline *p, const struct blob *saved)
+{
+   p->fs.packed = *saved;
+}
+
+void
+pectin_fixture_validate(nir_shader *shader, const char *label)
+{
+   nir_validate_shader(shader, label);
+}
+
+uint64_t
+pectin_fixture_buffer_index(const nir_intrinsic_instr *in)
+{
+   return nir_src_as_uint(in->src[0]);
+}
+#endif
 
 struct pectin_fixture_vertex {
    const char *name;

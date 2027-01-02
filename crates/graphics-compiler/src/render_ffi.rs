@@ -252,7 +252,7 @@ unsafe extern "C" fn pectin_fragment_shader(
     context: *mut c_void,
     apply: FragmentOp,
 ) {
-    // SAFETY: rp_fragment_shader retains its private context and immutable key.
+    // SAFETY: The render comparison retains its private context and immutable key.
     specialization::fragment(cacheable, size, key, |step| unsafe { apply(context, step) })
 }
 
@@ -318,7 +318,7 @@ pub(crate) struct Descriptor {
     pub(crate) state: PipelineState,
     vs_constants: *const Constants,
     fs_constants: *const Constants,
-    fs_config: u8,
+    pub(crate) fs_config: u8,
     topology_class: u8,
     pub(crate) defer_translation: u8,
 }
