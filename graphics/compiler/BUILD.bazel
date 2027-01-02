@@ -1,21 +1,3 @@
-load("@rules_cc//cc:cc_library.bzl", "cc_library")
-
-cc_library(
-    name = "reflect_reference",
-    testonly = True,
-    textual_hdrs = [
-        "air_metadata.h",
-        "air_reflect.c",
-        "air_reflect.h",
-    ],
-    visibility = ["//tests/graphics/reflect:__pkg__"],
-)
-
-exports_files(
-    ["air_stitch.h"],
-    visibility = ["//tests/graphics/reflect:__pkg__"],
-)
-
 exports_files(
     ["mfcs_dispatch.h"],
     visibility = [

@@ -6,10 +6,20 @@
 )]
 
 use crate::storage::{Allocation, OutOfMemory, Storage};
-use core::ffi::{CStr, c_char, c_int, c_void};
-use core::marker::PhantomData;
-use core::ptr::null_mut;
-use core::slice;
+#[cfg(any(not(test), feature = "comparison"))]
+use core::{
+    ffi::{CStr, c_char, c_int, c_void},
+    marker::PhantomData,
+    ptr::null_mut,
+    slice,
+};
+
+#[cfg(all(test, not(feature = "comparison")))]
+mod fixtures;
+#[cfg(all(test, not(feature = "comparison")))]
+pub(crate) mod scripted;
+#[cfg(all(test, not(feature = "comparison")))]
+pub(crate) use scripted::{Module, Value};
 
 #[cfg(not(test))]
 pub(crate) mod ir;
@@ -18,10 +28,12 @@ pub(crate) mod pointer;
 #[cfg(not(test))]
 pub(crate) mod translate;
 
+#[cfg(any(not(test), feature = "comparison"))]
 type Handle = *mut c_void;
 
 // SAFETY: Signatures from llvm-c/Core.h and llvm-c/BitReader.h. Each opaque
 // reference is a pointer, LLVMBool is int, and LLVMValueRef arrays are dense.
+#[cfg(any(not(test), feature = "comparison"))]
 unsafe extern "C" {
     fn LLVMContextCreate() -> Handle;
     fn LLVMContextDispose(context: Handle);
@@ -67,6 +79,7 @@ pub(super) enum ParseError {
     Memory,
 }
 
+#[cfg(any(not(test), feature = "comparison"))]
 pub(super) struct Module {
     context: Handle,
     buffer: Handle,
@@ -75,27 +88,48 @@ pub(super) struct Module {
 
 impl Module {
     pub(super) fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
+        let mut owner = Self::open(bytes, c"air").ok_or(ParseError::Memory)?;
+        if !owner.parse_bitcode() {
+            return Err(ParseError::Bitcode);
+        }
+        Ok(owner)
+    }
+}
+
+impl Drop for Module {
+    fn drop(&mut self) {
+        // Release the module before its backing buffer and context, including
+        // any partially initialized resources left by a failed parse.
+        self.dispose_module();
+        self.dispose_buffer();
+        self.dispose_context();
+    }
+}
+
+#[cfg(any(not(test), feature = "comparison"))]
+impl Module {
+    fn open(bytes: &[u8], name: &CStr) -> Option<Self> {
         // SAFETY: The context has no inputs and the buffer copies this entire
-        // initialized byte slice. Parse borrows both and writes one module.
-        unsafe {
-            let mut owner = Self {
+        // initialized byte slice under a live NUL-terminated name.
+        let owner = unsafe {
+            Self {
                 context: LLVMContextCreate(),
                 buffer: LLVMCreateMemoryBufferWithMemoryRangeCopy(
                     bytes.as_ptr().cast(),
                     bytes.len(),
-                    c"air".as_ptr(),
+                    name.as_ptr(),
                 ),
                 module: null_mut(),
-            };
-            if owner.context.is_null() || owner.buffer.is_null() {
-                return Err(ParseError::Memory);
             }
-            if LLVMParseBitcodeInContext2(owner.context, owner.buffer, &mut owner.module) != 0
-                || owner.module.is_null()
-            {
-                return Err(ParseError::Bitcode);
-            }
-            Ok(owner)
+        };
+        (!owner.context.is_null() && !owner.buffer.is_null()).then_some(owner)
+    }
+
+    fn parse_bitcode(&mut self) -> bool {
+        // SAFETY: The parser borrows both live handles and writes one module.
+        unsafe {
+            LLVMParseBitcodeInContext2(self.context, self.buffer, &mut self.module) == 0
+                && !self.module.is_null()
         }
     }
 
@@ -117,22 +151,25 @@ impl Module {
         }
         Ok(values)
     }
-}
 
-impl Drop for Module {
-    fn drop(&mut self) {
-        // SAFETY: Each non-null handle is uniquely owned, including on failed
-        // parsing. Release the module before its backing buffer and context.
-        unsafe {
-            if !self.module.is_null() {
-                LLVMDisposeModule(self.module);
-            }
-            if !self.buffer.is_null() {
-                LLVMDisposeMemoryBuffer(self.buffer);
-            }
-            if !self.context.is_null() {
-                LLVMContextDispose(self.context);
-            }
+    fn dispose_module(&mut self) {
+        if !self.module.is_null() {
+            // SAFETY: Drop owns the sole non-null module from this parse.
+            unsafe { LLVMDisposeModule(self.module) };
+        }
+    }
+
+    fn dispose_buffer(&mut self) {
+        if !self.buffer.is_null() {
+            // SAFETY: The module has been released and we own the copied buffer.
+            unsafe { LLVMDisposeMemoryBuffer(self.buffer) };
+        }
+    }
+
+    fn dispose_context(&mut self) {
+        if !self.context.is_null() {
+            // SAFETY: No module, values or buffer still depend on this context.
+            unsafe { LLVMContextDispose(self.context) };
         }
     }
 }
@@ -141,10 +178,12 @@ impl Drop for Module {
 // and struct layouts can contain more than 64 operands.
 pub(super) const MAX_OPS: usize = 64;
 
+#[cfg(any(not(test), feature = "comparison"))]
 #[repr(transparent)]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Value<'m>(Handle, PhantomData<&'m Module>);
 
+#[cfg(any(not(test), feature = "comparison"))]
 impl<'m> Value<'m> {
     pub(super) fn present(self) -> bool {
         !self.0.is_null()
@@ -162,16 +201,23 @@ impl<'m> Value<'m> {
         // SAFETY: This is a live metadata node.
         unsafe { LLVMGetMDNodeNumOperands(self.0) as usize }
     }
+}
 
+impl<'m> Value<'m> {
     pub(super) fn operands(self, storage: &Storage) -> Result<&[Self], OutOfMemory> {
         let count = self.count();
         if count == 0 {
             return Ok(&[]);
         }
         let Allocation(values) = storage.array::<Self>(count)?;
+        #[cfg(all(test, not(feature = "comparison")))]
+        self.copy_operands(values);
+        #[cfg(any(not(test), feature = "comparison"))]
         // SAFETY: This immutable node has exactly count operands. Each slot
         // has LLVMValueRef layout and receives a nullable module-owned value.
-        unsafe { LLVMGetMDNodeOperands(self.0, values.as_mut_ptr().cast()) };
+        unsafe {
+            LLVMGetMDNodeOperands(self.0, values.as_mut_ptr().cast())
+        };
         Ok(values)
     }
 
@@ -188,13 +234,32 @@ impl<'m> Value<'m> {
             return values;
         }
         if count != 0 {
+            #[cfg(all(test, not(feature = "comparison")))]
+            self.copy_operands(&mut values[..count]);
+            #[cfg(any(not(test), feature = "comparison"))]
             // SAFETY: count is the operand count of a live node and fits in
             // the stack array, which has the representation of LLVMValueRef[].
-            unsafe { LLVMGetMDNodeOperands(self.0, values.as_mut_ptr().cast()) };
+            unsafe {
+                LLVMGetMDNodeOperands(self.0, values.as_mut_ptr().cast())
+            };
         }
         &values[..count]
     }
 
+    pub(super) fn int(self, default: i64) -> i64 {
+        self.integer().unwrap_or(default)
+    }
+
+    pub(super) fn function_name(mut self) -> Option<&'m [u8]> {
+        while let Some(operand) = self.expression_operand() {
+            self = operand;
+        }
+        self.function()
+    }
+}
+
+#[cfg(any(not(test), feature = "comparison"))]
+impl<'m> Value<'m> {
     fn metadata_string(self) -> Option<(*const u8, u32)> {
         // SAFETY: The type inquiry accepts any live value. Only a verified
         // MDString reaches the data accessor.
@@ -226,10 +291,6 @@ impl<'m> Value<'m> {
         Some(unsafe { CStr::from_ptr(data.cast()) })
     }
 
-    pub(super) fn int(self, default: i64) -> i64 {
-        self.integer().unwrap_or(default)
-    }
-
     fn integer_word(self) -> Option<Handle> {
         // SAFETY: The class inquiry accepts any live value.
         if !self.present() || unsafe { LLVMIsAConstantInt(self.0) }.is_null() {
@@ -238,7 +299,6 @@ impl<'m> Value<'m> {
         // SAFETY: Both LLVM accessors require a representable value.
         // Truncating a wide ConstantInt to i64 in the same context yields
         // another ConstantInt with the low word used by release builds.
-        #[cfg(any(not(test), feature = "comparison"))]
         unsafe {
             let ty = LLVMTypeOf(self.0);
             if LLVMGetIntTypeWidth(ty) > 64 {
@@ -264,19 +324,21 @@ impl<'m> Value<'m> {
         Some(unsafe { LLVMConstIntGetZExtValue(word) })
     }
 
-    pub(super) fn function_name(self) -> Option<&'m [u8]> {
-        let mut value = self.0;
-        // SAFETY: Constant expressions have an operand zero. Each step
-        // yields another module-owned value.
-        unsafe {
-            while !value.is_null() && !LLVMIsAConstantExpr(value).is_null() {
-                value = LLVMGetOperand(value, 0);
-            }
-            if value.is_null() || LLVMIsAFunction(value).is_null() {
-                return None;
-            }
+    fn expression_operand(self) -> Option<Self> {
+        // SAFETY: The class inquiry accepts any live value.
+        if !self.present() || unsafe { LLVMIsAConstantExpr(self.0) }.is_null() {
+            return None;
         }
-        Self(value, PhantomData).name()
+        // SAFETY: A constant expression has a module-owned operand zero.
+        Some(Self(unsafe { LLVMGetOperand(self.0, 0) }, PhantomData))
+    }
+
+    fn function(self) -> Option<&'m [u8]> {
+        // SAFETY: The class inquiry accepts any live value.
+        if !self.present() || unsafe { LLVMIsAFunction(self.0) }.is_null() {
+            return None;
+        }
+        self.name()
     }
 
     pub(crate) fn name(self) -> Option<&'m [u8]> {

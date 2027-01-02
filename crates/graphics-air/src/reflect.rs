@@ -1,6 +1,13 @@
 //! Metal resource bindings and vertex attributes from AIR function metadata.
 //! See graphics/compiler/air_reflect.h for the tree Metal consumes.
 mod ffi;
+#[cfg(any(
+    all(test, not(feature = "comparison")),
+    all(not(test), feature = "comparison")
+))]
+mod reference;
+#[cfg(all(test, not(feature = "comparison")))]
+pub(crate) use reference::compare;
 #[cfg(feature = "hosted")]
 mod metal;
 #[cfg(feature = "hosted")]
@@ -79,7 +86,7 @@ struct Reflection {
     attributes: u32,
 }
 
-// These offsets are also checked against the C declarations by reflect_parity.
+// The native declarations in air_reflect.h check these same offsets.
 const _: () = {
     assert!(size_of::<Type>() == 80 && align_of::<Type>() == 8);
     assert!(offset_of!(Type, element) == 16);
@@ -398,7 +405,7 @@ fn reflect(bytes: &[u8], function: Option<&[u8]>, storage: &Storage) -> Result<R
             let Some(name) = value.function_name() else {
                 continue;
             };
-            // As in air_reflect.c a stage with one function needs no name match.
+            // As in air_reflect.c at 938813d3, a stage with one function needs no name match.
             if functions.len() > 1 && function.is_some_and(|wanted| wanted != name) {
                 continue;
             }

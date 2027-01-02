@@ -75,9 +75,14 @@ The [argument buffer fixture](../../tests/graphics/test_argument_buffer.c) uses 
 archive. That archive and the standalone AIR builds keep `mf_air_reflect` and `mf_air_reflection_free` for native tree inspection. The production renderer
 uses `pectin_air_metal_reflect` and calls the Rust parser and destructor directly.
 
-The [stitching workload](src/stitch/ffi/tests.rs) supplies [synthetic metadata](src/stitch/ffi/tests/metadata.rs)
-to the same [LLVM fixture](../../tests/graphics/reflect/llvm.c) as the reflection tree comparison.
-It checks [complete Metal replies](src/stitch/ffi/tests/reply.rs) against fixed lengths, offsets and fields,
+The [reflection workload](src/llvm/fixtures.rs) and [stitching workload](src/stitch/ffi/tests.rs) share a
+[scripted LLVM module](src/llvm/scripted.rs) in `:stitch_test`. The [reference reader](src/reflect/reference.rs)
+retains the field traversal, type numbers, stage selection, depth limit and diagnostics of `air_reflect.c` at
+`938813d3`. It shares the borrowed LLVM handles and allocation primitives with the production reader. The
+[assembled module fixture](../../tests/graphics/reflect/fixtures.c) also compares every function through real
+LLVM. The comparison follows all members, elements and names while ignoring owner addresses and padding.
+
+The stitching workload checks [complete Metal replies](src/stitch/ffi/tests/reply.rs) against fixed lengths, offsets and fields,
 including the 64-member structure and final padding. The function-constant cases verify the records and
 diagnostics left after a failed lookup, including earlier writes and untouched bytes.
 

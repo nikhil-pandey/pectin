@@ -4,16 +4,14 @@
 
 #[path = "inspection.rs"]
 mod inspection;
-#[path = "tests/metadata.rs"]
-mod metadata;
 #[path = "tests/reply.rs"]
 mod reply;
 
 use super::{RawConstant, constants, free, resolve, stitch};
+use crate::llvm::scripted::{Id, Metadata, NONE, Stages};
 use core::ffi::CStr;
 use core::ptr::null;
 use inspection::{RawDeclaration, read_declarations};
-use metadata::{Id, Metadata, NONE};
 use reply::Reply;
 
 const SCALARS: &[(&str, &CStr, u32, u32)] = &[
@@ -68,7 +66,11 @@ fn check_reply(
     capacity: usize,
     expected: Result<Reply, &str>,
 ) {
-    md.with(visible, NONE, || {
+    let stages = Stages {
+        visible,
+        ..Stages::default()
+    };
+    md.with(stages, || {
         let mut error = [0x5a_u8; 192];
         let mut output = error.as_mut_ptr().cast();
         let mut length = 1;
@@ -378,7 +380,11 @@ fn declarations(
     written: &[RawDeclaration],
     error: &str,
 ) {
-    md.with(NONE, records, || {
+    let stages = Stages {
+        constants: records,
+        ..Stages::default()
+    };
+    md.with(stages, || {
         let mut actual = [UNTOUCHED; 4];
         let mut message = [0_u8; 192];
         assert!(max <= 4);
@@ -405,7 +411,11 @@ fn resolution(
     writes: Writes,
     error: &str,
 ) {
-    md.with(NONE, records, || {
+    let stages = Stages {
+        constants: records,
+        ..Stages::default()
+    };
+    md.with(stages, || {
         let data = [1_u32, 2, 3, 4];
         let values = [
             RawConstant {

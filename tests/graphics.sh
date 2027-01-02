@@ -170,7 +170,7 @@ xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_
 ./air2nir_fc .
 
 xcrun clang $CFLAGS -UNDEBUG -I"$root" -I"$llvm_inc" -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
-    "$root/tests/graphics/reflect/reflect_parity.c" "$root/tests/graphics/reflect/fixtures.c" -o reflect_parity \
+    "$root/tests/graphics/reflect/fixtures.c" -o reflect_parity \
     "${air_comparison[@]}" "$out/lib/libpectin_mesa.a" \
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}"
 ./reflect_parity "${reflection_modules[@]}" fc_null_fragment.bc pointer_walks.bc \

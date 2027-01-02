@@ -1,4 +1,5 @@
-//! Link the reflection comparison and stitching workload without Mesa.
+//! Reflection and stitching share scripted AIR metadata without Mesa.
+//! The comparison build reads Apple captures through the real LLVM library.
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]

@@ -1,5 +1,5 @@
 //! Metal data types shared by the two AIR reflection interfaces.
-//! Values follow graphics/compiler/air_metadata.h.
+//! Values follow graphics/compiler/air_metadata.h at 938813d3.
 
 pub(super) const STRUCT: u32 = 1;
 pub(super) const ARRAY: u32 = 2;

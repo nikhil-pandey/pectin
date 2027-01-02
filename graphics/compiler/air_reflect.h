@@ -58,6 +58,31 @@ struct mf_air_reflection {
    uint32_t attributes;                 /* bit n: a vertex function reads [[attribute(n)]] */
 };
 
+/* Match the Rust records at the native boundary. */
+#ifdef __cplusplus
+#define PECTIN_AIR_ASSERT static_assert
+#define PECTIN_AIR_ALIGN alignof
+#else
+#define PECTIN_AIR_ASSERT _Static_assert
+#define PECTIN_AIR_ALIGN _Alignof
+#endif
+PECTIN_AIR_ASSERT(sizeof(struct mf_air_type) == 80 && PECTIN_AIR_ALIGN(struct mf_air_type) == 8, "mf_air_type");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_type, element) == 16, "mf_air_type.element");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_type, members) == 32, "mf_air_type.members");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_type, member_count) == 40, "mf_air_type.member_count");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_type, argument_buffer) == 72, "mf_air_type.argument_buffer");
+PECTIN_AIR_ASSERT(sizeof(struct mf_air_member) == 96 && PECTIN_AIR_ALIGN(struct mf_air_member) == 8, "mf_air_member");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_member, type) == 16, "mf_air_member.type");
+PECTIN_AIR_ASSERT(sizeof(struct mf_air_binding) == 136 && PECTIN_AIR_ALIGN(struct mf_air_binding) == 8, "mf_air_binding");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_binding, name) == 8, "mf_air_binding.name");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_binding, index) == 16, "mf_air_binding.index");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_binding, type) == 56, "mf_air_binding.type");
+PECTIN_AIR_ASSERT(sizeof(struct mf_air_reflection) == 16 && PECTIN_AIR_ALIGN(struct mf_air_reflection) == 8, "mf_air_reflection");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_reflection, count) == 8, "mf_air_reflection.count");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_reflection, attributes) == 12, "mf_air_reflection.attributes");
+#undef PECTIN_AIR_ALIGN
+#undef PECTIN_AIR_ASSERT
+
 /* NULL with a reason in err if the AIR cannot be read. mf_air_reflection_free() frees everything. */
 struct mf_air_reflection *mf_air_reflect(const void *bitcode, size_t size, const char *function,
                                          char *err, size_t err_size);

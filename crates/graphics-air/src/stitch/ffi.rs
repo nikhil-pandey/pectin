@@ -270,7 +270,7 @@ unsafe fn resolve(
 
 #[test]
 fn stitching_and_constants() {
-    // The reflection archive also sets cfg(test). Only the standalone
+    // The Apple capture checker also sets cfg(test). Only the standalone
     // Rust harness owns the scripted LLVM module used by this workload.
     #[path = "ffi/tests.rs"]
     mod tests;

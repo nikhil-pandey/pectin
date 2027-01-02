@@ -37,6 +37,22 @@ struct mf_air_fc_value {
    unsigned size;        /* bytes at 'bytes' */
    const void *bytes;
 };
+/* Match the Rust records at the native boundary. */
+#ifdef __cplusplus
+#define PECTIN_AIR_ASSERT static_assert
+#define PECTIN_AIR_ALIGN alignof
+#else
+#define PECTIN_AIR_ASSERT _Static_assert
+#define PECTIN_AIR_ALIGN _Alignof
+#endif
+PECTIN_AIR_ASSERT(sizeof(struct mf_air_fc_value) == 32 && PECTIN_AIR_ALIGN(struct mf_air_fc_value) == 8, "mf_air_fc_value");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_fc_value, index) == 8, "mf_air_fc_value.index");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_fc_value, data_type) == 12, "mf_air_fc_value.data_type");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_fc_value, size) == 16, "mf_air_fc_value.size");
+PECTIN_AIR_ASSERT(offsetof(struct mf_air_fc_value, bytes) == 24, "mf_air_fc_value.bytes");
+#undef PECTIN_AIR_ALIGN
+#undef PECTIN_AIR_ASSERT
+
 /* The values of a MTLFunctionConstantValues for the function constants a module declares, as
  * Metal specialises a function: each value goes to the index the AIR declares for its name (or
  * its index); values for constants the module does not declare are ignored; a value whose type

@@ -1,4 +1,4 @@
-// Exercise the linked driver and reference with each assembled AIR module
+// Exercise the linked Rust reader and reference with each assembled AIR module
 // and every function defined in it, including non-entry points.
 #include <llvm-c/BitReader.h>
 #include <llvm-c/Core.h>
