@@ -43,7 +43,7 @@ freeing the private allocation. The native adapter exposes Mesa fields and the o
 [Compute dispatch](src/compiler_ffi.rs) waits for conflicting render work before resolving each planned box
 through the [variant cache](src/compiler_ffi/cache.rs). A cache miss inserts the full key before lowering.
 Rust publishes the result in that same record. A repeat request reports a previous failure without retrying it.
-Rust walks the locked list using one native view of each node. It selects the texture mask, runs the cleanup
+Rust allocates and walks the locked list directly. It selects the texture mask, runs the cleanup
 passes before hoisting and reads the resulting shared size before placing threadgroup buffers. V3D takes
 the clone directly from Rust on both success and failure. Teardown saves the next node before releasing any
 compiled program and freeing the current record. Only after unlocking does it release the template and pipeline.
@@ -120,12 +120,12 @@ The [flush workload](src/sampling_nir/lower/workload/flush.rs) compares cloned s
 [independent reference](src/texture/format/reference/flush.rs) for all sixteen slice formats. It checks
 partial replacements, failure flags and diagnostics as well as the serialized store and loop instructions.
 
-[Pipeline queries](src/compiler_ffi/metadata.rs) borrow the immutable prefix of the compute pipeline. Both
-native owners check its layout through the start of the sampling override. Rust reads the published
+[Pipeline queries](src/compiler_ffi/metadata.rs) borrow the immutable prefix of the compute pipeline. Rust and
+the native adapter check the entire pipeline and variant layouts. Rust reads the published
 [AIR record](../graphics-air/src/nir/interface.rs) and usage scan directly for properties, threadgroup buffers,
 tile planning and argument bindings. A missing binding leaves the caller's output untouched. Render stages
 share the same lookup through a native projection of their AIR records. Mesa still supplies the live shader's
-static shared size and texture instructions. The sampling override and mutable variants remain outside the borrow.
+static shared size and texture instructions. Rust sets the sampling override outside this borrow before dispatch.
 
 The standalone [compute and render workload](src/mfcs_test.rs) uses `:mfcs_test`. Link its archive
 with the [compiler adapter](native/compiler_abi.c) built with `PECTIN_COMPILER_COMPARISON`, the

@@ -160,11 +160,21 @@ struct mfcs_pipeline {
    uint32_t nvariants;
 };
 
+/* Rust allocates and walks these records. Native lowering and dispatch
+ * borrow the same storage under the compiler lock. */
+_Static_assert(sizeof(struct variant) == 696 && _Alignof(struct variant) == 8 &&
+               offsetof(struct variant, us_per_wg) == 0 && offsetof(struct variant, peak_us) == 4 &&
+               offsetof(struct variant, uneven) == 8 && offsetof(struct variant, key) == 12 &&
+               offsetof(struct variant, cp) == 576 && offsetof(struct variant, units) == 640 &&
+               offsetof(struct variant, fetches) == 672 && offsetof(struct variant, nunits) == 680 &&
+               offsetof(struct variant, ok) == 684 && offsetof(struct variant, next) == 688,
+               "compute variant storage");
 /* The immutable prefix ends before the sampling override and variant list. */
 _Static_assert(_Alignof(struct mfcs_pipeline) == 8 && offsetof(struct mfcs_pipeline, tmpl) == 0 &&
                offsetof(struct mfcs_pipeline, info) == 8 && offsetof(struct mfcs_pipeline, name) == 712 &&
-               offsetof(struct mfcs_pipeline, usage) == 840 && offsetof(struct mfcs_pipeline, exact_tex_mask) == 872,
-               "compute pipeline metadata");
+               offsetof(struct mfcs_pipeline, usage) == 840 && offsetof(struct mfcs_pipeline, exact_tex_mask) == 872 &&
+               offsetof(struct mfcs_pipeline, variants) == 880 && offsetof(struct mfcs_pipeline, nvariants) == 888 &&
+               sizeof(struct mfcs_pipeline) == 896, "compute pipeline storage");
 _Static_assert(sizeof(struct mfcs_arg_resource) == 8 && _Alignof(struct mfcs_arg_resource) == 4 &&
                offsetof(struct mfcs_arg_resource, offset) == 0 && offsetof(struct mfcs_arg_resource, buffer) == 4 &&
                offsetof(struct mfcs_arg_resource, slot) == 5 && offsetof(struct mfcs_arg_resource, sampler) == 6,
@@ -383,21 +393,6 @@ mfcs_pipeline_create_raw(const void *bitcode, size_t size, const char *name,
    return pipeline_create(bitcode, size, name, constants, NULL, 0, false, err, err_size);
 }
 
-static struct pectin_cs_node
-cs_inspect_variant(struct variant *v)
-{
-   return (struct pectin_cs_node){v->next, &v->key, &v->cp, v->ok};
-}
-
-void
-mfcs_pipeline_destroy(struct mfcs_pipeline *p)
-{
-   if (!p)
-      return;
-   pthread_mutex_lock(&g_lock);
-   pectin_cs_destroy(p, p->variants, p->tmpl, &g_dev, cs_inspect_variant, compiler_unlock, ralloc_free);
-}
-
 _Static_assert(V3D_MAX_WG == 256 && MFCS_MAX_COARSEN_WG == 1024, "Rust workgroup limits");
 _Static_assert(sizeof(struct mfcs_properties) == 24 && _Alignof(struct mfcs_properties) == 8 &&
                offsetof(struct mfcs_properties, advertised) == 0 && offsetof(struct mfcs_properties, capacity) == 4 &&
@@ -408,13 +403,6 @@ uint32_t
 mfcs_pipeline_static_shared(const struct mfcs_pipeline *p)
 {
    return p ? p->tmpl->info.shared_size : 0;
-}
-
-void
-mfcs_pipeline_set_exact_sampling(struct mfcs_pipeline *p, uint32_t tex_mask)
-{
-   if (p)
-      p->exact_tex_mask = tex_mask;
 }
 
 /* ---- texture lowering (raw memory) -------------------------------------- */
@@ -1007,19 +995,8 @@ cs_compile_target(void *context, bool uneven)
    };
 }
 
-static struct pectin_cs_entry
-cs_allocate_variant(void *context)
-{
-   const struct variant_context *ctx = context;
-   struct variant *v = calloc(1, sizeof(*v));
-   if (!v)
-      return (struct pectin_cs_entry){0};
-   v->key = *ctx->key;
-   return (struct pectin_cs_entry){v, &v->next, &v->ok, &v->cp.shared_size, &v->nunits, &v->cp.cs.qpu_count};
-}
-
 static const struct pectin_cs_cache_ops cs_cache_ops = {
-   .inspect = cs_inspect_variant, .allocate = cs_allocate_variant, .describe = cs_describe_variant,
+   .describe = cs_describe_variant,
    .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis, .passes = &cs_passes,
    .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
 };

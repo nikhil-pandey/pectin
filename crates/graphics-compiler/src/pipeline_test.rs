@@ -22,7 +22,7 @@ mod shared;
 mod split;
 mod targets;
 
-use crate::compiler_ffi::{Bindings, startup::initialize_backend};
+use crate::compiler_ffi::{Bindings, destroy_pipeline, startup::initialize_backend};
 use crate::pass::creation::Descriptor as Pass;
 use crate::render_ffi::Descriptor;
 #[cfg(feature = "comparison")]
@@ -73,7 +73,6 @@ unsafe extern "C" {
         capacity: usize,
     ) -> c_int;
     fn pectin_fixture_grid() -> *const Dimensions;
-    fn mfcs_pipeline_destroy(pipeline: *mut c_void);
     fn mfrp_pipeline_create(desc: &Descriptor, error: *mut u8, capacity: usize) -> *mut c_void;
     fn mfrp_pipeline_destroy(pipeline: *mut c_void);
     fn mfrp_pass_begin(desc: &Pass, error: *mut u8, capacity: usize) -> *mut c_void;

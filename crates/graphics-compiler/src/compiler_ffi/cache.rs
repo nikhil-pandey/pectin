@@ -4,14 +4,15 @@
 #[cfg(native_variant_test)]
 pub(super) mod reference;
 
-use super::{VariantKey, free, snprintf};
+use super::{VariantKey, calloc, free, metadata::Storage, snprintf, startup};
 use crate::coarsen_ffi::instructions::Edit;
 use crate::compiler::pipeline::{self, Cache};
 use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Step, Variant};
+use crate::texture::{access::Fetches, tmu::Unit};
 use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use core::ptr;
-use pectin_graphics_v3d::compiler::{ComputeStage, now_ns, record_setup};
+use pectin_graphics_v3d::compiler::{ComputeStage, ComputeStorage, now_ns, record_setup};
 
 // SAFETY: Sole process-wide cache writer switch from mfcs.h.
 #[unsafe(no_mangle)]
@@ -20,58 +21,83 @@ extern "C" fn mfcs_write_cache_behind() {
 }
 
 type Entry = *mut c_void;
-type Inspect = unsafe extern "C" fn(Entry) -> Node;
 
 #[repr(C)]
 struct Node {
-    next: Entry,
-    key: *const VariantKey,
-    program: *mut c_void,
+    us_per_group: f32,
+    peak_us: f32,
+    uneven: bool,
+    key: VariantKey,
+    program: ComputeStorage,
+    units: [Unit; 16],
+    fetches: Fetches,
+    unit_count: u32,
     compiled: bool,
+    next: Entry,
+}
+
+impl Node {
+    fn allocate(key: &VariantKey) -> *mut Self {
+        // SAFETY: calloc supplies one aligned, zeroed node. Copy the entire
+        // immutable key before publishing it, leaving failed records uncompiled.
+        unsafe {
+            let entry = calloc(1, size_of::<Self>()).cast::<Self>();
+            if !entry.is_null() {
+                ptr::copy_nonoverlapping(key, &raw mut (*entry).key, 1);
+            }
+            entry
+        }
+    }
+}
+
+// SAFETY: Mesa ralloc.h accepts an exclusively owned NIR allocation.
+unsafe extern "C" {
+    fn ralloc_free(shader: *mut c_void);
 }
 
 /// # Safety
-/// Hold the device lock over the exclusive, acyclic list of retired variants.
-/// Inspect lends the successor and embedded program until this node is freed.
-/// No jobs reference a compiled program. Unlock releases that lock on this
-/// thread. Release the private Mesa template once before returning the
-/// pipeline's calloc allocation. Callbacks cannot unwind or reenter.
-// SAFETY: Sole implementation of pectin_cs_destroy in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_destroy(
-    pipeline: *mut c_void,
-    mut head: Entry,
-    template: *mut c_void,
-    device: *mut c_void,
-    inspect: Inspect,
-    unlock: unsafe extern "C" fn(),
-    release_shader: unsafe extern "C" fn(*mut c_void),
-) {
-    pipeline::release(
-        || {
-            if head.is_null() {
-                return None;
-            }
-            let entry = head;
-            // SAFETY: The lock pins this node through inspection and cleanup.
-            let node = unsafe { inspect(entry) };
-            head = node.next;
-            Some((entry, node.program, node.compiled))
-        },
-        |program| {
-            // SAFETY: Only successfully compiled records own a live program.
-            unsafe { pectin_graphics_v3d::compiler::release_compute_pipeline(device, program) };
-        },
-        // SAFETY: The successor was saved and the program has been retired.
-        |entry| unsafe { free(entry) },
-    );
+/// Enter unlocked with null or an exclusively retired pipeline. All jobs
+/// have finished with its compiled programs and its device is still live.
+pub(crate) unsafe fn destroy_pipeline(pipeline: *mut c_void) {
+    if pipeline.is_null() {
+        return;
+    }
+    // SAFETY: The compiler lock pins the device and the acyclic list. Save
+    // each successor before releasing the program and its calloc allocation.
+    let template = unsafe {
+        startup::locked(|state| {
+            let storage = pipeline.cast::<Storage>();
+            let mut head = (*storage).variants;
+            pipeline::release(
+                || {
+                    if head.is_null() {
+                        return None;
+                    }
+                    let node = head.cast::<Node>();
+                    head = (*node).next;
+                    Some((node, &raw mut (*node).program, (*node).compiled))
+                },
+                |program| (*program).release(state.device),
+                |node| free(node.cast()),
+            );
+            (*storage).metadata.template
+        })
+    };
     // SAFETY: The list is gone. Only this caller owns the template and
     // pipeline, so both can be released outside the lock in that order.
     unsafe {
-        unlock();
-        release_shader(template);
+        ralloc_free(template);
         free(pipeline);
     }
+}
+
+/// # Safety
+/// Supply null or the final owner of a retired pipeline, as in destroy_pipeline.
+// SAFETY: Sole Metal compute pipeline destructor declared by mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfcs_pipeline_destroy(pipeline: *mut c_void) {
+    // SAFETY: The caller transfers the pipeline after its final dispatch.
+    unsafe { destroy_pipeline(pipeline) };
 }
 
 #[repr(C)]
@@ -89,17 +115,6 @@ pub(super) struct Request {
     writes: u32,
 }
 
-#[derive(Default)]
-#[repr(C)]
-struct Allocation {
-    entry: Entry,
-    next: *mut Entry,
-    ok: *mut bool,
-    shared: *const u32,
-    units: *const u32,
-    instructions: *const u32,
-}
-
 #[repr(C)]
 struct Program {
     variant: Variant,
@@ -109,8 +124,6 @@ struct Program {
 
 #[repr(C)]
 pub(super) struct Ops {
-    inspect: Inspect,
-    allocate: unsafe extern "C" fn(*mut c_void) -> Allocation,
     describe: unsafe extern "C" fn(*mut c_void) -> Program,
     apply: unsafe extern "C" fn(*mut c_void, Step, u32),
     cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
@@ -123,9 +136,12 @@ pub(super) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Node>() == 32 && align_of::<Node>() == 8);
-    assert!(offset_of!(Node, next) == 0 && offset_of!(Node, key) == 8);
-    assert!(offset_of!(Node, program) == 16 && offset_of!(Node, compiled) == 24);
+    assert!(size_of::<Node>() == 696 && align_of::<Node>() == 8);
+    assert!(offset_of!(Node, us_per_group) == 0 && offset_of!(Node, peak_us) == 4);
+    assert!(offset_of!(Node, uneven) == 8 && offset_of!(Node, key) == 12);
+    assert!(offset_of!(Node, program) == 576 && offset_of!(Node, units) == 640);
+    assert!(offset_of!(Node, fetches) == 672 && offset_of!(Node, unit_count) == 680);
+    assert!(offset_of!(Node, compiled) == 684 && offset_of!(Node, next) == 688);
     assert!(size_of::<Request>() == 80 && align_of::<Request>() == 8);
     assert!(offset_of!(Request, context) == 0 && offset_of!(Request, current) == 8);
     assert!(offset_of!(Request, output) == 16 && offset_of!(Request, head) == 24);
@@ -133,20 +149,15 @@ const _: () = {
     assert!(offset_of!(Request, error) == 48 && offset_of!(Request, capacity) == 56);
     assert!(offset_of!(Request, failed) == 64 && offset_of!(Request, exact) == 72);
     assert!(offset_of!(Request, writes) == 76);
-    assert!(size_of::<Allocation>() == 48 && align_of::<Allocation>() == 8);
-    assert!(offset_of!(Allocation, entry) == 0 && offset_of!(Allocation, next) == 8);
-    assert!(offset_of!(Allocation, ok) == 16 && offset_of!(Allocation, shared) == 24);
-    assert!(offset_of!(Allocation, units) == 32 && offset_of!(Allocation, instructions) == 40);
     assert!(size_of::<Program>() == 56 && align_of::<Program>() == 8);
     assert!(offset_of!(Program, variant) == 0 && offset_of!(Program, shader) == 40);
     assert!(offset_of!(Program, shared) == 48);
-    assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, inspect) == 0 && offset_of!(Ops, allocate) == 8);
-    assert!(offset_of!(Ops, describe) == 16 && offset_of!(Ops, apply) == 24);
-    assert!(offset_of!(Ops, cleanup) == 32 && offset_of!(Ops, analysis) == 40);
-    assert!(offset_of!(Ops, passes) == 48 && offset_of!(Ops, target) == 56);
-    assert!(offset_of!(Ops, open) == 64 && offset_of!(Ops, lower) == 72);
-    assert!(offset_of!(Ops, log) == 80);
+    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, describe) == 0 && offset_of!(Ops, apply) == 8);
+    assert!(offset_of!(Ops, cleanup) == 16 && offset_of!(Ops, analysis) == 24);
+    assert!(offset_of!(Ops, passes) == 32 && offset_of!(Ops, target) == 40);
+    assert!(offset_of!(Ops, open) == 48 && offset_of!(Ops, lower) == 56);
+    assert!(offset_of!(Ops, log) == 64);
 };
 
 impl Request {
@@ -157,14 +168,14 @@ impl Request {
         &self,
         ops: &Ops,
         key: &VariantKey,
-        node: &Allocation,
+        node: *mut Node,
         uneven: bool,
         ok: bool,
     ) -> bool {
         let [x, y, z] = key.local;
         // SAFETY: Only this request can publish the result. A failed node
         // stays linked, so lookup can reject the same key without recompiling.
-        unsafe { *node.ok = ok };
+        unsafe { (*node).compiled = ok };
         if !ok {
             // SAFETY: Name is terminated. The caller lends a separate error
             // buffer and the logger consumes the message synchronously.
@@ -192,10 +203,11 @@ impl Request {
         // SAFETY: The locked program and count are live. All variadic counts
         // are C unsigned ints and all strings remain terminated through logging.
         unsafe {
+            let (shared, instructions) = (*node).program.counts();
             (ops.log)(
                 c"mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s".as_ptr(),
                 self.name, *self.count, x, y, z, bounded.as_ptr(), coarsened.as_ptr(),
-                u32::from(key.width), u32::from(key.height), *node.shared, *node.units, *node.instructions, loops.as_ptr(),
+                u32::from(key.width), u32::from(key.height), shared, (*node).unit_count, instructions, loops.as_ptr(),
             );
         }
         true
@@ -229,7 +241,7 @@ impl Request {
         // comparison includes all explicit reserved bytes of sampler keys.
         let bytes = unsafe { &*ptr::from_ref(key).cast::<pipeline::Key>() };
         let mut start = 0;
-        let mut node = Allocation::default();
+        let mut node = ptr::null_mut::<Node>();
         // SAFETY: The caller has locked the list for this entire request.
         let mut entry = unsafe { *self.head };
         let ok = pipeline::request(
@@ -245,12 +257,12 @@ impl Request {
                 }
                 // SAFETY: The locked node lends its successor and fully
                 // initialized key through lookup, including on a failed hit.
-                let candidate = unsafe { (ops.inspect)(entry) };
-                entry = candidate.next;
-                // SAFETY: The stored key uses the same checked byte layout
-                // as the request, and is immutable until pipeline teardown.
-                let key = unsafe { &*candidate.key.cast::<pipeline::Key>() };
-                Some((key, candidate.compiled))
+                unsafe {
+                    let candidate = entry.cast::<Node>();
+                    entry = (*candidate).next;
+                    let key = &*(&raw const (*candidate).key).cast::<pipeline::Key>();
+                    Some((key, (*candidate).compiled))
+                }
             },
             |step, serial| match step {
                 Cache::PreviousFailure => {
@@ -268,17 +280,16 @@ impl Request {
                 }
                 Cache::Insert => {
                     start = now_ns();
-                    // SAFETY: Native allocation copies the key and returns
-                    // either an unlinked node or a zero record. Publish the
-                    // cursor first and commit the new head only on success.
+                    node = Node::allocate(key);
+                    // SAFETY: Publish the cursor first and commit the new
+                    // head only on success, before any lowering can fail.
                     unsafe {
-                        node = (ops.allocate)(context);
-                        *self.current = node.entry;
-                        if node.entry.is_null() {
+                        *self.current = node.cast();
+                        if node.is_null() {
                             return false;
                         }
-                        *node.next = *self.head;
-                        *self.head = node.entry;
+                        (*node).next = *self.head;
+                        *self.head = node.cast();
                         *self.count = serial;
                     }
                     true
@@ -330,7 +341,7 @@ impl Request {
                         #[cfg(all(native_pipeline_test, feature = "comparison"))]
                         crate::pipeline_test::partial_groups::capture(&target);
                         let compiled = compile(target);
-                        self.publish(ops, key, &node, uneven, compiled)
+                        self.publish(ops, key, node, uneven, compiled)
                     }
                 }
             },

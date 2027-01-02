@@ -16,7 +16,7 @@ use super::{
 use crate::abi::{ComputeData, Device, FragmentData, GeometryData, ProgramData};
 use crate::device_ffi::{allocate_buffer, release_buffer};
 use core::ffi::{CStr, c_char, c_void};
-use core::mem::{ManuallyDrop, take};
+use core::mem::{ManuallyDrop, MaybeUninit, take};
 use core::ptr::null_mut;
 use core::slice;
 
@@ -846,11 +846,28 @@ impl ComputeStage {
     }
 }
 
-/// # Safety
-/// Return the exclusive live compute pipeline after its final GPU use.
-pub unsafe fn release_compute_pipeline(device: Ptr, pipeline: Ptr) {
-    // SAFETY: The compiler retains its device and owns the retired program.
-    unsafe { destroy_compute(device.cast(), &mut *pipeline.cast()) }
+/// An embedded mf_compute_pipeline. Failed variants also keep a cache
+/// entry, so the storage must remain valid even without a compiled shader.
+#[repr(transparent)]
+pub struct ComputeStorage(MaybeUninit<ComputePipeline>);
+
+impl ComputeStorage {
+    /// # Safety
+    /// Compilation has finished and initialized both diagnostic counters,
+    /// or the offline capture has left the zeroed output untouched.
+    pub unsafe fn counts(&self) -> (u32, u32) {
+        let program = self.0.as_ptr();
+        // SAFETY: Only these initialized scalar fields are read.
+        unsafe { ((*program).shared_size, (*program).cs.qpu_count) }
+    }
+
+    /// # Safety
+    /// Return the exclusive, successfully compiled pipeline to its live
+    /// device exactly once, after the final GPU use.
+    pub unsafe fn release(&mut self, device: Ptr) {
+        // SAFETY: A successful compilation initialized the embedded program.
+        unsafe { destroy_compute(device.cast(), self.0.assume_init_mut()) }
+    }
 }
 
 /// # Safety

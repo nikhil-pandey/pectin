@@ -6,8 +6,8 @@ mod execute;
 mod mesa;
 
 use super::{
-    Bindings, Buffer, Dimensions, File, Fixture, Read, create_buffer, diagnostic, mfcs_dispatch,
-    mfcs_pipeline_create, mfcs_pipeline_destroy, pectin_fixture_grid,
+    Bindings, Buffer, Dimensions, File, Fixture, Read, create_buffer, destroy_pipeline, diagnostic,
+    mfcs_dispatch, mfcs_pipeline_create, pectin_fixture_grid,
 };
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
@@ -305,7 +305,7 @@ impl Run {
         output.verify(kernel, grid, local, groups);
         // SAFETY: Submission has finished. Release the real pipeline first,
         // then the private shader roots in reverse capture order.
-        unsafe { mfcs_pipeline_destroy(pipeline) };
+        unsafe { destroy_pipeline(pipeline) };
         while run.shaders.pop().is_some() {}
         run
     }

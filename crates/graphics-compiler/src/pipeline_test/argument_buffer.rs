@@ -2,10 +2,10 @@
 //! at 74b0318d. Observe the actual offline jobs and deferred translation.
 
 use super::{
-    Descriptor, Fixture, Pass, diagnostic, mfcs_dispatch, mfcs_pipeline_create,
-    mfcs_pipeline_destroy, mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create,
-    mfrp_pipeline_destroy, nir, pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock,
-    pthread_mutex_unlock, variant,
+    Descriptor, Fixture, Pass, destroy_pipeline, diagnostic, mfcs_dispatch, mfcs_pipeline_create,
+    mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create, mfrp_pipeline_destroy, nir,
+    pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock,
+    variant,
 };
 use crate::compiler_ffi::{Argument, Bindings};
 use crate::pass_ffi::{Buffer, FixtureInput, fixture_draw};
@@ -149,7 +149,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
             "a dispatch with too many buffers ran"
         );
         // SAFETY: No further dispatch uses this kernel.
-        unsafe { mfcs_pipeline_destroy(kernel.as_ptr()) };
+        unsafe { destroy_pipeline(kernel.as_ptr()) };
     }
 
     let mut desc = Descriptor::target_fixture(

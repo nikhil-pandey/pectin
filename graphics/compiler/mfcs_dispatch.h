@@ -180,17 +180,6 @@ struct mfcs_pipeline *pectin_cs_create(bool ready, void *context, const struct p
 #define PECTIN_CS_KEY_BYTES 560
 struct variant;
 struct variant_key;
-struct pectin_cs_node {
-   struct variant *next;
-   const struct variant_key *key;
-   struct mf_compute_pipeline *program;
-   bool compiled;
-};
-_Static_assert(sizeof(struct pectin_cs_node) == 32 && _Alignof(struct pectin_cs_node) == 8 &&
-               offsetof(struct pectin_cs_node, next) == 0 && offsetof(struct pectin_cs_node, key) == 8 &&
-               offsetof(struct pectin_cs_node, program) == 16 && offsetof(struct pectin_cs_node, compiled) == 24,
-               "compute cache node");
-typedef struct pectin_cs_node (*pectin_cs_inspect)(struct variant *);
 /* Begin one box at a time under the lock. The cursor may only read the
  * temporary key during this request. Current is its selected list node.
  * Output is a separate exclusive slot for the resolved node or NULL. */
@@ -205,12 +194,6 @@ struct pectin_cs_request {
    size_t capacity;
    const bool *failed;
    uint32_t exact, writes;
-};
-struct pectin_cs_entry {
-   struct variant *entry;
-   struct variant **next;
-   bool *ok;
-   const uint32_t *shared, *units, *instructions;
 };
 /* Describe lends the clone and its live shared_size field. Placement reads
  * it after the flush mailbox and before rewriting shared buffer accesses. */
@@ -235,8 +218,6 @@ _Static_assert(sizeof(struct pectin_cs_target) == 40 && _Alignof(struct pectin_c
 struct pectin_cs_passes;
 struct pectin_nir_pass;
 struct pectin_cs_cache_ops {
-   pectin_cs_inspect inspect;
-   struct pectin_cs_entry (*allocate)(void *);
    struct pectin_cs_program (*describe)(void *);
    void (*apply)(void *, struct pectin_cs_step, uint32_t shared_bytes);
    bool (*cleanup)(void *, uint8_t pass);
@@ -254,25 +235,16 @@ _Static_assert(sizeof(struct pectin_cs_request) == 80 && _Alignof(struct pectin_
                offsetof(struct pectin_cs_request, error) == 48 && offsetof(struct pectin_cs_request, capacity) == 56 &&
                offsetof(struct pectin_cs_request, failed) == 64 && offsetof(struct pectin_cs_request, exact) == 72 &&
                offsetof(struct pectin_cs_request, writes) == 76, "pectin_cs_request");
-_Static_assert(sizeof(struct pectin_cs_entry) == 48 && _Alignof(struct pectin_cs_entry) == 8 &&
-               offsetof(struct pectin_cs_entry, entry) == 0 && offsetof(struct pectin_cs_entry, next) == 8 &&
-               offsetof(struct pectin_cs_entry, ok) == 16 && offsetof(struct pectin_cs_entry, shared) == 24 &&
-               offsetof(struct pectin_cs_entry, units) == 32 && offsetof(struct pectin_cs_entry, instructions) == 40,
-               "pectin_cs_entry");
 _Static_assert(sizeof(struct pectin_cs_program) == 56 && _Alignof(struct pectin_cs_program) == 8 &&
                offsetof(struct pectin_cs_program, variant) == 0 && offsetof(struct pectin_cs_program, shader) == 40 &&
                offsetof(struct pectin_cs_program, shared) == 48, "pectin_cs_program");
-_Static_assert(sizeof(struct pectin_cs_cache_ops) == 88 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
-               offsetof(struct pectin_cs_cache_ops, inspect) == 0 && offsetof(struct pectin_cs_cache_ops, allocate) == 8 &&
-               offsetof(struct pectin_cs_cache_ops, describe) == 16 && offsetof(struct pectin_cs_cache_ops, apply) == 24 &&
-               offsetof(struct pectin_cs_cache_ops, cleanup) == 32 && offsetof(struct pectin_cs_cache_ops, analysis) == 40 &&
-               offsetof(struct pectin_cs_cache_ops, passes) == 48 && offsetof(struct pectin_cs_cache_ops, target) == 56 &&
-               offsetof(struct pectin_cs_cache_ops, open) == 64 && offsetof(struct pectin_cs_cache_ops, lower) == 72 &&
-               offsetof(struct pectin_cs_cache_ops, log) == 80,
+_Static_assert(sizeof(struct pectin_cs_cache_ops) == 72 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
+               offsetof(struct pectin_cs_cache_ops, describe) == 0 && offsetof(struct pectin_cs_cache_ops, apply) == 8 &&
+               offsetof(struct pectin_cs_cache_ops, cleanup) == 16 && offsetof(struct pectin_cs_cache_ops, analysis) == 24 &&
+               offsetof(struct pectin_cs_cache_ops, passes) == 32 && offsetof(struct pectin_cs_cache_ops, target) == 40 &&
+               offsetof(struct pectin_cs_cache_ops, open) == 48 && offsetof(struct pectin_cs_cache_ops, lower) == 56 &&
+               offsetof(struct pectin_cs_cache_ops, log) == 64,
                "pectin_cs_cache_ops");
-void pectin_cs_destroy(struct mfcs_pipeline *, struct variant *head, struct nir_shader *shader, struct mf_device *,
-                       pectin_cs_inspect inspect, void (*unlock)(void), void (*release_shader)(void *));
-
 _Static_assert(sizeof(struct pectin_cs_size) == 12 && _Alignof(struct pectin_cs_size) == 4 &&
                offsetof(struct pectin_cs_size, axis) == 0, "pectin_cs_size");
 

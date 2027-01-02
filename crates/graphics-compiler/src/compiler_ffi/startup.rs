@@ -9,9 +9,9 @@ use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler as v3d;
 
 #[repr(C)]
-struct State {
+pub(super) struct State {
     lock: *mut c_void,
-    device: *mut c_void,
+    pub(super) device: *mut c_void,
     scratch: *mut *mut Buffer,
     initialized: *mut bool,
     ready: *mut bool,
@@ -42,7 +42,7 @@ unsafe extern "C" {
 /// # Safety
 /// Enter without the compiler lock. Do not unwind, reenter the lock or
 /// retain an exclusive borrow of compiler state beyond the closure.
-unsafe fn locked<T>(work: impl FnOnce(&State) -> T) -> T {
+pub(super) unsafe fn locked<T>(work: impl FnOnce(&State) -> T) -> T {
     // SAFETY: The table stays immutable. The native mutex protects its
     // mutable pointees through this synchronous operation.
     let state = unsafe { &pectin_cs_state };

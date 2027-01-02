@@ -1,6 +1,6 @@
 //! Synchronous AIR pipeline creation and dispatch for the capture workloads.
 use super::{Error, Ptr, Run, device::Buffer, message};
-use crate::compiler_ffi::{Bindings, Pipeline};
+use crate::compiler_ffi::{Bindings, Pipeline, destroy_pipeline, set_exact_sampling};
 use crate::pass_ffi::Buffer as Binding;
 use crate::render::Constants;
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -57,8 +57,6 @@ unsafe extern "C" {
         error: *mut u8,
         capacity: usize,
     ) -> Ptr;
-    fn mfcs_pipeline_set_exact_sampling(pipeline: Ptr, mask: u32);
-    fn mfcs_pipeline_destroy(pipeline: Ptr);
     fn mfcs_pipeline_static_shared(pipeline: Ptr) -> u32;
     fn mfcs_dispatch(
         pipeline: Ptr,
@@ -97,7 +95,7 @@ impl Compute {
         let ptr = pipeline.map_or(core::ptr::null_mut(), |p| p.0.as_ptr());
         // SAFETY: The adapter accepts null. This pipeline is exclusively
         // held by the fixture and has not dispatched any jobs yet.
-        unsafe { mfcs_pipeline_set_exact_sampling(ptr, mask) };
+        unsafe { set_exact_sampling(ptr, mask) };
     }
 
     pub(super) fn create(name: &CStr, code: &[u8], error: &mut Error) -> Option<Self> {
@@ -257,7 +255,7 @@ impl Compute {
 impl Drop for Compute {
     fn drop(&mut self) {
         // SAFETY: Every dispatch has returned and this owner is unique.
-        unsafe { mfcs_pipeline_destroy(self.0.as_ptr()) }
+        unsafe { destroy_pipeline(self.0.as_ptr()) }
     }
 }
 

@@ -8,8 +8,8 @@ use crate::texture::format::Format;
 use crate::texture::{INLINE, Key, SLOTS, StageKey};
 use core::mem::offset_of;
 
-// The native variant cache compares the complete record, including unused
-// slots. Keep this padding-free layout in sync with variant_key in mfcs.c.
+// The variant cache compares the complete record, including unused slots.
+// Keep this padding-free layout in sync with variant_key in compiler_abi.c.
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct VariantKey {

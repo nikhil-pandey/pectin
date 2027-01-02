@@ -8,6 +8,8 @@ mod bindings;
 #[cfg(any(native_pipeline_test, native_mfcs_test))]
 pub(crate) use bindings::Bindings;
 mod cache;
+#[cfg(any(native_pipeline_test, native_mfcs_test))]
+pub(crate) use cache::destroy_pipeline;
 #[cfg(test)]
 pub(crate) use creation::parity;
 mod creation;
@@ -15,7 +17,7 @@ mod metadata;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]
 pub(crate) use metadata::Argument;
 #[cfg(native_mfcs_test)]
-pub(crate) use metadata::Pipeline;
+pub(crate) use metadata::{Pipeline, set_exact_sampling};
 pub(crate) mod startup;
 mod tile;
 #[cfg(native_variant_test)]
@@ -32,6 +34,7 @@ use pectin_graphics_v3d::compiler::{now_ns, record_compute};
 unsafe extern "C" {
     fn getenv(name: *const c_char) -> *const c_char;
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+    fn calloc(count: usize, size: usize) -> *mut c_void;
     pub(crate) fn free(ptr: *mut c_void);
     pub(crate) fn snprintf(out: *mut c_char, capacity: usize, format: *const c_char, ...) -> c_int;
 }

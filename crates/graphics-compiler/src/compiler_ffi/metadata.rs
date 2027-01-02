@@ -8,10 +8,37 @@ use pectin_graphics_air::compiler::Info;
 
 #[repr(C)]
 pub(crate) struct Pipeline {
-    template: *mut c_void,
+    pub(super) template: *mut c_void,
     pub(crate) info: Info,
     name: [u8; 128],
     pub(super) usage: Usage,
+}
+
+#[repr(C)]
+pub(super) struct Storage {
+    pub(super) metadata: Pipeline,
+    exact: u32,
+    pub(super) variants: *mut c_void,
+    count: u32,
+}
+
+/// # Safety
+/// Pass null or retain the pipeline and exclusive access to its sampling
+/// override before dispatch selects any variants.
+pub(crate) unsafe fn set_exact_sampling(pipeline: *mut c_void, mask: u32) {
+    if !pipeline.is_null() {
+        // SAFETY: The caller owns this field, outside the published prefix.
+        unsafe { (*pipeline.cast::<Storage>()).exact = mask };
+    }
+}
+
+/// # Safety
+/// Supply a private pipeline or null, as required by set_exact_sampling.
+// SAFETY: Sole Metal sampling override declared by mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfcs_pipeline_set_exact_sampling(pipeline: *mut c_void, mask: u32) {
+    // SAFETY: Metal sets the override before publishing this kernel.
+    unsafe { set_exact_sampling(pipeline, mask) };
 }
 
 #[repr(C)]
@@ -27,6 +54,9 @@ const _: () = {
     assert!(size_of::<Pipeline>() == 872 && align_of::<Pipeline>() == 8);
     assert!(offset_of!(Pipeline, template) == 0 && offset_of!(Pipeline, info) == 8);
     assert!(offset_of!(Pipeline, name) == 712 && offset_of!(Pipeline, usage) == 840);
+    assert!(size_of::<Storage>() == 896 && align_of::<Storage>() == 8);
+    assert!(offset_of!(Storage, metadata) == 0 && offset_of!(Storage, exact) == 872);
+    assert!(offset_of!(Storage, variants) == 880 && offset_of!(Storage, count) == 888);
     assert!(size_of::<Argument>() == 8 && align_of::<Argument>() == 4);
     assert!(offset_of!(Argument, offset) == 0 && offset_of!(Argument, buffer) == 4);
     assert!(offset_of!(Argument, slot) == 5 && offset_of!(Argument, sampler) == 6);

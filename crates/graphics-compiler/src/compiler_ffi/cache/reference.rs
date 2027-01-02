@@ -3,7 +3,8 @@
 //! Keep the list, failure timing, diagnostics and shader edits independent
 //! of pipeline::request and Variant::prepare.
 use super::{
-    CleanupPass, Edit, Entry, Ops, Request, VariantKey, now_ns, pipeline, record_setup, snprintf,
+    CleanupPass, Edit, Entry, Node, Ops, Request, VariantKey, now_ns, pipeline, record_setup,
+    snprintf,
 };
 use crate::compiler::{image_end, place};
 use crate::nir_ffi;
@@ -76,9 +77,9 @@ impl Request {
             let mut entry = *self.head;
             let bytes = &*ptr::from_ref(key).cast::<pipeline::Key>();
             while !entry.is_null() {
-                let node = (ops.inspect)(entry);
-                if &*node.key.cast::<pipeline::Key>() == bytes {
-                    if node.compiled {
+                let node = entry.cast::<Node>();
+                if &*(&raw const (*node).key).cast::<pipeline::Key>() == bytes {
+                    if (*node).compiled {
                         return entry;
                     }
                     snprintf(
@@ -90,7 +91,7 @@ impl Request {
                     );
                     return ptr::null_mut();
                 }
-                entry = node.next;
+                entry = (*node).next;
             }
         }
 
@@ -99,13 +100,13 @@ impl Request {
         // SAFETY: Allocate a zeroed variant with a copy of the full key.
         // As in the reference, link it before any operation can fail.
         let node = unsafe {
-            let node = (ops.allocate)(context);
-            if node.entry.is_null() {
+            let node = Node::allocate(key);
+            if node.is_null() {
                 return ptr::null_mut();
             }
-            *self.current = node.entry;
-            *node.next = *self.head;
-            *self.head = node.entry;
+            *self.current = node.cast();
+            (*node).next = *self.head;
+            *self.head = node.cast();
             *self.count += 1;
             node
         };
@@ -135,7 +136,7 @@ impl Request {
             *fields.uneven = ops.analysis.uneven(context, ops.cleanup);
             record_setup(0, now_ns().wrapping_sub(start));
             capture(fields.shader, *fields.mask);
-            *node.ok = true;
+            (*node).compiled = true;
         }
         let [x, y, z] = key.local;
         let bounded = if key.bounded != 0 { c" bounded" } else { c"" };
@@ -152,13 +153,14 @@ impl Request {
             } else {
                 c""
             };
+            let (shared, instructions) = (*node).program.counts();
             (ops.log)(
                 c"mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s".as_ptr(),
                 self.name, *self.count, x, y, z, bounded.as_ptr(), coarsened.as_ptr(),
-                u32::from(key.width), u32::from(key.height), *node.shared, *node.units, *node.instructions, loops.as_ptr(),
+                u32::from(key.width), u32::from(key.height), shared, (*node).unit_count, instructions, loops.as_ptr(),
             );
         }
-        node.entry
+        node.cast()
     }
 
     unsafe fn prepare_reference(&self, key: &VariantKey, ops: &Ops, fields: &Fields) -> bool {

@@ -2,7 +2,7 @@
 //! including partial threadgroups and a local size above V3D's 256 threads.
 
 use super::{
-    Fixture, diagnostic, mfcs_dispatch, mfcs_pipeline_create, mfcs_pipeline_destroy, nir,
+    Fixture, destroy_pipeline, diagnostic, mfcs_dispatch, mfcs_pipeline_create, nir,
     pectin_fixture_grid,
 };
 use crate::compiler_ffi::Bindings;
@@ -72,7 +72,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
             }
         }
         // SAFETY: This pipeline is owned by the completed dispatch loop.
-        unsafe { mfcs_pipeline_destroy(pipeline.as_ptr()) };
+        unsafe { destroy_pipeline(pipeline.as_ptr()) };
     }
     if failures == 0 {
         println!("PASS threads_per_grid with full and partial threadgroups");

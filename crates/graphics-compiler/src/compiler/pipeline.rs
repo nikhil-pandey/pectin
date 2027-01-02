@@ -1,5 +1,5 @@
 //! Compute template publication and the per-pipeline variant cache.
-//! Native code retains Mesa shaders and stable, individually allocated records.
+//! Each pipeline retains its Mesa shader and individually allocated variant records.
 use super::{MAX_COARSENED_GROUP, MAX_GROUP, Usage, image_end};
 use core::sync::atomic::{AtomicI32, Ordering};
 

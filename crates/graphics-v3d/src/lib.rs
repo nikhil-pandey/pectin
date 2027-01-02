@@ -63,8 +63,8 @@ pub mod compiler {
     pub use crate::offline_ffi::mfcs;
     pub use crate::shader::Inputs as Prediction;
     pub use crate::shader::ffi::{
-        AirCache, ComputeStage, Fragment, LenderInputs, VertexStages, VertexWork, compatible,
-        inputs_equal, release_compute_pipeline, release_render_pipeline, write_cache_behind,
+        AirCache, ComputeStage, ComputeStorage, Fragment, LenderInputs, VertexStages, VertexWork,
+        compatible, inputs_equal, release_render_pipeline, write_cache_behind,
     };
     #[cfg(any(feature = "compiler-test", feature = "diagnostic"))]
     pub use crate::shader::serialization::serialize_nir;
