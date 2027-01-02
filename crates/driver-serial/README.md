@@ -11,8 +11,6 @@ receives a timeout based on the configured rate.
 The [native port](../../drivers/serial/pl011.cpp) owns and zeroes both 4,096-slot queues before routing interrupts.
 Its first reset follows routing and runs outside the usual guard. That reset stays native and changes only the
 two cursor fields in each queue. An interrupt checks activation before lending either queue to Rust.
-The original [queue](../../drivers/serial/queue.hpp), [line](../../drivers/serial/line.hpp) and port operations
-from `a99b21e` remain available under `PECTIN_CPP_REFERENCE`.
 
 Under the port's simple lock, the [FIFO service](src/pump.rs) accepts up to 64 samples, applies the receive
 watermarks and sends up to 16 bytes before setting the next interrupt mask. Only an idle transmitter or
@@ -24,6 +22,6 @@ The [adapter](native/line.hpp) lends [Rust](src/ffi.rs) the line, flow state, fl
 The register callbacks access only the mapped UART and preserve its native memory barriers.
 Native code retains the lock, interrupt acknowledgement, waits and wakeups.
 
-Run `bazelisk test //crates/driver-serial:tests` for the [Rust queue cases](src/queue/tests.rs), both versions
-of the [header workload](../../tests/drivers/header_test.cpp), Clippy and formatting. Check software flow
+Run `bazelisk test //crates/driver-serial:tests` for the [queue cases](src/queue/tests.rs),
+[activation and transfers](src/tests.rs), Clippy and formatting. Check software flow
 control and [interrupt-driven loopback](../../docs/rust-migration.md#phase-13-expansion-header) on the Pi.

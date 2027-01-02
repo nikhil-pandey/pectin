@@ -9,7 +9,7 @@ lets both drivers use the same arithmetic without embedding the other driver's n
 The camera programs both timing banks on initialization and recovery. The header programs the selected
 bank for each transfer. Both keep their existing register order, timeout and interrupt behavior.
 
-Run `bazelisk test //crates/driver-i2c-timing:tests` for the [camera](../../tests/drivers/cam_rp1_host_test.cpp)
-and [header](../../tests/drivers/header_test.cpp) workloads in both implementations. The camera fixture checks
+Run `bazelisk test //crates/driver-i2c-timing:tests` for both [camera](../../tests/drivers/cam_rp1_host_test.cpp)
+implementations and the [Rust header workload](../driver-i2c/src/tests.rs). The camera fixture checks
 the programmed counts, spike filter and SDA hold against the [C++ calculation](../../drivers/i2c/designware.hpp).
 Live CAM0 probing and I²C1 transfers remain in the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).
