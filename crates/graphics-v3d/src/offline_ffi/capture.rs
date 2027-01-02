@@ -2,7 +2,7 @@
 //! copies are live. The split-pass client owns one compiler device.
 use super::{Offline, dispatch_cl};
 use crate::abi::{Device, SubmitCl};
-use crate::decoder::{self, Stats, output::Output};
+use crate::decoder::{self, output::Output};
 use core::ffi::c_void;
 use std::format;
 use std::path::PathBuf;
@@ -78,24 +78,15 @@ pub(super) unsafe fn submit(ctx: *mut c_void, job: *const SubmitCl) -> bool {
         capture.attempted += 1;
         if index < 64 {
             let log = Output::open(&capture.directory, &format!("job{index}_validate.txt"));
-            let mut stats = Stats::default();
             // SAFETY: Read only the initialized BO prefix and the submitted
             // fields. Both streams retain exclusive ownership until close.
             let record = unsafe {
                 let buffers = &(*capture.backend).buffers;
                 let bos = &buffers.bos[..buffers.bo_count as usize];
-                let errors =
-                    decoder::validate_record(capture.device, job, bos, &mut stats, log.raw());
+                let (errors, stats) = decoder::validate(capture.device, job, bos, log.raw());
                 drop(log);
                 let dump = Output::open(&capture.directory, &format!("job{index}.clif"));
-                decoder::mf_clif_dump(
-                    capture.device,
-                    job,
-                    bos.as_ptr(),
-                    buffers.bo_count,
-                    dump.raw(),
-                    true,
-                );
+                decoder::dump_record(capture.device, job, bos, dump.raw());
                 Record {
                     errors,
                     draws: stats.draws,

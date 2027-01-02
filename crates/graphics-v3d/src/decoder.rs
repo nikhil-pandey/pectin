@@ -1,16 +1,29 @@
-//! Borrowed command lists for the independent Mesa decoder in tests/graphics.
+//! Independent V3D 7.1 command validation and CLIF output for offline jobs.
 #![allow(
     unsafe_code,
-    reason = "The native decoder reads live command streams and writes to FILE"
+    reason = "Mesa reads live command streams and writes to FILE"
 )]
 
 use crate::abi::{Buffer, Device, SubmitCl};
 use core::ffi::c_void;
 use core::mem::offset_of;
-use pectin_graphics_layout::image::{Block, block, format::ASTC_4X4};
 
-// mf_cl_stats in graphics/v3d/mfv3d.h. The command-list fixture checks
-// these offsets and the tail of the record against the native header.
+macro_rules! error {
+    ($decoder:expr, $($args:tt)*) => {{
+        $decoder.stats.errors = $decoder.stats.errors.wrapping_add(1);
+        $decoder.mesa.log(format_args!($($args)*));
+    }};
+}
+
+mod lists;
+mod mesa;
+mod shader;
+
+#[cfg(native_capture)]
+pub(crate) use mesa::dump_record;
+
+// Preserve the original mf_cl_stats record, including the last sampler,
+// called-list draw mask and first eight load and store addresses.
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct Stats {
@@ -45,70 +58,39 @@ const _: () = {
     assert!(offset_of!(Stats, depth_bounds_min) == 68 && offset_of!(Stats, depth_bounds_max) == 72);
 };
 
-// SAFETY: Both functions borrow initialized command records for one call.
-// The validator accepts the ASTC block table directly, avoiding a callback
-// through the legacy format query. Only the statistics and FILE are outputs.
-unsafe extern "C" {
-    fn pectin_validate_submit(
-        dev: *mut Device,
-        submit: *const SubmitCl,
-        bos: *const *mut Buffer,
-        count: u32,
-        stats: *mut Stats,
-        log: *mut c_void,
-        astc: &[Block; 14],
-    ) -> u32;
-    #[cfg(any(native_command_list, native_capture, feature = "diagnostic"))]
-    pub(crate) fn mf_clif_dump(
-        dev: *mut Device,
-        submit: *const SubmitCl,
-        bos: *const *mut Buffer,
-        count: u32,
-        out: *mut c_void,
-        pretty: bool,
-    );
+struct Validator<'a> {
+    mesa: &'a mesa::Context<'a>,
+    stats: &'a mut Stats,
+    depth_on: bool,
+    depth_set: bool,
 }
 
-/// # Safety
-/// Retain the device, each listed buffer and its mapping until return. Lend
-/// the submitted fields of the idle job, and writable statistics and FILE
-/// storage or null. Unused submission slots may be uninitialized.
-pub(crate) unsafe fn validate_record(
-    dev: *mut Device,
-    submit: *const SubmitCl,
-    bos: &[*mut Buffer],
-    stats: *mut Stats,
-    log: *mut c_void,
-) -> u32 {
-    let astc = core::array::from_fn(|i| block(ASTC_4X4 + i as u32));
-    // SAFETY: The count is the exact length of the caller's live buffer slice.
-    unsafe {
-        pectin_validate_submit(
-            dev,
-            submit,
-            bos.as_ptr(),
-            bos.len() as u32,
+impl<'a> Validator<'a> {
+    fn new(mesa: &'a mesa::Context<'a>, stats: &'a mut Stats) -> Self {
+        Self {
+            mesa,
             stats,
-            log,
-            &astc,
-        )
+            depth_on: false,
+            depth_set: false,
+        }
     }
 }
 
 /// # Safety
 /// Retain the device, each listed buffer and its mapping until return.
-/// Provide an idle submission and an optional writable FILE. The decoder
-/// checks command bounds and residency, including deliberately missing BOs.
-#[cfg(any(native_command_list, native_shared_jobs, feature = "diagnostic"))]
+/// Provide an idle submission and an optional writable FILE. Unused
+/// submission slots may be uninitialized. The decoder checks command
+/// bounds and residency, including deliberately missing BOs.
 pub(crate) unsafe fn validate(
     dev: *mut Device,
-    submit: &SubmitCl,
+    submit: *const SubmitCl,
     bos: &[*mut Buffer],
     log: *mut c_void,
 ) -> (u32, Stats) {
     let mut stats = Stats::default();
-    // SAFETY: The command owner retains the inputs and lends exclusive statistics.
-    let errors = unsafe { validate_record(dev, submit, bos, &mut stats, log) };
+    // SAFETY: The job owner retains the device and all idle mappings
+    // while Mesa walks the initialized packets and shader records.
+    let errors = unsafe { mesa::validate(dev, submit, bos, log, &mut stats) };
     (errors, stats)
 }
 
@@ -118,7 +100,7 @@ pub(crate) unsafe fn validate(
 #[cfg(any(native_command_list, feature = "diagnostic"))]
 pub(crate) unsafe fn dump(job: &crate::job::render::Job, submit: &SubmitCl, out: *mut c_void) {
     // SAFETY: The command encoder owns this bounded list of initialized buffers.
-    unsafe { mf_clif_dump(job.dev, submit, job.bos.as_ptr(), job.bo_count, out, true) };
+    unsafe { mesa::dump_record(job.dev, submit, &job.bos[..job.bo_count as usize], out) };
 }
 
 #[cfg(feature = "diagnostic")]

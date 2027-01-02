@@ -701,37 +701,6 @@ struct mf_compute_dispatch {
 };
 
 /* ------------------------------------------------------------------------ */
-/* Debug / validation                                                       */
-/* ------------------------------------------------------------------------ */
-
-/* Decode a submitted job with Mesa's CLIF dumper (the format Broadcom's
- * simulator and Mesa's V3D_DEBUG=cl use). 'bos' lists every BO the job may
- * reference. */
-void mf_clif_dump(struct mf_device *dev, const struct mf_submit_cl *submit,
-                  struct mf_bo *const *bos, uint32_t bo_count, FILE *out, bool pretty);
-
-/* Structural validation: walks the BCL, the RCL and the generic tile list
- * using the packet spec (lengths from v3d_packet.xml), checks ordering rules
- * from Mesa's emitters and returns the number of problems found. */
-struct mf_cl_stats {
-   uint32_t bcl_packets, rcl_packets, gtl_packets;
-   uint32_t draws, supertiles, shader_records, gs_records;
-   uint64_t called;   /* bit n: draw n comes from a list the binning list calls */
-   uint32_t errors;
-   /* the last SAMPLER_STATE a shader's TMU config P1 points at */
-   uint32_t samplers;
-   float sampler_min_lod, sampler_max_lod;
-   bool sampler_aniso;
-   uint32_t sampler_max_aniso;
-   /* draws binned with CFG_BITS' depth bounds test on, and the last DEPTH_BOUNDS_TEST_LIMITS */
-   uint32_t depth_bounds_draws;
-   float depth_bounds_min, depth_bounds_max;
-   /* addresses the generic tile lists load from and store to, in order */
-   uint32_t loads, stores;
-   uint32_t load_addr[8], store_addr[8];
-};
-
-/* ------------------------------------------------------------------------ */
 /* Lightweight per-frame phase timing counters (WindowServer / diagnostics) */
 /* ------------------------------------------------------------------------ */
 

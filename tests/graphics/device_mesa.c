@@ -28,10 +28,6 @@ void pectin_test_live_edges(struct ra_graph *g, unsigned count, int *start, int 
 
 /* The shader builders and instruction layouts are private to Mesa. */
 _Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8, "NIR builder");
-_Static_assert(sizeof(struct mf_cl_stats) == 152 && offsetof(struct mf_cl_stats, called) == 32 &&
-               offsetof(struct mf_cl_stats, samplers) == 44 &&
-               offsetof(struct mf_cl_stats, sampler_max_aniso) == 60 &&
-               offsetof(struct mf_cl_stats, load_addr) == 84, "command decoder statistics");
 _Static_assert(MF_LOAD_CLEAR == 2 && MF_COMPARE_LESS == 1 && MF_PRIM_LINES == 3 &&
                MF_PRIM_POINTS == 5 && MF_GS_PRIM_POINTS == 0 && MF_GS_PRIM_TRIANGLES == 2,
                "command-list inputs");

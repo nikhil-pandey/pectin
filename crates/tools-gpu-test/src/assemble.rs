@@ -56,7 +56,7 @@ fn assemble(project: &Path, flags: &[OsString]) -> io::Result<()> {
         .arg("-I")
         .arg(&tests)
         .arg("-c")
-        .arg(tests.join("command_decoder.c"))
+        .arg(project.join("crates/graphics-v3d/native/decoder_abi.c"))
         .args(["-o", "validation.o"]))?;
     run(Command::new("xcrun").current_dir(&work).args([
         "ar",

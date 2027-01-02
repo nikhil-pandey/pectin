@@ -161,14 +161,20 @@ rust_library(
     visibility = ["//crates/graphics-compositor:__pkg__"],
 )
 
+DECODER_SRCS = [
+    "src/decoder.rs",
+    "src/decoder/lists.rs",
+    "src/decoder/mesa.rs",
+    "src/decoder/shader.rs",
+]
+
 # The renderer embeds one backend into the hosted Metal compiler. The
 # compositor uses the very same crate so both share job and shader state.
 [
     rust_library(
         name = name,
         testonly = comparison,
-        srcs = V3D_SRCS + ([
-            "src/decoder.rs",
+        srcs = V3D_SRCS + (DECODER_SRCS + [
             "src/iokit/compiler/mip.rs",
             "src/offline_ffi/compiler.rs",
         ] if comparison else []) + (["src/iokit/sys/shared.rs"] if name == "renderer_shared" else []) + (
@@ -199,8 +205,7 @@ rust_library(
 # The standalone GPU diagnostic has its own hosted runtime.
 rust_library(
     name = "diagnostic",
-    srcs = V3D_SRCS + [
-        "src/decoder.rs",
+    srcs = V3D_SRCS + DECODER_SRCS + [
         "src/diagnostic.rs",
         "src/diagnostic/device.rs",
         "src/diagnostic/pipeline.rs",
@@ -218,13 +223,12 @@ rust_library(
 rust_static_library(
     name = "command_list",
     testonly = True,
-    srcs = V3D_SRCS + [
+    srcs = V3D_SRCS + DECODER_SRCS + [
         "src/command_list.rs",
         "src/command_list/draw.rs",
         "src/command_list/output.rs",
         "src/command_list/quad.rs",
         "src/command_list/targets.rs",
-        "src/decoder.rs",
     ],
     crate_features = ["hosted"],
     crate_name = "pectin_graphics_command_list",
