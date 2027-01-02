@@ -378,6 +378,9 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `84cc68d8` all 58 source roots, 471 exclusions and 22 fixed inputs resolve. The WCL and HDMI
+admission workloads are excluded from runtime freshness. Both obsolete NIR cursor headers left the key.
+
 At `1f10978b` all 58 roots, 470 exclusions and 22 fixed inputs resolve. The HDMI rejection, model,
 timing and wait files and the two SDIO workloads are excluded. Firmware validation, scanout clearing
 and the shared audio generation source remain inputs.
@@ -609,7 +612,7 @@ explicit exclusions preserved both keys. Editing each of ten production sources 
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
 At `5dd277d` the 26B131 keys read 1,294 sources. Both graphics archives check the
-[shared Mesa cursor](../crates/graphics-v3d/native/nir_cursor.h) for freshness. The standalone GPU change
+[shared Mesa cursor](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/crates/graphics-v3d/native/nir_cursor.h) for freshness. The standalone GPU change
 at `6a50233` leaves the runtime key unchanged from `58f8b5a`.
 
 At `750e2e9` both Intel settings read 1,292 sources for 26B131. Each includes the
@@ -618,7 +621,7 @@ The [renderer tool](../crates/graphics-metal/src/renderer.rs) checks the adapter
 Rebuild and verify the signed bundle before qualifying the release.
 
 At `358342c` both 26B131 keys read 1,285 files. The [SMC directory](../crates/driver-sensors/src/smc.rs),
-[texture walk](../crates/graphics-compiler/src/nir_ffi.rs) and its [Mesa cursor](../crates/graphics-compiler/native/nir_pass.h)
+[texture walk](../crates/graphics-compiler/src/nir_ffi.rs) and its [Mesa cursor](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/crates/graphics-compiler/native/nir_pass.h)
 participate. Neither key reads `smc_keys.hpp`, `texel_fetch.h` or `texture_access.h`.
 
 At `67a3778` the [texture binding module](../crates/graphics-compiler/src/shadow_ffi/binding.rs)

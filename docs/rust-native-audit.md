@@ -30,6 +30,17 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## NIR operands and render workers
+
+At `32be37be` the 144-byte cursor and compute operation table left the build. Rust owns fragment cloning
+and specialization, retaining the production threshold of 250 and the fixture threshold of zero.
+Mesa still applies pass validation and metadata changes. At `9cf326c0` the
+[operand walk](../crates/graphics-compiler/src/coarsen_ffi/edges.rs) follows the pinned Mesa 26.3.2 order
+across all ten instruction kinds without a source callback. At `efbc9121` [render jobs](../crates/graphics-compiler/src/render_ffi.rs)
+shrank from 600 to 232 bytes as Rust took over setup, prediction, bindings, joins and timing.
+Both Darwin architectures linked production and comparison variants. Linux ARM64 used pinned Mesa
+and LLVM stubs for the compiler and pipeline links. The thread configuration fixture requires Darwin.
+
 ## Workgroup traversal and render jobs
 
 From `d0399064` through `6e2c7d1b` the workgroup table fell from 58 operations to seven. Rust collects
@@ -699,7 +710,7 @@ At `6a50233` the [GPU tool](../crates/tools-gpu-test/src/ffi/nir/stages.rs) and
 [compositor](../crates/graphics-compositor/src/pipeline_ffi.rs) each lend local builder storage to Mesa.
 Each shader owns a separate allocation tree. Check the builder size and alignment on each target and
 keep every SSA handle within its shader construction scope. The [V3D pass](../crates/graphics-v3d/src/shader/nir.rs)
-shares the [compiler cursor](../crates/graphics-v3d/native/nir_cursor.h). The native width callback reads
+shares the [compiler cursor](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/crates/graphics-v3d/native/nir_cursor.h). The native width callback reads
 the live Mesa operand graph using Rust's opcode table. It calls no Rust code.
 
 At `750e2e9` the [native compiler](../crates/graphics-compiler/native/compiler_abi.c) supplies the built entry

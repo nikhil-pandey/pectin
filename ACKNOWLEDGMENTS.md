@@ -98,11 +98,12 @@ Thank you to the ravynOS community and the developers of the open-source project
   Mesa 26.3.2 `src/broadcom/common/v3d_device_info.h`. The [Mesa 26.3.2 notices](third_party/licenses/mesa.txt)
   cover these adaptations from V3D, V3DV, Gallium and Mesa’s texture formats and the
   [compiler patches](third_party/mesa/patches/). See the [Mesa runtime notices](third_party/licenses/mesa-runtime.txt).
-- The [shader pass adapter](crates/graphics-compiler/native/nir_pass.h),
-  [shared V3D cursor](crates/graphics-v3d/native/nir_cursor.h) and
+- The [shader pass adapter](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/crates/graphics-compiler/native/nir_pass.h),
+  [shared V3D cursor](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/crates/graphics-v3d/native/nir_cursor.h) and
   [Rust traversal](crates/graphics-compiler/src/nir_ffi.rs) adapt the pass wrappers in Mesa 26.3.2
   `src/compiler/nir/nir.h` and the instruction and intrinsic walks in `src/compiler/nir/nir_builder.h`.
-  The adapter preserves Mesa validation and metadata handling while Rust selects and processes instructions.
+  The [operand walk](crates/graphics-compiler/src/coarsen_ffi/edges.rs) follows the source order in
+  `src/compiler/nir/nir_inline_helpers.h` (Copyright © 2014 Connor Abbott).
   See the [archive pin](third_party/mesa/build.sh) and [Mesa MIT notices](third_party/licenses/mesa.txt).
 - The [color builder](crates/graphics-compositor/src/color_nir/primitives.rs) and
   [texture setup](crates/graphics-compositor/src/color_nir/texture.rs) use Mesa 26.3.2

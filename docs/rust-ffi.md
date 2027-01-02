@@ -5,6 +5,14 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [WCL and HDMI admission](rust-migration.md#wcl-modeset-admission-and-mesa-source-order).**
+At `84cc68d8` both synthetic configurations compiled 34 native sources. Across 26 archive pairs the
+477 hosted entries are a subset of the 490 kernel entries. The three new kernel-only names deliver Wi-Fi
+station, quality and scan messages. Each synthetic link selects 451 functions and no data with 1,033
+branch sites. Eight of 68 literal callback roots reach only the logger. The standalone Wi-Fi object has
+85 exports and 27 imports, including `kpi_IO80211Controller_postMessage` and `native_CommandGate_runAction`.
+Its ARM64 build passed the reserved-register, FP/SIMD and runtime dependency checks. Dynamic checks remain open.
+
 **January 2, 2027 · [Radio handoff and HDMI modes](rust-migration.md#radio-handoff-hdmi-modes-and-render-jobs).**
 At `51663b3b` both synthetic configurations built 34 native sources. The 26 archive pairs share 488 names.
 The kernel adds ten entries, including three Wi-Fi boot operations, three Skywalk operations, the Darwin
@@ -1489,7 +1497,7 @@ selected globals. The [driver and platform units](rust-retirement.md#drivers-and
 - Both retain `pectin_ethernet_capabilities`. The full link drops `pectin_wifi_pack_sae_tx` and
   `pectin_wifi_wcl_channel` after the native objects requested them. The release Wi-Fi tests contain a direct
   branch to each. Preserve both callers when changing the [station](../crates/driver-wifi/native/station.hpp)
-  and [scan](../drivers/wifi/wifi_native_wcl_scan.cpp) interfaces.
+  and [scan](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/drivers/wifi/wifi_native_wcl_scan.cpp) interfaces.
 - Only `driver-wifi` changes its selected set. The full driver requests 81 names and the synthetic one 46.
   They share 45. Only the synthetic driver requests `pectin_wifi_dhcp_frame`. The builder also inspects
   `driver_wifi_abi.o` with all 85 Wi-Fi archive names and excludes that object from the link.

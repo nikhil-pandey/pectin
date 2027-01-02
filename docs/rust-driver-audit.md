@@ -46,6 +46,20 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## WCL and HDMI admission
+
+At `2160ada4` the shared Rust lifetime mutex serializes both single and paired HDMI transactions.
+The draft and image interfaces and guard export are gone. At `b9ab399f` the
+[admission workload](../crates/driver-display/src/tests/kms/admission.rs) owns the 40 bank-mapping retries,
+unsupported board and port cases, DVI reuse, caller updates, SCDC and strict mailbox replies. The optional
+lock check stayed with the [NVStore type checks](../tests/drivers/nvstore_host_test.cpp).
+Both Darwin Rust links and both ARM64 NVStore builds passed.
+
+At `b0ef3e73` eight [WCL cases](../crates/driver-wifi/src/tests/wcl.rs) retain named scans, join candidates,
+flags and single completion. At `84cc68d8` [Rust delivery](../crates/driver-wifi/src/wcl_ffi.rs) orders
+station and scan events through the native command gate. The six remaining radio sources outside the
+registry compiled with diagnostics off and on. Check delivery and association on the reference board last.
+
 ## Radio handoff and HDMI modes
 
 At `ff98ba3d` the [SDIO records](../crates/driver-wifi/src/tests/protocol.rs) and
@@ -378,7 +392,7 @@ store barrier and completion barrier. Both synthetic drivers linked, with 535,07
 
 At `5466c56a` and `e917dd99` the [Rust KMS cases](../crates/driver-display/src/tests/kms.rs) took over clock,
 timing, SCDC, color depth and HVS checks. The last `PECTIN_RUST_DISPLAY` guards and 22 KMS headers are gone.
-The [native fixture](../tests/drivers/hdmi_kms_notify_test.cpp) still records register writes, failures, locks
+The [native fixture](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/tests/drivers/hdmi_kms_notify_test.cpp) still records register writes, failures, locks
 and waits. Both ARM64 GCC and Clang linked its regular and injected sanitizer builds.
 
 Against `5466c56a`, display, KMS, GPU, HDMI audio, audio IOKit and mailbox objects, the 111-symbol Rust display
@@ -408,7 +422,7 @@ kernel links still need the private 26B131 image.
 ## CPU and driver workloads through 7fe014b1
 
 The `3f5d1430` follow-up moves PCIe link speed and DMA boundary cases into [Rust](../crates/platform-pcie/src/tests.rs).
-Pin revision and timeout checks moved to Rust at `44da3cb0`. The [lock fixture](../tests/drivers/hdmi_kms_notify_test.cpp) still exercises the native guard.
+Pin revision and timeout checks moved to Rust at `44da3cb0`. The [lock fixture](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/tests/drivers/hdmi_kms_notify_test.cpp) still exercises the native guard.
 
 The [complex instruction probe](../crates/kernel-el1/src/mac_test/probe.rs) checks the interrupted PC and the
 probing thread's snapshot in X10. A reserved instruction resumes at the adjacent RET. Darwin signal return
@@ -773,7 +787,7 @@ The table already counts these functions.
   [`preflight` and `execute`](https://github.com/nikhil-pandey/pectin/blob/8d64de05b2184b63e153554768d0a9f736dae17c/drivers/display/ordered_ops.hpp), [`valid` and `run`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/static_program.hpp)
   and [`start_output` and `stop_output`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/display/output_engine.hpp) depend on compile-time tables,
   device lifetime and ordered callbacks. First compare validation, first-failure results and the exact write
-  trace with the [KMS workload](../tests/drivers/hdmi_kms_notify_test.cpp). Keep register access, waits, fences
+  trace with the [KMS workload](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/tests/drivers/hdmi_kms_notify_test.cpp). Keep register access, waits, fences
   and the shared clock lock native. [`make_plan`](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/drivers/display/board_clock.hpp) already calls Rust at
   runtime while retaining C++ constant evaluation. The four
   [included entry points](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/drivers/display/hdmi_kms_entrypoints.inc) count with the driver.
@@ -1044,10 +1058,10 @@ git ls-tree -r --name-only 78de17a -- drivers platform kernel |
    sources with the Pi paths enabled, the two unlisted C++ units and standalone comparison headers. Parse
    include-only fragments through their owners. Subtract every selected site before classifying the remainder.
    [freeze_probe.cpp](../kernel/runtime/freeze_probe.cpp) supplies `rd_isr`, `sample_this_cpu`, `log_event`,
-   `probe_thread` and `start`. [wifi_native_scan_worker.cpp](../drivers/wifi/wifi_native_scan_worker.cpp)
+   `probe_thread` and `start`. [wifi_native_scan_worker.cpp](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/drivers/wifi/wifi_native_scan_worker.cpp)
    supplies `run_passive_wcl_scan`. Neither file appears in the source lists. Keep both at their original paths
    for upstream changes. Confirm a consumer before porting either. The separate
-   [scan event callbacks](../drivers/wifi/wifi_native_scan_events.cpp) are built.
+   [scan event callbacks](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/drivers/wifi/wifi_native_scan_events.cpp) are built.
 
 When a caller changes, recheck its preprocessor branches and the other consumers of shared headers. Record the
 selected replacement and host evidence in the [file map](rust-migration.md#driver-and-metal-source-map). Keep

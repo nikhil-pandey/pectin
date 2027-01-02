@@ -6,7 +6,7 @@
 | --- | --- |
 | Confirmed | Host only |
 
-On December 28, 2026, Clang 23.1.8 rejected two [HDMI fixture](../../../tests/drivers/hdmi_kms_notify_test.cpp)
+On December 28, 2026, Clang 23.1.8 rejected two [HDMI fixture](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/tests/drivers/hdmi_kms_notify_test.cpp)
 initializers on Apple silicon running macOS 27.3 (26C62). Both omitted `EdidTiming::hdr_peak`, triggering
 `-Wmissing-designated-field-initializers` under `-Werror`. Both SDR modes now explicitly use the same zero
 value as the [mailbox definition](../../../platform/bcm2712/vc_mailbox.hpp).

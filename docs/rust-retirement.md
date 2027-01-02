@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `1f10978b`](rust-migration.md#radio-handoff-hdmi-modes-and-render-jobs).**
+**January 2, 2027 · [through `84cc68d8`](rust-migration.md#wcl-modeset-admission-and-mesa-source-order).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,11 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+The [WCL and modeset changes](rust-migration.md#wcl-modeset-admission-and-mesa-source-order) through `84cc68d8`
+retired the native scan worker and event adapters, KMS mocks, paired-mode guard, two fixture targets
+and the native NIR cursor and pass headers. Keep the optional lock check with NVStore until its native
+types move. The radio command gate, Mesa validation and platform worker interfaces still have native callers.
 
 The [radio and HDMI changes](rust-migration.md#radio-handoff-hdmi-modes-and-render-jobs) through `1f10978b`
 remove four radio headers, six HDMI headers and fragments, and the C++ SDIO workload. Both Wi-Fi builds

@@ -22,7 +22,7 @@ remain open.
 On Apple silicon running macOS 27.3 (26C62), both the 26B131 production and synthetic driver builds with the
 mode list from `85db49b` passed `check_rust_object`. Neither display object contained calls to `memcpy`. The release
 [display suite](../../../crates/driver-display/BUILD.bazel) passed all 15 targets, including the
-[HDMI caller](../../../tests/drivers/hdmi_kms_notify_test.cpp).
+[HDMI caller](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/tests/drivers/hdmi_kms_notify_test.cpp).
 
 A local comparison checked eight resolutions, all 256 VIC byte values and both HDR settings.
 All 4,096 return values and all nine output words matched the
