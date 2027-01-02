@@ -935,6 +935,13 @@ const _: () = {
 };
 
 impl ComputeStage {
+    /// The private NIR clone and its destination belong to the same request.
+    /// Only the pipeline address remains usable after compilation starts.
+    #[cfg(feature = "compiler-test")]
+    pub fn capture_inputs(&self) -> (Ptr, *const c_void) {
+        (self.shader, self.output.cast())
+    }
+
     /// # Safety
     /// Transfer the private NIR root. Retain the device, optional log
     /// and exclusive pipeline output through the synchronous operation.

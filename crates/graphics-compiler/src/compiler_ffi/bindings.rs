@@ -51,12 +51,13 @@ impl Bindings {
         // SAFETY: The C descriptor contains only raw pointers, numbers and
         // optional slots. Zero initializes all slots to unbound values.
         let mut bindings: Self = unsafe { core::mem::zeroed() };
-        // SAFETY: A zeroed buffer record contains only integers and nulls.
-        let buffer = unsafe { bindings.buffers[0].assume_init_mut() };
-        buffer.handle = handle;
-        buffer.va = va;
-        buffer.size = size;
+        bindings.bind(0, handle, va, size);
         bindings
+    }
+
+    #[cfg(native_pipeline_test)]
+    pub(crate) fn bind(&mut self, slot: usize, handle: u32, va: u32, size: u32) {
+        self.buffers[slot].write(Descriptor::binding((handle, va, size)));
     }
 
     /// # Safety

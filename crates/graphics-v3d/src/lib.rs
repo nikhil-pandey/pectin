@@ -48,7 +48,8 @@ pub mod compiler {
     pub use crate::job_ffi::setup::{RenderConfig, begin_compiler_job};
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::offline_ffi::compiler::{
-        OfflineDevice, draw_packets, finish_tile_lists, offline_backend, submitted_buffers,
+        OfflineDevice, clear_compute_submissions, draw_packets, finish_tile_lists, offline_backend,
+        submitted_buffers,
     };
     pub use crate::shader::Inputs as Prediction;
     pub use crate::shader::ffi::{

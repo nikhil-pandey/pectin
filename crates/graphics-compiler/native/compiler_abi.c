@@ -897,7 +897,7 @@ cs_compile_target(void *context, bool uneven)
    ctx->v->uneven = uneven;
    return (struct pectin_cs_target){
       .device = &g_dev, .shader = ctx->s, .output = &ctx->v->cp, .log = g_log, .mask = ctx->tex32,
-#ifdef mf_compute_compile /* The NIR and partial-group fixtures capture the clone. */
+#ifdef mf_compute_compile /* The NIR variant comparison captures the clone. */
       .capture = mf_compute_compile,
 #endif
    };
@@ -971,28 +971,6 @@ tex_byte_span(const struct mfcs_texture *bt)
 
 static void rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state state);
 
-#ifdef mf_compute_run /* The partial-group fixture interprets each submitted slice. */
-/* Rust owns the slice schedule. The native dispatch and its bindings stay
- * live under g_lock until this synchronous sequence of submissions ends. */
-static bool
-cs_submit(void *context, struct pectin_cs_slice slice, uint64_t *us)
-{
-   struct mf_compute_dispatch *d = context;
-   d->base_x = slice.base[0];
-   d->base_y = slice.base[1];
-   d->base_z = slice.base[2];
-   d->wg_x = slice.groups[0];
-   d->wg_y = slice.groups[1];
-   d->wg_z = slice.groups[2];
-   d->not_first = slice.not_first;
-   d->not_last = slice.not_last;
-   if (!mf_compute_run(&g_dev, d))
-      return false;
-   *us = rp_last_job_us();
-   return true;
-}
-#endif
-
 struct cs_submission {
    struct mfcs_pipeline *pipeline;
    const struct mfcs_bindings *bindings;
@@ -1015,9 +993,6 @@ cs_select_box(void *context, uint32_t index)
       .physical = cs_size(v->cp.local_size), .uneven = v->uneven,
       .estimate = &v->us_per_wg, .peak = &v->peak_us,
       .context = job->dispatch, .device = &g_dev, .last_us = rp_last_job_us,
-#ifdef mf_compute_run
-      .submit = cs_submit,
-#endif
    };
 }
 
@@ -2687,6 +2662,167 @@ pectin_fixture_buffer_index(const nir_intrinsic_instr *in)
    return nir_src_as_uint(in->src[0]);
 }
 #endif
+
+/* The partial-group interpreter owns its shader clones. These views use
+ * Mesa 26.3.2 nir.h inline accessors to borrow control flow, SSA and swizzles.
+ * Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom. MIT license. */
+_Static_assert(sizeof(nir_const_value) == 8 && _Alignof(nir_const_value) == 8 &&
+               NIR_ALU_MAX_INPUTS == 16 && NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_op) == 4,
+               "partial-group NIR values");
+
+uint32_t
+pectin_fixture_versions(const struct mfcs_pipeline *p, uint8_t *bounded)
+{
+   if (p->variants)
+      *bounded = p->variants->key.bounded;
+   return p->nvariants;
+}
+
+nir_shader *
+pectin_group_clone(const nir_shader *s)
+{
+   nir_shader *k = nir_shader_clone(NULL, s);
+   NIR_PASS(_, k, nir_lower_vars_to_ssa);
+   NIR_PASS(_, k, nir_opt_constant_folding);
+   nir_index_ssa_defs(nir_shader_get_entrypoint(k));
+   return k;
+}
+
+bool
+pectin_group_offset(const nir_intrinsic_instr *in, uint64_t *offset)
+{
+   if (!nir_src_is_const(in->src[1]))
+      return false;
+   *offset = nir_src_as_uint(in->src[1]);
+   return true;
+}
+
+nir_cf_node *
+pectin_group_entry(nir_shader *s, uint16_t size[3], uint32_t *defs)
+{
+   nir_function_impl *impl = nir_shader_get_entrypoint(s);
+   *defs = impl->ssa_alloc;
+   memcpy(size, s->info.workgroup_size, sizeof(s->info.workgroup_size));
+   return &nir_start_block(impl)->cf_node;
+}
+
+nir_cf_node *
+pectin_group_node(nir_cf_node *node, uint32_t *kind, uint32_t *condition, void **first, nir_cf_node **second)
+{
+   switch (node->type) {
+   case nir_cf_node_block:
+      *kind = 0;
+      *first = nir_block_first_instr(nir_cf_node_as_block(node));
+      break;
+   case nir_cf_node_if: {
+      nir_if *nif = nir_cf_node_as_if(node);
+      *kind = 1;
+      *condition = nif->condition.ssa->index;
+      *first = &nir_if_first_then_block(nif)->cf_node;
+      *second = &nir_if_first_else_block(nif)->cf_node;
+      break;
+   }
+   case nir_cf_node_loop:
+      *kind = 2;
+      *first = &nir_loop_first_block(nir_cf_node_as_loop(node))->cf_node;
+      break;
+   default: abort();
+   }
+   return nir_cf_node_next(node);
+}
+
+struct pectin_group_instruction {
+   const void *data;
+   uint32_t kind, dst, count, argument, src[3], detail;
+};
+_Static_assert(sizeof(struct pectin_group_instruction) == 40 &&
+               offsetof(struct pectin_group_instruction, kind) == 8 &&
+               offsetof(struct pectin_group_instruction, src) == 24 &&
+               offsetof(struct pectin_group_instruction, detail) == 36, "NIR instruction view");
+
+nir_instr *
+pectin_group_instr(nir_instr *instr, struct pectin_group_instruction *view)
+{
+   *view = (struct pectin_group_instruction){0};
+   switch (instr->type) {
+   case nir_instr_type_undef: case nir_instr_type_deref: break;
+   case nir_instr_type_phi: {
+      const nir_phi_instr *phi = nir_instr_as_phi(instr);
+      view->kind = 1;
+      view->data = phi;
+      view->dst = phi->def.index;
+      break;
+   }
+   case nir_instr_type_load_const: {
+      const nir_load_const_instr *k = nir_instr_as_load_const(instr);
+      view->kind = 2;
+      view->data = k->value;
+      view->dst = k->def.index;
+      view->count = k->def.num_components;
+      break;
+   }
+   case nir_instr_type_alu: {
+      const nir_alu_instr *alu = nir_instr_as_alu(instr);
+      const nir_op_info *info = &nir_op_infos[alu->op];
+      view->kind = 3;
+      view->data = alu;
+      view->dst = alu->def.index;
+      view->count = alu->def.num_components;
+      view->argument = alu->op;
+      view->src[0] = info->num_inputs;
+      view->src[1] = alu->def.bit_size;
+      view->detail = info->output_size || nir_alu_type_get_type_size(info->output_type);
+      break;
+   }
+   case nir_instr_type_jump: {
+      const nir_jump_instr *jump = nir_instr_as_jump(instr);
+      view->kind = 4;
+      view->argument = jump->type == nir_jump_break ? 1 : jump->type == nir_jump_continue ? 2 : 0;
+      break;
+   }
+   case nir_instr_type_intrinsic: {
+      const nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+      const nir_intrinsic_info *info = &nir_intrinsic_infos[in->intrinsic];
+      view->kind = 5;
+      view->data = info->name;
+      if (info->has_dest) {
+         view->dst = in->def.index;
+         view->count = in->def.num_components;
+      }
+      for (unsigned i = 0; i < MIN2(info->num_srcs, 3); ++i)
+         view->src[i] = in->src[i].ssa->index;
+      if (in->intrinsic == nir_intrinsic_store_ssbo)
+         view->count = in->src[0].ssa->num_components;
+      if (nir_intrinsic_has_base(in))
+         view->argument = nir_intrinsic_base(in);
+      if (in->intrinsic == nir_intrinsic_shared_atomic)
+         view->detail = nir_intrinsic_atomic_op(in) == nir_atomic_op_iadd;
+      if (in->intrinsic == nir_intrinsic_barrier)
+         view->detail = nir_intrinsic_execution_scope(in) >= SCOPE_WORKGROUP;
+      break;
+   }
+   default:
+      view->kind = 6;
+      view->argument = instr->type;
+   }
+   return nir_instr_next(instr);
+}
+
+uint32_t
+pectin_group_phi(nir_phi_instr *phi, nir_cf_node *from)
+{
+   return nir_phi_get_src_from_block(phi, nir_cf_node_as_block(from))->src.ssa->index;
+}
+
+uint32_t
+pectin_group_input(const nir_alu_instr *alu, unsigned i, uint32_t *count, uint32_t *bits, uint8_t swizzle[16])
+{
+   const nir_def *src = alu->src[i].src.ssa;
+   *count = nir_ssa_alu_instr_src_components(alu, i);
+   *bits = nir_alu_type_get_type_size(nir_op_infos[alu->op].input_types[i]) ? 0 : src->bit_size;
+   memcpy(swizzle, alu->src[i].swizzle, *count);
+   return src->index;
+}
 
 struct pectin_fixture_vertex {
    const char *name;

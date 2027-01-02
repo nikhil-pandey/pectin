@@ -126,6 +126,9 @@ PIPELINE_SRCS = [
 PIPELINE_COMPARISON_SRCS = PIPELINE_SRCS + [
     "src/pipeline_test/argument_buffer.rs",
     "src/pipeline_test/clip.rs",
+    "src/pipeline_test/partial_groups.rs",
+    "src/pipeline_test/partial_groups/execute.rs",
+    "src/pipeline_test/partial_groups/mesa.rs",
     "src/render_ffi/variants/fixture.rs",
 ]
 

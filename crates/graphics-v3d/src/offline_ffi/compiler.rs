@@ -28,6 +28,14 @@ pub fn offline_backend() -> (*const c_void, *mut c_void) {
     )
 }
 
+/// # Safety
+/// Supply the process-wide offline backend between synchronous dispatches,
+/// with no observer still using the previous compute submission log.
+pub unsafe fn clear_compute_submissions(backend: *mut c_void) {
+    // SAFETY: Only the count changes, just before the next workload.
+    unsafe { (*backend.cast::<Offline>()).csd_count = 0 };
+}
+
 /// Read the initialized handle prefix and compute post-sync mask from the
 /// last matching submission. Leave unused slots and CL padding untouched.
 ///

@@ -784,9 +784,6 @@ struct mf_compute_dispatch {
    bool used_written;
 };
 
-/* Encode uniforms/state/shared memory and submit a V3D 7.1 CSD dispatch. */
-bool mf_compute_run(struct mf_device *dev, const struct mf_compute_dispatch *disp);
-
 /* ------------------------------------------------------------------------ */
 /* Debug / validation                                                       */
 /* ------------------------------------------------------------------------ */

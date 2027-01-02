@@ -44,7 +44,11 @@ Rust walks the locked list using one native view of each node. It selects the te
 passes before hoisting and reads the resulting shared size before placing threadgroup buffers. V3D takes
 the clone directly from Rust on both success and failure. Teardown saves the next node before releasing any
 compiled program and freeing the current record. Only after unlocking does it release the template and pipeline.
-The variant and partial-group fixtures use the comparison archive to intercept compilation and inspect the shader.
+The variant fixture intercepts compilation through the comparison archive. The
+[partial-group workload](src/pipeline_test/partial_groups.rs) captures each lowered shader before V3D consumes it.
+It interprets each actual slice of the dispatch in lockstep before the offline submission. Mesa supplies the NIR
+control flow, SSA metadata and constant evaluator. Rust checks barrier participation in each set of 16 lanes
+and compares the contents and write counts of each output vector against the requested grid.
 
 Rust keeps the planned grid and boxes through submission. Each selected program lends its two timing fields
 until the box finishes, including on failure. Rust reads the last device status and formats the failing slice

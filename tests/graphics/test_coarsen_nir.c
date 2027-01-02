@@ -1,5 +1,5 @@
 /* Check generated control flow and register-bound values before subsequent
- * V3D optimization. test_partial_groups also executes the lowered NIR. */
+ * V3D optimization. The Rust partial-group workload also executes the lowered NIR. */
 #define PECTIN_COMPILER_COMPARISON 1
 #include "../../crates/graphics-compiler/native/compiler_abi.c"
 #include "mfv3d_offline.h"

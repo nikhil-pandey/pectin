@@ -359,7 +359,7 @@ use core::mem::offset_of;
 
 // The native adapter retains ownership of upload bytes and mapped storage.
 #[repr(C)]
-#[cfg_attr(all(native_pipeline_test, feature = "comparison"), derive(Default))]
+#[cfg_attr(native_pipeline_test, derive(Default))]
 pub(crate) struct Buffer {
     pub(crate) handle: u32,
     pub(crate) va: u32,
@@ -373,7 +373,7 @@ pub(crate) struct Buffer {
     contents: *const c_void,
 }
 
-#[cfg(all(native_pipeline_test, feature = "comparison"))]
+#[cfg(native_pipeline_test)]
 impl Buffer {
     pub(crate) fn binding((handle, va, size): (u32, u32, u32)) -> Self {
         Self {

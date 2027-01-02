@@ -14,6 +14,8 @@ mod clip;
 mod config;
 mod grid;
 mod nir;
+#[cfg(feature = "comparison")]
+pub(crate) mod partial_groups;
 mod targets;
 
 use crate::compiler_ffi::Bindings;
@@ -113,6 +115,11 @@ impl Fixture {
     }
 
     fn open(name: &str) -> Option<Self> {
+        #[cfg(feature = "comparison")]
+        if name == "partial_groups" {
+            // This fixture opens the module again for each dispatch case.
+            return Self::initialize(offline_backend());
+        }
         let path = format!("{name}.bc");
         #[cfg(feature = "comparison")]
         if matches!(name, "clip" | "config") {
@@ -163,6 +170,8 @@ extern "C" fn run() -> c_int {
         #[cfg(native_config_test)]
         "config" => config::run,
         "grid" => grid::run,
+        #[cfg(feature = "comparison")]
+        "partial_groups" => partial_groups::run,
         "targets" => targets::run,
         _ => return 1,
     };

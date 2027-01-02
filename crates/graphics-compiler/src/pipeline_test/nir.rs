@@ -98,6 +98,32 @@ impl Iterator for Cursor {
     }
 }
 
+/// # Safety
+/// Keep the private lowered compute clone live through this read-only scan.
+#[cfg(feature = "comparison")]
+pub(super) unsafe fn grid_reads(shader: Ptr) -> u32 {
+    // SAFETY: The adapter checks the offset source for a constant before reading it.
+    unsafe extern "C" {
+        fn pectin_group_offset(instruction: Intrinsic, offset: &mut u64) -> bool;
+    }
+    let mut reads = 0;
+    // SAFETY: The clone remains live and unchanged. Only load_ubo has
+    // its parameter index and byte offset inspected.
+    for (kind, instruction) in unsafe { Cursor::new(shader) } {
+        if matches!(kind, Kind::LoadUbo) {
+            let (mut index, mut offset) = (0, 0);
+            // SAFETY: A load_ubo has both sources in this order.
+            unsafe {
+                assert!(pectin_fixture_ubo_index(instruction, &mut index));
+                if index == 31 && pectin_group_offset(instruction, &mut offset) && offset == 0 {
+                    reads += 1;
+                }
+            }
+        }
+    }
+    reads
+}
+
 #[cfg(native_config_test)]
 pub(super) struct Rest {
     pub config: u32,

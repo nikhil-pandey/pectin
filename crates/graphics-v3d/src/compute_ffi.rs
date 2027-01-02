@@ -217,7 +217,7 @@ unsafe fn scratch(
 }
 
 /// # Safety
-/// The caller of mf_compute_run owns the device's scratch slots for the
+/// The caller owns the device's scratch slots for the
 /// entire dispatch and retains the program plus all active resource bindings.
 unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
     if dev.is_null() {
@@ -426,20 +426,6 @@ unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
 }
 
 /// # Safety
-/// Provide null or a live device with its backend. A non-null dispatch and
-/// pipeline must be initialized and immutable, with compiler-owned program
-/// data and arrays valid through submission. Keep all referenced BOs and
-/// mappings alive through GPU completion. Serialize compute dispatch, scratch
-/// reuse and device destruction as graphics/compiler/mfcs.c does.
-// SAFETY: Unique mfv3d.h entry point for V3D 7.1 CSD jobs.
-#[cfg(all(not(test), any(not(feature = "hosted"), feature = "compiler-test")))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_compute_run(dev: *mut Device, dispatch: *const Dispatch) -> bool {
-    // SAFETY: Forward exactly the caller's lifetime and ownership contract.
-    unsafe { dispatch_job(dev, dispatch) }
-}
-
-/// # Safety
 /// Exclusively lend an initialized mf_compute_dispatch, the device and
 /// its scratch slots. Retain the pipeline, bindings and BO mappings through
 /// the synchronous dispatch. No other thread may reuse the descriptor.
@@ -451,6 +437,7 @@ pub unsafe fn run_slice(
     groups: [u32; 3],
     not_first: bool,
     not_last: bool,
+    observe: impl FnOnce(&Dispatch),
 ) -> bool {
     let raw = dispatch.cast::<Dispatch>();
     // SAFETY: The compiler owns these writable slots and retains the
@@ -460,7 +447,17 @@ pub unsafe fn run_slice(
         (*raw).count = groups;
         (*raw).not_first = not_first;
         (*raw).not_last = not_last;
+        observe(&*raw);
         dispatch_job(device.cast(), raw)
+    }
+}
+
+#[cfg(all(not(test), feature = "compiler-test"))]
+impl Dispatch {
+    /// Read the selected pipeline and actual dispatch extents just before CSD
+    /// submission. The complete grid can be larger than the current slice.
+    pub fn submitted_grid(&self) -> (*const c_void, [u32; 3], [u32; 3], [u32; 3]) {
+        (self.pipeline.cast(), self.base, self.count, self.all)
     }
 }
 

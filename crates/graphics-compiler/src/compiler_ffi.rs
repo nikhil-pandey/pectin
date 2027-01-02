@@ -89,8 +89,8 @@ fn run_box(
 unsafe fn submit_slice(launch: &Launch, slice: Slice) -> Option<u64> {
     #[cfg(feature = "comparison")]
     if launch.submit.is_some() {
-        // SAFETY: The partial-group fixture keeps its interpreter and
-        // descriptor live through the synchronous submission.
+        // SAFETY: The dispatch comparison owns its synthetic trace
+        // through this synchronous callback.
         return unsafe { comparison::submit_slice(launch, slice) };
     }
     let elapsed = launch.last_us?;
@@ -104,6 +104,10 @@ unsafe fn submit_slice(launch: &Launch, slice: Slice) -> Option<u64> {
             slice.groups,
             slice.not_first != 0,
             slice.not_last != 0,
+            #[cfg(all(native_pipeline_test, feature = "comparison"))]
+            crate::pipeline_test::partial_groups::observe,
+            #[cfg(not(all(native_pipeline_test, feature = "comparison")))]
+            |_| {},
         )
     };
     ok.then(|| elapsed())

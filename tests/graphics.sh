@@ -168,27 +168,13 @@ reflection_modules=()
 for name in clip config bits grid partial_groups argument_buffer targets address_space read opencl; do
     "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/$name.ll" -o "$name.bc"
     reflection_modules+=("$name.bc")
-    if [[ $name == bits || $name == read || $name == opencl ]]; then
-        ./module_test "$name"
-        continue
-    fi
-    if [[ $name == grid || $name == address_space || $name == targets ]]; then
-        ./pipeline_test "$name"
-        continue
-    fi
-    if [[ $name == argument_buffer || $name == clip ]]; then
-        ./pipeline_comparison "$name"
-        continue
-    fi
-    if [[ $name == config ]]; then
-        ./config_test "$name"
-        continue
-    fi
-    # This host-only executable links the local LLVM archives.
-    xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip "$root/tests/graphics/test_$name.c" -o "$name" \
-        "$out/lib/libair2nir.a" "$compiler_comparison" "${renderer_native[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
-        -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
-    "./$name"
+    case "$name" in
+        bits|read|opencl) ./module_test "$name" ;;
+        grid|address_space|targets) ./pipeline_test "$name" ;;
+        argument_buffer|clip|partial_groups) ./pipeline_comparison "$name" ;;
+        config) ./config_test "$name" ;;
+        *) exit 1 ;;
+    esac
 done
 
 # Compare C and Rust trees with the driver's LLVM and the same bitcode.

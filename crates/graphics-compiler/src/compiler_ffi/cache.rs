@@ -309,7 +309,10 @@ impl Request {
                     // SAFETY: The backend consumes this clone even on failure.
                     // Only this request writes the newly inserted node.
                     unsafe {
-                        let compiled = (ops.target)(context, uneven).compile();
+                        let target = (ops.target)(context, uneven);
+                        #[cfg(all(native_pipeline_test, feature = "comparison"))]
+                        crate::pipeline_test::partial_groups::capture(&target);
+                        let compiled = target.compile();
                         self.publish(ops, key, &node, uneven, compiled)
                     }
                 }
