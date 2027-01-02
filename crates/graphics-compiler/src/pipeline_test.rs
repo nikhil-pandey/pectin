@@ -23,8 +23,7 @@ mod split;
 mod targets;
 
 use crate::compiler_ffi::{
-    Bindings, KernelOptions, create_pipeline, destroy_pipeline, dispatch_compute,
-    startup::initialize_backend,
+    KernelOptions, create_pipeline, destroy_pipeline, dispatch_compute, startup::initialize_backend,
 };
 use crate::pass::creation::Descriptor as Pass;
 use crate::pass_ffi::end_pass;

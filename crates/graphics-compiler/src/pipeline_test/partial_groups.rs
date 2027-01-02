@@ -6,9 +6,10 @@ mod execute;
 mod mesa;
 
 use super::{
-    Bindings, Buffer, Dimensions, File, Fixture, KernelOptions, Read, create_buffer,
-    create_pipeline, destroy_pipeline, diagnostic, dispatch_compute, pectin_fixture_grid,
+    Buffer, Dimensions, File, Fixture, KernelOptions, Read, create_buffer, create_pipeline,
+    destroy_pipeline, diagnostic, dispatch_compute, pectin_fixture_grid,
 };
+use crate::compiler_ffi::Bindings;
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
