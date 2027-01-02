@@ -1,6 +1,6 @@
 //! WindowServer entries from mfws.h. The adapter owns an immutable table
-//! for the process lifetime. Only the atomic startup flag and availability
-//! probe are read outside g_lock. The lock protects the other mutable state.
+//! for the process lifetime. Startup and availability probes and display
+//! completion waits run outside g_lock. The lock protects queue mutations.
 #![allow(
     unsafe_code,
     reason = "Native entry points borrow the global compositor and client storage"
@@ -342,6 +342,25 @@ unsafe extern "C" fn mfws_submit_nowait() -> u64 {
     let ctx = context();
     // SAFETY: The controller has exclusive access through submission.
     unsafe { ctx.submit(|native| order::nowait(&mut native.driver())) }
+}
+
+/// # Safety
+/// Enter without g_lock. Retain the submitted BOs and their IOKit backend
+/// through completion. A non-null fault must be an exclusive writable u32
+/// separate from the client and other active waits.
+// SAFETY: Sole display completion entry declared by graphics/metal/device.m.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfws_wait_job(sequence: u64, fault: *mut u32) -> i32 {
+    // SAFETY: The backend pointer is stable after setup, including while
+    // drawing and display completion execute on separate threads.
+    let client = unsafe { *(*context().pool.order.finish).client };
+    // SAFETY: This submission retains the client and its buffers.
+    let result = unsafe { crate::v3d::wait_seqno(client, sequence) };
+    if !fault.is_null() {
+        // SAFETY: The caller lends its own output. Success reports PECTIN_FAULT_NONE.
+        unsafe { fault.write(result.err().unwrap_or(0)) };
+    }
+    result.is_ok().into()
 }
 
 /// Send the open recording to the GPU without waiting for it.

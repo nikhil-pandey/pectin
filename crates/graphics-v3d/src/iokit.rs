@@ -246,7 +246,7 @@ fn elapsed(start: u64) -> u64 {
 
 pub(crate) struct WaitError {
     status: u32,
-    fault: u32,
+    pub(crate) fault: u32,
 }
 
 impl Client {

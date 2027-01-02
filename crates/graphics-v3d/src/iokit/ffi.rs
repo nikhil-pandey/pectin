@@ -249,21 +249,6 @@ pub fn note_write(handle: u32, seqno: u64) {
     sys::with_writes(|writes| writes.note(handle, seqno));
 }
 
-/// # Safety
-/// Retain the client and its submitted buffers through completion.
-/// If supplied, fault points to an exclusive writable u32 separate from
-/// the client and all other active waits.
-// SAFETY: Private compositor entry point declared by mfws_wait_job in compositor_abi.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_v3d_wait_job(client: &Client, seqno: u64, fault: *mut u32) -> bool {
-    let result = client.wait_seqno(seqno);
-    if !fault.is_null() {
-        // SAFETY: The caller lends an exclusive output. Success reports PECTIN_FAULT_NONE.
-        unsafe { fault.write(result.as_ref().err().map_or(0, |error| error.fault)) };
-    }
-    result.is_ok()
-}
-
 macro_rules! submit {
     ($name:ident, $submit:ident, $job:ty) => {
         /// # Safety

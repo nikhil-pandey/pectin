@@ -89,9 +89,11 @@ and a read-only draw lends its ordered list of surfaces through the locked depen
 
 Rust selects the startup, cache, pipeline, allocation and recovery diagnostics. It snapshots a failed wait
 or submission before releasing receipts. Synchronous failures read the original IOKit client. Asynchronous
-failures and waits read the active backend. [Statistics](src/runtime/report.rs) sample the counters before
-checking availability and retain the 255-byte text limit. The adapter keeps the static result buffer,
-variadic log and trace calls, file access, pthread lock and native storage. It reads `CLOCK_MONOTONIC` for
+failures and waits read the active backend. [Display completion](src/entry_ffi.rs) waits without the
+compositor lock and reports the fault returned by that wait, even if another job updates the shared status.
+[Statistics](src/runtime/report.rs) sample the counters before checking availability. Rust retains the static
+result buffer and 255-byte text limit. The adapter keeps the variadic log and trace calls, file access,
+pthread lock and native storage. It reads `CLOCK_MONOTONIC` for
 microsecond timings. V3D's nanosecond performance clock uses `CLOCK_UPTIME_RAW` on macOS.
 
 The [surface adapter](src/drawing_ffi/surface.rs) reads both complete layouts only after

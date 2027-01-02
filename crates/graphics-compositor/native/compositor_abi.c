@@ -245,15 +245,6 @@ backend_log(const char *path)
    g_log = path ? fopen(path, "w") : NULL;
 }
 
-/* Startup calls this only after the IOKit client is initialized. */
-bool
-pectin_ws_client_info(uint32_t *version, uint32_t *qpus)
-{
-   *version = g_kio.info.ver;
-   *qpus = g_kio.info.total_qpus;
-   return g_kio.has_v2;
-}
-
 void
 pectin_ws_log_line(const char *line)
 {
@@ -298,13 +289,6 @@ static const struct pectin_pipelines g_pipelines = {
 };
 
 /* ---- batches ---------------------------------------------------------------- */
-
-/* Display completion can update the diagnostic while drawing holds g_lock. */
-uint32_t
-pectin_ws_last_kr(const struct mf_iokit *client)
-{
-   return __atomic_load_n(&client->last_kr, __ATOMIC_RELAXED);
-}
 
 static const struct pectin_wait_ops g_wait = {
    .queue = &g_queue, .parts = &g_batch.record.parts,
@@ -423,16 +407,6 @@ const struct pectin_context pectin_ws_context = {
    .draw = &g_draw, .pool = &g_pool, .scanout = &g_scanout,
 };
 
-/* Wait without g_lock. Return this job's fault directly, since another
- * completion can overwrite the shared diagnostic before we read it. */
-extern bool pectin_v3d_wait_job(struct mf_iokit *client, uint64_t seq, uint32_t *fault);
-
-int
-mfws_wait_job(uint64_t seq, uint32_t *fault)
-{
-   return pectin_v3d_wait_job(g_dev.backend, seq, fault);
-}
-
 void
 mfws_flush(void)
 {
@@ -446,14 +420,6 @@ mfws_flush_for(const uint32_t *handles, unsigned n)
    const uintptr_t caller = (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0));
    if (!pectin_try_flush_for(&pectin_ws_context, caller, handles, n, PECTIN_GRAPHICS_DIAGNOSTICS))
       mfws_flush();
-}
-
-const char *
-mfws_stats(void)
-{
-   static struct pectin_ws_report text;
-   text = pectin_ws_statistics();
-   return text.bytes;
 }
 
 #endif /* PECTIN_COLOR_NIR_TEST */

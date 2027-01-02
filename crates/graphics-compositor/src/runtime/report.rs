@@ -90,4 +90,5 @@ pub(crate) fn job_error(
 
 const _: () = {
     assert!(size_of::<Report>() == 256 && align_of::<Report>() == 1);
+    assert!(core::mem::offset_of!(Report, bytes) == 0);
 };

@@ -14,12 +14,6 @@ use crate::storage::{Buffer, Foreign, UploadPool};
 use crate::v3d;
 use core::ffi::{CStr, c_void};
 
-// SAFETY: The adapter atomically snapshots the last IOKit diagnostic. A
-// display completion may change that field even while we hold g_lock.
-unsafe extern "C" {
-    fn pectin_ws_last_kr(client: *const c_void) -> u32;
-}
-
 type Client = *mut c_void;
 
 #[repr(C)]
@@ -54,7 +48,7 @@ impl Device for Backend<'_> {
 
     fn wait(&self, sequence: u64) -> bool {
         // SAFETY: The pending job belongs to this live IOKit client.
-        unsafe { v3d::wait_seqno(self.client, sequence) }
+        unsafe { v3d::wait_seqno(self.client, sequence) }.is_ok()
     }
 
     fn now_ns(&self) -> u64 {
@@ -94,7 +88,7 @@ impl Completions for Locked<'_> {
         // SAFETY: The client and failed slot stay live through the snapshot.
         // End the queue borrow before recovery can release pending receipts.
         unsafe {
-            let status = pectin_ws_last_kr(self.0.client);
+            let status = v3d::last_kr(self.0.client);
             let reason = (*self.0.ops.queue).wait_error(index, status);
             self.0.ops.recover(reason.text());
         }
@@ -291,7 +285,7 @@ impl flight::Commands for Batch<'_> {
                 flight::Fault::Synchronous => ("SUBMIT_CL", waits.client),
                 flight::Fault::Asynchronous => ("SUBMIT_CL2", self.client.cast_const()),
             };
-            let status = pectin_ws_last_kr(client);
+            let status = v3d::last_kr(client);
             let batch = self.order.open;
             let reason = crate::runtime::report::job_error(
                 operation,

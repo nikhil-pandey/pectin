@@ -11,11 +11,10 @@ use crate::submission::{Recovery, Slots};
 use core::ffi::{CStr, c_char, c_void};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-// SAFETY: The adapter owns the file and the attached client. Both calls are
-// synchronous, use no queue storage and never retain a pointer.
+// SAFETY: The adapter owns the file. The logger uses no queue storage and
+// never retains its message.
 unsafe extern "C" {
     fn pectin_ws_log_line(line: *const c_char);
-    fn pectin_ws_client_info(version: &mut u32, qpus: &mut u32) -> bool;
 }
 
 /// # Safety
@@ -27,7 +26,7 @@ pub(crate) unsafe fn log(message: Report) {
 
 /// # Safety
 /// Hold g_lock. Only successful attachment can report Ready.
-unsafe fn log_setup(status: Startup) {
+unsafe fn log_setup(status: Startup, client: *const c_void) {
     let message = match status {
         Startup::DeviceFailed => {
             Report::new(format_args!("mfws: device init failed - GPU path off"))
@@ -36,9 +35,8 @@ unsafe fn log_setup(status: Startup) {
             Report::new(format_args!("mfws: BO allocation failed - GPU path off"))
         }
         Startup::Ready => {
-            let (mut version, mut qpus) = (0, 0);
             // SAFETY: Only this branch has a live IOKit client to inspect.
-            let asynchronous = unsafe { pectin_ws_client_info(&mut version, &mut qpus) };
+            let (version, qpus, asynchronous) = unsafe { crate::v3d::client_info(client) };
             let api = if asynchronous { "v2-async" } else { "v1-sync" };
             Report::new(format_args!(
                 "mfws: ready, V3D {}.{}, {qpus} QPUs, uAPI {api}",
@@ -209,10 +207,8 @@ impl Setup {
             },
             // SAFETY: Only a successfully initialized device allocates streams.
             |slot| unsafe { self.allocate(slot) },
-            // SAFETY: Native logging reads the initialized client on success only.
-            Some(|status| unsafe {
-                log_setup(status);
-            }),
+            // SAFETY: Startup logging reads the initialized client on success only.
+            Some(|status| unsafe { log_setup(status, self.client) }),
         )
     }
 }
@@ -251,10 +247,17 @@ pub(crate) unsafe fn install_backend(
     )
 }
 
-// SAFETY: The adapter retains its own static copy of this checked text record.
+/// # Safety
+/// Serialize calls and finish reading the returned string before the next
+/// report. The WindowServer diagnostic consumes it in the same log call.
+// SAFETY: The mfws.h entry returns a pointer to process-lifetime storage.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_ws_statistics() -> Report {
-    statistics()
+unsafe extern "C" fn mfws_stats() -> *const c_char {
+    static mut TEXT: core::mem::MaybeUninit<Report> = core::mem::MaybeUninit::uninit();
+    let output = (&raw mut TEXT).cast::<Report>();
+    // SAFETY: The caller has finished consuming the previous report.
+    unsafe { output.write(statistics()) };
+    output.cast()
 }
 
 pub(crate) fn statistics() -> Report {

@@ -1,5 +1,6 @@
 //! Access to the compositor's native device, command list and job storage.
-//! The compositor holds its queue lock and owns the underlying C records.
+//! The compositor owns the underlying C records. Display completion can
+//! wait on the stable IOKit client outside the compositor's queue lock.
 //! Keep raw pointers at that boundary and interpret them only in this crate.
 #![allow(
     unsafe_code,
@@ -259,13 +260,40 @@ pub unsafe fn destroy_buffer(dev: *mut c_void, buffer: *mut c_void) {
 }
 
 /// # Safety
+/// Lend a successfully initialized mf_iokit for the duration of the query.
+pub unsafe fn client_info(client: *const c_void) -> (u32, u32, bool) {
+    // SAFETY: These fields stay fixed after attaching to the user client.
+    let client = unsafe { &*client.cast::<Client>() };
+    // drivers/gpu/jobs.h checks ver and total_qpus at offsets 28 and 36.
+    (
+        client.info.details[0],
+        client.info.details[2],
+        client.has_v2,
+    )
+}
+
+/// # Safety
+/// Supply live mf_iokit storage with an initialized last_kr atomic.
+pub unsafe fn last_kr(client: *const c_void) -> u32 {
+    // SAFETY: A display completion can update this field concurrently.
+    unsafe {
+        (*client.cast::<Client>())
+            .last_kr
+            .load(core::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// Return this wait's fault directly. Another completion can overwrite the
+/// client's shared diagnostic before the waiting thread gets to read it.
+///
+/// # Safety
 /// Lend an initialized mf_iokit for the duration of the wait. Retain every
 /// submitted BO until its last GPU use ends, even on a timeout.
-pub unsafe fn wait_seqno(client: *mut c_void, seqno: u64) -> bool {
+pub unsafe fn wait_seqno(client: *mut c_void, seqno: u64) -> Result<(), u32> {
     // SAFETY: The client remains live throughout the synchronous wait.
     unsafe { &*client.cast::<Client>() }
         .wait_seqno(seqno)
-        .is_ok()
+        .map_err(|error| error.fault)
 }
 
 /// # Safety
