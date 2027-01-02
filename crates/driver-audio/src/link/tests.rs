@@ -5,6 +5,7 @@
 
 mod events;
 mod packet;
+mod ring;
 
 use super::dma::Start;
 use super::packet::Slot;
@@ -320,7 +321,8 @@ struct Case {
     port: u32,
     chip: u32,
     armed: bool,
-    hz: u32,
+    format: StreamFormat,
+    rates: [[u8; 3]; 3],
     io: RefCell<Board>,
     session: Session,
     running: Running,
@@ -335,7 +337,12 @@ impl Case {
             port,
             chip,
             armed,
-            hz,
+            format: StreamFormat {
+                hz,
+                channels: 2,
+                bits: 16,
+            },
+            rates: [[0x7f; 3]; 3],
             io: RefCell::new(Board::new(port, armed)),
             session: empty_session(),
             route: dma_route(port, chip, if port == 0 { 10 } else { 17 }),
@@ -354,6 +361,7 @@ impl Case {
         *self.io.get_mut() = Board::new(self.port, self.armed);
         self.io.get_mut().running = self.running.state;
         self.session = empty_session();
+        self.rates = [[0x7f; 3]; 3];
         assert!(
             (Link {
                 io: &self.io,
@@ -409,11 +417,7 @@ impl Case {
             revision: self.chip,
             gate_mask: 8 << self.port,
             config: self.route.config,
-            format: StreamFormat {
-                hz: self.hz,
-                channels: 2,
-                bits: 16,
-            },
+            format: self.format,
             physical: PHYSICAL,
             fifo: 0x0010_7c72_001c + u64::from(self.port) * 0x20,
             dreq: self.route.dreq,
@@ -437,9 +441,7 @@ impl Case {
         let result = Playback::new(&self.io, self.running).launch(
             &mut self.session,
             &request,
-            || LpcmRates {
-                rates: [[0x7f; 3]; 3],
-            },
+            || LpcmRates { rates: self.rates },
             |running| {
                 self.running = running;
                 self.io.borrow_mut().running = running.state;

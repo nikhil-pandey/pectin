@@ -81,7 +81,7 @@ the second store barrier before the 50 µs poll and cache invalidation in 64-byt
 [Project Malum credit](apple-usb.md#source-and-credit). The [RP1 fan](../crates/driver-sensors/src/fan/rp1.rs)
 keeps the full-cooling sequence, GPIO45 bit, 2 ms probe, 4,000 tachometer samples and duty publication.
 The [audio ring](../crates/driver-audio/src/transport.rs) at `b6ad2590` keeps relaxed byte accesses,
-volatile sample words and the final barrier. Its [cases](../crates/driver-audio/src/transport/tests.rs)
+volatile sample words and the final barrier. Its [cases](../crates/driver-audio/src/link/tests/ring.rs)
 retain all 65,536 sample values for seven rates on both ports and revisions and 36 surround layouts.
 
 At `0022adac` the [NVMe host buffer](../crates/driver-nvme/src/ffi/host_memory.rs) began using the same

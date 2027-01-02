@@ -159,17 +159,18 @@ unsafe extern "C" fn pectin_audio_offered_rates(
     rates: *const LpcmRates,
     out: &mut MaybeUninit<LpcmRates>,
 ) -> bool {
-    let Some(mode) = (Link { io, state }).offered_mode() else {
+    let link = Link { io, state };
+    let Some(filtered) = link.offered_rates(|| {
+        // SAFETY: The locked owner retains the rates for the confirmed generation.
+        unsafe { rates.read() }
+    }) else {
         return false;
     };
-    // SAFETY: The locked owner retains the rates for the confirmed generation.
-    let sink = unsafe { &*rates };
     let offered = out.write(LpcmRates::default());
     // Whole-record copies reach a freestanding memcpy that uses XNU's x18.
-    for (row, input) in offered.rates.iter_mut().zip(&sink.rates) {
+    for (row, input) in offered.rates.iter_mut().zip(&filtered.rates) {
         *row = *input;
     }
-    mode.filter_rates(offered);
     true
 }
 

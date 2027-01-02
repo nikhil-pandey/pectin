@@ -7,9 +7,6 @@
 
 use core::sync::atomic::{AtomicU8, Ordering};
 
-#[cfg(test)]
-mod tests;
-
 const BLOCK_FRAMES: u32 = 192;
 pub const RING_FRAMES: u32 = 64 * BLOCK_FRAMES;
 

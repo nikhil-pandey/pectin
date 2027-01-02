@@ -3,6 +3,7 @@
 //! stream_transaction.hpp,hdmi_audio_bcm2712.cpp} and drivers/display/ordered_ops.hpp at b6ad2590.
 #![forbid(unsafe_code)]
 
+use crate::sink::LpcmRates;
 use crate::stream::{Mode, Plan};
 
 pub mod dma;
@@ -219,7 +220,7 @@ impl<R: Registers> Link<'_, R> {
         self.current().then_some(words)
     }
 
-    pub fn offered_mode(&self) -> Option<Mode> {
+    pub fn offered_rates(&self, sink: impl FnOnce() -> LpcmRates) -> Option<LpcmRates> {
         if !self.active() {
             return None;
         }
@@ -232,7 +233,7 @@ impl<R: Registers> Link<'_, R> {
             HORIZONTAL_B,
             DEPTH,
         ])?;
-        Some(Mode {
+        let mode = Mode {
             rm,
             reference,
             post,
@@ -240,7 +241,10 @@ impl<R: Registers> Link<'_, R> {
             horizontal_a,
             horizontal_b,
             depth,
-        })
+        };
+        let mut rates = sink();
+        mode.filter_rates(&mut rates);
+        Some(rates)
     }
 
     // The start diagnostic needs both presence words even when HPD is low.

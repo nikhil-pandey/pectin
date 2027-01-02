@@ -84,9 +84,13 @@ Run `bazelisk test //crates/driver-audio:tests` for [format negotiation](src/for
 [restoration](src/loan/tests.rs), the simulated hardware slot and the
 [direct volume workload](src/volume/tests.rs). It compares integer PCM conversion with an independent
 floating-point calculation across all three depths.
-The [ring cases](src/transport/tests.rs) translate the PCM16 and surround sweeps from
+The [ring cases](src/link/tests/ring.rs) translate the PCM16 and surround sweeps from
 `tests/drivers/hdmi_audio_slot_test.cpp` and `stereo_reader.hpp` at `0022adac`. They check every PCM16
 value and every generated surround frame against independent channel, parity and status expectations.
+The startup and shutdown cases at `e0412a09` also check the descriptor after teardown, the MAI and HDMI
+registers, all nine packet words, the DMA cursor on both sides of the ring boundary, short blanking and
+the monitor's rate and layout restrictions. The native fixture checks the mapped samples at both ring
+ends and the actual sink callback on reconnection.
 The [register fixture](src/link/tests.rs) and [packet retries](src/link/tests/packet.rs) translate the
 portable failure cases from `tests/drivers/hdmi_audio_slot_test.cpp` at `2dd95007`. Both ports, both chip
 revisions, both original enable states and all seven rates exercise dropped words, changed clocks,
