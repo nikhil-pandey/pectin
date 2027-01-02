@@ -102,6 +102,7 @@ V3D_SRCS = BACKEND_SRCS + JOB_SRCS + COMPUTE_SRCS + IOKIT_SRCS + [
     "src/shader/nir/geometry.rs",
     "src/shader/nir/half.rs",
     "src/shader/nir/intrinsics.rs",
+    "src/shader/nir/optimization.rs",
     "src/shader/nir/traversal.rs",
     "src/shader/serialization.rs",
     "src/shader/sys.rs",

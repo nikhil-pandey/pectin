@@ -42,11 +42,4 @@ _Static_assert(sizeof(struct pectin_cs_state) == 80 && _Alignof(struct pectin_cs
                "compiler_ffi/startup.rs");
 extern const struct pectin_cs_state pectin_cs_state;
 
-/* Apply each pass synchronously to the private clone. Optimization passes
- * report progress so Rust can repeat the full sequence until stable. */
-enum {
-   CS_LOWER_VARS_TO_SSA, CS_COPY_PROP, CS_REMOVE_PHIS, CS_CONSTANT_FOLDING, CS_DEAD_CF,
-   CS_DCE, CS_CONVERT_TO_LCSSA, CS_DIVERGENCE_ANALYSIS, CS_REMOVE_DEAD_VARIABLES, CS_ALGEBRAIC, CS_LOWER_RETURNS,
-};
-
 #endif

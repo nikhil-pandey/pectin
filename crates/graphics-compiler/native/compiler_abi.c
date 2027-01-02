@@ -666,29 +666,6 @@ IB_INLINE(jump);
 _Static_assert(CS_PARAM_TG == 4384 && MFCS_PARAM_UBO == 31 && MFCS_MAX_TG_BUFFERS == 31,
                "threadgroup parameter layout");
 
-/* Mesa's NIR_PASS macro owns validation, clone and debug hooks. */
-bool
-pectin_cs_cleanup_pass(void *shader, uint8_t pass)
-{
-   nir_shader *s = shader;
-   bool progress = false;
-   switch (pass) {
-   case CS_LOWER_RETURNS: NIR_PASS(_, s, nir_lower_returns); break;
-   case CS_LOWER_VARS_TO_SSA: NIR_PASS(_, s, nir_lower_vars_to_ssa); break;
-   case CS_COPY_PROP: NIR_PASS(progress, s, nir_opt_copy_prop); break;
-   case CS_REMOVE_PHIS: NIR_PASS(progress, s, nir_opt_remove_phis); break;
-   case CS_CONSTANT_FOLDING: NIR_PASS(progress, s, nir_opt_constant_folding); break;
-   case CS_DEAD_CF: NIR_PASS(progress, s, nir_opt_dead_cf); break;
-   case CS_DCE: NIR_PASS(progress, s, nir_opt_dce); break;
-   case CS_ALGEBRAIC: NIR_PASS(_, s, nir_opt_algebraic); break;
-   case CS_CONVERT_TO_LCSSA: nir_convert_to_lcssa(s, true, true); break;
-   case CS_DIVERGENCE_ANALYSIS: nir_divergence_analysis(s); break;
-   case CS_REMOVE_DEAD_VARIABLES: NIR_PASS(_, s, nir_remove_dead_variables, nir_var_function_temp, NULL); break;
-   default: abort();
-   }
-   return progress;
-}
-
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Independent Mesa names for the sixteen AIR tags and the unsupported format. */
 const uint32_t pectin_fixture_slice_formats[] = {
@@ -1053,26 +1030,6 @@ _Static_assert(NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_const_value) == 8 &&
                _Alignof(nir_const_value) == 8 && sizeof(enum gl_access_qualifier) == 4 &&
                sizeof(nir_metadata) == 4, "fragment load and metadata");
 
-static bool
-rp_fragment_step(nir_shader *s, uint8_t step)
-{
-   bool progress = false;
-   switch (step) {
-   case RP_FS_CLONE:
-      NIR_PASS(_, s, nir_lower_returns);
-      break;
-   case RP_FS_CONSTANT_FOLDING: NIR_PASS(progress, s, nir_opt_constant_folding); break;
-   case RP_FS_DEAD_CF: NIR_PASS(progress, s, nir_opt_dead_cf); break;
-   case RP_FS_REMOVE_PHIS: NIR_PASS(progress, s, nir_opt_remove_phis); break;
-   case RP_FS_COPY_PROP: NIR_PASS(progress, s, nir_opt_copy_prop); break;
-   case RP_FS_DCE: NIR_PASS(progress, s, nir_opt_dce); break;
-   case RP_FS_ALGEBRAIC: NIR_PASS(progress, s, nir_opt_algebraic); break;
-   case RP_FS_CSE: NIR_PASS(progress, s, nir_opt_cse); break;
-
-   }
-   return progress;
-}
-
 /* The SDK defines the pthread attribute storage and QoS class values. */
 _Static_assert(sizeof(pthread_attr_t) <= 64 && _Alignof(pthread_attr_t) <= 8 &&
                sizeof(qos_class_t) == 4 && sizeof(pthread_override_t) == 8, "compiler thread attributes");
@@ -1102,14 +1059,6 @@ _Static_assert(sizeof(struct rp_compile_job) == 232 && _Alignof(struct rp_compil
                "render variant compilation frame");
 
 #include "attribute_pass.h"
-
-struct pectin_fragment_ops {
-   bool (*apply)(nir_shader *, uint8_t);
-};
-_Static_assert(sizeof(struct pectin_fragment_ops) == 8 && _Alignof(struct pectin_fragment_ops) == 8 &&
-               offsetof(struct pectin_fragment_ops, apply) == 0, "pectin_fragment_ops");
-
-static const struct pectin_fragment_ops rp_fragment_ops = { .apply = rp_fragment_step };
 
 /* The selected render stage lends its shader and original binding table.
  * Rust invokes Mesa's instruction or intrinsic pass on that shader. */
@@ -1225,7 +1174,7 @@ _Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_
 
 static const struct pectin_variant_ops rp_variant_ops = {
    .templates = &rp_template_ops,
-   .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
+   .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
 
 /* ---- passes ---------------------------------------------------------------- */

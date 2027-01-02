@@ -3,8 +3,8 @@
 //! Keep the list, failure timing, diagnostics and shader edits independent
 //! of pipeline::request and Variant::prepare.
 use super::{
-    CleanupPass, Edit, Entry, Node, Request, ShaderPrefix, VariantKey, now_ns,
-    pectin_cs_cleanup_pass, pectin_variant_explicit, pipeline, record_setup, snprintf, startup,
+    CleanupPass, Edit, Entry, Node, Request, ShaderPrefix, VariantKey, cleanup_shader, now_ns,
+    pectin_variant_explicit, pipeline, record_setup, snprintf, startup,
 };
 use crate::coarsen_ffi::{analysis, passes};
 use crate::compiler::{image_end, place};
@@ -168,7 +168,7 @@ impl Request {
         use CleanupPass::*;
         // SAFETY: The clone is live through preparation. Each complete
         // traversal drops its handles before the next cleanup can run.
-        let cleanup = |pass| unsafe { pectin_cs_cleanup_pass(fields.shader, pass) };
+        let cleanup = |pass| unsafe { cleanup_shader(fields.shader, pass) };
         // SAFETY: All inputs come from the current key and the native
         // fields of the same private shader. No passes run concurrently.
         unsafe {

@@ -172,7 +172,7 @@ impl Context<'_> {
                     match step {
                         CloneFragment => {
                             let key = &(*entry.cast::<VariantStorage>()).key;
-                            ops.fragments.compile(job, self.pipeline, key);
+                            super::fragment::compile(job, self.pipeline, key);
                         }
                         PackXr => {
                             let Ok(output) = instructions::run(ops.open, job, Kind::Xr) else {

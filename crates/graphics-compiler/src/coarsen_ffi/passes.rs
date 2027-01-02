@@ -148,7 +148,7 @@ impl Store {
 }
 
 #[cfg(any(native_texture_test, native_coarsen_test))]
-pub(super) use crate::nir_ffi::pectin_cs_cleanup_pass as cleanup;
+pub(super) use crate::nir_ffi::cleanup_shader as cleanup;
 
 /// # Safety
 /// Supply a private compute shader. All deferred stores must retain

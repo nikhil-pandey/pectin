@@ -221,7 +221,7 @@ unsafe fn divergence(template: Context) -> bool {
     // are complete before the walk and no graph handles survive teardown.
     unsafe {
         let shader = nir_ffi::nir_shader_clone(core::ptr::null_mut(), template);
-        Cleanup::Divergence.run(|pass| nir_ffi::pectin_cs_cleanup_pass(shader, pass));
+        Cleanup::Divergence.run(|pass| nir_ffi::cleanup_shader(shader, pass));
         let uneven = nir_ffi::functions(shader).any(|implementation| {
             let mut cursor = Cursor::new(implementation, Mode::Divergence);
             coarsen::control(&cursor.graph(), None, false).0.uneven

@@ -12,7 +12,7 @@ use crate::coarsen_ffi::{
 };
 use crate::compiler::pipeline::{self, Cache};
 use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Variant};
-use crate::nir_ffi::{ShaderPrefix, pectin_cs_cleanup_pass};
+use crate::nir_ffi::{ShaderPrefix, cleanup_shader};
 use crate::sampling_nir::lower::Lower;
 use crate::texture::{access::Fetches, tmu::Unit};
 use core::cell::Cell;
@@ -171,7 +171,7 @@ impl Request {
         unsafe {
             let shader =
                 crate::nir_ffi::nir_shader_clone(ptr::null_mut(), (*self.pipeline).template);
-            pectin_cs_cleanup_pass(shader, CleanupPass::LowerReturns);
+            cleanup_shader(shader, CleanupPass::LowerReturns);
             let lower = Lower::compute(
                 key,
                 &mut (*node).units,
@@ -394,7 +394,7 @@ impl Request {
                 let cleanup = |pass| {
                     // SAFETY: Each synchronous pass operates on this clone
                     // between graph walks, with all borrowed handles dropped.
-                    unsafe { pectin_cs_cleanup_pass(shader, pass) }
+                    unsafe { cleanup_shader(shader, pass) }
                 };
                 variant.prepare(|step| {
                     match step.stage {

@@ -263,69 +263,80 @@ impl NirPass {
     /// preserve each saved successor and the declared metadata. It must
     /// neither unwind nor retain the builder or any pointer past this pass.
     pub unsafe fn run(self, shader: Raw, visit: impl FnMut(&mut Builder, Raw) -> bool) -> bool {
-        // SAFETY: Mesa initializes debug flags before compiling shaders.
-        // In release builds all NIR_PASS hooks are disabled or inline no-ops.
-        let Some(&flags) = (unsafe { pectin_pass_debug.as_ref() }) else {
-            // SAFETY: The same traversal and per-function metadata update
-            // are required regardless of Mesa's validation configuration.
-            return unsafe { self.walk(shader, visit) };
-        };
         let (name, when) = self.labels();
-        let state = shader.cast::<PrintState>();
-        // SAFETY: This exclusive shader and its checked print fields stay
-        // live until the final clone or serialization. Mesa owns the global
-        // print mutex and releases the validation blob at finish.
-        unsafe {
-            if pectin_pass_should_skip_nir(name.as_ptr()) {
-                printf(c"skipping %s\n".as_ptr(), name.as_ptr());
-                return false;
-            }
-            if flags & INVALIDATE_METADATA != 0 {
-                nir_metadata_invalidate(shader);
-            } else if flags & EXTENDED_VALIDATION != 0 {
-                pectin_pass_nir_metadata_require_most(shader);
-            }
-            pectin_pass_nir_metadata_set_validation_flag(shader);
-            if pectin_pass_should_print_nir(shader) {
-                let depth = (*state).depth;
-                (*state).depth = depth.wrapping_add(1);
-                if depth == 0 {
-                    pectin_pass_simple_mtx_lock(pectin_pass_mutex);
-                } else {
-                    (*state).recursed = true;
-                }
-                printf(c"%s\n".as_ptr(), name.as_ptr());
-            }
-            let mut before = pectin_pass_nir_validate_progress_setup(shader);
-            let progress = self.walk(shader, visit);
-            if progress || flags & EXTENDED_VALIDATION != 0 {
-                pectin_pass_nir_validate_shader(shader, when);
-            }
-            if progress {
-                if pectin_pass_should_print_nir(shader) {
-                    if (*state).recursed {
-                        printf(c"%s (finished)\n".as_ptr(), name.as_ptr());
-                    }
-                    nir_print_shader_dbg(shader, stdout);
-                }
-                pectin_pass_nir_metadata_check_validation_flag(shader);
-            }
-            pectin_pass_nir_validate_progress_finish(shader, &mut before, progress, when);
-            if pectin_pass_should_print_nir(shader) {
-                (*state).depth = (*state).depth.wrapping_sub(1);
-                if (*state).depth == 0 {
-                    pectin_pass_simple_mtx_unlock(pectin_pass_mutex);
-                    (*state).recursed = false;
-                }
-            }
-            if flags & CLONE != 0 {
-                let clone = nir_shader_clone(ralloc_parent(shader), shader);
-                nir_shader_replace(shader, clone);
-            }
-            if flags & SERIALIZE != 0 {
-                nir_shader_serialize_deserialize(shader);
-            }
-            progress
+        // SAFETY: The graph stays exclusive for the walk and all debug hooks.
+        unsafe { with_validation(shader, name, when, || self.walk(shader, visit)) }
+    }
+}
+
+/// # Safety
+/// Hold an exclusive shader across this synchronous pass and its debug
+/// hooks. The diagnostic label must be static and NUL terminated.
+pub(super) unsafe fn with_validation(
+    shader: Raw,
+    name: &'static CStr,
+    when: *const c_char,
+    apply: impl FnOnce() -> bool,
+) -> bool {
+    // SAFETY: Mesa initializes debug flags before compiling shaders.
+    // In release builds all NIR_PASS hooks are disabled or inline no-ops.
+    let Some(&flags) = (unsafe { pectin_pass_debug.as_ref() }) else {
+        return apply();
+    };
+    let state = shader.cast::<PrintState>();
+    // SAFETY: This exclusive shader and its checked print fields stay
+    // live until the final clone or serialization. Mesa owns the global
+    // print mutex and releases the validation blob at finish.
+    unsafe {
+        if pectin_pass_should_skip_nir(name.as_ptr()) {
+            printf(c"skipping %s\n".as_ptr(), name.as_ptr());
+            return false;
         }
+        if flags & INVALIDATE_METADATA != 0 {
+            nir_metadata_invalidate(shader);
+        } else if flags & EXTENDED_VALIDATION != 0 {
+            pectin_pass_nir_metadata_require_most(shader);
+        }
+        pectin_pass_nir_metadata_set_validation_flag(shader);
+        if pectin_pass_should_print_nir(shader) {
+            let depth = (*state).depth;
+            (*state).depth = depth.wrapping_add(1);
+            if depth == 0 {
+                pectin_pass_simple_mtx_lock(pectin_pass_mutex);
+            } else {
+                (*state).recursed = true;
+            }
+            printf(c"%s\n".as_ptr(), name.as_ptr());
+        }
+        let mut before = pectin_pass_nir_validate_progress_setup(shader);
+        let progress = apply();
+        if progress || flags & EXTENDED_VALIDATION != 0 {
+            pectin_pass_nir_validate_shader(shader, when);
+        }
+        if progress {
+            if pectin_pass_should_print_nir(shader) {
+                if (*state).recursed {
+                    printf(c"%s (finished)\n".as_ptr(), name.as_ptr());
+                }
+                nir_print_shader_dbg(shader, stdout);
+            }
+            pectin_pass_nir_metadata_check_validation_flag(shader);
+        }
+        pectin_pass_nir_validate_progress_finish(shader, &mut before, progress, when);
+        if pectin_pass_should_print_nir(shader) {
+            (*state).depth = (*state).depth.wrapping_sub(1);
+            if (*state).depth == 0 {
+                pectin_pass_simple_mtx_unlock(pectin_pass_mutex);
+                (*state).recursed = false;
+            }
+        }
+        if flags & CLONE != 0 {
+            let clone = nir_shader_clone(ralloc_parent(shader), shader);
+            nir_shader_replace(shader, clone);
+        }
+        if flags & SERIALIZE != 0 {
+            nir_shader_serialize_deserialize(shader);
+        }
+        progress
     }
 }

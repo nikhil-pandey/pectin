@@ -208,23 +208,22 @@ impl Load {
     }
 }
 
-#[repr(u8)]
 #[cfg_attr(test, derive(Debug, PartialEq, Clone, Copy))]
 pub(crate) enum Step {
-    Read = 0,
-    Clone = 1,
-    Config = 2,
-    Values = 3,
-    ConstantFolding = 4,
-    DeadControlFlow = 5,
-    RemovePhis = 6,
-    CopyPropagation = 7,
-    DeadCode = 8,
-    Algebraic = 9,
-    Cse = 10,
-    Pack = 11,
-    Store = 12,
-    Finish = 13,
+    Read,
+    Clone,
+    Config,
+    Values,
+    ConstantFolding,
+    DeadControlFlow,
+    RemovePhis,
+    CopyPropagation,
+    DeadCode,
+    Algebraic,
+    Cse,
+    Pack,
+    Store,
+    Finish,
 }
 
 fn fold(apply: &mut impl FnMut(Step) -> bool) {

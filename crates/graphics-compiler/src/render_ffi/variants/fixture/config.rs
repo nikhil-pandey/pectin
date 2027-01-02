@@ -125,7 +125,7 @@ impl Configuration {
                 }
                 blob
             });
-            let shader = ops().fragments.specialize(self.0.pipeline, key);
+            let shader = super::super::fragment::specialize(self.0.pipeline, key);
             let result = inspect(shader);
             if let Some(blob) = saved {
                 packed.write(blob);

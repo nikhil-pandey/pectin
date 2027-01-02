@@ -294,17 +294,15 @@ const _: () = {
 #[repr(C)]
 pub(crate) struct Ops {
     pub(super) templates: &'static translation::Ops,
-    fragments: &'static fragment::Ops,
     attributes: &'static attributes::Ops,
     open: crate::nir_ffi::Open,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, templates) == 0);
-    assert!(offset_of!(Ops, fragments) == 8);
-    assert!(offset_of!(Ops, attributes) == 16);
-    assert!(offset_of!(Ops, open) == 24);
+    assert!(offset_of!(Ops, attributes) == 8);
+    assert!(offset_of!(Ops, open) == 16);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
@@ -665,7 +663,7 @@ impl Context<'_> {
             FindFields => {
                 // SAFETY: The translator owns the unpublished fields and
                 // reuses its private job for prediction only after this walk.
-                unsafe { ops.fragments.find_fields(self.pipeline) };
+                unsafe { fragment::find_fields(self.pipeline) };
                 true
             }
             Predict => self.predict(&mut prediction),

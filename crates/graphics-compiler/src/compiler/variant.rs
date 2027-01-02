@@ -245,7 +245,6 @@ pub(crate) enum Cleanup {
     Hoist,
 }
 
-#[repr(u8)]
 pub(crate) enum CleanupPass {
     LowerVarsToSsa,
     CopyPropagation,

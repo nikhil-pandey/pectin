@@ -52,13 +52,46 @@ pub(crate) unsafe fn shared(shader: Ptr) -> u32 {
 // SAFETY: Mesa nir.h and ralloc.h. A clone with no parent is a new root
 // and must be released once after all users of that graph have returned.
 unsafe extern "C" {
-    // compiler_abi.c applies the matching Mesa NIR_PASS macro synchronously.
-    pub(crate) fn pectin_cs_cleanup_pass(
-        shader: Ptr,
-        pass: crate::compiler::variant::CleanupPass,
-    ) -> bool;
+    fn nir_convert_to_lcssa(shader: Ptr, skip_invariants: bool, skip_bool_invariants: bool)
+    -> bool;
+    fn nir_divergence_analysis(shader: Ptr);
     pub(crate) fn nir_shader_clone(parent: Ptr, shader: Ptr) -> Ptr;
     pub(crate) fn ralloc_free(shader: Ptr);
+}
+
+/// # Safety
+/// Own the private compute clone and finish all outstanding walks before
+/// this pass. Only fixed-point optimizations contribute to the next round.
+pub(crate) unsafe fn cleanup_shader(
+    shader: Ptr,
+    pass: crate::compiler::variant::CleanupPass,
+) -> bool {
+    use crate::compiler::variant::CleanupPass::*;
+    use pectin_graphics_v3d::compiler::NirOptimization as Optimize;
+    // SAFETY: Each operation is synchronous. LCSSA conversion and divergence
+    // analysis run directly after the optimization loop, as in the original.
+    unsafe {
+        let (optimization, report) = match pass {
+            LowerVarsToSsa => (Optimize::LowerVariables, false),
+            CopyPropagation => (Optimize::CopyPropagation, true),
+            RemovePhis => (Optimize::RemovePhis, true),
+            ConstantFolding => (Optimize::ConstantFolding, true),
+            DeadControlFlow => (Optimize::DeadControlFlow, true),
+            DeadCode => (Optimize::EliminateDeadCode, true),
+            Algebraic => (Optimize::Algebraic, false),
+            ConvertToLcssa => {
+                nir_convert_to_lcssa(shader, true, true);
+                return false;
+            }
+            DivergenceAnalysis => {
+                nir_divergence_analysis(shader);
+                return false;
+            }
+            RemoveDeadVariables => (Optimize::RemoveDeadTemporaries, false),
+            LowerReturns => (Optimize::LowerReturns, false),
+        };
+        optimization.run(shader) && report
+    }
 }
 
 /// # Safety

@@ -123,13 +123,10 @@ unsafe extern "C" {
     fn pectin_nir_varyings(nir: *mut c_void);
     fn pectin_nir_initializers(nir: *mut c_void);
     fn pectin_nir_temporaries(nir: *mut c_void);
-    fn pectin_nir_locals(nir: *mut c_void);
     fn pectin_nir_split_copies(nir: *mut c_void);
     fn pectin_nir_lower_copies(nir: *mut c_void);
-    fn pectin_nir_ssa(nir: *mut c_void);
     fn pectin_nir_system(nir: *mut c_void);
     fn pectin_nir_elements(nir: *mut c_void);
-    fn pectin_nir_remove_dead(nir: *mut c_void);
     fn pectin_nir_locations(nir: *mut c_void);
     fn pectin_nir_lower_io(nir: *mut c_void);
     fn pectin_nir_scalar(nir: *mut c_void);
@@ -167,6 +164,8 @@ pub enum NirPass {
     Instructions(NirMetadata),
 }
 
+mod optimization;
+pub use optimization::NirOptimization;
 pub mod traversal;
 
 pub(super) struct Nir(NonNull<c_void>);
@@ -261,14 +260,14 @@ impl Nir {
                 // Vertex inputs and outputs share VPM space, so stores must
                 // follow loads. Split whole clip-array copies for SSA.
                 pectin_nir_temporaries(s);
-                pectin_nir_locals(s);
+                NirOptimization::LowerGlobals.run(s);
                 pectin_nir_split_copies(s);
             }
-            pectin_nir_ssa(s);
+            NirOptimization::LowerVariables.run(s);
             pectin_nir_system(s);
             pectin_nir_elements(s);
             if self.stage() == Stage::Fragment.mesa_stage() {
-                pectin_nir_remove_dead(s);
+                NirOptimization::RemoveDeadOutputs.run(s);
                 pectin_nir_locations(s);
                 pectin_nir_lower_io(s);
             } else {
@@ -311,7 +310,7 @@ impl Nir {
             }
             pectin_nir_compute_values(s);
             self.lower(Pass::GroupBase);
-            pectin_nir_ssa(s);
+            NirOptimization::LowerVariables.run(s);
             pectin_nir_system(s);
         }
         self.stored(compiler, Self::optimize);

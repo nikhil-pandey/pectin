@@ -4,9 +4,9 @@
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 use super::{
-    Definition, Nir, pectin_nir_elements, pectin_nir_gather, pectin_nir_locations,
-    pectin_nir_lower_copies, pectin_nir_scalar, pectin_nir_separate, pectin_nir_ssa,
-    pectin_nir_system, pectin_shader_ops, v3d_optimize_nir,
+    Definition, Nir, NirOptimization, pectin_nir_elements, pectin_nir_gather, pectin_nir_locations,
+    pectin_nir_lower_copies, pectin_nir_scalar, pectin_nir_separate, pectin_nir_system,
+    pectin_shader_ops, v3d_optimize_nir,
 };
 use crate::shader::builder::{Builder, glsl_array_type, glsl_type_builtin_uint};
 use core::ffi::{CStr, c_char, c_void};
@@ -182,7 +182,7 @@ impl Nir {
             pectin_nir_lower_copies(gs);
             pectin_nir_elements(gs);
             pectin_nir_locations(gs);
-            pectin_nir_ssa(gs);
+            NirOptimization::LowerVariables.run(gs);
             pectin_nir_system(gs);
             pectin_nir_scalar(gs);
             v3d_optimize_nir(null_mut(), gs);

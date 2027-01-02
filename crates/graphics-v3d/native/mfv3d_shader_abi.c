@@ -454,18 +454,17 @@ pectin_shader_position(nir_builder *b, nir_instr *instr, bool after)
 
 PASS(initializers, nir_lower_variable_initializers, nir_var_shader_out)
 PASS(temporaries, nir_lower_io_vars_to_temporaries, nir_shader_get_entrypoint(s), nir_var_shader_out)
-PASS(locals, nir_lower_global_vars_to_local)
 PASS(split_copies, nir_split_var_copies)
 PASS(lower_copies, nir_lower_var_copies)
-PASS(ssa, nir_lower_vars_to_ssa)
 PASS(system, nir_lower_system_values)
 PASS(elements, nir_lower_io_array_vars_to_elements_no_indirects, false)
-PASS(remove_dead, nir_remove_dead_variables, nir_var_shader_out, NULL)
 PASS(lower_io, nir_lower_io, nir_var_shader_in | nir_var_shader_out, type_size_vec4, 0)
 PASS(scalar, nir_lower_alu_to_scalar, NULL, NULL)
 /* Mesa 26.3.2 nir.h and nir_builder.h. Rust walks the lists and
  * preserves NIR_PASS ordering. Bind the inline helpers and the validators
  * selected by the same NDEBUG setting as the other Mesa passes. */
+_Static_assert(sizeof(nir_variable_mode) == 4 && nir_var_shader_out == (1u << 3) &&
+               nir_var_function_temp == (1u << 23), "NIR cleanup modes");
 _Static_assert(sizeof(nir_metadata) == 4 && nir_metadata_none == 0 &&
                nir_metadata_control_flow == 0x83 && (uint32_t)nir_metadata_all == ~8u,
                "Rust NIR pass metadata");
