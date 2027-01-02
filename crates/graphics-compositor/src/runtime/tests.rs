@@ -1,6 +1,20 @@
 //! Switch parsing, GPU retry timing and statistics from runtime_parity.c at ac4c0415.
 use super::{HeldClear, Path, Recovery, Status, Switches};
 use core::cell::Cell;
+use std::sync::Mutex;
+
+// The native workloads ran in separate processes. Serialize the cases
+// that inspect backend availability or increment the shared counters.
+pub(crate) static BACKEND: Mutex<()> = Mutex::new(());
+
+pub(crate) fn fused() -> u64 {
+    super::statistics().fused_encs
+}
+
+pub(crate) fn restore_backend(fused: u64) {
+    super::backend_ready(true);
+    super::FUSED.store(fused, super::Relaxed);
+}
 
 const SECOND: u64 = 1_000_000_000;
 
@@ -142,6 +156,7 @@ fn check_recovery() {
 // original recovery and accounting order in one test, including the 40 failures.
 #[test]
 fn recovery_and_statistics() {
+    let _lock = BACKEND.lock().unwrap();
     check_recovery();
     let (mut tris, mut wait, mut total) = (0, 0, 0);
     for i in 0u64..128 {

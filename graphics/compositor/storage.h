@@ -94,7 +94,6 @@ _Static_assert(MF_MAX_JOB_BOS == 64, "job BO capacity");
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 struct mf_bo pectin_wrap_target(struct pectin_client, bool twin);
-struct pectin_raster_storage pectin_raster_storage(int fmt, uint32_t offset, uint32_t alpha);
 
 static inline struct pectin_client
 target_storage(const struct mfws_surface *s)

@@ -5,10 +5,10 @@
     reason = "Borrow native buffer wrappers and export the storage ABI"
 )]
 
+#[cfg(feature = "comparison")]
+use crate::storage::Client;
 #[cfg(not(feature = "comparison"))]
 use crate::storage::StreamBuffers;
-#[cfg(feature = "comparison")]
-use crate::storage::{self, Client, Raster};
 use crate::storage::{Buffer, Handle, Storage, UploadPool, UploadSlot};
 #[cfg(not(feature = "comparison"))]
 use crate::{runtime::report::Report, runtime_ffi::log};
@@ -111,13 +111,6 @@ pub(crate) unsafe fn mapped(buffer: Handle, offset: u32) -> *mut u8 {
 #[unsafe(no_mangle)]
 extern "C" fn pectin_wrap_target(client: Client, twin: bool) -> Buffer {
     client.target(twin)
-}
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique by-value export matching storage.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_raster_storage(format: i32, offset: u32, alpha: u32) -> Raster {
-    storage::raster(format, offset, alpha)
 }
 
 #[repr(C)]

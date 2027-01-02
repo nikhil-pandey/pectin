@@ -8,6 +8,8 @@ extern crate std;
 
 use pectin_graphics_pipeline_target as v3d;
 
+#[path = "order_ffi/access.rs"]
+mod access;
 mod batch;
 #[allow(
     dead_code,

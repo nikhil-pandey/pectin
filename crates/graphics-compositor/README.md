@@ -239,6 +239,13 @@ slot zero and failed compilations in a full table. The [parameter workload](src/
 checks the entire reservation against the original byte offsets, including blur crop updates, unwritten
 program tails and a fourth guard block. For partially initialized draws it checks only defined words.
 
+The [order workload](src/order/tests.rs) compares 28,672 submission sequences, including failed
+replays, parked jobs and timed waits. The [access workload](src/order_ffi/access/tests.rs) runs
+1,024 read and write combinations through the [native buffer projection](src/order_ffi/access.rs).
+The [pool workload](src/pool/tests.rs) compares 12,288 begin, join and submit-others sequences,
+including clear color bits, callback order and receipt publication. These workloads share a test
+lock with recovery because they read or change the process-wide backend state.
+
 The [recording workload](src/recording/tests.rs) checks picture hashes, upload accounting and all open
 and parked pass counts from zero through twelve. It uses the same [release store](src/receipt_ffi.rs)
 as the renderer and checks each receipt with an acquire load. The [flight workload](src/flight/tests.rs)
@@ -269,9 +276,7 @@ are feature gated.
 | Former path | Current path |
 | --- | --- |
 | `src/batch_ffi.rs` | [`comparison/batch_ffi.rs`](comparison/batch_ffi.rs) |
-| `src/schedule_ffi.rs` | [`comparison/schedule_ffi.rs`](comparison/schedule_ffi.rs) |
 | `src/stage_ffi.rs` | [`comparison/stage_ffi.rs`](comparison/stage_ffi.rs) |
-| `src/submission_ffi.rs` | [`comparison/submission_ffi.rs`](comparison/submission_ffi.rs) |
 | `src/validation_ffi.rs` | [`comparison/validation_ffi.rs`](comparison/validation_ffi.rs) |
 
 The remaining native comparisons cover the fixtures listed above. Device waits, scanout and rendering

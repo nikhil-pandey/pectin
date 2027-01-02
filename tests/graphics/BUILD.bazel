@@ -198,10 +198,9 @@ cc_test(
             "//graphics/compositor:recording.h",
             "//graphics/compositor:schedule.h",
             "//graphics/compositor:submission.h",
-        ] if component in ["drawing", "order", "pool", "scanout"] else []) + ([
             "//graphics/compositor:order.h",
             "//graphics/compositor:runtime.h",
-        ] if component in ["drawing", "pool", "scanout"] else []) + ([
+        ] if component in ["drawing", "scanout"] else []) + ([
             "//graphics/compositor:render.h",
         ] if component == "drawing" else []),
         copts = [
@@ -214,9 +213,9 @@ cc_test(
         deps = [
             "//crates/graphics-compositor:comparison",
             "//tests/graphics/stream:stream_abi",
-        ] + (["//crates/graphics-v3d:device_abi"] if component in ["drawing", "order", "pool", "scanout"] else []) + (
+        ] + (["//crates/graphics-v3d:device_abi"] if component in ["drawing", "scanout"] else []) + (
             ["//graphics/v3d:offline_headers"] if component != "geometry" else []
         ),
     )
-    for component in ["drawing", "geometry", "order", "pool", "scanout"]
+    for component in ["drawing", "geometry", "scanout"]
 ]

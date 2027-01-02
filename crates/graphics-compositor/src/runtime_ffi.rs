@@ -14,7 +14,7 @@ use crate::submission::{Recovery, Slots};
 #[cfg(feature = "comparison")]
 use crate::{
     runtime::{Failure, Switches},
-    schedule::{HeldClear, Status},
+    schedule::HeldClear,
 };
 use core::ffi::{CStr, c_char, c_void};
 #[cfg(not(feature = "comparison"))]
@@ -427,13 +427,6 @@ extern "C" fn pectin_ws_backend_ready(ready: bool) {
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_drawn(vertices: u32, clear: bool) {
     runtime::drawn(vertices, clear)
-}
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique runtime.h definition taking the schedule status by value.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_ws_end_encoding(status: Status) -> bool {
-    runtime::end_encoding(status)
 }
 
 #[cfg(feature = "comparison")]

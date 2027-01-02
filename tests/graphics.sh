@@ -38,7 +38,8 @@ compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_compar
 v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a "${v3d_native[@]}")
 
 # Exercise damage, history, uploads, scheduling, stages, validation, pipeline caching,
-# parameter writes, display pairing, draw plans, recording ownership, queue completion and recovery.
+# parameter writes, display pairing, draw plans, submission order, pooled jobs,
+# recording ownership, queue completion and recovery.
 bazel-bin/crates/graphics-compositor/unit
 # The fixed renderer and its native workload use the same Metal archive
 # for both grid variants. Only the V3D comparison backend exports pectin_grid.

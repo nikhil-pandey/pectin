@@ -73,7 +73,6 @@ bool pectin_order_submit(const struct pectin_order *, uint32_t mode);
 void pectin_order_restore(const struct pectin_order *);
 void pectin_order_replay(const struct pectin_order *);
 uint64_t pectin_order_nowait(const struct pectin_order *);
-bool pectin_order_flush_for(const struct pectin_order *, const uint32_t *handles, uint32_t count);
 /* Enter unlocked. A disabled selective flush returns false after releasing
  * the diagnostic lock so mfws_flush can capture its own caller. */
 struct pectin_session;

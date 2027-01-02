@@ -15,7 +15,4 @@ _Static_assert(sizeof(struct pectin_recovery) == 32 && _Alignof(struct pectin_re
                offsetof(struct pectin_recovery, delay) == 16 && offsetof(struct pectin_recovery, failures) == 24,
                "recovery");
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-struct pectin_slots pectin_submitted(struct pectin_slots);
-#endif
 #endif

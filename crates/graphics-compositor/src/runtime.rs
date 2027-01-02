@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(not(feature = "comparison"))]
 pub(crate) mod report;

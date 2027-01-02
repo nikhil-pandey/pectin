@@ -4,6 +4,12 @@ use crate::picture::tests::hash_bytes;
 use crate::receipt_ffi::deliver_checked;
 use core::sync::atomic::{AtomicU64, Ordering::Acquire};
 
+impl Recording {
+    pub(crate) fn parts(&self) -> &[Option<Receipt>] {
+        &self.receipts[..self.parts as usize]
+    }
+}
+
 const TARGET: Target = Target {
     handle: 259,
     va: 4096,

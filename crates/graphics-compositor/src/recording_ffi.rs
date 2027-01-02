@@ -14,11 +14,7 @@ use crate::runtime::Failure;
 use crate::storage::Foreign;
 use crate::submission::Recovery;
 #[cfg(feature = "comparison")]
-use crate::{
-    display::Target,
-    recording::{Receipt, Recording},
-    submission::Slots,
-};
+use crate::{display::Target, recording::Recording, submission::Slots};
 
 #[cfg(feature = "comparison")]
 /// # Safety
@@ -41,42 +37,6 @@ unsafe extern "C" fn pectin_begin_recording(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_record_write(state: &mut Recording, handle: u32, generation: u64) {
     state.wrote(handle, generation);
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the initialized open recording under the compositor lock.
-// SAFETY: Unique definition matching recording.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_can_share(
-    state: &Recording,
-    target: Target,
-    held: bool,
-    adding: bool,
-) -> bool {
-    state.can_share(&target, held, adding)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Exclusively lend a recording with space for one more successful mf_job_call.
-/// Per mfws.h the owner retains the aligned receipt until publication, disjoint
-/// from compositor storage and other passes. Access it only atomically until then.
-// SAFETY: Unique definition matching recording.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_record_part(state: &mut Recording, receipt: Receipt, draws: u32) {
-    state.add(receipt, draws);
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend the sole owning recording exclusively. Its pending receipts satisfy
-/// the mfws_call lifetime and atomic access contract above.
-// SAFETY: Unique definition matching recording.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_publish_parts(state: &mut Recording, value: u64) {
-    // SAFETY: Each still-owned receipt is delivered once before losing its address.
-    state.publish(|receipt| unsafe { deliver(receipt, value) });
 }
 
 /// # Safety

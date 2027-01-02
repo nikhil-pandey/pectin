@@ -2,6 +2,9 @@
 //! Each native operation may change the state, including through a failed wait.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+pub(crate) mod tests;
+
 use crate::batch::{self, Batch, SurfaceRef};
 use crate::display::Target;
 use crate::flight::Queue;

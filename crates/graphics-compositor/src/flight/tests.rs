@@ -4,6 +4,21 @@ use crate::storage::Handle;
 use core::ptr::NonNull;
 use std::vec::Vec;
 
+impl Queue {
+    pub(crate) fn empty(slots: Slots) -> Self {
+        Self {
+            slots,
+            pending: [false; 24],
+            cache_readers: [false; 24],
+            jobs: Default::default(),
+        }
+    }
+
+    pub(crate) fn sequence(&mut self, index: usize) -> &mut u64 {
+        &mut self.jobs[index].sequence
+    }
+}
+
 // The expected queue keeps only the step that last wrote each slot, even
 // after its wait, and walks a list with the parked slot removed.
 struct Expected {

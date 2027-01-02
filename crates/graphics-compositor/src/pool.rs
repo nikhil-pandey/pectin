@@ -2,6 +2,9 @@
 //! active job. The caller holds the compositor lock throughout.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 use crate::display::{Displays, Scanout, Target};
 use crate::order::{self, Jobs};
 use crate::recording::Receipt;
