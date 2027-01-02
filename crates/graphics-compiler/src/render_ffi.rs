@@ -65,6 +65,11 @@ impl Descriptor {
     }
 
     #[cfg(native_mfcs_test)]
+    pub(crate) fn topology(&mut self, class: u8) {
+        self.topology_class = class;
+    }
+
+    #[cfg(native_mfcs_test)]
     pub(crate) fn constant_tables(&mut self, vertex: &Constants, fragment: &Constants) {
         self.vs_constants = vertex;
         self.fs_constants = fragment;

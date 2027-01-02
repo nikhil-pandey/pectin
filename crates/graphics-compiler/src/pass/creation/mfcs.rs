@@ -32,6 +32,16 @@ impl Descriptor {
         };
     }
 
+    pub(crate) fn clear_color(&mut self, slot: usize, clear: [f64; 4]) {
+        self.color[slot].clear = clear;
+    }
+
+    pub(crate) fn clear_depth(&mut self, format: u32, value: f64) {
+        self.depth.pixel_format = format;
+        self.depth.load = 2;
+        self.depth.clear[0] = value;
+    }
+
     pub(crate) fn transient_depth_stencil(&mut self, depth: u32, stencil: u32) {
         if depth != 0 {
             self.depth.pixel_format = depth;

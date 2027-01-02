@@ -710,6 +710,7 @@ struct pectin_upload_arena {
    struct mf_bo **upload;
    uint32_t *offset;
 };
+_Static_assert(MFRP_STRIDE_DYNAMIC == UINT32_MAX, "dynamic vertex stride");
 _Static_assert(MFRP_MAX_RTS == 8 && MF_MAX_RTS == 8 && MFRP_MAX_ATTRS == 16 && sizeof(enum mf_format) == 4,
                "draw target and attribute arrays");
 _Static_assert(sizeof(struct mfrp_stage_bindings) == 4752 && _Alignof(struct mfrp_stage_bindings) == 8 &&
@@ -731,6 +732,7 @@ _Static_assert(sizeof(struct mfrp_draw_state) == 9760 && _Alignof(struct mfrp_dr
                offsetof(struct mfrp_draw_state, stencil_ref_back) == 9604 &&
                offsetof(struct mfrp_draw_state, depth_bias) == 9628 &&
                offsetof(struct mfrp_draw_state, depth_slope) == 9632 &&
+               offsetof(struct mfrp_draw_state, depth_bias_clamp) == 9640 &&
                offsetof(struct mfrp_draw_state, depth_bounds) == 9644 &&
                offsetof(struct mfrp_draw_state, depth_bounds_min) == 9648 &&
                offsetof(struct mfrp_draw_state, depth_bounds_max) == 9652 &&

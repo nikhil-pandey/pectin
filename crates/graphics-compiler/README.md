@@ -154,6 +154,9 @@ after the final creation. `RP_NO_LINKED` suppresses the linked function count in
 The [RG16Uint case](src/mfcs_test/render.rs) checks both halves of all 4,096 jump-flood seeds on hardware.
 The [depth-bounds cases](src/mfcs_test/depth.rs) compare pixels on hardware and validate the submitted
 packets offline, including the count and limits of bounded draws.
+The [geometry captures](src/mfcs_test/geometry.rs) read the emitted vertex stride and the number of jobs
+ended by barriers, including a barrier with no intervening draw. The private-array and non-finite cases
+compare RGBA32Float pixels bit for bit. The depth-state comparison retains the one-row slope exception.
 The [blit workload](src/mfcs_test/blit.rs) checks 126 fill ranges and 206 copy layouts, including padding
 around the destination. The [embedded modules](src/mfcs_test/embedded.rs) read the plug-in's generated
 AIR headers at compile time. The [linked and quad cases](src/mfcs_test/linked.rs) check the missing

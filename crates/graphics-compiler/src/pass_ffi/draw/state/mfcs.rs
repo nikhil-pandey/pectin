@@ -32,6 +32,29 @@ impl DrawState {
         Self { state, draw }
     }
 
+    pub(crate) fn pipeline(&mut self, pipeline: Ptr) {
+        self.state.pipeline = pipeline;
+    }
+
+    pub(crate) fn vertices(&mut self, start: u32, count: u32) {
+        self.draw.vertex_start = start;
+        self.draw.vertex_count = count;
+    }
+
+    pub(crate) fn vertex_buffer(&mut self, slot: usize, mut buffer: Buffer, stride: u32) {
+        buffer.attr_stride = stride;
+        self.state.vs.buffers[slot].write(buffer);
+    }
+
+    pub(crate) fn bias(&mut self, bias: f32, slope: f32, clamp: f32) {
+        self.state.depth_bias = bias;
+        self.state.depth_slope = slope;
+        // mfcs_render.h checks the bias clamp after the depth clamp
+        // selector and its padding in this opaque state projection.
+        let start = 9640 - offset_of!(State, clamp);
+        self.state.clamp[start..start + 4].write_copy_of_slice(&clamp.to_ne_bytes());
+    }
+
     pub(crate) fn texture(&mut self, slot: usize, texture: Texture) {
         self.state.fs.textures[slot].write(texture);
     }

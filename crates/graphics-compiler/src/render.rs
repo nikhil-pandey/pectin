@@ -994,7 +994,7 @@ impl PipelineState {
         }
     }
 
-    #[cfg(all(native_pipeline_test, feature = "comparison"))]
+    #[cfg(any(native_mfcs_test, all(native_pipeline_test, feature = "comparison")))]
     pub(crate) fn vertex_fixture(&mut self, stride: u32, formats: [u8; 2], offset: u32) {
         self.has_vertex_desc = 1;
         self.layout[0] = VertexLayout {

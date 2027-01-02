@@ -21,6 +21,7 @@ mod constants;
 mod depth;
 mod device;
 mod embedded;
+mod geometry;
 mod kernels;
 mod linked;
 mod mip;
@@ -181,6 +182,7 @@ fn main(args: &[&CStr]) -> c_int {
     let (mut passed, mut failed) = (0, 0);
     // SAFETY: Both totals are disjoint and all directory bytes stay live.
     unsafe { pectin_mfcs_captures(directory.as_ptr(), &mut passed, &mut failed) };
+    geometry::run(&mut run, directory);
     depth::run(&mut run, directory);
     linked::functions(&mut run, directory);
     linked::quad_map(&mut run, directory);
