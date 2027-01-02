@@ -116,6 +116,12 @@ Rust keeps the layout checks from `native/record_loan.hpp` at `5f8d7918` and own
 The [transport stop cases](src/link/tests/packet.rs) check the original nine packet words,
 enable bit and loan state. The native probe checks release of the actual display guard.
 
+At startup Rust [builds the stream request](src/ffi/link.rs) from the borrowed port table,
+DMA route and pinned buffer. As in `drivers/audio/hdmi_audio_bcm2712.cpp` at `47c71a1b`, the
+generation acquire precedes the port lookup. The hardware path checks the descriptor, physical
+address and CPU mapping. The native fixture uses its original physical-address check. Both paths
+read the boot record's rate masks only after probing the link.
+
 The driver and [scripted registers](src/link/tests.rs) share the startup sequence from
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `10f145cd`. The session settles a previous loan before probing
 the new sink, captures the new clock before opening the gate, and publishes the silent ring before

@@ -84,7 +84,7 @@ struct LinkIo {
     uint32_t *generation;
     void (*sleep_ms)(uint32_t) noexcept;
     void (*delay_us)(uint32_t) noexcept;
-    const uint32_t *port;
+    const BootSink *boot;
     void (*log)(bool uart, const char *format, LogShape, const uint32_t *words, const char *text) noexcept;
     void (*barrier)() noexcept;
     uintptr_t (*map_pages)(uint64_t, uint64_t);
@@ -130,7 +130,7 @@ static_assert(offsetof(LinkIo, phy) == 16 && offsetof(LinkIo, rate) == 24);
 static_assert(offsetof(LinkIo, packet) == 32 && offsetof(LinkIo, dma) == 40);
 static_assert(offsetof(LinkIo, clock) == 48 && offsetof(LinkIo, generation) == 56);
 static_assert(offsetof(LinkIo, sleep_ms) == 64 && offsetof(LinkIo, delay_us) == 72);
-static_assert(offsetof(LinkIo, port) == 80 && offsetof(LinkIo, log) == 88);
+static_assert(offsetof(LinkIo, boot) == 80 && offsetof(LinkIo, log) == 88);
 static_assert(offsetof(LinkIo, barrier) == 96 && offsetof(LinkIo, map_pages) == 104);
 static_assert(sizeof(Running) == 16 && alignof(Running) == 4);
 static_assert(offsetof(Running, state) == 0 && offsetof(Running, rm) == 4);
@@ -145,21 +145,6 @@ static_assert(sizeof(Session) == 88 && alignof(Session) == 4);
 
 enum class Action : uint32_t { stop = 0, transport = 1 };
 static_assert(sizeof(Action) == 4);
-
-struct StartRequest {
-    uint32_t state, revision, gate_mask, config;
-    StreamFormat format;
-    uint64_t physical, fifo;
-    uint32_t dreq;
-    bool interrupt, ring_valid;
-};
-
-static_assert(sizeof(StartRequest) == 48 && alignof(StartRequest) == 8);
-static_assert(offsetof(StartRequest, state) == 0 && offsetof(StartRequest, revision) == 4);
-static_assert(offsetof(StartRequest, gate_mask) == 8 && offsetof(StartRequest, config) == 12);
-static_assert(offsetof(StartRequest, format) == 16 && offsetof(StartRequest, physical) == 24);
-static_assert(offsetof(StartRequest, fifo) == 32 && offsetof(StartRequest, dreq) == 40);
-static_assert(offsetof(StartRequest, interrupt) == 44 && offsetof(StartRequest, ring_valid) == 45);
 
 struct PortRegisters {
     uint64_t hdmi, mai, packet, clock, phy, rate, fifo;
@@ -203,7 +188,7 @@ bool pectin_audio_reconnect(const LinkIo *, uint32_t port, const uint8_t *edid, 
                             void (*replace)(LpcmRates, const uint8_t *, size_t) noexcept) noexcept;
 Deadline pectin_audio_poll(const LinkIo *, const Running *, const uint64_t *base,
                            Watchdog *, const TimerTick *, const bool *irq) noexcept;
-bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates *, LpcmRates *) noexcept;
+bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, LpcmRates *) noexcept;
 void pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state) noexcept;
 uint32_t pectin_audio_channel(uint32_t state) noexcept;
 bool pectin_audio_prepare(const LinkIo *, DmaRoute *, platform::UncachedDmaRegion *,
@@ -212,8 +197,9 @@ bool pectin_audio_prepare(const LinkIo *, DmaRoute *, platform::UncachedDmaRegio
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 bool pectin_audio_acknowledge(const LinkIo *) noexcept;
 #endif
-bool pectin_audio_start(const LinkIo *, Running *, Session *, const StartRequest *, const LpcmRates *,
-                        uint32_t *ring) noexcept;
+bool pectin_audio_start(const LinkIo *, Running *, Session *, const PortRegisters (*)[2],
+                        const DmaRoute *, const platform::UncachedDmaRegion *, const StreamFormat *,
+                        const bool *irq) noexcept;
 bool pectin_audio_finish(const LinkIo *, Running, Session *, uint32_t config, Action) noexcept;
 bool pectin_audio_clip(uint32_t *ring, const uint8_t *mix, uint8_t *pcm, uint32_t first, uint32_t count,
                        const AudioFormat *format, StreamFormat stream) noexcept;

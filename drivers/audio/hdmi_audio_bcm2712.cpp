@@ -74,7 +74,7 @@ constexpr LinkIo link_io{
     &g_hdmi, &g_mai, &g_phy, &g_rm, &g_packet, &g_dma, &g_clock, &g_sink_state,
     [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
     [](uint32_t us) noexcept { kpi_IODelay(us); },
-    &g_boot.port, log_message,
+    &g_boot, log_message,
     platform::dsb_sy, kpi_ml_io_map,
 };
 
@@ -199,18 +199,14 @@ bool prepare() noexcept {
 bool offered_rates(LpcmRates &out) noexcept {
     hdmi_access::Guard lock;
     const uint32_t state = current_generation();
-    return lock && pectin_audio_offered_rates(&link_io, state, &g_boot.rates, &out);
+    return lock && pectin_audio_offered_rates(&link_io, state, &out);
 }
 
 bool start(const StreamFormat &format) noexcept {
     hdmi_access::Guard lock;
     if (!lock) return false;
-    const uint32_t sink_state = current_generation();
-    const PortRegisters &port = kPorts[g_boot.port];
-    const StartRequest request{sink_state, g_boot.revision, port.clock_gate, g_route.config,
-                               format, g_buffer.phys, port.fifo, g_route.dreq, g_dma_irq_enabled, g_buffer.valid()};
-    auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
-    return pectin_audio_start(&link_io, &g_running, &g_session, &request, &g_boot.rates, ring);
+    return pectin_audio_start(&link_io, &g_running, &g_session, &kPorts, &g_route, &g_buffer,
+                              &format, &g_dma_irq_enabled);
 }
 
 bool stop() noexcept {

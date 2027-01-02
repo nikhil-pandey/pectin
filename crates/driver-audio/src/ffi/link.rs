@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Native register mappings from hdmi_audio_bcm2712.cpp.
 
+use crate::format::StreamFormat;
 use crate::link::diagnostics::{self, Message, Shape};
 use crate::link::notifications::BootSink;
 use crate::link::packet::Slot;
@@ -30,7 +31,7 @@ struct LinkIo {
     generation: *mut u32,
     sleep_ms: extern "C" fn(u32),
     delay_us: extern "C" fn(u32),
-    port: *const u32,
+    boot: *const BootSink,
     log: unsafe extern "C" fn(bool, *const c_char, Shape, *const u32, *const c_char),
     barrier: extern "C" fn(),
     map_pages: unsafe extern "C" fn(u64, u64) -> usize,
@@ -72,17 +73,11 @@ const _: () = {
     assert!(offset_of!(LinkIo, clock) == 48 && offset_of!(LinkIo, generation) == 56);
     assert!(offset_of!(LinkIo, sleep_ms) == 64 && offset_of!(LinkIo, delay_us) == 72);
     assert!(size_of::<Shape>() == 4);
-    assert!(offset_of!(LinkIo, port) == 80 && offset_of!(LinkIo, log) == 88);
+    assert!(offset_of!(LinkIo, boot) == 80 && offset_of!(LinkIo, log) == 88);
     assert!(offset_of!(LinkIo, barrier) == 96 && offset_of!(LinkIo, map_pages) == 104);
     assert!(size_of::<Running>() == 16 && align_of::<Running>() == 4);
     assert!(offset_of!(Running, state) == 0 && offset_of!(Running, rm) == 4);
     assert!(offset_of!(Running, vco) == 8 && offset_of!(Running, gate_mask) == 12);
-    assert!(size_of::<Request>() == 48 && align_of::<Request>() == 8);
-    assert!(offset_of!(Request, state) == 0 && offset_of!(Request, revision) == 4);
-    assert!(offset_of!(Request, gate_mask) == 8 && offset_of!(Request, config) == 12);
-    assert!(offset_of!(Request, format) == 16 && offset_of!(Request, physical) == 24);
-    assert!(offset_of!(Request, fifo) == 32 && offset_of!(Request, dreq) == 40);
-    assert!(offset_of!(Request, interrupt) == 44 && offset_of!(Request, ring_valid) == 45);
     // The native owner now lends opaque storage. Keep the layout from
     // native/record_loan.hpp at 5f8d7918, including the two packet snapshots.
     assert!(size_of::<Session>() == 88 && align_of::<Session>() == 4);
@@ -120,6 +115,15 @@ impl LinkIo {
         // SAFETY: The owner supplies its aligned, initialized sink state for
         // the lifetime of LinkIo. Concurrent accesses to it are 32-bit atomics.
         unsafe { AtomicU32::from_ptr(self.generation) }
+    }
+
+    /// # Safety
+    /// Use only after confirming the generation under the display lock.
+    /// Exclude replacement for the duration of the nine-byte read.
+    unsafe fn rates(&self) -> LpcmRates {
+        // SAFETY: The owner retains the initialized record. A reconnect
+        // can replace the rates, so never borrow it across a link probe.
+        unsafe { (&raw const (*self.boot).rates).read() }
     }
 }
 
@@ -165,7 +169,7 @@ impl Registers for LinkIo {
     fn port(&self) -> u32 {
         // SAFETY: The native owner sets the static port once at boot, before
         // publishing the sink. Reconnection cannot change this port.
-        unsafe { self.port.read() }
+        unsafe { (&raw const (*self.boot).port).read() }
     }
 
     fn log(&self, uart: bool, message: Message<'_>) {
@@ -307,13 +311,12 @@ unsafe extern "C" fn pectin_audio_poll(
 unsafe extern "C" fn pectin_audio_offered_rates(
     io: &LinkIo,
     state: u32,
-    rates: *const LpcmRates,
     out: &mut MaybeUninit<LpcmRates>,
 ) -> bool {
     let link = Link { io, state };
     let Some(filtered) = link.offered_rates(|| {
         // SAFETY: The locked owner retains the rates for the confirmed generation.
-        unsafe { rates.read() }
+        unsafe { io.rates() }
     }) else {
         return false;
     };
@@ -443,33 +446,62 @@ unsafe extern "C" fn pectin_audio_dma_frame(
 /// Hold the display lock and exclusively lend the aligned, initialized
 /// session. Its original all-zero storage is valid for every field
 /// (integer, boolean or array). Preserve the contents between calls.
-/// Keep the request, sink rates and previous running snapshot
-/// readable, and lend storage to replace that snapshot before acquisition.
+/// Retain the boot port, revision, DMA route and pinned descriptor. Keep
+/// the format and IRQ flag readable until the first callback, and exclude
+/// rate replacement during the post-probe read. Lend the previous running
+/// snapshot and storage to replace it before acquisition.
 /// For a valid ring, keep all mappings live and disjoint. The ring must
 /// provide MAX_BYTES plus 32 aligned descriptor bytes with no competing
 /// writers on acquisition. An invalid ring pointer is never accessed.
 /// The caller serializes stream changes. Callbacks can observe the running
 /// generation but must not touch the session or ring.
-// SAFETY: The owner supplies the pinned buffer's validity under the lock.
+// SAFETY: The owner retains the buffer and immutable port table under the lock.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_audio_start(
     io: &LinkIo,
     running: *mut Running,
     session: &mut Session,
-    request: &Request,
-    rates: *const LpcmRates,
-    ring: *mut u32,
+    ports: &[Port; 2],
+    route: &Route,
+    region: &UncachedDmaRegion,
+    format: *const StreamFormat,
+    irq: *const bool,
 ) -> bool {
+    // hdmi_audio_bcm2712.cpp at 47c71a1b acquires the generation before
+    // reading the boot port, stream format and pinned buffer.
+    let state = io.generation();
+    let Some(port) = ports.get(io.port() as usize) else {
+        return false;
+    };
+    #[cfg(target_os = "none")]
+    let ring_valid = region.descriptor.is_some() && region.physical != 0 && region.address != 0;
+    #[cfg(not(target_os = "none"))]
+    let ring_valid = region.physical != 0;
+    let request = Request {
+        state,
+        // SAFETY: Like the port, the revision is fixed at boot.
+        revision: unsafe { (&raw const (*io.boot).revision).read() },
+        gate_mask: port.clock_gate,
+        config: route.config,
+        // SAFETY: Copy the caller's format before any native callback.
+        format: unsafe { format.read() },
+        physical: region.physical,
+        fifo: port.fifo,
+        dreq: route.dreq,
+        // SAFETY: IRQ registration has finished before a stream starts.
+        interrupt: unsafe { irq.read() },
+        ring_valid,
+    };
     // SAFETY: Copy the previous stream before any callback. Keep no borrow
     // across register access because native notifications can inspect it.
     let previous = unsafe { running.read() };
     let mut report = Report::default();
     let started = Playback::new(io, previous).launch(
         session,
-        request,
+        &request,
         || {
             // SAFETY: Read the locked sink only after a successful probe.
-            unsafe { rates.read() }
+            unsafe { io.rates() }
         },
         |current| {
             // SAFETY: Publish at the original handoff, before acquiring the gate.
@@ -479,7 +511,7 @@ unsafe extern "C" fn pectin_audio_start(
             let dma = request.configure(&super::RING, plan);
             let output = super::Output {
                 ring: &super::RING,
-                base: ring,
+                base: region.address as *mut u32,
             };
             // SAFETY: The newly acquired stream owns the full pinned mapping.
             if !unsafe { output.describe(dma) } {
@@ -492,7 +524,7 @@ unsafe extern "C" fn pectin_audio_start(
     );
     // SAFETY: The owner retains the running record under the display lock
     // until the final generation check or rollback has completed.
-    session::finish_launch(io, session, request, started, &report, || unsafe {
+    session::finish_launch(io, session, &request, started, &report, || unsafe {
         running.read()
     })
 }

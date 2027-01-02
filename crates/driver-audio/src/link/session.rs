@@ -22,7 +22,6 @@ pub struct Session {
     pub dma_stuck: bool,
 }
 
-#[repr(C)]
 pub struct Request {
     pub state: u32,
     pub revision: u32,
