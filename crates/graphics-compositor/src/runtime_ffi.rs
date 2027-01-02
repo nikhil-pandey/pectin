@@ -41,8 +41,8 @@ fn gpu_environment() -> u8 {
     // SAFETY: The name is terminated. Read only the first byte of the
     // stable startup environment before making any further library calls.
     unsafe {
-        let value = getenv(c"PECTIN_WS_GPU".as_ptr());
-        if value.is_null() { 0 } else { *value as u8 }
+        let value = getenv(c"PECTIN_WS_GPU".as_ptr()).cast::<u8>();
+        if value.is_null() { 0 } else { *value }
     }
 }
 
