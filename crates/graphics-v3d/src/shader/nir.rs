@@ -589,5 +589,5 @@ impl Nir {
     }
 }
 
-#[cfg(feature = "prepared-test")]
+#[cfg(native_prepared_test)]
 mod prepared_test;

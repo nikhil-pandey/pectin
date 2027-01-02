@@ -18,6 +18,34 @@ void pectin_test_live_edges(struct ra_graph *g, unsigned count, int *start, int 
    };
    add_live_edges(&compiler);
 }
+#elif defined(PECTIN_PREPARED_TEST)
+#include "mfv3d.h"
+#include "compiler/nir/nir_builder.h"
+
+_Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8, "NIR builder");
+#define PREPARED_ENTRY(name) __typeof__(&nir_##name) const pectin_prepared_##name = nir_##name
+PREPARED_ENTRY(load_var);
+PREPARED_ENTRY(store_var);
+PREPARED_ENTRY(fmul_imm);
+PREPARED_ENTRY(fadd_imm);
+PREPARED_ENTRY(fadd);
+
+nir_shader *pectin_prepared_builder(nir_builder *b, struct mf_device *dev, bool kernel)
+{
+    *b = nir_builder_init_simple_shader(kernel ? MESA_SHADER_COMPUTE : MESA_SHADER_FRAGMENT,
+                                       mf_nir_options(dev), "%s", kernel ? "kernel" : "scaled");
+    return b->shader;
+}
+
+nir_variable *pectin_prepared_variable(nir_shader *shader, bool input)
+{
+    nir_variable *var = nir_variable_create(shader, input ? nir_var_shader_in : nir_var_shader_out,
+                                            glsl_vec4_type(), input ? "uv" : "color");
+    var->data.location = input ? VARYING_SLOT_VAR0 : FRAG_RESULT_DATA0;
+    return var;
+}
+
+void pectin_prepared_validate(nir_shader *shader) { nir_validate_shader(shader, "prepared"); }
 #elif defined(PECTIN_BYTE_DOT_TEST)
 #include "compiler/glsl_types.h"
 #include "nir_options.h"

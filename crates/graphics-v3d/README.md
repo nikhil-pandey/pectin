@@ -160,6 +160,12 @@ The two forms can yield different codes at half steps. The RGB9E5 conversion sti
 
 ## Native consumers
 
+The [prepared shader workload](src/shader/nir/prepared_test.rs) counts misses in the same Rust
+closure that runs each preparation pass. It compares serialized fragments across two devices,
+overwrites seven bytes at payload offset eight and checks the repaired shader.
+The compute case clones its NIR before either copy is prepared. The fixture uses Mesa's own
+inline builders and shader validation with the same flags as the driver.
+
 The [packed byte-dot workload](src/byte_dot.rs) builds the 28 selection cases and checks the three
 scheduled signedness modes against the uploaded instructions. It calls the Rust offline device and
 compiler directly. The [interval workload](src/register_intervals.rs) compares the patched register

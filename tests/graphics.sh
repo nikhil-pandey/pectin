@@ -27,7 +27,8 @@ metal_headers=(
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
         //crates/graphics-metal:device_unit //crates/graphics-metal:fixed_test \
-        //crates/graphics-v3d:byte_dot //crates/graphics-v3d:prepared_test //crates/graphics-v3d:register_intervals \
+        //crates/graphics-v3d:byte_dot //crates/graphics-v3d:command_list \
+        //crates/graphics-v3d:prepared_test //crates/graphics-v3d:register_intervals \
         //crates/tools-gpu-test:reference
 )
 
@@ -36,7 +37,7 @@ renderer_native=("${v3d_native[@]}" "$out"/obj/{compositor,stream}_abi.o)
 xcrun libtool -static -o libmfv3d_standalone.a "${renderer_native[@]}" \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor.a
 compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
-v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a "${v3d_native[@]}")
+v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_command_list.a "${v3d_native[@]}")
 
 # Exercise damage, history, uploads, scheduling, stages, validation, pipeline caching,
 # parameter writes, geometry, display pairing, draw plans, submission order, pooled jobs,
@@ -249,10 +250,10 @@ xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_
     libdiagnostics.a "$out/lib/libpectin_mesa.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 
-# The Mesa cache workload counts calls to private preparation passes. Link
-# the same native adapters with the preparation and command-list archive.
-xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_prepared.c" -o prepared \
-    "${v3d_comparison[@]}" \
+# Count private preparation passes directly in the Rust shader cache workload.
+xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -DPECTIN_PREPARED_TEST \
+    "$root/tests/graphics/device_mesa.c" -o prepared \
+    bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a "${v3d_native[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./prepared
 
