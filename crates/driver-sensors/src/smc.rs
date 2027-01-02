@@ -1,5 +1,5 @@
 //! AppleSMC selector 2 and HID thermal events. The native service owns
-//! user buffers, the fan lock and calls to the mailbox and NVMe drivers.
+//! user buffers and live reads from the mailbox and NVMe drivers.
 #![forbid(unsafe_code)]
 
 use crate::fan::Telemetry;

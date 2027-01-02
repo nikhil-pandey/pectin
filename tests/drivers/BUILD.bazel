@@ -61,6 +61,8 @@ cc_library(
         testonly = True,
         srcs = [
             "startup_host_test.cpp",
+            "//:platform/bcm2712/cooling.hpp",
+            "//crates/driver-sensors:native/cooling_policy.hpp",
             "//:startup_headers",
             "//crates/driver-display:native/scanout_policy.hpp",
             "//crates/driver-power:native/button_policy.hpp",

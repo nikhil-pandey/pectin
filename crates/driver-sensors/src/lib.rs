@@ -9,6 +9,7 @@ extern crate std;
 
 mod cooling;
 mod fan;
+mod fan_driver;
 mod ffi;
 mod smc;
 mod smc_ffi;

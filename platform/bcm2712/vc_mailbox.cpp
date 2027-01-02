@@ -683,6 +683,7 @@ bool get_otp_private_key(uint8_t out_key[32]) noexcept {
 }
 
 const property::Channel *board_channel() noexcept { return &kChannel; }
+const IoMapping *avs_mapping() noexcept { return &g.avs_tmon.mapping(); }
 
 uint32_t restore_v3d_clock() noexcept {
     if (!g.ready) return 0;

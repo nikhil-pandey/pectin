@@ -32,16 +32,23 @@ impl Mapping {
             return false;
         }
         let mapped = map_pages(pages.start, pages.length);
-        if mapped == 0 {
-            return false;
-        }
-        self.base = mapped.wrapping_add(pages.displacement as usize) as *mut u8;
-        self.bytes = bytes;
-        true
+        self.install(mapped, pages.displacement, bytes)
     }
 }
 
 impl Mapping {
+    /// Install the result of ml_io_map for an already checked page plan.
+    /// A failed map leaves the previous window intact. Register accesses
+    /// still require the caller to validate the region and width.
+    pub fn install(&mut self, mapped: usize, displacement: u64, bytes: usize) -> bool {
+        if mapped == 0 {
+            return false;
+        }
+        self.base = mapped.wrapping_add(displacement as usize) as *mut u8;
+        self.bytes = bytes;
+        true
+    }
+
     /// Preserve MmioRegion::valid(), including a previously installed
     /// mapping when a replacement failed.
     pub fn valid(&self) -> bool {

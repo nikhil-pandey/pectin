@@ -30,6 +30,7 @@ rust_library(
         "//crates/driver-gpu:__pkg__",
         "//crates/driver-nvme:__pkg__",
         "//crates/driver-sdhci:__pkg__",
+        "//crates/driver-sensors:__pkg__",
     ],
 )
 

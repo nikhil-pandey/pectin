@@ -6,6 +6,7 @@
 #include "hdr.hpp"
 #include "overscan.hpp"
 
+namespace pectin { struct IoMapping; }
 namespace pectin::rtc { struct Mailbox; }
 
 namespace pectin::mbox {
@@ -178,6 +179,7 @@ bool gencmd(const char *cmd, char *out, uint32_t out_len, uint32_t *out_status =
 #else
 namespace property { struct Channel; }
 const property::Channel *board_channel() noexcept;
+const IoMapping *avs_mapping() noexcept;
 #endif
 
 uint32_t restore_v3d_clock() noexcept;

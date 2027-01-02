@@ -18,7 +18,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "fan_rp1.hpp"
 #include "nvme_bcm2712.hpp"
 #include "pwrbtn_kpi_slots.hpp"
 #include "vc_mailbox.hpp"
@@ -97,16 +96,14 @@ static_assert(offsetof(SmcKeyData, data8) == 42u);
 static_assert(offsetof(SmcKeyData, data32) == 44u);
 static_assert(offsetof(SmcKeyData, bytes) == 48u);
 
-extern "C" {
-Decision pectin_smc_command(bool, const fan::Telemetry *, const SmcKeyData *, SmcKeyData *,
-                            uint32_t (*cached)() noexcept, bool (*pmic)(uint64_t *, uint64_t *) noexcept) noexcept;
-int32_t pectin_smc_reading(SmcKeyData *, Action, uint32_t millic, bool available) noexcept;
-}
+static_assert(kIOReturnSuccess == 0 && uint32_t(kIOReturnNotPrivileged) == 0xe00002c1 &&
+              uint32_t(kIOReturnBusy) == 0xe00002d5 && uint32_t(kIOReturnBadArgument) == 0xe00002c2 &&
+              uint32_t(kIOReturnNotReady) == 0xe00002d8);
 
-uint32_t cached_soc_temp() noexcept {
-    fan::Telemetry ft{};
-    fan::query_telemetry(ft);
-    return ft.temp_millic;
+extern "C" {
+Command pectin_smc_command(uintptr_t, const SmcKeyData *, SmcKeyData *, bool (*online)() noexcept,
+                           bool (*pmic)(uint64_t *, uint64_t *) noexcept) noexcept;
+int32_t pectin_smc_reading(SmcKeyData *, Action, uint32_t millic, bool available) noexcept;
 }
 
 // Both drivers can enter Rust. Start the requested read after the SMC
@@ -155,7 +152,7 @@ IOReturn smc_unsupported_stub(void *) noexcept { return kIOReturnUnsupported; }
 const OSMetaClass *uc_getMetaClass(const void *) noexcept { return g->uc_meta.as_meta(); }
 
 void uc_dtor_d1(void *self) noexcept {
-    fan::release(self);
+    pectin_fan_release(reinterpret_cast<uintptr_t>(self));
     if (g && g->uc_base_dtor) g->uc_base_dtor(self);
 }
 
@@ -165,7 +162,7 @@ void uc_dtor_d0(void *self) noexcept {
 }
 
 IOReturn uc_clientClose(void *self) noexcept {
-    fan::release(self);
+    pectin_fan_release(reinterpret_cast<uintptr_t>(self));
     kpi_IOService_terminate(static_cast<IOService *>(self), 0u);
     return kIOReturnSuccess;
 }
@@ -173,7 +170,7 @@ IOReturn uc_clientClose(void *self) noexcept {
 IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArguments *args,
                            IOExternalMethodDispatch *, OSObject *, void *) noexcept {
     if (!args) return kIOReturnBadArgument;
-    if (selector == kSmcSelClose) fan::release(self);
+    if (selector == kSmcSelClose) pectin_fan_release(reinterpret_cast<uintptr_t>(self));
     if (selector == kSmcSelOpen || selector == kSmcSelClose) return kIOReturnSuccess;
     if (selector != kSmcSelYpc) return kIOReturnUnsupported;
 
@@ -186,28 +183,10 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
     SmcKeyData out{};
     mem_copy(&in, args->structureInput, sizeof(in));
 
-    fan::Telemetry ft{};
-    fan::query_telemetry(ft);
-    const bool has_nvme = nvme::is_online();
-    const auto decision = pectin_smc_command(has_nvme, &ft, &in, &out, cached_soc_temp, mbox::latest_pmic);
-    switch (decision.action) {
-        case Action::Done: break;
-        case Action::BadArgument: return kIOReturnBadArgument;
-        case Action::ReadSoc:
-        case Action::ReadNvme:
-            (void)live_temperature(decision.action, &out);
-            break;
-        case Action::SetMode:
-        case Action::SetTarget:
-            switch (fan::request(self, decision.action == Action::SetMode, decision.value)) {
-                case fan::Result::Success: break;
-                case fan::Result::Denied: return kIOReturnNotPrivileged;
-                case fan::Result::Busy: return kIOReturnBusy;
-                case fan::Result::Invalid: return kIOReturnBadArgument;
-                case fan::Result::Unavailable: return kIOReturnNotReady;
-            }
-            break;
-    }
+    const auto command = pectin_smc_command(reinterpret_cast<uintptr_t>(self), &in, &out,
+                                            nvme::is_online, mbox::latest_pmic);
+    if (command.status != kIOReturnSuccess) return command.status;
+    if (command.action != Action::Done) (void)live_temperature(command.action, &out);
 
     mem_copy(args->structureOutput, &out, sizeof(out));
     args->structureOutputSize = sizeof(out);
@@ -325,12 +304,10 @@ bool start_smc_service(IOService *resources) noexcept {
     if (!kpi_IOService_attach(svc, resources)) return false;
     kpi_IOService_start(svc, resources);
     kpi_IOService_registerService(svc, 0u);
-    fan::Telemetry ft{};
-    fan::query_telemetry(ft);
+    const auto keys = pectin_smc_key_count(nvme::is_online);
     klog("[pectin:smc] Published AppleSMC (%s, %u keys, nvme=%u fan=%u)\n",
          has_smc_base ? "AppleSMC subclass" : "IOService fallback",
-         active_key_count(nvme::is_online(), ft), nvme::is_online() ? 1u : 0u,
-         ft.active ? 1u : 0u);
+         keys.count, nvme::is_online() ? 1u : 0u, keys.active ? 1u : 0u);
     return true;
 }
 
@@ -349,7 +326,7 @@ IOHIDEvent *hid_copyEvent(void *self, uint32_t type, IOHIDEvent *, uint32_t) noe
     const uint32_t sensor_id =
         *reinterpret_cast<const uint32_t *>(static_cast<const uint8_t *>(self) + g->hid_extra_off);
     static_assert(kSensorSocDie == 0 && kSensorNvme == 1);
-    const auto query = pectin_smc_hid_temperature(sensor_id, cached_soc_temp);
+    const auto query = pectin_smc_hid_temperature(sensor_id);
     const int32_t level_q16 = query.action == Action::Done ? static_cast<int32_t>(query.value)
                                                          : live_temperature(query.action, nullptr);
     if (level_q16 == 0) return nullptr;

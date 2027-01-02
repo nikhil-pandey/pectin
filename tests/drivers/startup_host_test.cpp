@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 #include "root_search.cpp"
+#include "cooling.hpp"
 
 namespace {
 using namespace std;
@@ -129,7 +130,18 @@ display::ScanoutResult display::scanout_flip(uintptr_t, uint32_t index, uint32_t
 void display::scanout_release(uintptr_t owner) noexcept { released = owner; }
 void display::addon_monitor(const uint8_t *edid) noexcept { monitor = edid; }
 bool eth::register_ethernet() noexcept { return record("ethernet"); }
-bool fan::init() noexcept { return record("fan"); }
+const fan::Config &bootdev::cooling() noexcept {
+    static constexpr fan::Config config{};
+    return config;
+}
+const mbox::property::Channel *mbox::board_channel() noexcept { return nullptr; }
+const IoMapping *mbox::avs_mapping() noexcept { return nullptr; }
+uint64_t rp1::base() noexcept { return 0; }
+void v3d_svc::update_perf_stats() noexcept {}
+extern "C" bool pectin_fan_init(const fan::Config *, const mbox::property::Channel *, const IoMapping *,
+                                uint64_t (*)() noexcept, void (*)() noexcept) noexcept {
+    return record("fan");
+}
 void wifi::probe() noexcept { record("wifi"); }
 bool bt::register_bluetooth() noexcept { return record("bt"); }
 uint64_t bootdev::root_resolved(const char *path) noexcept {

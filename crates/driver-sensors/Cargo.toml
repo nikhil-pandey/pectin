@@ -10,4 +10,6 @@ crate-type = ["staticlib"]
 
 [dependencies]
 pectin-kernel-io-pages = { path = "../kernel-io-pages" }
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false }
 pectin-platform-firmware = { path = "../platform-firmware" }
+pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }

@@ -7,7 +7,6 @@
 #include "cam_rp1_csi.hpp"
 #include "display_bcm2712.hpp"
 #include "eth_rp1_macb.hpp"
-#include "fan_rp1.hpp"
 #include "header.hpp"
 #include "rp1.hpp"
 #include "nvram_controller.hpp"
@@ -35,6 +34,8 @@ extern "C" const volatile addon_slot pectin_addon_slot;
 extern "C" uint64_t *volatile pectin_kept_sites;
 
 namespace pectin {
+extern "C" bool pectin_fan_init(const fan::Config *, const mbox::property::Channel *, const IoMapping *,
+                                uint64_t (*rp1_base)() noexcept, void (*update_stats)() noexcept) noexcept;
 namespace {
 
 int addon_view(addon_scanout *out) { return display::addon_view(*out); }
@@ -121,7 +122,8 @@ void connect_peripherals() {
     display::register_display();
     header::start();
     eth::register_ethernet();
-    fan::init();
+    pectin_fan_init(&bootdev::cooling(), mbox::board_channel(), mbox::avs_mapping(), rp1::base,
+                    v3d_svc::update_perf_stats);
     // Complete the WLAN probe before Bluetooth takes over the shared GPIO words.
     wifi::probe();
     bt::register_bluetooth();

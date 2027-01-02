@@ -10,6 +10,7 @@ SENSOR_SRCS = [
     "src/cooling.rs",
     "src/fan.rs",
     "src/fan/rp1.rs",
+    "src/fan_driver.rs",
     "src/ffi.rs",
     "src/lib.rs",
     "src/smc.rs",
@@ -18,7 +19,9 @@ SENSOR_SRCS = [
 
 SENSOR_DEPS = [
     "//crates/kernel-io-pages",
+    "//crates/kernel-iokit:dma",
     "//crates/platform-firmware",
+    "//crates/platform-mailbox-channel",
 ]
 
 rust_static_library(

@@ -4,14 +4,14 @@
 
 use crate::cooling::{CONNECTOR, DISABLED, OTHER};
 use core::ffi::CStr;
-use core::mem::{align_of, offset_of, size_of};
+use core::mem::offset_of;
 
 pub(crate) mod rp1;
 
 #[cfg(test)]
 mod tests;
 
-// Shared with platform/bcm2712/cooling.hpp and drivers/sensors/fan_rp1.hpp.
+// Shared with platform/bcm2712/cooling.hpp.
 #[repr(C)]
 #[cfg_attr(test, derive(Debug, Default, PartialEq, Eq))]
 pub(crate) struct Step {
@@ -32,10 +32,9 @@ pub(crate) struct Config {
     pub(crate) critical: u32,
 }
 
-#[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Telemetry {
-    temp_millic: u32,
+    pub(crate) temp_millic: u32,
     duty: u32,
     pub(crate) tach_rpm: u32,
     pub(crate) requested_rpm: u32,
@@ -56,10 +55,10 @@ pub(crate) enum RequestResult {
     Denied,
 }
 
-#[repr(u32)]
-#[cfg_attr(test, derive(Debug, PartialEq, Eq, Default))]
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum Condition {
-    #[cfg_attr(test, default)]
+    #[default]
     Unobserved,
     Stopped,
     Starting,
@@ -77,8 +76,7 @@ pub(crate) fn pwm_ticks(period_ns: u32, level: u32) -> u32 {
     (ns + 10) / 20
 }
 
-#[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Trips {
     raised: [bool; 4],
 }
@@ -101,16 +99,13 @@ impl Trips {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Copy, Default)]
 struct Point {
     duty: u32,
     rpm: u32,
 }
 
-#[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Range {
     low: Point,
     high: Point,
@@ -131,10 +126,9 @@ impl Range {
     }
 }
 
-#[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Controller {
-    state: Telemetry,
+    pub(crate) state: Telemetry,
     policy: Trips,
     range: Range,
     condition: Condition,
@@ -152,17 +146,15 @@ pub(crate) struct Controller {
     seen: bool,
 }
 
-#[repr(C)]
 pub(crate) struct Board {
-    base: u64,
-    page_mask: u64,
-    has_lock: bool,
+    pub(crate) base: u64,
+    pub(crate) page_mask: u64,
+    pub(crate) has_lock: bool,
 }
 
-#[repr(C)]
 pub(crate) struct Program {
-    period_ms: u32,
-    pwm: bool,
+    pub(crate) period_ms: u32,
+    pub(crate) pwm: bool,
     tach: bool,
 }
 
@@ -180,7 +172,7 @@ impl Controller {
         config: &Config,
         mode: u32,
         open: impl FnOnce(&'static CStr, bool) -> Board,
-        io: &impl rp1::Registers,
+        io: &mut impl rp1::Registers,
     ) -> Program {
         let route = match config.route {
             _ if mode == 0 => c"external",
@@ -469,8 +461,7 @@ struct PollSample {
     initial: bool,
 }
 
-#[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct PollState {
     filtered: u32,
     current: u32,
@@ -569,19 +560,4 @@ impl PollState {
 const _: () = {
     assert!(size_of::<Step>() == 12 && size_of::<Config>() == 64);
     assert!(offset_of!(Config, steps) == 4 && offset_of!(Config, critical) == 60);
-    assert!(size_of::<Telemetry>() == 24 && offset_of!(Telemetry, manual) == 20);
-    assert!(size_of::<Trips>() == 4 && size_of::<Range>() == 16);
-    assert!(size_of::<Controller>() == 96 && align_of::<Controller>() == 8);
-    assert!(offset_of!(Controller, policy) == 24 && offset_of!(Controller, range) == 28);
-    assert!(offset_of!(Controller, condition) == 44 && offset_of!(Controller, owner) == 48);
-    assert!(offset_of!(Controller, floor) == 56 && offset_of!(Controller, hot) == 88);
-    assert!(size_of::<PollState>() == 16 && align_of::<PollState>() == 4);
-    assert!(offset_of!(PollState, filtered) == 0 && offset_of!(PollState, current) == 4);
-    assert!(offset_of!(PollState, applied_duty) == 8 && offset_of!(PollState, odd_tick) == 12);
-    assert!(size_of::<Board>() == 24 && align_of::<Board>() == 8);
-    assert!(offset_of!(Board, base) == 0 && offset_of!(Board, page_mask) == 8);
-    assert!(offset_of!(Board, has_lock) == 16);
-    assert!(size_of::<Program>() == 8 && align_of::<Program>() == 4);
-    assert!(offset_of!(Program, period_ms) == 0 && offset_of!(Program, pwm) == 4);
-    assert!(offset_of!(Program, tach) == 5);
 };

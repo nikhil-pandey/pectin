@@ -5,7 +5,8 @@
 use crate::clock::{MAX_RATE, MEASURED, RATE, Range};
 use crate::property;
 use core::sync::atomic::{AtomicBool, Ordering::Acquire};
-use pectin_platform_mailbox_channel::Sender;
+pub(crate) use pectin_platform_mailbox_channel::temperature;
+use pectin_platform_mailbox_channel::{Sender, TEMPERATURE};
 
 const ARM: u32 = 3;
 const CORE: u32 = 4;
@@ -13,7 +14,6 @@ const V3D: u32 = 5;
 const EMMC2: u32 = 12;
 
 const BOARD_REV: u32 = 0x10002;
-const TEMPERATURE: u32 = 0x30006;
 const MIN_RATE: u32 = 0x30007;
 const MAX_TEMPERATURE: u32 = 0x3000a;
 const THROTTLED: u32 = 0x30046;
@@ -108,18 +108,6 @@ pub(crate) fn snapshot(
         temperature: read(TEMPERATURE, 0),
         throttled: read(THROTTLED, 0),
     }
-}
-
-/// Sensors and the watchdog prefer a valid AVS sample. The startup and
-/// telemetry records above always use the firmware temperature instead.
-pub(crate) fn temperature(avs: u32, send: impl FnMut(&mut [u32]) -> bool) -> Option<u32> {
-    if avs & 0x400 != 0 {
-        let milli_c = 450_000 - 550 * (avs & 0x3ff) as i32;
-        if (1..150_000).contains(&milli_c) {
-            return Some(milli_c as u32);
-        }
-    }
-    property::query(TEMPERATURE, 0, false, send)
 }
 
 /// The watchdog alone changes the thermal flag. Read it after sampling

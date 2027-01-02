@@ -35,13 +35,13 @@ use Bank::*;
 pub(crate) struct Register(Bank, u32);
 
 impl Register {
-    pub(crate) fn address(self) -> (u32, u32) {
-        (self.0 as u32, self.1)
+    pub(crate) fn address(self) -> (Bank, usize) {
+        (self.0, self.1 as usize)
     }
 }
 
 pub(crate) trait Registers {
-    fn map(&self, bank: Bank, pages: &IoPages, bytes: u32) -> bool;
+    fn map(&mut self, bank: Bank, pages: &IoPages, bytes: u32) -> bool;
     fn read(&self, register: Register) -> u32;
     fn write(&self, register: Register, value: u32);
     fn delay(&self, us: u32);
@@ -77,14 +77,14 @@ const AUX_SRC_MASK: u32 = 0x3e0;
 const XOSC: u32 = 2 << 5;
 
 impl Board {
-    fn map(&self, io: &impl Registers, bank: Bank, offset: u64) -> bool {
+    fn map(&self, io: &mut impl Registers, bank: Bank, offset: u64) -> bool {
         // Include the atomic SET and CLR aliases in the RIO window.
         let bytes = if matches!(bank, Rio) { 0x4000 } else { 0x100 };
         let pages = IoPages::covering(self.base.wrapping_add(offset), bytes, self.page_mask);
         io.map(bank, &pages, bytes as u32)
     }
 
-    pub(super) fn connect(&self, io: &impl Registers) -> bool {
+    pub(super) fn connect(&self, io: &mut impl Registers) -> bool {
         self.map(io, Gpio, 0xd8000)
             && self.map(io, Rio, 0xe8000)
             && self.map(io, Pads, 0xf8000)
@@ -92,7 +92,7 @@ impl Board {
             && io.read(PAD) != u32::MAX
     }
 
-    pub(super) fn probe(&self, io: &impl Registers, range: u32, duty: u32) -> u32 {
+    pub(super) fn probe(&self, io: &mut impl Registers, range: u32, duty: u32) -> u32 {
         if !self.map(io, Pwm, 0x9c000) || !self.map(io, Clock, 0x18000) {
             return u32::MAX;
         }

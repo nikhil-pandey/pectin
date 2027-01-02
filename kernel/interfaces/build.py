@@ -73,7 +73,6 @@ SOURCES = [
     "rp1.cpp",
     "cam_rp1_csi.cpp",
     "cam_uvc_bridge.cpp",
-    "fan_rp1.cpp",
     "pwrbtn_bcm2712.cpp",
     "smc_pi5.cpp",
     "boot_device.cpp",
@@ -323,7 +322,23 @@ POWER_IMPORTS = frozenset({
     "kpi_IOSleep",
     "kpi_kernel_sysctlbyname",
 })
+# Moved unchanged from fan_rp1.cpp when the worker and mapping owner moved.
+SENSOR_IMPORTS = frozenset({
+    "kpi_IOCreateThread",
+    "kpi_IOLockAlloc",
+    "kpi_IOLockLock",
+    "kpi_IOLockUnlock",
+    "kpi_IORegistryEntry_setPropBool",
+    "kpi_IORegistryEntry_setPropStr",
+    "kpi_IORegistryEntry_setPropU64",
+    "kpi_IOService_getPlatform",
+    "kpi_IOSleep",
+    "kpi_PE_parse_boot_argn",
+    "kpi_kauth_getuid",
+    "kpi_ml_io_map",
+})
 KERNEL_IMPORTS = {
+    "driver-sensors": SENSOR_IMPORTS,
     "kernel-iokit": IOKIT_IMPORTS,
     "driver-gpu": GPU_IMPORTS,
     "driver-power": POWER_IMPORTS,
@@ -506,7 +521,7 @@ def main() -> None:
         "header.cpp", "rp1.cpp", "registry.cpp", "pl011.cpp", "boot_device.cpp", "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
         "vc_mailbox.cpp", "sysinfo_pi5.cpp", "bluetooth_cyw43455.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
-        "pwrbtn_bcm2712.cpp", "rtc_bcm2712.cpp", "fan_rp1.cpp", "smc_pi5.cpp", "nvram_controller.cpp",
+        "pwrbtn_bcm2712.cpp", "rtc_bcm2712.cpp", "smc_pi5.cpp", "nvram_controller.cpp",
         "keystore_identity.cpp", "nvstore_ean.cpp",
     }
     size_opt_sources = {
