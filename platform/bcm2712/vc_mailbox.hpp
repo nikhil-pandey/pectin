@@ -121,12 +121,8 @@ bool wait_vsync() noexcept;
 bool blank_screen(bool blank) noexcept;
 bool blank_screen_on_display(uint32_t index, bool blank) noexcept;
 uint32_t get_num_displays() noexcept;
-struct DisplaySettings {
-    uint32_t width, height, depth, pitch, virtual_width, virtual_height;
-};
 bool query_display_count(uint32_t &count) noexcept;
 bool get_display_id(uint32_t index, uint32_t &id) noexcept;
-bool get_display_settings(uint32_t index, DisplaySettings &settings) noexcept;
 bool set_display_num(uint32_t display_id) noexcept;
 bool get_edid_block(uint32_t block_num, uint8_t out_block[128]) noexcept;
 bool read_ddc_edid(uint8_t out_edid[256], uint32_t *out_len, uint32_t *out_port = nullptr,

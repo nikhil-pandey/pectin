@@ -131,7 +131,9 @@ namespace pectin::display {
 namespace {
 
 static_assert(kHostPageSize > 0u && (kHostPageSize & (kHostPageSize - 1u)) == 0u);
-static_assert(sizeof(mbox::DisplaySettings) == 24 && offsetof(mbox::DisplaySettings, virtual_width) == 16);
+static_assert(sizeof(BootHdmiScanout) == 40 && alignof(BootHdmiScanout) == 8);
+static_assert(offsetof(BootHdmiScanout, fb) == 0 && offsetof(BootHdmiScanout, firmware_index) == 32);
+static_assert(offsetof(BootHdmiScanout, firmware_id) == 36);
 static_assert(sizeof(FramebufferDesc) == 32 && alignof(FramebufferDesc) == 8);
 static_assert(offsetof(FramebufferDesc, phys_addr) == 0 && offsetof(FramebufferDesc, width) == 8);
 static_assert(offsetof(FramebufferDesc, height) == 12 && offsetof(FramebufferDesc, stride) == 16);
@@ -2432,50 +2434,6 @@ void start_hotplug_monitor(uint32_t mode_arg, bool edid_from_ddc, uint32_t ddc_p
 
 namespace {
 
-constexpr uint32_t kHvsListAddressMask = scanout_image::capacity - 1;
-constexpr uint32_t kHvsAxisMask = 0x1fffu;
-
-struct HvsChannelSnapshot {
-    uint32_t ctrl, head, status, list;
-
-    bool enabled() const noexcept { return (ctrl & (1u << 31)) != 0u; }
-    bool running() const noexcept { return enabled() && ((status >> 13) & 3u) >= 2u; }
-};
-
-HvsChannelSnapshot c0_channel_snapshot(uint32_t channel) noexcept {
-    const auto regs = scanout_image::channel(false, channel);
-    return {g_hvs.rd32(regs.control0), g_hvs.rd32(regs.head) & kHvsListAddressMask,
-            g_hvs.rd32(regs.status), g_hvs.rd32(regs.active) & kHvsListAddressMask};
-}
-
-bool read_c0_linear_plane(uint32_t channel, uint32_t list, HvsPlane &plane, uint32_t &ctl0) noexcept {
-    // C0 single-plane, linear, unscaled RGBA8888. Source size is word 3,
-    // address words 5 and 6, and the optional pitch field is in word 7.
-    constexpr uint32_t kEnd = 1u << 31;
-    constexpr uint32_t kValid = 1u << 30;
-    constexpr uint32_t kAddressModeMask = 7u << 20;
-    constexpr uint32_t kUnity = 1u << 15;
-    constexpr uint32_t kPixelFormatMask = 0x1fu;
-    constexpr uint32_t kRgba8888 = 7u;
-    constexpr uint32_t kFirstPlaneWords = 8u;
-    if (list + kFirstPlaneWords > kHvsListAddressMask + 1u) return false;
-
-    const uint32_t base = kHvs6DlistOff + list * sizeof(uint32_t);
-    ctl0 = g_hvs.rd32(base);
-    const uint32_t next = (ctl0 >> 24) & 0x3fu;
-    if ((ctl0 & (kEnd | kValid | kAddressModeMask | kUnity | kPixelFormatMask)) !=
-        (kValid | kUnity | kRgba8888) || next < kFirstPlaneWords) return false;
-
-    const uint32_t size = g_hvs.rd32(base + 3u * sizeof(uint32_t));
-    const uint32_t ptr0 = g_hvs.rd32(base + 5u * sizeof(uint32_t));
-    const uint32_t ptr1 = g_hvs.rd32(base + 6u * sizeof(uint32_t));
-    const uint32_t pitch = g_hvs.rd32(base + 7u * sizeof(uint32_t)) & kScanoutPitchMask;
-    if (c0_channel_snapshot(channel).list != list || g_hvs.rd32(base) != ctl0) return false;
-    plane = {(static_cast<uint64_t>(ptr0 & 0xffu) << 32) | ptr1,
-             (size & kHvsAxisMask) + 1u, ((size >> 16) & kHvsAxisMask) + 1u, pitch};
-    return true;
-}
-
 BootHdmiScanout g_boot_scanouts[2]{};
 bool g_boot_scanouts_valid = false;
 
@@ -2486,45 +2444,27 @@ bool g_boot_scanouts_valid = false;
 
     BootHdmiScanout scanouts[2];
     mem_zero(scanouts, sizeof(scanouts));
-    for (uint32_t index = 0; index < 2; ++index) {
-        uint32_t id = 0;
-        mbox::DisplaySettings mode{};
-        if (!mbox::get_display_id(index, id) || !mbox::get_display_settings(index, mode)) {
-            klog("[pectin:disp] Boot scanout: firmware metadata unavailable for index %u\n", index);
-            return;
-        }
-        const int port = hotplug::hdmi_port_for_display_id(id);
-        if (port < 0 || scanouts[port].firmware_id != 0u) {
-            klog("[pectin:disp] Boot scanout: unexpected firmware index %u ID=%u\n", index, id);
-            return;
-        }
-
-        // BCM2712 routes HDMI0 through HVS channel 0 and HDMI1 through 1.
-        const uint32_t channel = static_cast<uint32_t>(port);
-        const auto snapshot = c0_channel_snapshot(channel);
-        HvsPlane plane{};
-        uint32_t ctl0 = 0;
-        if (!snapshot.running() || !read_c0_linear_plane(channel, snapshot.list, plane, ctl0) ||
-            !pectin_display_firmware_scanout(&mode, &plane, kHostPageSize, &scanouts[port].fb)) {
-            klog("[pectin:disp] Boot scanout HDMI%u: no matching linear plane (status=0x%x, ctl0=0x%x)\n",
-                 channel, snapshot.status, ctl0);
-            return;
-        }
-        scanouts[port].firmware_index = index;
-        scanouts[port].firmware_id = id;
-    }
-
-    const auto &primary = scanouts[primary_port];
-    if (primary.firmware_index != 0u || primary.fb.phys_addr != g_primary.fb.phys_addr ||
-        primary.fb.width != g_primary.fb.width || primary.fb.height != g_primary.fb.height || primary.fb.stride != g_primary.fb.stride) {
-        klog("[pectin:disp] Boot scanout HDMI%u does not match the boot console buffer\n", primary_port);
+    const auto report = pectin_display_boot_scanouts(
+        &g_hvs.mapping(), mbox::board_channel(), primary_port, &g_primary.fb, kHostPageSize, scanouts);
+    switch (report.status) {
+    case BootReport::Status::metadata:
+        klog("[pectin:disp] Boot scanout: firmware metadata unavailable for index %u\n", report.item);
         return;
-    }
-    const auto &first = scanouts[0].fb;
-    const auto &second = scanouts[1].fb;
-    if (!pectin_display_disjoint(first.phys_addr, first.size, second.phys_addr, second.size, kHostPageSize)) {
+    case BootReport::Status::identity:
+        klog("[pectin:disp] Boot scanout: unexpected firmware index %u ID=%u\n", report.item, report.detail);
+        return;
+    case BootReport::Status::plane:
+        klog("[pectin:disp] Boot scanout HDMI%u: no matching linear plane (status=0x%x, ctl0=0x%x)\n",
+             report.item, report.detail, report.control);
+        return;
+    case BootReport::Status::console:
+        klog("[pectin:disp] Boot scanout HDMI%u does not match the boot console buffer\n", report.item);
+        return;
+    case BootReport::Status::overlap:
         klog("[pectin:disp] Boot scanout HDMI0 and HDMI1 overlap\n");
         return;
+    case BootReport::Status::ready:
+        break;
     }
     // Reserve both firmware clock domains before exposing either port.
     hdmi_kms::engine.ports[0].firmware = hdmi_kms::engine.ports[1].firmware = true;
@@ -3559,31 +3499,7 @@ namespace {
 [[gnu::cold, clang::minsize]] bool secondary_cursor_slots_free() noexcept {
     constexpr uint32_t first = list_base(true);
     constexpr uint32_t end = filter_address(true) + hvs::filter_words;
-    // The primary cursor may already own the preceding three slots. Check the
-    // head and the currently executing list of every channel for overlap.
-    for (uint32_t channel = 0; channel < 3u; ++channel) {
-        if (g_secondary.fb_dram && channel == g_secondary.port) continue;
-        const auto snapshot = c0_channel_snapshot(channel);
-        if (!snapshot.enabled()) continue;
-        const uint32_t starts[2] = {snapshot.head, snapshot.list};
-        for (uint32_t start : starts) {
-            uint32_t word = start;
-            bool terminated = false;
-            for (uint32_t i = 0; i < 16u && word <= kHvsListAddressMask; ++i) {
-                if (word >= first && word < end) return false;
-                const uint32_t ctl0 = g_hvs.rd32(kHvs6DlistOff + word * 4u);
-                if ((ctl0 & (1u << 31)) != 0u || (ctl0 & (1u << 30)) == 0u) {
-                    terminated = true;
-                    break;
-                }
-                const uint32_t length = (ctl0 >> 24) & 0x3fu;
-                if (length == 0u || (word < end && word + length > first)) return false;
-                word += length;
-            }
-            if (!terminated) return false;
-        }
-    }
-    return true;
+    return pectin_display_cursor_slots_free(&g_hvs.mapping(), g_secondary.fb_dram, g_secondary.port, first, end);
 }
 
 [[gnu::cold, clang::minsize]] bool publish_secondary_display_node() noexcept {
@@ -4424,11 +4340,10 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
         }
     } else {
         // Legacy firmware-owned fallback when KMS is disabled (pi5_kms=0).
-        const auto channel = c0_channel_snapshot(d.port);
+        const auto channel = pectin_display_c0_snapshot(&g_hvs.mapping(), d.port);
         HvsPlane plane{};
-        uint32_t ctl0 = 0u;
         kpi_IOLockLock(d.fb_lock);
-        const bool has_buffer = channel.running() && read_c0_linear_plane(d.port, channel.list, plane, ctl0) &&
+        const bool has_buffer = pectin_display_c0_plane(&g_hvs.mapping(), d.port, &channel, &plane) &&
                                 (plane.address == d.fb.phys_addr ||
                                  (d.scan1.valid() && plane.address == d.scan1.phys)) &&
                                 plane.width == d.fb.width && plane.height == d.fb.height;

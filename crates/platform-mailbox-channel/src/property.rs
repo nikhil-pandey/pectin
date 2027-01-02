@@ -19,6 +19,13 @@ pub fn board_mac(send: impl FnMut(&mut [u32]) -> bool) -> (u32, Option<[u8; 6]>)
     (status, Some([a, b, c, d, e, f]))
 }
 
+// GET_DISPLAY_ID takes a compacted firmware index and returns exactly
+// one word. Share this request with the two-output boot capture.
+pub fn display_id(index: u32, send: impl FnMut(&mut [u32]) -> bool) -> Option<u32> {
+    let mut words = [0, 0, 0, 0, 0, index, 0];
+    single(&mut words, 0x40016, 4, true, send).then_some(words[5])
+}
+
 pub fn frame(words: &[u32], tag: u32, capacity: u32, required: u32) -> bool {
     let [size, response, id, bytes, flags, data @ .., end] = words else {
         return false;

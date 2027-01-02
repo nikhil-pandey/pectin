@@ -6,7 +6,7 @@ use core::sync::atomic::AtomicBool;
 
 use crate::clock::{Range, Rates};
 use crate::decoder::{self, Report};
-use crate::display::{self, Diagnostic, Framebuffer, Settings};
+use crate::display::{self, Diagnostic, Framebuffer};
 use crate::property;
 use crate::telemetry::{self, Startup, Telemetry};
 use pectin_platform_mailbox_channel::{Channel, Sender, clock};
@@ -33,12 +33,6 @@ const _: () = {
     assert!(offset_of!(Range, low) == 0 && offset_of!(Range, high) == 4);
     assert!(size_of::<Rates>() == 8 && align_of::<Rates>() == 4);
     assert!(offset_of!(Rates, arm) == 0 && offset_of!(Rates, v3d) == 4);
-    assert!(size_of::<Settings>() == 24 && align_of::<Settings>() == 4);
-    assert!(offset_of!(Settings, width) == 0 && offset_of!(Settings, height) == 4);
-    assert!(offset_of!(Settings, depth) == 8 && offset_of!(Settings, pitch) == 12);
-    assert!(
-        offset_of!(Settings, virtual_width) == 16 && offset_of!(Settings, virtual_height) == 20
-    );
     assert!(size_of::<Framebuffer>() == 32 && align_of::<Framebuffer>() == 8);
     assert!(offset_of!(Framebuffer, address) == 0 && offset_of!(Framebuffer, size) == 8);
     assert!(offset_of!(Framebuffer, width) == 12 && offset_of!(Framebuffer, height) == 16);
@@ -233,23 +227,6 @@ pub unsafe extern "C" fn pectin_mailbox_edid(
     output: Option<&mut [MaybeUninit<u8>; 128]>,
 ) -> bool {
     display::edid(block, output, |w| sender.send(w))
-}
-
-/// # Safety
-/// Lend an unlocked sender for one exchange and a disjoint, exclusively
-/// writable settings record. The record may be uninitialized.
-// SAFETY: vc_mailbox.cpp supplies the caller's output until return.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_display_settings(
-    sender: Sender<'_>,
-    index: u32,
-    output: &mut MaybeUninit<Settings>,
-) -> bool {
-    let Some(settings) = display::settings(&sender, index) else {
-        return false;
-    };
-    output.write(settings);
-    true
 }
 
 /// # Safety

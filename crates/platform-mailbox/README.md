@@ -11,7 +11,7 @@ have separate length and identity rules. Ordinary single tags and framebuffer at
 replies to diagnostics. Display blanking holds the selection lock through the attempt to restore display zero,
 including after a failed select or blank.
 
-The indexed [display settings read](src/display.rs) uses a 64-byte value buffer and a zero request length.
+The indexed [display settings read](../driver-display/src/modes/hvs.rs) uses a 64-byte value buffer and a zero request length.
 Rust checks the frame, payload length and echoed display index before publishing any of the six fields.
 The [board queries](src/property.rs) keep the MAC tag response even on failure. A serial requires both
 words. General VideoCore commands now belong to the

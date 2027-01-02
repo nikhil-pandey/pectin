@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Board and display queries through the shared VideoCore property channel.
 use pectin_platform_mailbox_channel::Sender;
-pub(crate) use pectin_platform_mailbox_channel::property::{frame, query, single};
+pub(crate) use pectin_platform_mailbox_channel::property::{display_id, query, single};
 
 const RESPONSE: u32 = 0x8000_0000;
 
@@ -26,9 +26,11 @@ pub(crate) fn request(
     send: impl FnMut(&mut [u32]) -> bool,
 ) -> Option<[u32; 2]> {
     let (request_bytes, checked) = match tag {
-        0x10002 => (0, false),                     // board revision
-        0x40013 => (0, true),                      // display count
-        0x40016 => (4, true),                      // indexed display ID
+        0x10002 => (0, false), // board revision
+        0x40013 => (0, true),  // display count
+        0x40016 => {
+            return display_id(x, send).map(|id| [id, 0]);
+        }
         0x4800e | 0x40002 | 0x48013 => (4, false), // vsync, blank, select
         0x40003 | 0x48009 => {
             let mut words = [0, 0, 0, 0, 0, x, y, 0];

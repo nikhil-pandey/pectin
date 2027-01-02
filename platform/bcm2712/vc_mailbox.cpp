@@ -416,10 +416,6 @@ bool get_display_id(uint32_t index, uint32_t &id) noexcept {
     return property::pectin_mailbox_property(call_property, 0x40016, index, 0, &id);
 }
 
-bool get_display_settings(uint32_t index, DisplaySettings &settings) noexcept {
-    return property::pectin_mailbox_display_settings(call_property, index, &settings);
-}
-
 bool set_display_num(uint32_t display_id) noexcept {
     return property::pectin_mailbox_property(call_property, 0x48013, display_id, 0);
 }

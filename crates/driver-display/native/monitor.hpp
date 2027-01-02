@@ -3,14 +3,33 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace pectin { struct IoMapping; }
 namespace pectin::mbox {
-struct DisplaySettings;
+namespace property { struct Channel; }
 struct EdidTiming;
 struct EdidMode;
 }
 
 namespace pectin::display {
 struct FramebufferDesc;
+struct BootHdmiScanout;
+
+struct HvsChannelSnapshot {
+    uint32_t control, head, status, list;
+};
+static_assert(sizeof(HvsChannelSnapshot) == 16 && alignof(HvsChannelSnapshot) == 4);
+static_assert(offsetof(HvsChannelSnapshot, control) == 0 && offsetof(HvsChannelSnapshot, head) == 4);
+static_assert(offsetof(HvsChannelSnapshot, status) == 8 && offsetof(HvsChannelSnapshot, list) == 12);
+
+struct BootReport {
+    enum class Status : uint32_t { ready = 0, metadata = 1, identity = 2, plane = 3, console = 4, overlap = 5 };
+    Status status;
+    uint32_t item, detail, control;
+};
+static_assert(sizeof(BootReport) == 16 && alignof(BootReport) == 4);
+static_assert(offsetof(BootReport, status) == 0 && offsetof(BootReport, item) == 4);
+static_assert(offsetof(BootReport, detail) == 8 && offsetof(BootReport, control) == 12);
+
 struct HvsPlane {
     uint64_t address;
     uint32_t width, height, pitch;
@@ -191,9 +210,13 @@ static_assert(offsetof(DisplayModeEntry, h_blank) == 16 && offsetof(DisplayModeE
 static_assert(offsetof(DisplayModeEntry, flags) == 32 && offsetof(DisplayModeEntry, preferred) == 34);
 static_assert(sizeof(ModeLimits) == 8 && offsetof(ModeLimits, max_tmds) == 4 && offsetof(ModeLimits, scdc) == 7);
 extern "C" {
-bool pectin_display_firmware_scanout(const mbox::DisplaySettings *, const HvsPlane *, uint32_t,
-                                     FramebufferDesc *) noexcept;
-bool pectin_display_disjoint(uint64_t, uint32_t, uint64_t, uint32_t, uint32_t) noexcept;
+BootReport pectin_display_boot_scanouts(const IoMapping *, const mbox::property::Channel *,
+                                         uint32_t primary, const FramebufferDesc *, uint32_t page,
+                                         BootHdmiScanout *outputs) noexcept;
+HvsChannelSnapshot pectin_display_c0_snapshot(const IoMapping *, uint32_t port) noexcept;
+bool pectin_display_c0_plane(const IoMapping *, uint32_t port, const HvsChannelSnapshot *, HvsPlane *) noexcept;
+bool pectin_display_cursor_slots_free(const IoMapping *, bool secondary_dram, uint32_t secondary_port,
+                                      uint32_t first, uint32_t end) noexcept;
 uint32_t pectin_display_dpi(uint32_t, uint32_t) noexcept;
 uint32_t pectin_display_float_bits(uint32_t) noexcept;
 hotplug::Mode pectin_display_boot_mode(const char *) noexcept;

@@ -6,6 +6,14 @@ mapping caches and IOKit lifetimes. Display and audio share a Rust guard for the
 
 ## Monitor and color workloads
 
+[Firmware scanout capture](src/modes/hvs.rs) follows `drivers/display/display_bcm2712.cpp` and the
+settings request in `crates/platform-mailbox/src/display.rs` at `c3478aad`. It reads each firmware ID and
+setting separately, then checks the matching C0 channel and rechecks the list before trusting the plane.
+Both buffers must match the firmware modes, the primary must match the console, and the page-rounded
+ranges must be disjoint. The [display driver](../../drivers/display/display_bcm2712.cpp) publishes both
+records together. During hot-plug it samples the channel before taking the framebuffer lock and validates
+the plane under that lock. Secondary cursor admission walks both the armed and executing lists.
+
 The [DDC fixture](src/tests/ddc.rs) preserves the scripted reads, SCDC writes, register traces, byte guards,
 rejected transfers and independent poll and time limits from `tests/drivers/monitor_controller_test.cpp` at
 `064a5345`. The [EDID fixture](src/tests/edid.rs) carries over `edid_extension_test.cpp`, including both

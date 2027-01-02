@@ -11,9 +11,11 @@ use crate::modes::reconnect::{Plan, Publication, Record, Scanout, Search, Stage}
 use crate::modes::selection::{Admission, Boot, Hdr, Request, Selection, Status};
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
 use crate::scanout::Overscan;
-use crate::scanout::direct::Framebuffer;
+
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
+
+mod hvs;
 
 type Handle = *mut c_void;
 type NotifyClient = notify::Client<Handle>;
@@ -86,7 +88,10 @@ const _: () = {
     assert!(offset_of!(Monitor, pending) == 14 && offset_of!(Monitor, ok_streak) == 28);
     assert!(offset_of!(Monitor, fail_streak) == 32 && offset_of!(Monitor, since_retry_ms) == 36);
     assert!(size_of::<Mode>() == 8 && offset_of!(Mode, height) == 4);
-    assert!(size_of::<Settings>() == 24 && offset_of!(Settings, virtual_size) == 16);
+    assert!(size_of::<Settings>() == 24 && align_of::<Settings>() == 4);
+    assert!(offset_of!(Settings, mode) == 0 && offset_of!(Settings, virtual_size) == 16);
+    assert!(offset_of!(Settings, depth) == 8 && offset_of!(Settings, pitch) == 12);
+    assert!(offset_of!(Mode, width) == 0 && offset_of!(Mode, height) == 4);
     assert!(
         size_of::<Plane>() == 24 && offset_of!(Plane, mode) == 8 && offset_of!(Plane, pitch) == 16
     );
@@ -351,36 +356,6 @@ pub unsafe extern "C" fn pectin_display_set_notify(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_display_armed(table: &NotifyTable, kind: u32) -> u16 {
     table.armed(kind)
-}
-
-/// # Safety
-/// Lend both initialized firmware records and independent writable storage
-/// for one FramebufferDesc. Pass a nonzero power-of-two page size.
-// SAFETY: The native caller passes local records and a distinct scanout slot.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_firmware_scanout(
-    settings: &Settings,
-    plane: &Plane,
-    page_size: u32,
-    output: &mut MaybeUninit<Framebuffer>,
-) -> bool {
-    let Some(framebuffer) = modes::firmware_scanout(settings, plane, page_size) else {
-        return false;
-    };
-    output.write(framebuffer);
-    true
-}
-
-// SAFETY: Physical addresses are only numbers here and never dereferenced.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_disjoint(
-    a: u64,
-    a_size: u32,
-    b: u64,
-    b_size: u32,
-    page: u32,
-) -> bool {
-    modes::disjoint(a, a_size, b, b_size, page)
 }
 
 // SAFETY: Both dimensions are copied by value.

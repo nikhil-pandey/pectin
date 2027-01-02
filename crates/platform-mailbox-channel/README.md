@@ -7,10 +7,11 @@ this Rust library into their separate kernel archives. Each archive keeps its ow
 handler. The channel library has neither. The drivers borrow the same [native table](native/channel.hpp),
 lock, DMA arena and late-reply counter from [vc_mailbox.cpp](../../platform/bcm2712/vc_mailbox.cpp).
 
-The mailbox and display drivers share the [single-tag encoder](src/property.rs) and
+The mailbox and display drivers share the [single-tag encoder and indexed display ID request](src/property.rs) and
 [clock requests](src/clock.rs). These preserve the frame and display reply checks from
 `platform-mailbox/src/{property,display,clock}.rs`. The display driver requests one clock operation
-per mailbox lock interval while holding the separate HDMI lock.
+per mailbox lock interval while holding the separate HDMI lock. At boot it reads each display ID and its
+settings in separate mailbox exchanges before checking that port's HVS plane.
 
 The board and power drivers call `Channel::command` directly. General VideoCore text commands advertise
 1024 bytes of text and reserve a separate word for status. They require an answered tag, stop at the
