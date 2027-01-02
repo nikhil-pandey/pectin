@@ -5,6 +5,7 @@
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 use super::{Alu, Def, Intrinsic, Kind, Ptr, Shape, Write};
 use crate::sampling_nir::instruction;
+use core::ffi::{CStr, c_char};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
@@ -25,7 +26,16 @@ struct Header {
     sources: [Source; 0],
 }
 
+#[repr(C)]
+struct Info {
+    name: *const c_char,
+    count: u8,
+    _properties: [MaybeUninit<u8>; 127],
+}
+
 const _: () = {
+    assert!(size_of::<Info>() == 136 && align_of::<Info>() == 8);
+    assert!(offset_of!(Info, name) == 0 && offset_of!(Info, count) == 8);
     assert!(size_of::<Source>() == 32 && align_of::<Source>() == 8);
     assert!(offset_of!(Source, value) == 24);
     assert!(size_of::<Header>() == 112 && align_of::<Header>() == 8);
@@ -36,6 +46,7 @@ const _: () = {
 // SAFETY: compiler_abi.c checks the layouts, exports the actual generated
 // intrinsic identifiers and takes the addresses of Mesa's inline operations.
 unsafe extern "C" {
+    static nir_intrinsic_infos: [Info; 965];
     safe static pectin_texture_load_ubo: u32;
     safe static pectin_texture_load_workgroup_size: u32;
     safe static pectin_texture_image_store: u32;
@@ -45,6 +56,52 @@ unsafe extern "C" {
     safe static pectin_sample_inline_intrinsic_image_array: unsafe extern "C" fn(Ptr) -> bool;
     safe static pectin_sample_inline_intrinsic_src_type: unsafe extern "C" fn(Ptr) -> u8;
     safe static pectin_sample_inline_alu_type_get_base_type: unsafe extern "C" fn(u8) -> u8;
+}
+
+// Borrow the generated descriptor and defer reading any operand until the
+// classifier selects its index. The original scan truncates constants to u32.
+pub(crate) struct Inputs<'a> {
+    info: &'static Info,
+    sources: *const Source,
+    owner: PhantomData<&'a Source>,
+}
+
+impl Inputs<'_> {
+    /// # Safety
+    /// Supply an initialized, linked intrinsic. Keep every source unchanged
+    /// until the last use of the returned handle.
+    pub(crate) unsafe fn new(instr: Ptr) -> Self {
+        // SAFETY: The generated descriptor covers each valid operation.
+        // Its count gives the extent of this intrinsic's flexible array.
+        unsafe {
+            let operation = (*instr.cast::<Header>()).operation;
+            Self {
+                info: &nir_intrinsic_infos[operation as usize],
+                sources: instr.byte_add(size_of::<Header>()).cast(),
+                owner: PhantomData,
+            }
+        }
+    }
+
+    pub(crate) fn name(&self) -> &'static [u8] {
+        if self.info.name.is_null() {
+            return &[];
+        }
+        // SAFETY: Mesa stores static, NUL-terminated intrinsic names.
+        unsafe { CStr::from_ptr(self.info.name) }.to_bytes()
+    }
+
+    pub(crate) fn constant(&self, source: u32) -> Option<u32> {
+        if source >= u32::from(self.info.count) {
+            return None;
+        }
+        // SAFETY: Only a present constant source is projected as an integer.
+        unsafe {
+            let value = *self.sources.add(source as usize);
+            pectin_sample_inline_src_is_const(value)
+                .then(|| pectin_sample_inline_src_as_uint(value) as u32)
+        }
+    }
 }
 
 impl Intrinsic {

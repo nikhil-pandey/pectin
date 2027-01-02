@@ -647,19 +647,11 @@ unsafe fn apply_coarsening<'a>(
 /// The builder must retain the definition and its entire source graph
 /// during these read-only walks of the same live Mesa instructions.
 pub(crate) unsafe fn check_uniform(value: NonNull<c_void>) {
-    // SAFETY: The adapter supplies the immutable wg_operations table.
-    unsafe extern "C" {
-        fn pectin_fixture_workgroup() -> *const c_void;
-    }
-    // SAFETY: The definition and all of its operand links remain live.
-    // Borrow their identities for this synchronous classification only.
-    unsafe {
-        let read = Read(&*pectin_fixture_workgroup().cast::<Ops<'_>>());
-        let def = Def(value, PhantomData);
-        assert_eq!(
-            coarsen::uniform(&read, def, 0),
-            reference::uniform(&read, def, 0),
-            "uniform classification mismatch"
-        );
-    }
+    let read = analysis::workgroup();
+    let def = Def(value, PhantomData);
+    assert_eq!(
+        coarsen::uniform(&read, def, 0),
+        reference::uniform(&read, def, 0),
+        "uniform classification mismatch"
+    );
 }

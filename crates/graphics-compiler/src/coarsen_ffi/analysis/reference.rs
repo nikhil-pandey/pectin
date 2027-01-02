@@ -1,88 +1,48 @@
 //! Resource and divergence checks from coarsen_reference.inc and
 //! uneven_reference.inc at 05e619e8. Inspect raw texture tags, binding
 //! sources and intrinsic names independently of Access and Usage::track.
-use super::{CleanupPass, Context, Ctx, Graph, Operand, Ops, Read, Source, Usage};
+use super::{CleanupPass, Context, Cursor, Mode, Operand, Usage, operands};
 use crate::coarsen_ffi::reference::flow::Barriers;
+use crate::nir_ffi;
 use crate::sampling_nir::fixture::Fixture;
-use core::ffi::CStr;
-use core::marker::PhantomData;
-use core::mem::MaybeUninit;
-use core::ptr::{self, NonNull};
 
-// SAFETY: compiler_abi.c allocates the scan job and its pipeline together.
-// Divergence transfers a separate Mesa clone for metadata cleanup.
+// SAFETY: These are the same synchronous Mesa cleanup passes used on
+// the originally separate reference and production shader clones.
 unsafe extern "C" {
-    fn pectin_fixture_scan(shader: Context, usage: &mut *mut Usage) -> Context;
-    fn pectin_fixture_divergence(job: Context) -> Source;
     fn pectin_fixture_cleanup(shader: Context, pass: CleanupPass) -> bool;
 }
 
-pub(in crate::coarsen_ffi) struct Scan<'a> {
-    ops: &'static Ops,
-    job: Context,
-    usage: *mut Usage,
-    owner: PhantomData<&'a Fixture>,
-}
+pub(in crate::coarsen_ffi) struct Scan<'a>(&'a Fixture);
 
 impl<'a> Scan<'a> {
     pub(in crate::coarsen_ffi) fn new(owner: &'a Fixture) -> Self {
-        let mut usage = ptr::null_mut();
-        // SAFETY: The shared template lives at least as long as the job.
-        // All writes target the scan job's private pipeline or a fresh clone.
-        unsafe {
-            let job = pectin_fixture_scan(owner.shader(None), &mut usage);
-            Self {
-                ops: super::operations(),
-                job,
-                usage,
-                owner: PhantomData,
-            }
-        }
+        Self(owner)
     }
 
-    pub(in crate::coarsen_ffi) fn scan(&mut self) -> Usage {
-        // SAFETY: This scan exclusively fills the in-job Usage record.
-        // Copy only its value fields before releasing the allocation.
-        unsafe {
-            self.ops.scan(self.job);
-            self.usage.read()
-        }
+    pub(in crate::coarsen_ffi) fn scan(&self) -> Usage {
+        // SAFETY: The fixture retains the template. The probe supplies
+        // no threadgroup argument declarations.
+        unsafe { super::scan(self.0.shader(None), 0) }
     }
 
-    pub(in crate::coarsen_ffi) fn uneven(&mut self) -> bool {
-        // SAFETY: The job pins the new clone's private cursor through the
-        // last cleanup. The production walk releases the clone on return.
-        unsafe {
-            self.ops
-                .divergence(pectin_fixture_divergence(self.job), pectin_fixture_cleanup)
-        }
+    pub(in crate::coarsen_ffi) fn uneven(&self) -> bool {
+        // SAFETY: The production walk makes and releases a private clone.
+        unsafe { super::divergence(self.0.shader(None), pectin_fixture_cleanup) }
     }
 
-    unsafe fn next(&mut self, cursor: Context, divergence: bool) -> Option<Graph<'_>> {
-        // SAFETY: The cursor belongs to this job and selects one live
-        // implementation. Do not advance again until the graph borrow ends.
-        let function = NonNull::new(unsafe { (self.ops.function)(cursor, divergence) })?;
-        // SAFETY: The native table is the immutable wg_operations record.
-        let read = Read(unsafe { &*self.ops.workgroup.cast() });
-        Some(Graph {
-            read,
-            ctx: Ctx(function, PhantomData),
-        })
-    }
-
-    pub(in crate::coarsen_ffi) fn reference_scan(&mut self) -> Usage {
+    pub(in crate::coarsen_ffi) fn reference_scan(&self) -> Usage {
         let mut usage = Usage::default();
-        // SAFETY: This job retains an unmodified template and separate
-        // cursor. Native iteration initializes an operand at each success.
+        // SAFETY: The fixture holds this template unchanged during both
+        // walks. The pipeline's argument mask is empty for these probes.
         unsafe {
-            let source = (self.ops.template_source)(self.job);
-            let mut shape = source.shared > 0 || source.buffers != 0;
+            let shader = self.0.shader(None);
+            let mut shape = nir_ffi::shared(shader) > 0;
             let mut barriers = Barriers::default();
-            while let Some(graph) = self.next(source.cursor, false) {
-                usage.has_barrier |= graph.barriers(None, false, false, &mut barriers);
-                let mut input = MaybeUninit::uninit();
-                while (self.ops.access)(source.cursor, &mut input) {
-                    self.track(&mut usage, &mut shape, input.assume_init_read());
+            for implementation in nir_ffi::functions(shader) {
+                let mut cursor = Cursor::new(implementation, Mode::Barriers);
+                usage.has_barrier |= cursor.graph().barriers(None, false, false, &mut barriers);
+                for input in operands(implementation) {
+                    Self::track(&mut usage, &mut shape, input);
                 }
             }
             usage.buf_used_mask |= usage.buf_write_mask;
@@ -94,33 +54,27 @@ impl<'a> Scan<'a> {
         usage
     }
 
-    unsafe fn track(&self, usage: &mut Usage, shape: &mut bool, operand: Operand) {
-        if operand.intrinsic.is_null() {
-            let bit = 1 << (operand.index & 31);
-            if matches!(operand.texture_op, 8 | 11) {
-                usage.tex_query_mask |= bit;
-            } else {
-                usage.tex_read_mask |= bit;
-                if !matches!(operand.texture_op, 4 | 5) {
-                    // SAFETY: A non-fetch, non-query texture operation
-                    // retains its initialized sampler field during this walk.
-                    usage.smp_mask |= 1 << (unsafe { *operand.sampler } & 31);
+    unsafe fn track(usage: &mut Usage, shape: &mut bool, operand: Operand<'_>) {
+        let inputs = match operand {
+            Operand::Texture(texture) => {
+                let (op, index, sampler) = texture.binding();
+                let bit = 1 << (index & 31);
+                if matches!(op, 8 | 11) {
+                    usage.tex_query_mask |= bit;
+                } else {
+                    usage.tex_read_mask |= bit;
+                    if !matches!(op, 4 | 5) {
+                        // SAFETY: A non-fetch, non-query texture operation
+                        // retains its initialized sampler during this walk.
+                        usage.smp_mask |= 1 << (unsafe { *sampler } & 31);
+                    }
                 }
+                return;
             }
-            return;
-        }
-        if operand.name.is_null() {
-            return;
-        }
-        // SAFETY: Mesa stores NUL-terminated intrinsic names in a static table.
-        let name = unsafe { CStr::from_ptr(operand.name) }.to_bytes();
-        let binding = |source| {
-            let mut index = 0;
-            // SAFETY: The current intrinsic remains linked. The native
-            // projection checks the source count and requires a constant.
-            unsafe { (self.ops.index)(operand.intrinsic, source, &mut index) }
-                .then_some(1 << (index & 31))
+            Operand::Intrinsic(inputs) => inputs,
         };
+        let name = inputs.name();
+        let binding = |source| inputs.constant(source).map(|index| 1 << (index & 31));
         match name {
             b"load_ubo" | b"load_ssbo" | b"get_ssbo_size" => {
                 usage.buf_used_mask |= binding(0).unwrap_or(u32::MAX);
@@ -161,14 +115,14 @@ impl<'a> Scan<'a> {
         }
     }
 
-    pub(in crate::coarsen_ffi) fn reference_uneven(&mut self) -> bool {
+    pub(in crate::coarsen_ffi) fn reference_uneven(&self) -> bool {
         use CleanupPass::*;
         // SAFETY: This clone is private through the last native cleanup.
         // Read only divergent_break metadata on the resulting control tree,
         // then discard the whole clone after all graph handles have expired.
         unsafe {
-            let source = pectin_fixture_divergence(self.job);
-            let apply = |pass| pectin_fixture_cleanup(source.shader, pass);
+            let shader = nir_ffi::nir_shader_clone(core::ptr::null_mut(), self.0.shader(None));
+            let apply = |pass| pectin_fixture_cleanup(shader, pass);
             apply(LowerVarsToSsa);
             loop {
                 let mut progress = false;
@@ -188,19 +142,12 @@ impl<'a> Scan<'a> {
             apply(ConvertToLcssa);
             apply(DivergenceAnalysis);
             let mut uneven = false;
-            while let Some(graph) = self.next(source.cursor, true) {
-                uneven = uneven || graph.uneven(None, false);
+            for implementation in nir_ffi::functions(shader) {
+                let mut cursor = Cursor::new(implementation, Mode::Divergence);
+                uneven = uneven || cursor.graph().uneven(None, false);
             }
-            (self.ops.release)(source.shader);
+            nir_ffi::ralloc_free(shader);
             uneven
         }
-    }
-}
-
-impl Drop for Scan<'_> {
-    fn drop(&mut self) {
-        // SAFETY: The job has no retained clone. Its first field is also
-        // the allocation base, and the borrowed template stays with Fixture.
-        unsafe { crate::compiler_ffi::free(self.job) }
     }
 }

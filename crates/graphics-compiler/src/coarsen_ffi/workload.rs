@@ -23,8 +23,8 @@ fn compare(scenario: Scenario, variant: u32, size: [u32; 3]) -> usize {
     let a = original.shader(None);
     let b = port.shader(None);
     {
-        let mut expected = Scan::new(&original);
-        let mut actual = Scan::new(&port);
+        let expected = Scan::new(&original);
+        let actual = Scan::new(&port);
         // Derived equality checks every declared field, excluding tail padding.
         assert_eq!(
             expected.reference_scan(),
@@ -64,8 +64,8 @@ fn compare(scenario: Scenario, variant: u32, size: [u32; 3]) -> usize {
 
 fn check_control(flags: u32) {
     let fixture = control(flags);
-    let mut original = Scan::new(&fixture);
-    let mut port = Scan::new(&fixture);
+    let original = Scan::new(&fixture);
+    let port = Scan::new(&fixture);
     let expected = original.reference_scan();
     let usage = port.scan();
     let uneven = port.uneven();

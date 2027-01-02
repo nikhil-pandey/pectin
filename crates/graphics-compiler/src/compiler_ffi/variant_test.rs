@@ -36,7 +36,6 @@ unsafe extern "C" {
     fn pectin_variant_state(entry: Ptr) -> State;
     fn pectin_variant_head(pipeline: Ptr, count: &mut u32) -> Ptr;
     fn pectin_fixture_validate(shader: Ptr, label: *const c_char);
-    fn ralloc_free(shader: Ptr);
 }
 
 #[derive(Default, PartialEq)]
@@ -56,7 +55,7 @@ impl Capture {
             pectin_fixture_validate(shader, c"capture".as_ptr());
             self.bytes = serialize(shader);
             self.mask = mask;
-            ralloc_free(shader);
+            crate::nir_ffi::ralloc_free(shader);
         }
     }
 }

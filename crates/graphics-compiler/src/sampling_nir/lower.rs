@@ -2,6 +2,7 @@
 //! its builder and all stage tables alive until the traversal finishes.
 
 mod intrinsic;
+pub(crate) use intrinsic::Inputs;
 #[cfg(native_texture_test)]
 mod workload;
 

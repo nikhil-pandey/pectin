@@ -189,7 +189,7 @@ is_parallel_ib_flush(const nir_instr *instr)
 #include "mfcs_coarsen.h"
 
 /* Resume the same function, block and instruction walk as nir_foreach_*.
- * Both template resource scans and fragment field discovery are read-only. */
+ * Fragment field discovery and deferred flush collection are read-only. */
 struct shader_scan {
    nir_shader *shader;
    nir_function *function;
@@ -233,25 +233,17 @@ struct cs_scan {
    struct wg_context workgroup;
 };
 
-struct cs_scan_source {
-   struct cs_scan *cursor;
-   nir_shader *shader;
-   struct pectin_cs_usage *usage;
-   uint32_t shared, buffers;
-};
-
-#include "resource_pass.h"
-
-/* The pipeline owns the translated shader. The cursor starts zeroed and
- * remains private to a single synchronous resource scan. */
-struct cs_creation {
-   struct mfcs_pipeline *pipeline;
-   struct cs_scan scan;
-};
-_Static_assert(sizeof(struct cs_scan) == 224 && _Alignof(struct cs_scan) == 8 &&
-               sizeof(struct cs_creation) == 232 && _Alignof(struct cs_creation) == 8 &&
-               offsetof(struct cs_creation, pipeline) == 0 && offsetof(struct cs_creation, scan) == 8,
-               "compute template cursor");
+/* The resource scan borrows wg_ops only to walk control-flow nodes.
+ * Its private context never opens any of the mutable builder cursors. */
+const struct wg_operations *const pectin_cs_workgroup_ops = &wg_ops;
+_Static_assert(sizeof(struct wg_context) == 192 && _Alignof(struct wg_context) == 8 &&
+               offsetof(struct wg_context, shader) == 0 && offsetof(struct wg_context, impl) == 8 &&
+               offsetof(struct wg_context, scan) == 188 && sizeof(((struct wg_context *)0)->scan) == 4 &&
+               WG_BARRIERS == 1 && WG_DIVERGENCE == 2, "read-only workgroup context");
+_Static_assert(sizeof(nir_intrinsic_info) == 136 && _Alignof(nir_intrinsic_info) == 8 &&
+               offsetof(nir_intrinsic_info, name) == 0 && offsetof(nir_intrinsic_info, num_srcs) == 8 &&
+               sizeof(((nir_intrinsic_info *)0)->num_srcs) == 1 && nir_num_intrinsics == 965,
+               "Mesa intrinsic operand table");
 _Static_assert(MESA_SHADER_COMPUTE == 5 && sizeof(((struct mfcs_pipeline *)0)->name) == 128,
                "compute stage and name");
 
@@ -278,15 +270,6 @@ _Static_assert(sizeof(struct pectin_air_stage) == 88 && _Alignof(struct pectin_a
                offsetof(struct pectin_air_stage, info) == 56 && offsetof(struct pectin_air_stage, shader) == 64 &&
                offsetof(struct pectin_air_stage, error) == 72 && offsetof(struct pectin_air_stage, capacity) == 80,
                "pectin_air_stage");
-
-static struct cs_scan_source
-cs_template_source(void *storage)
-{
-   struct cs_creation *job = storage;
-   struct mfcs_pipeline *p = job->pipeline;
-   job->scan.walk = (struct shader_scan){ .shader = p->tmpl };
-   return (struct cs_scan_source){ &job->scan, p->tmpl, &p->usage, p->tmpl->info.shared_size, p->info.tg_buffer_mask };
-}
 
 _Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16 &&
                sizeof(struct mf_air_constants) == 2064 && _Alignof(struct mf_air_constants) == 8 &&
@@ -742,14 +725,6 @@ pectin_fixture_merge_sources(nir_builder *b, unsigned *predecessors)
 }
 #endif
 
-static struct cs_scan_source
-cs_clone_for_divergence(struct cs_scan *scan, const nir_shader *tmpl)
-{
-   nir_shader *shader = nir_shader_clone(NULL, tmpl);
-   scan->walk = (struct shader_scan){ .shader = shader };
-   return (struct cs_scan_source){ .cursor = scan, .shader = shader };
-}
-
 struct variant_context {
    struct pectin_nir_cursor cursor;
    struct mfcs_pipeline *p;
@@ -927,8 +902,10 @@ cs_describe_variant(void *context)
    return (struct pectin_cs_program){variant, ctx->s, &ctx->s->info.shared_size};
 }
 
-static struct cs_scan_source
-cs_divergence_source(void *storage)
+/* Mesa packs the image count and workgroup flags. Validate the finished
+ * variant before lending its immutable template for divergence analysis. */
+const nir_shader *
+pectin_cs_validate_variant(void *storage)
 {
    struct variant_context *ctx = storage;
    nir_shader *s = ctx->s;
@@ -936,13 +913,8 @@ cs_divergence_source(void *storage)
    s->info.num_images = 0;
    s->info.workgroup_size_variable = false;
    nir_validate_shader(s, "mfcs");
-   return cs_clone_for_divergence(&ctx->scan, ctx->p->tmpl);
+   return ctx->p->tmpl;
 }
-
-const struct pectin_cs_analysis pectin_cs_analysis = {
-   .workgroup = &wg_ops, .template_source = cs_template_source, .divergence_source = cs_divergence_source,
-   .function = cs_next_function, .access = cs_next_access, .release = ralloc_free, .index = cs_access_index,
-};
 
 static struct pectin_cs_target
 cs_compile_target(void *context, bool uneven)
@@ -976,14 +948,7 @@ pectin_cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const st
 }
 
 #if defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-/* Inline Mesa inputs for the shared workgroup scenarios. */
 _Static_assert(V3D_MAX_WG == 256, "workgroup fixture size");
-
-const struct wg_operations *
-pectin_fixture_workgroup(void)
-{
-   return &wg_ops;
-}
 #endif
 
 #ifdef PECTIN_COARSEN_TEST
@@ -996,29 +961,6 @@ pectin_fixture_arm_jumps(nir_cf_node *node, bool alternate)
    nir_if *branch = nir_cf_node_as_if(node);
    nir_block *last = alternate ? nir_if_last_else_block(branch) : nir_if_last_then_block(branch);
    return nir_block_ends_in_jump(last);
-}
-
-/* Lend the actual scan cursors and usage field. Divergence owns a private
- * clone, released by the Rust driver before this creation job is freed. */
-struct cs_creation *
-pectin_fixture_scan(nir_shader *shader, struct pectin_cs_usage **usage)
-{
-   struct scan_job {
-      struct cs_creation creation;
-      struct mfcs_pipeline pipeline;
-   } *job = calloc(1, sizeof(*job));
-   if (!job)
-      abort();
-   job->creation.pipeline = &job->pipeline;
-   job->pipeline.tmpl = shader;
-   *usage = &job->pipeline.usage;
-   return &job->creation;
-}
-
-struct cs_scan_source
-pectin_fixture_divergence(struct cs_creation *job)
-{
-   return cs_clone_for_divergence(&job->scan, job->pipeline->tmpl);
 }
 #endif
 

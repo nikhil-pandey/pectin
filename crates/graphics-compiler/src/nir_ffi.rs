@@ -41,9 +41,7 @@ pub(crate) unsafe fn shared(shader: Ptr) -> u32 {
 // SAFETY: Mesa nir.h and ralloc.h. A clone with no parent is a new root
 // and must be released once after all users of that graph have returned.
 unsafe extern "C" {
-    #[cfg(any(native_coarsen_test, native_texture_test))]
     pub(crate) fn nir_shader_clone(parent: Ptr, shader: Ptr) -> Ptr;
-    #[cfg(any(native_coarsen_test, native_texture_test, native_variant_test))]
     pub(crate) fn ralloc_free(shader: Ptr);
 }
 

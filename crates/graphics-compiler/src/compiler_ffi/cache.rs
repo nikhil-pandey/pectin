@@ -50,11 +50,6 @@ impl Node {
     }
 }
 
-// SAFETY: Mesa ralloc.h accepts an exclusively owned NIR allocation.
-unsafe extern "C" {
-    fn ralloc_free(shader: *mut c_void);
-}
-
 /// # Safety
 /// Enter unlocked with null or an exclusively retired pipeline. All jobs
 /// have finished with its compiled programs and its device is still live.
@@ -86,7 +81,7 @@ pub(crate) unsafe fn destroy_pipeline(pipeline: *mut c_void) {
     // SAFETY: The list is gone. Only this caller owns the template and
     // pipeline, so both can be released outside the lock in that order.
     unsafe {
-        ralloc_free(template);
+        crate::nir_ffi::ralloc_free(template);
         free(pipeline);
     }
 }
@@ -356,7 +351,7 @@ impl Request {
                     // SAFETY: Lower always installs a clone. Release it once
                     // before reading the independent lower-context diagnostic.
                     unsafe {
-                        (analysis::operations().release)((ops.describe)(context).shader);
+                        crate::nir_ffi::ralloc_free((ops.describe)(context).shader);
                         if *self.failed {
                             (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
                         } else {
@@ -377,7 +372,7 @@ impl Request {
                 Cache::Compile => {
                     // SAFETY: All lowering and packing has completed. Validate
                     // the variant and analyze a private clone of its template.
-                    let uneven = unsafe { analysis::operations().uneven(context, ops.cleanup) };
+                    let uneven = unsafe { analysis::uneven(context, ops.cleanup) };
                     record_setup(0, now_ns().wrapping_sub(start));
                     // SAFETY: The backend consumes this clone even on failure.
                     // Only this request writes the newly inserted node.

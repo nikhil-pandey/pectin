@@ -120,7 +120,7 @@ impl Request {
             let ok = nir_ffi::textures(ops.open, context, nir_ffi::Kind::Compute);
             let fields = pectin_cs_fixture_fields(context);
             if !ok {
-                (analysis::operations().release)(fields.shader);
+                nir_ffi::ralloc_free(fields.shader);
                 (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
                 return ptr::null_mut();
             }
@@ -131,10 +131,10 @@ impl Request {
         // shader and keeps the failed cache record linked for the next hit.
         unsafe {
             if !self.prepare_reference(key, ops, &fields) {
-                (analysis::operations().release)(fields.shader);
+                nir_ffi::ralloc_free(fields.shader);
                 return ptr::null_mut();
             }
-            *fields.uneven = analysis::operations().uneven(context, ops.cleanup);
+            *fields.uneven = analysis::uneven(context, ops.cleanup);
             record_setup(0, now_ns().wrapping_sub(start));
             capture(fields.shader, *fields.mask);
             (*node).compiled = true;

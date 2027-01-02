@@ -8,7 +8,6 @@ pub(crate) mod parity;
 
 use crate::render::Constants;
 use core::ffi::{CStr, c_char, c_void};
-use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
 use pectin_graphics_air::compiler::{Linked, Stage, Varyings};
 use pectin_graphics_v3d::compiler::{now_ns, record_setup};
@@ -33,23 +32,6 @@ pub(crate) struct Options {
     pub(crate) count: u32,
     pub(crate) opencl: bool,
 }
-
-// The Mesa cursor contains native pointers and a partially initialized
-// workgroup traversal. Both owners check its extent and alignment.
-#[repr(C, align(8))]
-struct Cursor([MaybeUninit<u8>; 224]);
-
-#[repr(C)]
-struct Scan {
-    pipeline: *mut Storage,
-    cursor: Cursor,
-}
-
-const _: () = {
-    assert!(size_of::<Cursor>() == 224 && align_of::<Cursor>() == 8);
-    assert!(size_of::<Scan>() == 232 && align_of::<Scan>() == 8);
-    assert!(offset_of!(Scan, pipeline) == 0 && offset_of!(Scan, cursor) == 8);
-};
 
 /// # Safety
 /// Each set bit selects a live four-byte word or sixteen-byte row.
@@ -178,7 +160,7 @@ pub(crate) unsafe fn create_pipeline(
             }
             Create::ReleaseShader => {
                 // SAFETY: The rejected shader still belongs exclusively to this call.
-                unsafe { (analysis::operations().release)((*pipeline).metadata.template) };
+                unsafe { crate::nir_ffi::ralloc_free((*pipeline).metadata.template) };
             }
             Create::Free => {
                 // SAFETY: Failure transfers the unpublished calloc allocation back.
@@ -195,11 +177,10 @@ pub(crate) unsafe fn create_pipeline(
                         c"%s".as_ptr(),
                         name,
                     );
-                    let mut scan = Scan {
-                        pipeline,
-                        cursor: Cursor([MaybeUninit::new(0); 224]),
-                    };
-                    return analysis::operations().scan(ptr::from_mut(&mut scan).cast());
+                    let metadata = &mut (*pipeline).metadata;
+                    metadata.usage =
+                        analysis::scan(metadata.template, metadata.info.threadgroup_mask());
+                    return metadata.usage.bar_in_loop;
                 }
             }
             Create::PrintShader => {

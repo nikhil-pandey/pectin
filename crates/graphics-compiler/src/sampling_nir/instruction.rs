@@ -48,7 +48,7 @@ unsafe extern "C" {
 
 // compiler_abi.c verifies the field offset and packed tags.
 pub(crate) const TEXTURE: u8 = 3;
-pub(super) const INTRINSIC: u8 = 4;
+pub(crate) const INTRINSIC: u8 = 4;
 
 /// # Safety
 /// Lend any initialized Mesa instruction.
@@ -124,6 +124,19 @@ impl<'a> Texture<'a> {
                 array: (*self.0).array,
                 shadow: (*self.0).shadow,
             }
+        }
+    }
+
+    // Queries and raw fetches have no sampler operand. The resource scan
+    // asks for its address here, then reads it only for a sampling operation.
+    pub(crate) fn binding(self) -> (u32, u32, *const u32) {
+        // SAFETY: The shader owns this linked instruction during the scan.
+        unsafe {
+            (
+                (*self.0).opcode,
+                (*self.0).texture,
+                &raw const (*self.0).sampler,
+            )
         }
     }
 

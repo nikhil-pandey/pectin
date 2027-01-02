@@ -80,8 +80,10 @@ before sending dispatch, texture or failure details to the native log sink.
 
 The [resource scan](src/coarsen_ffi/analysis.rs) reads Mesa opcodes and intrinsic names. The
 [classifier](src/compiler.rs) selects source one for an SSBO store and source zero for buffer reads,
-atomics and image stores. The [shared cursor](native/resource_pass.h) projects a constant only when requested.
-A dynamic buffer index marks every buffer. Only sampling instructions read the sampler index.
+atomics and image stores. The [intrinsic reader](src/sampling_nir/lower/intrinsic.rs) checks the
+generated source count before reading a constant. A dynamic buffer index marks every buffer. Only
+sampling instructions read the sampler index. The [shader walk](src/nir_ffi.rs) visits each function
+with an implementation in Mesa's control-flow order.
 The [texture access workload](src/texture/access/tests.rs) covers aliasing through active bindings, fetch
 order and sparse dispatch thresholds using the [same selection rules](src/texture/access.rs) as the compiler.
 The same `:compiler_test` target runs the [key comparisons](src/texture/parity.rs) against the

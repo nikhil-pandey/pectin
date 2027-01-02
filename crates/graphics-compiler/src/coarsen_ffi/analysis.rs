@@ -1,178 +1,157 @@
-//! The immutable template supplies resource operands. Divergence analysis
-//! instead owns a temporary copy, leaving the template intact for reuse.
+//! Template resource access and divergence scans from native/resource_pass.h
+//! at 68d0c0e2. The template stays immutable. Divergence owns a private clone.
 
 #[cfg(native_coarsen_test)]
 pub(super) mod reference;
 
 use super::{Ctx, Graph, Read};
-use crate::coarsen::{self, Control};
+use crate::coarsen;
 use crate::compiler::variant::{Cleanup, CleanupPass};
 use crate::compiler::{Access, Usage};
-use core::ffi::{CStr, c_char, c_void};
+use crate::nir_ffi;
+use crate::sampling_nir::instruction::{self, Texture};
+use crate::sampling_nir::lower::Inputs;
+use core::ffi::c_void;
 use core::marker::PhantomData;
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::offset_of;
 use core::ptr::NonNull;
 
 type Context = *mut c_void;
 type Apply = unsafe extern "C" fn(Context, CleanupPass) -> bool;
 
+#[repr(u32)]
+enum Mode {
+    Barriers = 1,
+    Divergence = 2,
+}
+
+// Only the implementation and scan mode are used by wg_next_site.
+// Keep all mutable cursors at the original zero initialization.
 #[repr(C)]
-struct Source {
-    cursor: Context,
+struct Cursor {
     shader: Context,
-    usage: *mut Usage,
-    shared: u32,
-    buffers: u32,
-}
-
-#[repr(C)]
-struct Operand {
-    name: *const c_char,
-    sampler: *const u32,
-    index: u32,
-    texture_op: u32,
-    intrinsic: *const c_void,
-}
-
-#[repr(C)]
-pub(crate) struct Ops {
-    workgroup: *const c_void,
-    template_source: unsafe extern "C" fn(Context) -> Source,
-    divergence_source: unsafe extern "C" fn(Context) -> Source,
-    function: unsafe extern "C" fn(Context, bool) -> Context,
-    access: unsafe extern "C" fn(Context, &mut MaybeUninit<Operand>) -> bool,
-    pub(crate) release: unsafe extern "C" fn(Context),
-    index: unsafe extern "C" fn(*const c_void, u32, &mut u32) -> bool,
-}
-
-// SAFETY: compiler_abi.c initializes this immutable Mesa operations table.
-unsafe extern "C" {
-    static pectin_cs_analysis: Ops;
-}
-
-pub(crate) fn operations() -> &'static Ops {
-    // SAFETY: All entries are stationary and refer only to native pass
-    // functions and the fixed workgroup traversal operations.
-    unsafe { &pectin_cs_analysis }
+    implementation: Context,
+    _cursors: [u8; 172],
+    mode: Mode,
 }
 
 const _: () = {
-    assert!(size_of::<Source>() == 32 && align_of::<Source>() == 8);
-    assert!(offset_of!(Source, cursor) == 0 && offset_of!(Source, shader) == 8);
-    assert!(offset_of!(Source, usage) == 16 && offset_of!(Source, shared) == 24);
-    assert!(offset_of!(Source, buffers) == 28);
-    assert!(size_of::<Operand>() == 32 && align_of::<Operand>() == 8);
-    assert!(offset_of!(Operand, name) == 0 && offset_of!(Operand, sampler) == 8);
-    assert!(offset_of!(Operand, index) == 16 && offset_of!(Operand, texture_op) == 20);
-    assert!(offset_of!(Operand, intrinsic) == 24);
-    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, workgroup) == 0 && offset_of!(Ops, template_source) == 8);
-    assert!(offset_of!(Ops, divergence_source) == 16 && offset_of!(Ops, function) == 24);
-    assert!(offset_of!(Ops, access) == 32 && offset_of!(Ops, release) == 40);
-    assert!(offset_of!(Ops, index) == 48);
+    assert!(size_of::<Cursor>() == 192 && align_of::<Cursor>() == 8);
+    assert!(offset_of!(Cursor, shader) == 0 && offset_of!(Cursor, implementation) == 8);
+    assert!(offset_of!(Cursor, mode) == 188 && size_of::<Mode>() == 4);
 };
 
-impl Ops {
-    /// # Safety
-    /// Supply the live exclusive scan cursor for a read-only shader and
-    /// the immutable wg_ops table. Each function supplies a fresh graph
-    /// context until the next advance. Divergence requires a prepared clone.
-    unsafe fn next(&self, cursor: Context, divergence: bool) -> Option<Control> {
-        // SAFETY: Synchronous iteration selects a function with an
-        // implementation, or returns null when the walk is complete.
-        let function = NonNull::new(unsafe { (self.function)(cursor, divergence) })?;
-        // SAFETY: The native table is wg_operations from mfcs_coarsen.h.
-        // Its graph handles are borrowed only for this function walk.
-        let ops = unsafe { &*self.workgroup.cast::<super::Ops<'_>>() };
-        let graph = Graph {
-            read: Read(ops),
-            ctx: Ctx(function, PhantomData),
-        };
-        Some(coarsen::control(&graph, None, false).0)
+// SAFETY: compiler_abi.c checks the cursor and publishes the immutable
+// wg_operations table. Validation lends the job's original template.
+unsafe extern "C" {
+    static pectin_cs_workgroup_ops: *const c_void;
+    fn pectin_cs_validate_variant(job: Context) -> Context;
+}
+
+pub(super) fn workgroup<'a>() -> Read<'a> {
+    // SAFETY: Only the immutable operations table is borrowed for 'a.
+    Read(unsafe { &*pectin_cs_workgroup_ops.cast() })
+}
+
+impl Cursor {
+    fn new(implementation: Context, mode: Mode) -> Self {
+        Self {
+            shader: core::ptr::null_mut(),
+            implementation,
+            _cursors: [0; 172],
+            mode,
+        }
     }
 
     /// # Safety
-    /// Supply a live creation job and the callbacks from compiler_abi.c. The
-    /// template remains immutable and its usage slot exclusive throughout
-    /// the scan. The cursor must meet the requirements of Self::next.
-    pub(crate) unsafe fn scan(&self, job: Context) -> bool {
-        // SAFETY: The creation job owns the template and cursor.
-        let source = unsafe { (self.template_source)(job) };
-        let mut usage = Usage::new(source.shared, source.buffers);
-        // SAFETY: Walking this template requires no divergence metadata.
-        while let Some(flow) = unsafe { self.next(source.cursor, false) } {
+    /// Retain the immutable implementation and the metadata for the
+    /// selected mode. Use only read-only workgroup traversal operations.
+    unsafe fn graph(&mut self) -> Graph<'_> {
+        Graph {
+            read: workgroup(),
+            ctx: Ctx(NonNull::from(self).cast(), PhantomData),
+        }
+    }
+}
+
+enum Operand<'a> {
+    Texture(Texture<'a>),
+    Intrinsic(Inputs<'a>),
+}
+
+/// # Safety
+/// Retain the immutable implementation and all its sources for 'a.
+unsafe fn operands<'a>(implementation: Context) -> impl Iterator<Item = Operand<'a>> {
+    // SAFETY: Only these two instruction types are projected. The linked
+    // shader owns each instruction and its sources through this scan.
+    unsafe {
+        nir_ffi::instructions(implementation).filter_map(|instr| match instruction::tag(instr) {
+            instruction::TEXTURE => Some(Operand::Texture(Texture::new(instr))),
+            instruction::INTRINSIC => Some(Operand::Intrinsic(Inputs::new(instr))),
+            _ => None,
+        })
+    }
+}
+
+/// # Safety
+/// Hold the unpublished compute template and all its functions immutable
+/// throughout the scan. The template must have complete resource operands.
+pub(crate) unsafe fn scan(shader: Context, buffers: u32) -> Usage {
+    // SAFETY: Each graph and its operands stay live until the next function.
+    unsafe {
+        let mut usage = Usage::new(nir_ffi::shared(shader), buffers);
+        for implementation in nir_ffi::functions(shader) {
+            let mut cursor = Cursor::new(implementation, Mode::Barriers);
+            let flow = coarsen::control(&cursor.graph(), None, false).0;
             usage.barriers(flow.barrier, flow.in_loop, flow.bad_jump);
-            let mut operand = MaybeUninit::uninit();
-            // SAFETY: The native cursor reads one function in instruction
-            // order and initializes a complete operand on success.
-            while unsafe { (self.access)(source.cursor, &mut operand) } {
-                // SAFETY: The cursor filled all fields of the projected operand.
-                let op = unsafe { operand.assume_init_read() };
-                let name = if op.name.is_null() {
-                    &[][..]
-                } else {
-                    // SAFETY: Mesa exposes static NUL-terminated names.
-                    unsafe { CStr::from_ptr(op.name) }.to_bytes()
-                };
-                let (access, index) = if op.intrinsic.is_null() {
-                    (Access::texture(op.texture_op), Some(op.index))
-                } else {
-                    let (access, source) = Access::intrinsic(name);
-                    let index = source.and_then(|source| {
-                        let mut value = 0;
-                        // SAFETY: The read-only cursor keeps this intrinsic
-                        // live. The adapter checks its source count before
-                        // projecting a constant into the exclusive output.
-                        unsafe { (self.index)(op.intrinsic, source, &mut value) }.then_some(value)
-                    });
-                    (access, index)
-                };
-                let sampler = if matches!(access, Access::Sample) {
-                    // SAFETY: Only a sampling instruction requires this initialized
-                    // field. The immutable shader stays live through the scan.
-                    unsafe { *op.sampler }
-                } else {
-                    0
-                };
-                usage.track(access, index, sampler, name);
+            for operand in operands(implementation) {
+                match operand {
+                    Operand::Texture(texture) => {
+                        let (op, index, sampler) = texture.binding();
+                        let access = Access::texture(op);
+                        // Only a sampling operation requires the field to be initialized.
+                        let sampler = if matches!(access, Access::Sample) {
+                            *sampler
+                        } else {
+                            0
+                        };
+                        usage.track(access, Some(index), sampler, &[]);
+                    }
+                    Operand::Intrinsic(inputs) => {
+                        let name = inputs.name();
+                        let (access, source) = Access::intrinsic(name);
+                        let index = source.and_then(|source| inputs.constant(source));
+                        usage.track(access, index, 0, name);
+                    }
+                }
             }
         }
-        let in_loop = usage.bar_in_loop;
-        // SAFETY: The unpublished pipeline has a separate usage slot.
-        unsafe { source.usage.write(usage) };
-        in_loop
+        usage
     }
+}
 
-    /// # Safety
-    /// The locked variant job lends its fully lowered shader for validation
-    /// and transfers a separate template clone to Self::divergence. The
-    /// cleanup callback must synchronously apply each pass on that clone.
-    pub(crate) unsafe fn uneven(&self, job: Context, cleanup: Apply) -> bool {
-        // SAFETY: Native validation precedes cloning the original template.
-        let source = unsafe { (self.divergence_source)(job) };
-        // SAFETY: The new clone has no outstanding instruction handles.
-        unsafe { self.divergence(source, cleanup) }
-    }
+/// # Safety
+/// Supply the locked job and its fully lowered shader for validation.
+/// Cleanup must synchronously apply each requested pass to the clone.
+pub(crate) unsafe fn uneven(job: Context, cleanup: Apply) -> bool {
+    // SAFETY: Validation precedes cloning the original template.
+    unsafe { divergence(pectin_cs_validate_variant(job), cleanup) }
+}
 
-    /// # Safety
-    /// Supply a fresh private shader clone, its unstarted cursor meeting
-    /// Self::next's requirements and the synchronous cleanup callback.
-    unsafe fn divergence(&self, source: Source, cleanup: Apply) -> bool {
-        Cleanup::Divergence.run(|pass| {
-            // SAFETY: No graph handles are borrowed until cleanup finishes.
-            unsafe { cleanup(source.shader, pass) }
+/// # Safety
+/// Retain the immutable template until cloning is complete. Each cleanup
+/// must synchronously operate on the fresh, exclusive shader.
+unsafe fn divergence(template: Context, cleanup: Apply) -> bool {
+    // SAFETY: Only this scan owns the clone. LCSSA and divergence metadata
+    // are complete before the walk and no graph handles survive teardown.
+    unsafe {
+        let shader = nir_ffi::nir_shader_clone(core::ptr::null_mut(), template);
+        Cleanup::Divergence.run(|pass| cleanup(shader, pass));
+        let uneven = nir_ffi::functions(shader).any(|implementation| {
+            let mut cursor = Cursor::new(implementation, Mode::Divergence);
+            coarsen::control(&cursor.graph(), None, false).0.uneven
         });
-        let mut uneven = false;
-        // SAFETY: LCSSA and divergence metadata are now available.
-        while let Some(flow) = unsafe { self.next(source.cursor, true) } {
-            if flow.uneven {
-                uneven = true;
-                break;
-            }
-        }
-        // SAFETY: All function-local handles have expired. This is the
-        // only owner of the clone, including when the scan stopped early.
-        unsafe { (self.release)(source.shader) };
+        nir_ffi::ralloc_free(shader);
         uneven
     }
 }
