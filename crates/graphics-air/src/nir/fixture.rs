@@ -9,6 +9,7 @@ use core::slice;
 unsafe extern "C" {
     fn glsl_type_singleton_init_or_ref();
     fn glsl_type_singleton_decref();
+    #[cfg(not(native_unroll_test))]
     fn pectin_test_fragment(name: *const c_char, unstructured: bool) -> *mut c_void;
     fn pectin_test_serialize(
         shader: *mut c_void,
@@ -30,6 +31,14 @@ pub(super) fn with_glsl(compare: impl FnOnce() -> i32) -> i32 {
 pub(super) struct Shader(NonNull<c_void>);
 
 impl Shader {
+    /// # Safety
+    /// Take sole ownership of a fresh test_shader allocation through its first field.
+    #[cfg(native_unroll_test)]
+    pub(super) unsafe fn from_raw(raw: *mut c_void) -> Self {
+        Self(NonNull::new(raw).expect("Mesa compute shader"))
+    }
+
+    #[cfg(not(native_unroll_test))]
     pub(super) fn fragment(name: &'static CStr, unstructured: bool) -> Self {
         // SAFETY: The comparison holds the GLSL singleton and the static name
         // is terminated. Only this owner releases the resulting allocation.
@@ -41,10 +50,12 @@ impl Shader {
         Builder(self.0.as_ptr(), PhantomData)
     }
 
-    pub(super) fn serialize(&mut self, label: &'static CStr) -> Option<&[u8]> {
+    pub(super) fn serialize(&mut self, label: Option<&'static CStr>) -> Option<&[u8]> {
         let mut len = 0;
-        // SAFETY: The shader is exclusive, the label static and len writable.
-        let bytes = unsafe { pectin_test_serialize(self.0.as_ptr(), label.as_ptr(), &mut len) };
+        let op = label.map_or(core::ptr::null(), CStr::as_ptr);
+        // SAFETY: The shader is exclusive and len writable. A null label
+        // omits validation when the reference was checked before its passes.
+        let bytes = unsafe { pectin_test_serialize(self.0.as_ptr(), op, &mut len) };
         if bytes.is_null() || len == 0 || len > isize::MAX as usize {
             return None;
         }

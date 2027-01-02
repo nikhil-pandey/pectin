@@ -618,6 +618,7 @@ void pectin_nir_atomic_ssa(nir_builder *b)
 #ifdef PECTIN_AIR_NIR_TEST
 /* Only the serialized comparison needs the private builder and blob layouts. */
 #include "compiler/nir/nir_serialize.h"
+#include "nir_options.h"
 #include "util/blob.h"
 #include "util/ralloc.h"
 #include <stdlib.h>
@@ -626,6 +627,8 @@ struct test_shader {
    nir_builder builder;
    uint32_t flags;
    struct blob bytes;
+   const nir_shader_compiler_options *saved;
+   nir_shader_compiler_options more;
 };
 
 nir_builder *
@@ -650,6 +653,69 @@ pectin_test_color(nir_builder *b, nir_def *rgba)
    nir_store_var(b, color, rgba, 0xf);
 }
 
+nir_builder *
+pectin_test_unroll(void)
+{
+   struct test_shader *s = calloc(1, sizeof(*s));
+   if (!s)
+      return NULL;
+   s->builder = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, &pectin_v3d71_options, "unroll");
+   s->builder.shader->info.workgroup_size[0] = 8;
+   s->builder.shader->info.workgroup_size[1] = s->builder.shader->info.workgroup_size[2] = 1;
+   blob_init(&s->bytes);
+   return &s->builder;
+}
+
+nir_variable *
+pectin_test_array(nir_builder *b)
+{
+   return nir_local_variable_create(b->impl, glsl_array_type(glsl_uint_type(), 8, 0), "private");
+}
+
+void
+pectin_test_store(nir_builder *b, nir_variable *array, value index, value tid, value read, value zero)
+{
+   nir_store_array_var(b, array, index, tid, 1);
+   value loaded = nir_load_array_var(b, array, read);
+   /* Preserve the original shader info. The translator also sets writes_memory. */
+   nir_store_ssbo(b, loaded, zero, zero, .align_mul = 4);
+}
+
+nir_builder *
+pectin_test_clone(nir_builder *b, nir_shader **reference, nir_shader **port)
+{
+   struct test_shader *s = calloc(1, sizeof(*s));
+   if (!s)
+      return NULL;
+   *reference = b->shader;
+   *port = nir_shader_clone(NULL, b->shader);
+   s->builder = nir_builder_create(nir_shader_get_entrypoint(*port));
+   blob_init(&s->bytes);
+   nir_validate_shader(b->shader, "before private array unrolling");
+   return &s->builder;
+}
+
+/* The reference borrows one option copy across every cleanup and unroll pass. */
+void
+pectin_test_limit(nir_builder *b, unsigned limit)
+{
+   struct test_shader *s = (struct test_shader *)b;
+   if (limit) {
+      s->saved = b->shader->options;
+      s->more = *s->saved;
+      s->more.max_unroll_iterations = limit;
+      b->shader->options = &s->more;
+   } else {
+      b->shader->options = s->saved;
+   }
+}
+
+bool
+pectin_test_v3d_options(nir_builder *b)
+{
+   return b->shader->options == &pectin_v3d71_options;
+}
+
 bool
 pectin_math_flags_unchanged(nir_builder *b)
 {
@@ -665,7 +731,8 @@ pectin_test_serialize(nir_builder *b, const char *op, size_t *length)
       nir_lower_goto_ifs(b->shader);
       nir_lower_vars_to_ssa(b->shader);
    }
-   nir_validate_shader(b->shader, op);
+   if (op)
+      nir_validate_shader(b->shader, op);
    struct blob *bytes = &((struct test_shader *)b)->bytes;
    nir_serialize(bytes, b->shader, false);
    *length = bytes->size;

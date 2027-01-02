@@ -133,6 +133,8 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/graphics-air/src/nir/math/reference/trig.rs",
     "crates/graphics-air/src/nir/math/workload.rs",
     "crates/graphics-air/src/nir/math/workload/cases.rs",
+    "crates/graphics-air/src/nir/passes/reference.rs",
+    "crates/graphics-air/src/nir/passes/workload.rs",
     "crates/graphics-air/src/reflect/reference.rs",
     "crates/graphics-air/src/reflect/reference/inspection.rs",
     "crates/graphics-air/src/reflect_test.rs",

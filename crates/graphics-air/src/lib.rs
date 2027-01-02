@@ -9,6 +9,7 @@
     test,
     native_bc_test,
     native_math_test,
+    native_unroll_test,
     feature = "hosted",
     panic = "unwind"
 ))]
@@ -18,6 +19,7 @@ extern crate std;
 #[cfg(all(
     not(test),
     not(native_math_test),
+    not(native_unroll_test),
     not(native_bc_test),
     not(feature = "hosted"),
     panic = "abort"

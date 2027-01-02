@@ -116,7 +116,7 @@ impl Shader {
         for value in [r, q].into_iter().flatten() {
             b.ineg(value);
         }
-        self.serialize(probe.op)
+        self.serialize(Some(probe.op))
             .unwrap_or_else(|| panic!("{probe:?} failed to serialize"))
     }
 }

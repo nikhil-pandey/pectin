@@ -35,6 +35,9 @@ pub(crate) enum Pass {
 }
 
 pub(crate) struct Shader(Raw);
+// The independent reference walks the same list for loops, indexing and
+// control flags. Only optimization may invalidate a list and it requires &mut.
+#[cfg_attr(native_unroll_test, derive(Clone, Copy))]
 pub(crate) struct List<'a>(Raw, PhantomData<&'a Shader>);
 pub(crate) struct Loop<'a>(Raw, PhantomData<&'a Shader>);
 
@@ -109,15 +112,10 @@ impl Loop<'_> {
     }
 }
 
-/// # Safety
-/// Lend a valid, exclusive NIR shader with entry point and compiler
-/// options for the duration of the optimization sequence.
-// SAFETY: Sole implementation of mf_air_unroll in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_unroll(shader: Raw) {
-    crate::air2nir::unroll::run(&mut Shader(shader));
-}
+#[cfg(native_unroll_test)]
+mod reference;
+#[cfg(native_unroll_test)]
+mod workload;
 
 /// # Safety
 /// The caller supplies an exclusive shader with a finished CFG, a live

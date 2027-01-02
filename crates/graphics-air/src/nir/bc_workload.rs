@@ -35,9 +35,9 @@ extern "C" fn run() -> i32 {
             for sign in 0..=u32::from(kind >= 4) {
                 for texel in 0..16 {
                     let mut reference = build(kind, sign != 0, texel, true);
-                    let expected = reference.serialize(c"BC texel");
+                    let expected = reference.serialize(Some(c"BC texel"));
                     let mut shader = build(kind, sign != 0, texel, false);
-                    let actual = shader.serialize(c"BC texel");
+                    let actual = shader.serialize(Some(c"BC texel"));
                     if expected.is_none() || expected != actual {
                         std::eprintln!("BC{kind} signed={sign} texel={texel} NIR mismatch");
                         return 1;

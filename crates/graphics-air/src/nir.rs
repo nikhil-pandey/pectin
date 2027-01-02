@@ -101,7 +101,7 @@ mod bc_workload;
 mod call;
 #[cfg(not(test))]
 pub(crate) mod calls;
-#[cfg(any(native_math_test, native_bc_test))]
+#[cfg(any(native_math_test, native_bc_test, native_unroll_test))]
 mod fixture;
 #[cfg(not(test))]
 mod imageblock;

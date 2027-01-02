@@ -28,6 +28,13 @@ The [graphics runner](../../tests/graphics.sh) links `//crates/graphics-air:math
 the [math adapter](native/air_math_abi.c). The [fixture](src/nir/fixture.rs) keeps Mesa builders and serialized
 bytes alive through comparison. Only the standalone NIR workloads set `PECTIN_AIR_NIR_TEST`.
 
+The [private-array workload](src/nir/passes/workload.rs) compares 180 V3D compute shaders across three
+nesting depths, twelve branch and index combinations and five loop bounds. Its
+[independent reference](src/nir/passes/reference.rs) searches separately for loops and indexed arrays.
+It keeps the compiler option override in place across the full pass sequence. The
+[translator](src/air2nir/unroll.rs) scopes the override to each pass. The workload checks the serialized
+shaders and verifies that the optimized clone still points to the original V3D compiler options.
+
 ## Following a shader
 
 1. [Module translation](src/llvm/translate.rs) resolves the entry again after LLVM edits that can invalidate

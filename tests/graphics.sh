@@ -24,7 +24,7 @@ done
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
         //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison \
-        //crates/graphics-air:math_test //crates/graphics-air:stitch_checker \
+        //crates/graphics-air:math_test //crates/graphics-air:stitch_checker //crates/graphics-air:unroll_nir_test \
         //crates/graphics-compiler:comparison \
         //crates/graphics-compiler:texture_access \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
@@ -127,7 +127,7 @@ xcrun clang $CFLAGS -Wl,-dead_strip \
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
 llvm_inc="$("$llvm_config" --includedir)"
 for name in bc_nir math_nir air_lower unroll_nir; do
-    if [[ $name == math_nir || $name == bc_nir ]]; then
+    if [[ $name != air_lower ]]; then
         archive="${name}_test"
         if [[ $name == math_nir ]]; then archive=math_test; fi
         sources=(-DPECTIN_AIR_NIR_TEST "$root/crates/graphics-air/native/air_math_abi.c"

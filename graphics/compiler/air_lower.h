@@ -17,8 +17,6 @@ _Static_assert(LLVMRealPredicateFalse == 0 && LLVMRealOEQ == 1 && LLVMRealOGT ==
                "LLVM real predicates");
 
 #ifdef PECTIN_AIR_POINTER_TEST
-void mf_air_unroll(nir_shader *shader);
-
 enum air_bit_kind {
    AIR_CTZ,
    AIR_CLZ,
