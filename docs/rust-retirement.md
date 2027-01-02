@@ -726,7 +726,7 @@ signed bundle. Keep their host verification separate from execution of those inp
 
 | Native group and role at the baseline | Dependency and existing comparison | Remaining check |
 | --- | --- | --- |
-| [Fixed compiler and recipes](../crates/graphics-metal/README.md#build-tools) · C++ removed | Rust owns the fixed recipes. `fixed.c` and `nir.c` still adapt the Mesa builders. | Compare all 29 pinned programs and the signed bundle. |
+| [Fixed compiler and recipes](../crates/graphics-metal/README.md#build-tools) · C++ removed | Rust owns the fixed recipes and [NIR construction](../crates/graphics-metal/src/nir.rs). `fixed.c` supplies Mesa inline addresses and packed fields. | Compare all 29 pinned programs and the signed bundle. |
 | [Slice converter](../crates/graphics-metal/src/slice.rs) · C++ removed | The [Rust workload](../crates/graphics-metal/src/slice/tests.rs) uses 11 recorded SDK words. Recheck native bitfield definitions when changing SDKs. | Verify the universal bundle and each signed slice on macOS. |
 | [LLVM cleanup](../graphics/compiler/air2nir_passes.cpp) · required adapter | The AIR build needs C++ for typed pass registration and flag handling. Preserve the restricted pass list and infinity checks. | Compare serialized shaders and actual application results. |
 | [Device and encoders](../graphics/metal/device.m) · active adapter | Rust handles texture layout, argument writes, ID publication and transfers. Objective-C retains objects, controls mappings, invokes selectors and holds the lock through lookup and retain. | Check views, blits, mips, resolves and [layer ranges](issues/open/083-metal-attachment-layers.md) on V3D. |

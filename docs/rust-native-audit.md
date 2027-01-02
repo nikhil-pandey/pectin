@@ -1170,7 +1170,7 @@ These changes follow `9c4c52b`. The counts above stay tied to the original audit
 
 - **Fixed shaders.** The retained [C++ compiler](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/compile.cpp) and
   [recipes](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/recipes.hpp) matched the [Rust recipes](../crates/graphics-metal/src/recipes.rs)
-  with the [V3D](../crates/graphics-metal/native/fixed.c) and [NIR](../crates/graphics-metal/native/nir.c) adapters.
+  with the [V3D adapter](../crates/graphics-metal/native/fixed.c) and [Rust NIR builder](../crates/graphics-metal/src/nir.rs).
   All 11 JSON records (31,056 bytes) and the 42,701-byte generated header matched byte for byte. The
   [Python linker](../graphics/metal/shaders/link.py) checked [29 program hashes](../graphics/metal/shaders/programs.sha256)
   for 11,296 resident bytes. All seven [shader checks](../tests/graphics/test_shaders.py) and both notice checks passed.

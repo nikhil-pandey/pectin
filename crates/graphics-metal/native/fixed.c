@@ -209,6 +209,82 @@ void pectin_test_saxpy(const PectinRenderer *ctx, const PectinBindings *bindings
 #include "compiler/nir/nir_builder.h"
 #include "broadcom/common/v3d_device_info.h"
 #include "broadcom/compiler/v3d_compiler.h"
+#include "nir_options.h"
+
+/* Mesa 26.3.2 helpers for src/nir.rs. Adapted from
+ * graphics/metal/shaders/recipes.hpp at fa7c578.
+ * Copyright (c) 2026 cam396. See third_party/licenses/cam396.txt. */
+_Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8 &&
+               offsetof(nir_builder, shader) == 24, "NIR builder");
+_Static_assert(sizeof(nir_shader) >= 384 && _Alignof(nir_shader) == 8 &&
+               offsetof(nir_shader, info.num_ubos) == 117 && sizeof(((nir_shader *)0)->info.num_ubos) == 1 &&
+               offsetof(nir_shader, info.num_ssbos) == 119 && sizeof(((nir_shader *)0)->info.num_ssbos) == 1 &&
+               offsetof(nir_shader, info.workgroup_size) == 376 &&
+               sizeof(((nir_shader *)0)->info.workgroup_size) == 6, "NIR shader prefix");
+_Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 &&
+               offsetof(nir_def, num_components) == 20 && sizeof(((nir_def *)0)->num_components) == 1,
+               "NIR definition");
+_Static_assert(sizeof(mesa_shader_stage) == 4 && MESA_SHADER_VERTEX == 0 &&
+               MESA_SHADER_FRAGMENT == 4 && MESA_SHADER_COMPUTE == 5, "NIR stage");
+_Static_assert(sizeof(nir_variable_mode) == 4 && nir_var_shader_in == (1 << 2) &&
+               nir_var_shader_out == (1 << 3), "NIR variable mode");
+_Static_assert(VERT_ATTRIB_GENERIC0 == 15 && VARYING_SLOT_POS == 0 && VARYING_SLOT_VAR0 == 32 &&
+               VARYING_SLOT_VAR1 == 33 && VARYING_SLOT_VAR2 == 34 && FRAG_RESULT_DATA0 == 4, "NIR slots");
+const nir_shader_compiler_options *const pectin_recipe_options = &pectin_v3d71_options;
+
+/* Use the generated opcode IDs with nir_build_alu1..4. */
+_Static_assert(sizeof(nir_op) == 4, "NIR opcode");
+#define OPCODE(name) const uint32_t pectin_recipe_op_##name = nir_op_##name
+OPCODE(vec2); OPCODE(vec3); OPCODE(vec4);
+OPCODE(f2i32); OPCODE(ffloor); OPCODE(frsq); OPCODE(fsat); OPCODE(u2f32); OPCODE(unpack_half_2x16);
+OPCODE(fadd); OPCODE(fdot3); OPCODE(feq); OPCODE(flt); OPCODE(fmax); OPCODE(fmin); OPCODE(fmul);
+OPCODE(fpow); OPCODE(fsub); OPCODE(iadd); OPCODE(imax); OPCODE(imin); OPCODE(imul); OPCODE(ult);
+OPCODE(ushr); OPCODE(bcsel); OPCODE(flrp);
+#undef OPCODE
+
+#define BUILDER(name) __typeof__(&nir_##name) const pectin_recipe_##name = nir_##name
+BUILDER(load_var); BUILDER(store_var); BUILDER(channel); BUILDER(load_global_invocation_id);
+BUILDER(imm_vec4); BUILDER(imm_float); BUILDER(imm_int); BUILDER(fmul_imm);
+BUILDER(iadd_imm); BUILDER(iand_imm); BUILDER(ine_imm); BUILDER(ishl_imm); BUILDER(ushr_imm);
+#undef BUILDER
+
+/* Packed variable fields, texture source union and generated variadic indices. */
+void pectin_recipe_location(nir_variable *v, unsigned index, unsigned slot, bool smooth)
+{
+   v->data.driver_location = index;
+   v->data.location = slot;
+   if (smooth)
+      v->data.interpolation = INTERP_MODE_SMOOTH;
+}
+
+bool pectin_recipe_output(const nir_variable *v) { return v->data.mode == nir_var_shader_out; }
+
+_Static_assert(offsetof(nir_tex_instr, instr) == 0, "NIR texture instruction");
+nir_def *pectin_recipe_texture(nir_tex_instr *op, nir_def *coord)
+{
+   op->op = nir_texop_tex;
+   op->sampler_dim = GLSL_SAMPLER_DIM_2D;
+   op->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, coord);
+   op->coord_components = 2;
+   op->dest_type = nir_type_float32;
+   return &op->def;
+}
+
+nir_def *pectin_recipe_load_ubo(nir_builder *b, unsigned size, nir_def *index, nir_def *address,
+                                unsigned offset, unsigned bytes)
+{
+   return nir_load_ubo(b, size, 32, index, address, .align_mul = bytes, .range_base = offset, .range = bytes);
+}
+
+nir_def *pectin_recipe_load_ssbo(nir_builder *b, nir_def *index, nir_def *address)
+{
+   return nir_load_ssbo(b, 1, 32, index, address, .align_mul = 4);
+}
+
+void pectin_recipe_store_ssbo(nir_builder *b, nir_def *value, nir_def *index, nir_def *offset)
+{
+   nir_store_ssbo(b, value, index, offset, .write_mask = 1, .align_mul = 4);
+}
 
 /* The tool accepts only the named Mesa uniforms. Check both sides of the
  * translation in src/link.rs so renumbering cannot change a pin. */
@@ -228,7 +304,7 @@ CHECK_BINDING(INLINE_UBO_0, INLINE_UBO, 37);
 #undef CHECK_BINDING
 
 /* Corresponds to Key and Data in src/nir/compiler.rs. Stage order also
- * matches the builder in nir.c. The program owns both uniform arrays. */
+ * matches src/nir.rs. The program owns both uniform arrays. */
 enum { FIXED_VERTEX, FIXED_FRAGMENT, FIXED_COMPUTE };
 struct key {
    const struct v3d_fs_prog_data *linked;

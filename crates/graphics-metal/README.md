@@ -851,9 +851,10 @@ Neither tool ships in the Metal bundle.
 
 - `compile-fixed` compiles nine render pipelines and two compute kernels. The [Rust recipes](src/recipes.rs)
   describe the shaders. The [Rust compiler driver](src/nir/compiler.rs) owns the Mesa compiler, selects the
-  stage keys and links each render vertex program to the fragment inputs. The [NIR adapter](native/nir.c)
-  exposes Mesa's generated inline builders. The [V3D adapter](native/fixed.c) fills the private Mesa keys,
-  runs the lowering passes and reads the program and VPM metadata. Rust translates supported uniforms to
+  stage keys and links each render vertex program to the fragment inputs. The [Rust NIR builder](src/nir.rs)
+  creates the variables, buffer accesses, samples and arithmetic in recipe order. The [V3D adapter](native/fixed.c)
+  exposes Mesa's generated opcode IDs, inline builders and packed fields. It fills the private keys, runs the
+  lowering passes and reads the program and VPM metadata. Rust translates supported uniforms to
   [persisted binding IDs](../../graphics/metal/shaders/bindings.h) before releasing the compiled program.
   With the [manifest](../../graphics/metal/shaders/programs.sha256) and output path as arguments, the
   [linker](src/link.rs) checks all 29 program hashes before replacing the header used by every architecture.

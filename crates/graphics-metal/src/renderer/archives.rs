@@ -59,7 +59,6 @@ impl Build<'_> {
             .arg("-I")
             .arg(&shaders)
             .arg(native.join("fixed.c"))
-            .arg(native.join("nir.c"))
             .arg("-o")
             .arg(&tool)
             .arg(

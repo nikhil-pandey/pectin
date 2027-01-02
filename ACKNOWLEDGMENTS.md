@@ -61,9 +61,11 @@ at `0fdb947d` under the same credit and license. The Rust DMA traversal and
 [`96b915a6`](https://github.com/nikhil-pandey/pectin/blob/96b915a67d8af403fa5d9c61bbafd399ac787e1e/drivers/usb/apple_usb_dma.cpp)
 with Cam396’s Project Malum credit and [MIT license](third_party/licenses/cam396.txt).
 
-The [fixed Metal shaders](crates/graphics-metal/src/recipes.rs) and [NIR adapter](crates/graphics-metal/native/nir.c)
+The [fixed Metal shaders](crates/graphics-metal/src/recipes.rs) and [NIR builder](crates/graphics-metal/src/nir.rs)
 translate the [C++ recipes](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/recipes.hpp) at `fa7c578`. The pipeline layouts and shading
-model retain Cam396’s [Project Malum credit and MIT license](third_party/licenses/cam396.txt). The
+model retain Cam396’s [Project Malum credit and MIT license](third_party/licenses/cam396.txt).
+The [Mesa accessors](crates/graphics-metal/src/nir/mesa.rs) and [native fields](crates/graphics-metal/native/fixed.c)
+carry forward the same credit from `crates/graphics-metal/native/nir.c` at `3ed04540`. The
 [Rust HDMI mode planner](crates/driver-display/src/link.rs) retains the same credit for the selected
 [BCM2712 HDMI settings](drivers/display/hdmi_kms_bcm2712.cpp). The [PHY port](crates/driver-display/src/link/phy.rs)
 retains that credit for the [transmitter sequence](drivers/display/phy_sequence.hpp) at `1082000a`.
