@@ -3,6 +3,7 @@
 //! hdmi_audio_mock/{platform,boot_device}.hpp at 2dd95007.
 #![forbid(unsafe_code)]
 
+mod events;
 mod packet;
 
 use super::dma::{self, Start};
@@ -29,8 +30,29 @@ const HPD: u32 = 0x1c8;
 const SCHEDULER: u32 = 0xe8;
 const PHYSICAL: u64 = 0x20_0000;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Event {
+    #[default]
+    None,
+    Status,
+    Config,
+    Packet,
+    SavedWord,
+    Clock,
+    Gate,
+    Delay,
+    Setup,
+    Fault,
+}
+
 #[derive(Default)]
 struct Trial {
+    event: Event,
+    occurrence: u32,
+    reconnect: bool,
+    hits: u32,
+    changed: bool,
+    stale: u32,
     words: u32,
     starts: u32,
     sleeps: u32,
@@ -58,12 +80,31 @@ struct Trial {
 struct Board {
     port: u32,
     state: u32,
+    running: u32,
     locked: bool,
     regs: BTreeMap<u64, u32>,
     trial: Trial,
 }
 
 impl Board {
+    fn signal(&mut self, event: Event) {
+        if self.trial.event != event {
+            return;
+        }
+        self.trial.hits += 1;
+        if self.trial.hits != self.trial.occurrence {
+            return;
+        }
+        self.trial.changed = true;
+        // The injected notification invalidates the link. Reconnecting
+        // the same EDID sets ready in the next generation.
+        self.state |= 2;
+        if self.trial.reconnect {
+            self.state = (self.state & !3).wrapping_add(4) | 1;
+        }
+        assert_ne!(self.state, self.running);
+    }
+
     fn address(&self, bank: Bank, offset: u32) -> u64 {
         // The two BCM2712 ports have separate audio and transmitter strides.
         let stride = u64::from(self.port) * 0x5000;
@@ -88,6 +129,7 @@ impl Board {
         let mut board = Self {
             port,
             state: 1,
+            running: 0,
             locked: false,
             regs: BTreeMap::new(),
             trial: Trial::default(),
@@ -121,6 +163,9 @@ impl Registers for RefCell<Board> {
     fn read(&self, register: Register) -> u32 {
         let mut board = self.borrow_mut();
         let (bank, offset) = register.address();
+        if board.trial.changed && !matches!(bank, Bank::Dma) {
+            board.trial.stale += 1;
+        }
         let mut value = *board.word(bank, offset);
         match (bank, offset) {
             (Bank::Dma, 0) if board.trial.fail_dma && value & 1 != 0 => {
@@ -147,15 +192,21 @@ impl Registers for RefCell<Board> {
                     board.trial.busy -= 1;
                     value |= SLOT;
                 }
+                board.signal(Event::Status);
             }
             (Bank::Packet, _) => {
                 board.trial.packet_reads += 1;
                 if board.trial.packet_reads == board.trial.clock_on_read {
                     *board.word(Bank::Phy, VCO) ^= 1;
                 }
+                board.signal(Event::SavedWord);
             }
+            (Bank::Hdmi, CONFIG) => board.signal(Event::Config),
+            (Bank::Phy, VCO) => board.signal(Event::Clock),
+            (Bank::Clock, _) => board.signal(Event::Gate),
             _ => (),
         }
+        board.signal(Event::Fault);
         value
     }
 
@@ -165,6 +216,9 @@ impl Registers for RefCell<Board> {
         let (bank, offset) = register.address();
         let addr = board.address(bank, offset);
         if !matches!(bank, Bank::Dma) {
+            if board.trial.changed {
+                board.trial.stale += 1;
+            }
             board.trial.other_writes += 1;
         }
         match (bank, offset) {
@@ -190,10 +244,19 @@ impl Registers for RefCell<Board> {
             _ => (),
         }
         board.regs.insert(addr, value);
+        match bank {
+            Bank::Packet => board.signal(Event::Packet),
+            Bank::Mai => board.signal(Event::Setup),
+            Bank::Hdmi if offset != CONFIG => board.signal(Event::Setup),
+            _ => (),
+        }
         if matches!(bank, Bank::Dma) {
             match offset {
-                4 => (),
-                0 if value & 1 != 0 => board.trial.starts += 1,
+                4 => assert!(!board.trial.changed),
+                0 if value & 1 != 0 => {
+                    assert!(!board.trial.changed);
+                    board.trial.starts += 1;
+                }
                 0 => {
                     assert_eq!(value, 0x300);
                     board.trial.shutdown_writes += 1;
@@ -218,7 +281,9 @@ impl Registers for RefCell<Board> {
 
     fn sleep_ms(&self, ms: u32) {
         assert_eq!(ms, 1);
-        self.borrow_mut().trial.sleeps += 1;
+        let mut board = self.borrow_mut();
+        board.trial.sleeps += 1;
+        board.signal(Event::Delay);
     }
 
     fn delay_us(&self, us: u32) {
@@ -287,6 +352,7 @@ impl Case {
 
     fn reset(&mut self) {
         *self.io.get_mut() = Board::new(self.port, self.armed);
+        self.io.get_mut().running = self.running.state;
         self.session = empty_session();
         assert!(
             (Link {
@@ -375,7 +441,10 @@ impl Case {
             || LpcmRates {
                 rates: [[0x7f; 3]; 3],
             },
-            |running| self.running = running,
+            |running| {
+                self.running = running;
+                self.io.borrow_mut().running = running.state;
+            },
             |plan| {
                 let dma = request.configure(&self.ring, plan);
                 describe(&self.ring, &mut self.buffer, dma)
@@ -419,4 +488,16 @@ fn describe(ring: &Ring, buffer: &mut [u32], dma: Dma) -> bool {
         |words| descriptor.copy_from_slice(&words),
         |index, word| samples[index] = word,
     )
+}
+
+fn each_configuration(mut check: impl FnMut(&mut Case)) {
+    for port in [0, 1] {
+        for chip in [0x53, 0x54] {
+            for armed in [false, true] {
+                for hz in [48_000, 44_100, 32_000, 96_000, 88_200, 192_000, 176_400] {
+                    check(&mut Case::new(port, chip, armed, hz));
+                }
+            }
+        }
+    }
 }

@@ -74,6 +74,7 @@ const TREES: &[&str] = &[
 const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/driver-audio/src/format/tests.rs",
     "crates/driver-audio/src/link/tests.rs",
+    "crates/driver-audio/src/link/tests/events.rs",
     "crates/driver-audio/src/link/tests/packet.rs",
     "crates/driver-audio/src/loan/tests.rs",
     "crates/driver-audio/src/transport/tests.rs",

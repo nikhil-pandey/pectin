@@ -45,6 +45,7 @@ rust_test(
     srcs = SRCS + [
         "src/format/tests.rs",
         "src/link/tests.rs",
+        "src/link/tests/events.rs",
         "src/link/tests/packet.rs",
         "src/loan/tests.rs",
         "src/transport/tests.rs",

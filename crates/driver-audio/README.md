@@ -73,7 +73,10 @@ value and every generated surround frame against independent channel, parity and
 The [register fixture](src/link/tests.rs) and [packet retries](src/link/tests/packet.rs) translate the
 portable failure cases from `tests/drivers/hdmi_audio_slot_test.cpp` at `2dd95007`. Both ports, both chip
 revisions, both original enable states and all seven rates exercise dropped words, changed clocks,
-interference, timeouts and retries. The native slot fixture keeps startup silence, ring boundaries,
-descriptor retention, notification injection, lock checks and both diagnostic outputs.
+interference, timeouts and retries. The [cancellation cases](src/link/tests/events.rs) at `2f070245`
+measure the full read and write trace for each configuration, then interrupt each occurrence during
+startup or restoration. They also interrupt the first, fiftieth and final packet sleeps. The native slot
+fixture keeps startup silence, ring boundaries, descriptor retention, DMA cleanup notifications,
+lock checks and both diagnostic outputs.
 Check live rate changes and teardown during the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

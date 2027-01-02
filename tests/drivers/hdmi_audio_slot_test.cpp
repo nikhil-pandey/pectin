@@ -41,9 +41,7 @@ bool pending() { return g_session.slot.loan.state != 0; }
 constexpr LpcmRates kEverything{{{0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}}};
 constexpr uint64_t expected_dma_base = 0x1000010a00ULL;
 static_assert(hdmi_dma::registers.address == expected_dma_base);
-enum class Event {
-    none, status, config, packet, saved_word, clock, gate, delay, setup, descriptor, activate, confirmation, pause, fault
-};
+enum class Event { none, descriptor, activate, confirmation, pause, fault };
 std::map<uint64_t, uint32_t> regs;
 struct Trial {
     Event change;
@@ -53,7 +51,7 @@ struct Trial {
     bool changed{}, transient{}, fail_dma{};
     unsigned dma_reads{}, pauses{}, resets{}, shutdown_writes{};
     bool stuck{}, after_reset_busy{};
-    unsigned arms{}, other_writes{};
+    unsigned other_writes{};
 } trial{};
 
 void signal(Event event) {
@@ -108,12 +106,7 @@ uint32_t MmioRegion::rd32(uint32_t offset) const noexcept {
             --trial.busy;
             value |= kAudioSlotMask;
         }
-        signal(Event::status);
     }
-    if (this == &g_packet) signal(Event::saved_word);
-    if (this == &g_hdmi && offset == kPacketConfig) signal(Event::config);
-    if (this == &g_phy && offset == kPhyVco) signal(Event::clock);
-    if (this == &g_clock) signal(Event::gate);
     signal(Event::fault);
     return value;
 }
@@ -123,15 +116,12 @@ void MmioRegion::wr32(uint32_t offset, uint32_t value) const noexcept {
     if (trial.changed && this != &g_dma) ++trial.stale;
     assert(mock_lock.held);
     if (this != &g_dma) ++trial.other_writes;
-    if (this == &g_hdmi && offset == kPacketConfig && (value & kAudioSlotMask)) ++trial.arms;
     if (this == &g_packet) {
         assert(!(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask));
         assert(regs[g_hdmi.base + kPacketConfig] & kPacketEnable);
         ++trial.words;
     }
     regs[base + offset] = value;
-    if (this == &g_packet) signal(Event::packet);
-    if (this == &g_mai || (this == &g_hdmi && offset != kPacketConfig)) signal(Event::setup);
     if (this != &g_dma) return;
     if (offset == kDmaCb) {
         assert(!trial.changed);
@@ -155,7 +145,6 @@ void MmioRegion::wr32(uint32_t offset, uint32_t value) const noexcept {
 void pectin::kpi_IOSleep(uint32_t ms) {
     assert(ms == 1);
     ++trial.sleeps;
-    signal(Event::delay);
 }
 void pectin::kpi_IODelay(uint32_t us) {
     assert(us == 10);
@@ -344,61 +333,8 @@ int main() {
         if (scenario++ % shards != shard) continue;
         const auto init = [&] { prepare_case(port, chip, armed); };
         for (bool reconnect : {false, true}) {
-            auto change = [&](bool restoring, Event event, unsigned occurrence, unsigned busy = 0) {
-                init();
-                if (restoring) assert(start(hz));
-                trial = {event, occurrence, reconnect};
-                trial.busy = busy;
-                if (restoring) assert(stop());
-                else assert(!start(hz));
-                assert(trial.changed && !trial.stale && !trial.starts);
-                assert(!g_session.owned && !g_session.dma_stuck && g_buffer.valid());
-                assert(!regs[expected_dma_base + kDmaCb]);
-                ++cases;
-            };
-            // Disconnect after each presence or transmitter read. Even an
-            // immediate reconnect to the same EDID must invalidate this start.
-            for (unsigned word = 1; word <= 10; ++word) {
-                change(false, Event::fault, word);
-                assert(trial.hits == word && !trial.words && !trial.resets);
-            }
-            // Inject cancellation after each read and write, including the final confirmation.
-            for (bool restoring : {false, true}) {
-                for (auto event : {Event::packet, Event::status, Event::config,
-                                   Event::saved_word, Event::clock, Event::gate}) {
-                    init();
-                    if (restoring) assert(start(hz));
-                    trial = {event, ~0u, false};
-                    assert(restoring ? stop() : start(hz));
-                    const unsigned count = trial.hits;
-                    assert(count > 0);
-                    if (!restoring) {
-                        trial = {};
-                        assert(stop());
-                    }
-                    for (unsigned index = 1; index <= count; ++index)
-                        change(restoring, event, index);
-                }
-            }
-            if (armed) {
-                init();
-                trial = {Event::config, ~0u, false};
-                trial.busy = 101;
-                assert(!start(hz) && trial.arms == 1);
-                const unsigned count = trial.hits;
-                for (unsigned index = 1; index <= count; ++index)
-                    change(false, Event::config, index, 101);
-            }
-            change(true, Event::delay, 1, 1);
-            // The complete MAI and clock-regeneration sequence has 11 writes.
-            for (unsigned step = 1; step <= 11; ++step) {
-                change(false, Event::setup, step);
-                assert(!trial.words && !trial.resets && trial.hits == step);
-            }
-            for (unsigned missed : {1, 50, 100}) {
-                change(false, Event::delay, missed, 101);
-                assert(trial.polls == missed && trial.sleeps == missed);
-            }
+            // The portable read, write and sleep cancellations live in link/tests/events.rs.
+            // Keep the native DMA cleanup and pinned-buffer checks on this path.
             for (auto event : {Event::descriptor, Event::activate, Event::confirmation, Event::pause})
             for (unsigned failure : {0, 1, 2}) {
                 init();
@@ -491,19 +427,6 @@ int main() {
             invalidate_link();
             reconnect_sink(port, g_boot_edid, g_boot_edid_length);
             assert(stop() && !trial.other_writes && !pending());
-            ++cases;
-        }
-
-        // A notification during any delayed data read cancels the retry.
-        for (unsigned word = 1; word <= 9; ++word) {
-            init();
-            assert(start(hz));
-            trial = {};
-            trial.busy = 100;
-            assert(!stop());
-            trial = {Event::saved_word, word, true};
-            assert(stop() && trial.changed && !trial.stale && !trial.words);
-            assert(!pending());
             ++cases;
         }
 

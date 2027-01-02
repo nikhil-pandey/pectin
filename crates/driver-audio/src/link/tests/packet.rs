@@ -259,19 +259,12 @@ fn pending_packet(case: &mut Case) {
 
 #[test]
 fn packet_retries() {
-    for port in [0, 1] {
-        for chip in [0x53, 0x54] {
-            for armed in [false, true] {
-                for hz in [48_000, 44_100, 32_000, 96_000, 88_200, 192_000, 176_400] {
-                    let mut case = Case::new(port, chip, armed, hz);
-                    dropped_words(&mut case);
-                    changed_owner(&mut case);
-                    dropped_config(&mut case);
-                    busy_slot(&mut case);
-                    link_loss(&mut case);
-                    pending_packet(&mut case);
-                }
-            }
-        }
-    }
+    super::each_configuration(|case| {
+        dropped_words(case);
+        changed_owner(case);
+        dropped_config(case);
+        busy_slot(case);
+        link_loss(case);
+        pending_packet(case);
+    });
 }
