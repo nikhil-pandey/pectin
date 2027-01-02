@@ -281,6 +281,9 @@ pub(crate) unsafe fn initialize(state: *mut Offline) {
     }
 }
 
+#[cfg(all(feature = "compiler-test", feature = "hosted", not(test)))]
+pub(crate) mod compiler;
+
 #[cfg(native_failure_test)]
 pub mod failures;
 

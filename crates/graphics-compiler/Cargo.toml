@@ -21,3 +21,6 @@ comparison = [
     "pectin-graphics-compositor/compiler-test",
     "pectin-graphics-v3d/compiler-test",
 ]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_open_passes)'] }

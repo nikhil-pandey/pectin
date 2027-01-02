@@ -235,6 +235,11 @@ load actions. Later jobs reload stored samples from the [retained targets](src/p
 allocation needs no unlock. If setup fails after allocation, Rust releases the pass under the compiler lock,
 then unlocks before logging the caller's bounded diagnostic.
 
+The [open-pass workload](src/pass_ffi/open_passes.rs) uses an [offline allocation](../graphics-v3d/src/offline_ffi/compiler.rs)
+and the real native compiler device, pool table and lock. Eight sequential passes reuse one pool. Sixteen
+simultaneous passes exhaust the table, the next one fails with the original diagnostic and the first pass
+after release succeeds. The workload reads the three-job application limit directly from Rust.
+
 Attachments, deferred texture copies and draws share the pass's [buffer wrappers](src/pass_ffi/wrappers.rs).
 The pass owns stable chunks of 128 wrappers. A full head requires a fresh chunk even when a later lookup
 finds the same handle and GPU address. Merging preserves the largest known extent, and any writer or

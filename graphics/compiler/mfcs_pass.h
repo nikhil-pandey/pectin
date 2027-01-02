@@ -726,7 +726,6 @@ void pectin_wait_storage(struct pectin_access access, uint32_t pending, uint32_t
                          pectin_pass_conflicts conflicts, void (*retire)(void));
 bool pectin_resource_idle(uint32_t handle, uint32_t pending, pectin_pass_conflicts conflicts);
 bool pectin_partial_store(struct pectin_pass_store);
-uint32_t pectin_in_flight_limit(bool window_server);
 bool pectin_conflicts(struct pectin_access access, const struct mf_bo *wrappers, uint32_t count);
 
 bool pectin_keep_mip(struct pectin_pass_job, bool root, bool failed, bool resolve);

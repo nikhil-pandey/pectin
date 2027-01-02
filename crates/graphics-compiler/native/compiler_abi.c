@@ -2553,11 +2553,19 @@ rp_window_server(void)
 }
 
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
-#ifdef PECTIN_COMPILER_COMPARISON
-static unsigned
-rp_in_flight_limit(void)
+#ifdef PECTIN_OPEN_PASSES_TEST
+/* Lend the actual compiler storage to the offline Rust fixture. */
+struct mf_device *
+pectin_open_pass_device(void)
 {
-   return pectin_in_flight_limit(rp_window_server());
+   return &g_dev;
+}
+
+struct mf_job_pool *const *
+pectin_open_pass_pools(void)
+{
+   g_ok = true;
+   return rp_window_server() ? NULL : g_rp_pools;
 }
 #endif
 

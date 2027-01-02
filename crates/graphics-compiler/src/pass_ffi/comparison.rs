@@ -567,12 +567,6 @@ extern "C" fn pectin_split_aspects(depth: bool, stencil: bool, packed: bool) -> 
     resources::split_aspects(depth, stencil, packed)
 }
 
-// SAFETY: Unique value-only export in mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_in_flight_limit(window_server: bool) -> u32 {
-    resources::in_flight_limit(window_server)
-}
-
 /// # Safety
 /// The pass owner supplies a live chunk of count initialized client wrappers,
 /// aligned and immutable for this call, including a valid pointer for count zero.

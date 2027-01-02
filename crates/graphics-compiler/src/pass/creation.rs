@@ -33,6 +33,31 @@ pub(crate) enum Surface {
 }
 
 impl Descriptor {
+    #[cfg(native_open_passes)]
+    pub(crate) fn pool_fixture(handle: u32, va: u32) -> Self {
+        let mut color = core::array::from_fn(|_| Attachment::default());
+        color[0] = Attachment {
+            pixel_format: 80,
+            handle,
+            va,
+            width: 16,
+            height: 16,
+            pitch: 64,
+            load: 2,
+            store: 1,
+            ..Attachment::default()
+        };
+        Self {
+            color,
+            depth: Attachment::default(),
+            stencil: Attachment::default(),
+            width: 16,
+            height: 16,
+            samples: 1,
+            layers: 0,
+        }
+    }
+
     pub(crate) fn begin<T>(
         &self,
         formats: &impl Formats,

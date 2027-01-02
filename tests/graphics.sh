@@ -25,7 +25,7 @@ done
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
         //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison \
         //crates/graphics-air:math_test //crates/graphics-air:stitch_checker //crates/graphics-air:unroll_nir_test \
-        //crates/graphics-compiler:comparison \
+        //crates/graphics-compiler:comparison //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:texture_access \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
@@ -93,9 +93,17 @@ done
 # The comparison compiler enables the mip layout entry used by mip_cache.
 for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
+    if [[ $name == open_passes ]]; then
+        input=(-DPECTIN_OPEN_PASSES_TEST -DPECTIN_COMPILER_COMPARISON
+            "$root/crates/graphics-compiler/native/compiler_abi.c")
+        archive=bazel-bin/crates/graphics-compiler/libpectin_graphics_open_passes.a
+    else
+        input=("$root/tests/graphics/test_$name.c")
+        archive="$compiler_comparison"
+    fi
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
-        "$root/tests/graphics/test_$name.c" -o "$name" "$out/lib/libair2nir.a" \
-        "$compiler_comparison" "${renderer_native[@]}" libdiagnostics.a \
+        "${input[@]}" -o "$name" "$out/lib/libair2nir.a" \
+        "$archive" "${renderer_native[@]}" libdiagnostics.a \
         "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
 done

@@ -10,6 +10,8 @@ mod comparison;
 mod counters;
 mod draw;
 mod finish;
+#[cfg(native_open_passes)]
+mod open_passes;
 pub(crate) mod pending;
 mod start;
 #[cfg(not(feature = "comparison"))]
