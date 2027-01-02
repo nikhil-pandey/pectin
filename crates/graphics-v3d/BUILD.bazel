@@ -266,6 +266,7 @@ rust_test(
         "src/device_test/draw_binning.rs",
         "src/device_test/draw_inputs.rs",
         "src/device_test/draw_records.rs",
+        "src/device_test/layout.rs",
         "src/device_test/mesa_packets.rs",
         "src/device_test/packets.rs",
         "src/device_test/texture.rs",

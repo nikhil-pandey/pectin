@@ -13,6 +13,8 @@ use std::{thread, thread_local};
 
 #[path = "device_test/counters.rs"]
 mod counters;
+#[path = "device_test/layout.rs"]
+mod layout;
 
 // SAFETY: The two hosts expose a writable errno slot for the calling thread.
 // device_mesa.c checks ENOTTY and the independent native clock IDs.
@@ -258,7 +260,8 @@ fn probes_buffers_counters_and_trace() {
     let now = device::now_ns();
     assert!(before <= now && now <= reference_clock());
     counters::run(&mut gpu);
-    // Run the dispatches in sequence with the frame workload. They both
-    // drain the same process-wide counters after each measurement.
+    // Run dispatches and transfers in sequence with the frame workload.
+    // They drain the same process-wide counters after each measurement.
     crate::compute_ffi::tests::run(&mut self::gpu());
+    layout::run(&gpu);
 }

@@ -1,4 +1,4 @@
-/* Only the generated Mesa packers and compile-time ABI checks live here.
+/* Mesa inline helpers, generated packers and compile-time ABI checks.
  * Rust supplies resolved addresses and checks submission handles independently. */
 #include "mfv3d.h"
 #include "broadcom/compiler/v3d_compiler.h"
@@ -20,6 +20,35 @@
    _Static_assert(sizeof(struct type) == bytes && _Alignof(struct type) == alignment, #type)
 #define FIELD(type, field, offset) \
    _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
+
+LAYOUT(mf_block, 2, 1);
+LAYOUT(mf_surface, 40, 8);
+FIELD(mf_surface, offset, 8);
+FIELD(mf_surface, tiling, 28);
+FIELD(mf_surface, levels, 36);
+LAYOUT(mf_miptree, 368, 4);
+FIELD(mf_miptree, slice, 8);
+FIELD(mf_miptree, slice[0].tiling, 28);
+FIELD(mf_miptree, slice[1], 32);
+LAYOUT(mf_submit_tfu, 72, 4);
+
+_Static_assert(MF_MAX_LEVELS == 15 && MF_FORMAT_BGRA8_UNORM == 0 && MF_FORMAT_RGBA8_UNORM == 1 &&
+               MF_FORMAT_R32_UINT == 2 && MF_FORMAT_RGBA16F == 3 && MF_FORMAT_ASTC_12X12_SRGB == 96,
+               "mip format range");
+_Static_assert(MF_TILING_RASTER == 0 && MF_TILING_UIF_NO_XOR == 1 && MF_TILING_UIF_XOR == 2 &&
+               MF_TILING_LINEARTILE == 3 && MF_TILING_UBLINEAR_1 == 4 && MF_TILING_UBLINEAR_2 == 5,
+               "transfer tiling");
+_Static_assert(TEXTURE_DATA_FORMAT_R8 == 0 && TEXTURE_DATA_FORMAT_R16F == 16 &&
+               TEXTURE_DATA_FORMAT_RGBA8 == 4 && TEXTURE_DATA_FORMAT_RGBA16F == 18 &&
+               TEXTURE_DATA_FORMAT_RGBA32F == 31, "TFU output texture type");
+_Static_assert(V3D71_TFU_ICFG_FORMAT_RASTER == 0 && V3D71_TFU_ICFG_OTYPE_SHIFT == 16 &&
+               V3D71_TFU_IOC_FORMAT_SHIFT == 12 && V3D71_TFU_IOC_STRIDE_SHIFT == 16 &&
+               V3D71_TFU_IOC_FORMAT_LINEARTILE == 3 && V3D71_TFU_IOC_FORMAT_UBLINEAR_1_COLUMN == 4 &&
+               V3D71_TFU_IOC_FORMAT_UBLINEAR_2_COLUMN == 5 && V3D71_TFU_IOC_FORMAT_UIF_NO_XOR == 6 &&
+               V3D71_TFU_IOC_FORMAT_UIF_XOR == 7, "TFU register fields");
+
+uint32_t pectin_mesa_utile_width(int cpp) { return v3d_utile_width(cpp); }
+uint32_t pectin_mesa_utile_height(int cpp) { return v3d_utile_height(cpp); }
 
 LAYOUT(mf_compute_dispatch, 2128, 8);
 FIELD(mf_compute_dispatch, wg_x, 8);

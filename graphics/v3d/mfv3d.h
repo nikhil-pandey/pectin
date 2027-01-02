@@ -305,7 +305,7 @@ enum mf_format {
    MF_FORMAT_RGBA32_UINT,
    MF_FORMAT_RGBA32_SINT,
    MF_FORMAT_RGB10A2_UINT,
-   /* integers in the tile buffer: the fragment shader converts and blends (mf_format_blends) */
+   /* integers in the tile buffer: the fragment shader converts and blends */
    MF_FORMAT_R16_UNORM,
    MF_FORMAT_RG16_UNORM,
    MF_FORMAT_RGBA16_UNORM,
@@ -347,10 +347,6 @@ struct mf_block {
    uint8_t width, height;
 };
 struct mf_block mf_format_block(enum mf_format fmt);
-/* whether V3D blends in the tile buffer (not integers and 32-bit floats) */
-bool mf_format_blends(enum mf_format fmt);
-/* whether the tile buffer can resolve a 4x target of this format (8-bit and 16-bit float) */
-bool mf_format_tlb_resolvable(enum mf_format fmt);
 
 /* Compare functions (match V3D_COMPARE_FUNC_* 0..7). */
 enum mf_compare_func {
@@ -457,10 +453,6 @@ struct mf_miptree {
    } slice[MF_MAX_LEVELS];
 };
 bool mf_miptree_layout(struct mf_miptree *mt, uint32_t width, uint32_t height, enum mf_format fmt, uint32_t levels);
-/* Surface of one level of a mip chain in 'bo' at 'base' (the chain's offset 0); for level 0
- * the surface also carries the level count, so a texture binding of it samples the chain. */
-void mf_surface_init_miptree_level(struct mf_surface *s, struct mf_bo *bo, uint32_t base,
-                                   const struct mf_miptree *mt, uint32_t level, enum mf_format fmt);
 
 /* Lay out a single-level UIF texture in 'bo' (allocated by the caller with
  * mf_surface_uif_size / mf_surface_uif_size_fmt bytes). */

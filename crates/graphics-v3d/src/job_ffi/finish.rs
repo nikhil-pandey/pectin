@@ -37,13 +37,6 @@ const CLEAR_MATH: ClearMath = ClearMath {
     rgb9e5: pectin_v3d_rgb9e5,
 };
 
-// SAFETY: The native conversion comparison in job_parity.c passes one scalar float.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_v3d_half(value: f32) -> u16 {
-    crate::job::target::half(value)
-}
-
 /// # Safety
 /// Exclusively lend an initialized, stationary job and disjoint submission
 /// storage. Command buffer allocation must have succeeded, even if the job

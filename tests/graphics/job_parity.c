@@ -46,24 +46,11 @@ checked_grid(uint32_t x, uint32_t y, uint32_t budget)
 }
 
 extern void pectin_v3d_merge_coverage(struct mf_job *job, struct mf_job *part);
-extern uint32_t pectin_v3d_surface_ub_pad(uint32_t height, enum mf_format format);
-extern uint16_t pectin_v3d_half(float value);
 
 #define LAYOUT(type, bytes, alignment) \
    _Static_assert(sizeof(struct type) == bytes && _Alignof(struct type) == alignment, #type)
 #define FIELD(type, field, offset) \
    _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
-
-LAYOUT(mf_block, 2, 1);
-LAYOUT(mf_surface, 40, 8);
-FIELD(mf_surface, offset, 8);
-FIELD(mf_surface, tiling, 28);
-FIELD(mf_surface, levels, 36);
-LAYOUT(mf_miptree, 368, 4);
-FIELD(mf_miptree, slice, 8);
-FIELD(mf_miptree, slice[0].tiling, 28);
-FIELD(mf_miptree, slice[1], 32);
-LAYOUT(mf_submit_tfu, 72, 4);
 
 LAYOUT(mf_rect, 16, 4);
 LAYOUT(mf_cl, 40, 8);
@@ -96,115 +83,6 @@ FIELD(mf_job, general, 1120);
 FIELD(mf_job, rt, 1128);
 FIELD(mf_job, counting, 2152);
 FIELD(mf_job, layers, 2156);
-
-static unsigned layouts, transfers;
-
-static void
-check_transfer(struct mf_surface *src, struct mf_surface *dst)
-{
-   struct mf_submit_tfu a, b;
-   struct mf_perf_counters perf_a, perf_b;
-   memset(&a, 0x78, sizeof(a));
-   memset(&b, 0x78, sizeof(b));
-   bool ok = reference_tfu_raster_to_uif(NULL, src, dst, &a);
-   mf_perf_take_reset(&perf_a);
-   assert(mf_tfu_raster_to_uif(NULL, src, dst, &b) == ok);
-   mf_perf_take_reset(&perf_b);
-   assert(!memcmp(&a, &b, sizeof(a)));
-   assert(perf_a.sync_bytes == perf_b.sync_bytes && perf_a.sync_skipped_bytes == perf_b.sync_skipped_bytes);
-   transfers++;
-}
-
-static void
-check_layout(enum mf_format fmt, uint32_t width, uint32_t height, uint32_t levels)
-{
-   struct mf_bo a = {.handle = 81, .offset = 0x32000, .size = 4096, .client_mapped = true};
-   struct mf_bo b = {.handle = 17, .offset = 0x70000, .size = 8192, .map = &b};
-   struct mf_surface src, src_ref, dst, dst_ref;
-   const uint32_t stride = width * reference_format_cpp(fmt);
-   reference_surface_init_raster(&src_ref, &a, 0x140, width, height, stride, fmt);
-   mf_surface_init_raster(&src, &a, 0x140, width, height, stride, fmt);
-   assert(!memcmp(&src, &src_ref, sizeof(src)));
-   assert(reference_surface_uif_size_fmt(width, height, fmt) == mf_surface_uif_size_fmt(width, height, fmt));
-   assert(reference_surface_uif_size(width, height) == mf_surface_uif_size(width, height));
-   reference_surface_init_uif(&dst_ref, &b, 0x40, width, height, fmt);
-   mf_surface_init_uif(&dst, &b, 0x40, width, height, fmt);
-   assert(!memcmp(&dst, &dst_ref, sizeof(dst)));
-   assert(surface_ub_pad(&dst_ref) == pectin_v3d_surface_ub_pad(height, fmt));
-   check_transfer(&src, &dst);
-
-   struct mf_miptree tree, ref;
-   memset(&tree, 0xac, sizeof(tree));
-   bool valid = reference_miptree_layout(&ref, width, height, fmt, levels);
-   assert(mf_miptree_layout(&tree, width, height, fmt, levels) == valid);
-   assert(!memcmp(&tree, &ref, sizeof(tree)));
-   layouts++;
-   if (!valid)
-      return;
-   for (uint32_t i = 0; i < levels; i++) {
-      reference_surface_init_miptree_level(&dst_ref, &b, 0x1000, &ref, i, fmt);
-      mf_surface_init_miptree_level(&dst, &b, 0x1000, &tree, i, fmt);
-      assert(!memcmp(&dst, &dst_ref, sizeof(dst)));
-      src.width = dst.width;
-      src.height = dst.height;
-      a.no_sync = i & 1;
-      b.no_sync = i & 2;
-      b.no_post_sync = i & 4;
-      src.bo = i & 8 ? &b : &a;
-      check_transfer(&src, &dst);
-   }
-}
-
-static void
-check_formats(void)
-{
-   /* Check both signs and all exponents at half-precision rounding boundaries. */
-   const uint32_t fractions[] = {0, 1, 0xfff, 0x1000, 0x1001, 0x3000, 0x7ff000, 0x7fffff};
-   for (uint32_t high = 0; high < 512; ++high) {
-      for (unsigned i = 0; i < ARRAY_SIZE(fractions); ++i) {
-         uint32_t bits = (high << 23) | fractions[i];
-         float value;
-         memcpy(&value, &bits, sizeof(value));
-         assert(pectin_v3d_half(value) == f32_to_f16(value));
-      }
-   }
-
-   static const uint32_t sizes[] = {
-      0, 1, 2, 4, 7, 8, 15, 16, 17, 31, 32, 33, 64, 65, 129, 208, 209, 248,
-      256, 257, 512, 1080, 1920, 3840, 16384, UINT32_MAX,
-   };
-   for (unsigned fmt = MF_FORMAT_BGRA8_UNORM; fmt <= MF_FORMAT_ASTC_12X12_SRGB + 1; fmt++) {
-      struct mf_block a = reference_format_block(fmt), b = mf_format_block(fmt);
-      assert(a.width == b.width && a.height == b.height);
-      assert(reference_format_cpp(fmt) == mf_format_cpp(fmt));
-      assert(reference_format_blends(fmt) == mf_format_blends(fmt));
-      assert(reference_format_tlb_resolvable(fmt) == mf_format_tlb_resolvable(fmt));
-      for (size_t i = 0; i < ARRAY_SIZE(sizes); ++i)
-         for (size_t j = 0; j < ARRAY_SIZE(sizes); ++j)
-            check_layout(fmt, sizes[i], sizes[j], (i + j) % (MF_MAX_LEVELS + 2));
-   }
-}
-
-static void
-check_refusals(void)
-{
-   struct mf_bo a = {.handle = 17, .size = UINT32_MAX, .client_mapped = true};
-   struct mf_bo b = {.handle = 18, .size = 0, .client_mapped = true};
-   struct mf_surface src, dst;
-   mf_surface_init_raster(&src, &a, 0, 640, 480, 2560, MF_FORMAT_RGBA8_UNORM);
-   mf_surface_init_uif(&dst, &b, 0, 640, 480, MF_FORMAT_R32_UINT);
-   check_transfer(&src, &dst);
-   check_transfer(&dst, &src);
-   check_transfer(&src, &src);
-   dst.width++;
-   check_transfer(&src, &dst);
-   dst.width--;
-   src.stride++;
-   check_transfer(&src, &dst);
-   src.stride--;
-   dst.format = MF_FORMAT_RGBA16F;
-   check_transfer(&src, &dst);
-}
 
 static void
 same_coverage(const struct mf_job *a, const struct mf_job *b)
@@ -643,8 +521,5 @@ main(void)
    check_submission();
    check_buffers();
    check_coverage();
-   check_formats();
-   check_refusals();
    printf("%u render lists matched\n", completed);
-   printf("%u mip layouts and %u TFU descriptors matched\n", layouts, transfers);
 }

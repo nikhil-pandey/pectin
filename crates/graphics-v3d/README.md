@@ -80,6 +80,16 @@ use Mesa's packers. The workload compares both complete mappings, including part
 untouched bytes, plus preflight counts, buffer order, bounds and counter state. The production
 [stage metadata reader](native/mfv3d_job_abi.c) still reads the vertex, fragment and geometry records.
 
+## Image layout and texture transfers
+
+The [layout workload](src/device_test/layout.rs) follows the [original format and transfer cases](https://github.com/nikhil-pandey/pectin/blob/948b6424/tests/graphics/job_parity.c)
+and [native reference](https://github.com/nikhil-pandey/pectin/blob/948b6424/tests/graphics/job_reference.inc).
+It checks 4,096 binary16 inputs, 66,248 mip layouts and 509,214 TFU requests. Independent format tables and
+Mesa's inline microtile dimensions determine the expected sizes, strides, UIF padding and addresses. It compares
+every mip and submission word, including untouched words on refusal. Each transfer drains the frame counters
+to check both synchronized and skipped bytes. The workload shares the same Rust operations as the compiler's
+native mip-cache check and the standalone TFU fixture.
+
 ## Queue ordering
 
 The [queue workload](src/iokit/sys/tests.rs) in `//crates/graphics-v3d:iokit_test` ports the

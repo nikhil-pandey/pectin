@@ -5,9 +5,13 @@
     reason = "C lends descriptors and uninitialized output storage to the job encoder"
 )]
 
-use crate::abi::{Buffer, Device, SubmitTfu};
+use crate::abi::Buffer;
+#[cfg(any(not(test), feature = "prepared-test"))]
+use crate::abi::Device;
+#[cfg(any(not(test), native_device_test, feature = "prepared-test"))]
+use crate::abi::SubmitTfu;
 use crate::job::{self, Surface};
-#[cfg(any(test, feature = "compiler-test"))]
+#[cfg(any(native_device_test, feature = "compiler-test"))]
 use pectin_graphics_layout::image::Miptree;
 
 // The standalone archive exposes individual format and coverage queries.
@@ -28,21 +32,6 @@ extern "C" fn mf_format_block(format: u32) -> pectin_graphics_layout::image::Blo
     pectin_graphics_layout::image::block(format)
 }
 
-// SAFETY: Unique mfv3d.h export taking a native format value.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-extern "C" fn mf_format_blends(format: u32) -> bool {
-    job::blends(format)
-}
-
-// SAFETY: Unique mfv3d.h export taking a native format value. The V3D
-// formats that support averaging four samples also support blending.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-extern "C" fn mf_format_tlb_resolvable(format: u32) -> bool {
-    job::blends(format)
-}
-
 // SAFETY: Unique mfv3d.h export with scalar arguments.
 #[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
@@ -54,13 +43,6 @@ extern "C" fn mf_surface_uif_size_fmt(width: u32, height: u32, format: u32) -> u
 #[unsafe(no_mangle)]
 extern "C" fn mf_surface_uif_size(width: u32, height: u32) -> u32 {
     job::uif_size(width, height, job::format::RGBA8_UNORM)
-}
-
-// SAFETY: Test-only comparison against the original native texture padding.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_v3d_surface_ub_pad(height: u32, format: u32) -> u32 {
-    job::uif_pad(height, format)
 }
 
 /// # Safety
@@ -103,7 +85,7 @@ unsafe extern "C" fn mf_surface_init_raster(
 /// # Safety
 /// Lend an exclusive, aligned mf_miptree output for the duration of the call.
 // SAFETY: Unique mfv3d.h export with the native descriptor layout.
-#[cfg(any(test, feature = "compiler-test"))]
+#[cfg(feature = "compiler-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_miptree_layout(
     out: *mut Miptree,
@@ -112,37 +94,23 @@ unsafe extern "C" fn mf_miptree_layout(
     format: u32,
     levels: u32,
 ) -> bool {
-    let tree = Miptree::layout(width, height, format, levels);
-    let valid = tree.is_some();
-    // SAFETY: Initialize the entire output even on failure, as mfv3d_job.c does.
-    unsafe { out.write(tree.unwrap_or_default()) }
-    valid
+    // SAFETY: The lent storage is writable even when uninitialized.
+    unsafe { write_miptree(&mut *out.cast(), width, height, format, levels) }
 }
 
-/// # Safety
-/// Supply the initialized tree from mf_miptree_layout and a distinct, exclusive
-/// mf_surface output. The caller retains ownership of the buffer.
-// SAFETY: Unique mfv3d.h export with the native descriptor layouts.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_surface_init_miptree_level(
-    out: *mut Surface,
-    bo: *mut Buffer,
-    base: u32,
-    tree: *const Miptree,
-    level: u32,
+#[cfg(any(native_device_test, feature = "compiler-test"))]
+pub(crate) fn write_miptree(
+    out: &mut core::mem::MaybeUninit<Miptree>,
+    width: u32,
+    height: u32,
     format: u32,
-) {
-    // SAFETY: The tree is aligned and shared read-only for this call.
-    let surface = pectin_graphics_layout::transfer::miptree_surface(
-        unsafe { &*tree },
-        bo,
-        base,
-        level,
-        format,
-    );
-    // SAFETY: Initialize the exclusive output without reading its prior contents.
-    unsafe { out.write(surface.unwrap_or_default()) }
+    levels: u32,
+) -> bool {
+    let tree = Miptree::layout(width, height, format, levels);
+    let valid = tree.is_some();
+    // Initialize the entire output even on failure.
+    out.write(tree.unwrap_or_default());
+    valid
 }
 
 /// # Safety
@@ -150,7 +118,7 @@ unsafe extern "C" fn mf_surface_init_miptree_level(
 /// buffer metadata. They may share a buffer. Supply a disjoint, exclusive
 /// mf_submit_tfu output. No mappings are read and no work is submitted.
 // SAFETY: Unique mfv3d.h export with the native descriptor layouts.
-#[cfg(any(test, feature = "prepared-test"))]
+#[cfg(feature = "prepared-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_tfu_raster_to_uif(
     _dev: *mut Device,
@@ -158,8 +126,15 @@ unsafe extern "C" fn mf_tfu_raster_to_uif(
     dst: *const Surface,
     out: *mut SubmitTfu,
 ) -> bool {
-    // SAFETY: Both input surfaces remain stable until this call returns.
-    let (src, dst) = unsafe { (&*src, &*dst) };
+    // SAFETY: Both surface descriptors and their BOs stay live through this call.
+    unsafe { encode_tfu(&*src, &*dst, out) }
+}
+
+/// # Safety
+/// Keep the source and destination BOs live through encoding and provide
+/// separate, exclusively writable storage for an accepted descriptor.
+#[cfg(any(native_device_test, feature = "prepared-test"))]
+pub(crate) unsafe fn encode_tfu(src: &Surface, dst: &Surface, out: *mut SubmitTfu) -> bool {
     // SAFETY: The owner keeps any non-null buffer records initialized and
     // shared read-only. Only the transfer metadata is used.
     let (Some(input), Some(output)) = (unsafe { (src.bo.as_ref(), dst.bo.as_ref()) }) else {
