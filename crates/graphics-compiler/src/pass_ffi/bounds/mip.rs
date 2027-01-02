@@ -1,61 +1,10 @@
 //! WindowServer geometry lookup and the actual V3D render lists.
-use super::{Buffer, Draw, c_void, ptr, v3d};
+use super::{Buffer, Draw, ptr, v3d};
 use crate::compiler_ffi::free;
 use crate::pass_ffi::mip_cache::Pass;
 use crate::resources::partial_clip;
-use core::ffi::c_int;
 use pectin_graphics_layout::image::format::RGBA8_UNORM;
 use pectin_graphics_layout::transfer::raster_surface;
-
-type Ptr = *mut c_void;
-
-#[repr(C)]
-struct Pipeline {
-    raw: Ptr,
-    fixed: *mut bool,
-    vertex_read: *mut bool,
-    fragment_read: *mut bool,
-    vertex_mask: *mut u32,
-    fragment_mask: *mut u32,
-    translation: *mut c_int,
-}
-
-const _: () = assert!(size_of::<Pipeline>() == 56);
-
-// SAFETY: The adapter exposes the native pipeline mutex and acquisition
-// path used for the pipeline admission checks.
-unsafe extern "C" {
-    fn pectin_mip_pipeline() -> Pipeline;
-    fn pectin_mip_release_pipeline(pipeline: Ptr);
-    fn mfrp_can_join(pipeline: Ptr) -> c_int;
-}
-
-pub(in crate::pass_ffi) fn joining() {
-    // SAFETY: The fixture owns the initialized pipeline between queries.
-    // Each query takes and releases its real lock. No worker is started.
-    unsafe {
-        let p = pectin_mip_pipeline();
-        assert!(!p.raw.is_null());
-        *p.vertex_read = true;
-        *p.fragment_read = true;
-        *p.translation = 0; // RP_X_DONE
-        assert_eq!(mfrp_can_join(p.raw), 0);
-        *p.fixed = true;
-        assert_ne!(mfrp_can_join(p.raw), 0);
-        *p.fragment_mask = 8;
-        assert_eq!(mfrp_can_join(p.raw), 0);
-        *p.fragment_mask = 0;
-        *p.vertex_mask = 1;
-        assert_eq!(mfrp_can_join(p.raw), 0);
-        *p.vertex_mask = 0;
-        *p.fragment_read = false;
-        assert_eq!(mfrp_can_join(p.raw), 0);
-        *p.fragment_read = true;
-        *p.translation = 1; // RP_X_PENDING
-        assert_eq!(mfrp_can_join(p.raw), 0);
-        pectin_mip_release_pipeline(p.raw);
-    }
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {

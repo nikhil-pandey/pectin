@@ -14,7 +14,7 @@ use crate::render::{
 };
 use crate::schedule::{self, Action, ReferenceEvent, References, Translation, Variant};
 use crate::schedule_ffi::{Job, Queue};
-use core::ffi::{c_char, c_void};
+use core::ffi::{c_char, c_int, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -507,6 +507,88 @@ unsafe extern "C" {
 fn creation() -> &'static Creation {
     // SAFETY: The static table and its lifetime operations are immutable.
     unsafe { &pectin_render_creation }
+}
+
+/// # Safety
+/// Enter without the pipeline lock and retain the creator's reference.
+/// Translation writes the texture masks outside the lock until publication.
+unsafe fn can_join(pipeline: Pipeline) -> bool {
+    let jobs = creation().lifetime.jobs;
+    let mut translation = Translation::Pending;
+    // SAFETY: The live pipeline owns the mutex. The locked translation
+    // state guards the fixed-position bit and the published texture masks.
+    unsafe {
+        (jobs.lock_refs)(pipeline, &raw mut translation);
+        let result = if matches!(translation, Translation::Done) {
+            let p = pipeline.cast::<super::PipelinePrefix>();
+            let (vertex, fragment) = super::PipelinePrefix::read_only(p);
+            crate::render::draw::can_join(
+                (*p).fixed,
+                vertex,
+                fragment,
+                (*p).vs.tex_mask,
+                (*p).fs.tex_mask,
+            )
+        } else {
+            false
+        };
+        (jobs.unlock_refs)(pipeline);
+        result
+    }
+}
+
+/// # Safety
+/// Keep this pipeline alive and enter with its lock released.
+// SAFETY: Sole implementation of the WindowServer admission query in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_can_join(pipeline: Pipeline) -> c_int {
+    // SAFETY: The creator retains the pipeline throughout the query.
+    unsafe { can_join(pipeline) }.into()
+}
+
+#[cfg(native_mip_cache)]
+pub(crate) fn check_joining() {
+    use crate::compiler_ffi::{calloc, free};
+
+    // SAFETY: The adapter publishes sizeof and offsetof for the private
+    // pipeline built against this SDK. pthread.h defines the two operations
+    // on the mutex storage with null attributes selecting default behavior.
+    unsafe extern "C" {
+        static pectin_mip_pipeline_layout: [usize; 3];
+        fn pthread_mutex_init(lock: *mut c_void, attributes: *const c_void) -> c_int;
+        fn pthread_mutex_destroy(lock: *mut c_void) -> c_int;
+    }
+
+    // SAFETY: The fixture owns all fields exclusively between admission
+    // queries. Only the real pipeline mutex is used. No worker is started.
+    unsafe {
+        let [size, lock, translation] = pectin_mip_pipeline_layout;
+        let raw = calloc(1, size);
+        assert!(!raw.is_null());
+        let mutex = raw.byte_add(lock);
+        pthread_mutex_init(mutex, ptr::null());
+        let p = raw.cast::<super::PipelinePrefix>();
+        let state = raw.byte_add(translation).cast::<c_int>();
+        *(*p).vs.read_only.get_mut() = true;
+        *(*p).fs.read_only.get_mut() = true;
+        *state = 0; // RP_X_DONE
+        assert!(!can_join(raw));
+        (*p).fixed = true;
+        assert!(can_join(raw));
+        (*p).fs.tex_mask = 8;
+        assert!(!can_join(raw));
+        (*p).fs.tex_mask = 0;
+        (*p).vs.tex_mask = 1;
+        assert!(!can_join(raw));
+        (*p).vs.tex_mask = 0;
+        *(*p).fs.read_only.get_mut() = false;
+        assert!(!can_join(raw));
+        *(*p).fs.read_only.get_mut() = true;
+        *state = 1; // RP_X_PENDING
+        assert!(!can_join(raw));
+        pthread_mutex_destroy(mutex);
+        free(raw);
+    }
 }
 
 /// # Safety

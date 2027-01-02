@@ -5,6 +5,8 @@
 pub(crate) mod parity;
 
 mod lifetime;
+#[cfg(native_mip_cache)]
+pub(crate) use lifetime::check_joining;
 #[cfg(native_mfcs_test)]
 pub(crate) use lifetime::{cancel_queued, capture_status, set_thread_limit};
 #[cfg(any(native_pipeline_test, native_mfcs_test))]
@@ -16,6 +18,7 @@ use crate::render;
 
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::{MaybeUninit, offset_of};
+use core::sync::atomic::{AtomicBool, Ordering};
 use render::{Constants, KeyStage, PipelineState};
 
 // SAFETY: Both functions are declared in stdlib.h. Keep the platform's
@@ -300,31 +303,74 @@ const _: () = {
     assert!(offset_of!(Descriptor, state) == 72);
 };
 
-// SAFETY: Value-only export matching mfcs_render.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_writes_memory(
-    vertex_read_only: bool,
-    fragment_read_only: bool,
-) -> bool {
-    render::draw::writes_memory(vertex_read_only, fragment_read_only)
+// The translator publishes each read-only flag independently. Access the
+// other stage fields only after publication or as the exclusive translator.
+// Never borrow the whole prefix across a concurrent translation.
+#[repr(C)]
+struct NativeStage {
+    read_only: AtomicBool,
+    template: *mut c_void,
+    packed: translation::storage::Blob,
+    options: *const c_void,
+    info: pectin_graphics_air::compiler::Info,
+    tex_mask: u32,
+    smp_mask: u32,
+    tmu_tex_mask: u32,
+    tmu_smp_mask: u32,
+    tmu_tex_smp: [u32; 16],
 }
 
-// SAFETY: Value-only export matching mfcs_render.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_can_join(
+#[repr(C)]
+struct PipelinePrefix {
+    name: [c_char; 160],
     fixed: bool,
-    vertex_read_only: bool,
-    fragment_read_only: bool,
-    vertex: u32,
-    fragment: u32,
-) -> bool {
-    render::draw::can_join(
-        fixed,
-        vertex_read_only,
-        fragment_read_only,
-        vertex,
-        fragment,
-    )
+    vertex_only: bool,
+    vs: NativeStage,
+    fs: NativeStage,
+}
+
+const _: () = {
+    assert!(size_of::<NativeStage>() == 840 && align_of::<NativeStage>() == 8);
+    assert!(offset_of!(NativeStage, read_only) == 0 && offset_of!(NativeStage, template) == 8);
+    assert!(offset_of!(NativeStage, packed) == 16 && offset_of!(NativeStage, options) == 48);
+    assert!(offset_of!(NativeStage, info) == 56 && offset_of!(NativeStage, tex_mask) == 760);
+    assert!(
+        offset_of!(NativeStage, smp_mask) == 764 && offset_of!(NativeStage, tmu_tex_mask) == 768
+    );
+    assert!(
+        offset_of!(NativeStage, tmu_smp_mask) == 772 && offset_of!(NativeStage, tmu_tex_smp) == 776
+    );
+    assert!(size_of::<PipelinePrefix>() == 1848 && align_of::<PipelinePrefix>() == 8);
+    assert!(offset_of!(PipelinePrefix, name) == 0 && offset_of!(PipelinePrefix, fixed) == 160);
+    assert!(offset_of!(PipelinePrefix, vertex_only) == 161);
+    assert!(offset_of!(PipelinePrefix, vs) == 168 && offset_of!(PipelinePrefix, fs) == 1008);
+};
+
+impl PipelinePrefix {
+    /// # Safety
+    /// Keep the pipeline alive. Until translation finishes the two flags
+    /// may only be accessed atomically and grant no access to other fields.
+    unsafe fn read_only(pipeline: *const Self) -> (bool, bool) {
+        // SAFETY: These zero-initialized flags are published independently
+        // with relaxed stores. Read them in vertex then fragment order.
+        unsafe {
+            (
+                (*pipeline).vs.read_only.load(Ordering::Relaxed),
+                (*pipeline).fs.read_only.load(Ordering::Relaxed),
+            )
+        }
+    }
+}
+
+/// # Safety
+/// Retain the pipeline for the duration of this query, including while a
+/// worker still owns its unpublished translation.
+// SAFETY: Sole implementation of the Metal pipeline query in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_pipeline_writes_memory(pipeline: *const PipelinePrefix) -> c_int {
+    // SAFETY: Only the two independently published flags are sampled.
+    let (vertex, fragment) = unsafe { PipelinePrefix::read_only(pipeline) };
+    render::draw::writes_memory(vertex, fragment).into()
 }
 
 use crate::render::templates;

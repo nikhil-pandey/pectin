@@ -141,7 +141,7 @@ extern "C" fn run() -> c_int {
         globals,
     };
     bounds::mip::separated_triangles(&device);
-    bounds::mip::joining();
+    crate::render_ffi::check_joining();
     formats::packed();
     fixture.dependencies();
     fixture.readers();

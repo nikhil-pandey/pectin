@@ -1230,6 +1230,28 @@ struct mfrp_pipeline {
    struct mfrp_pipeline *share_next;
 };
 
+/* The compiler borrows only this prefix during pipeline admission. */
+_Static_assert(sizeof(struct rp_stage) == 840 && _Alignof(struct rp_stage) == 8 &&
+               offsetof(struct rp_stage, read_only) == 0 && sizeof(((struct rp_stage *)0)->read_only) == 1 &&
+               offsetof(struct rp_stage, tmpl) == 8 && offsetof(struct rp_stage, packed) == 16 &&
+               offsetof(struct rp_stage, options) == 48 && offsetof(struct rp_stage, info) == 56 &&
+               offsetof(struct rp_stage, tex_mask) == 760 && offsetof(struct rp_stage, smp_mask) == 764 &&
+               offsetof(struct rp_stage, tmu_tex_mask) == 768 && offsetof(struct rp_stage, tmu_smp_mask) == 772 &&
+               offsetof(struct rp_stage, tmu_tex_smp) == 776, "Rust render stage");
+_Static_assert(_Alignof(struct mfrp_pipeline) == 8 && offsetof(struct mfrp_pipeline, name) == 0 &&
+               offsetof(struct mfrp_pipeline, qc_fixed_position) == 160 &&
+               offsetof(struct mfrp_pipeline, vertex_only) == 161 && offsetof(struct mfrp_pipeline, vs) == 168 &&
+               offsetof(struct mfrp_pipeline, fs) == 1008 && offsetof(struct mfrp_pipeline, cacheable) == 1848,
+               "Rust render pipeline prefix");
+
+#ifdef PECTIN_MIP_CACHE_TEST
+/* The fixture initializes the real pthread mutex without copying any
+ * platform-specific pthread layout into its Rust allocation. */
+const size_t pectin_mip_pipeline_layout[3] = {
+   sizeof(struct mfrp_pipeline), offsetof(struct mfrp_pipeline, lock), offsetof(struct mfrp_pipeline, xlate),
+};
+#endif
+
 /* Applications and WindowServer keep many specialized PSOs. Retain their
  * immutable translation in Mesa's compact form between variant builds.
  * Pack before publishing RP_X_DONE. Each compiler gets a private reader. */
@@ -2099,21 +2121,6 @@ rp_shader_io(const struct mfrp_pipeline *p)
    };
 }
 
-int
-mfrp_can_join(struct mfrp_pipeline *p)
-{
-   pthread_mutex_lock(&p->lock);
-   /* Translation writes stage fields outside the lock until publication. */
-   bool ok = false;
-   if (p->xlate == RP_X_DONE) {
-      const bool vertex = __atomic_load_n(&p->vs.read_only, __ATOMIC_RELAXED);
-      const bool fragment = __atomic_load_n(&p->fs.read_only, __ATOMIC_RELAXED);
-      ok = pectin_render_can_join(p->qc_fixed_position, vertex, fragment, p->vs.tex_mask, p->fs.tex_mask);
-   }
-   pthread_mutex_unlock(&p->lock);
-   return ok;
-}
-
 static struct pectin_key_stage
 rp_key_stage(const struct rp_stage *stage, const struct mfrp_stage_bindings *bindings)
 {
@@ -2925,14 +2932,6 @@ pectin_depth_state(const struct mfrp_pass *ps, struct mf_bo **scratch, const uin
 }
 #endif
 
-int
-mfrp_pipeline_writes_memory(const struct mfrp_pipeline *p)
-{
-   const bool vertex = __atomic_load_n(&p->vs.read_only, __ATOMIC_RELAXED);
-   const bool fragment = __atomic_load_n(&p->fs.read_only, __ATOMIC_RELAXED);
-   return pectin_render_writes_memory(vertex, fragment);
-}
-
 static uint32_t g_last_vb_stride;
 #ifdef PECTIN_COMPILER_COMPARISON
 uint32_t
@@ -3358,33 +3357,5 @@ pectin_depth_unpack(const uint8_t *bytes, bool store)
    V3D71_LOAD_TILE_BUFFER_GENERAL_unpack(bytes, &op);
    return (struct pectin_depth_transfer){op.buffer_to_load, op.input_image_format, op.address,
                                          op.memory_format, op.height_in_ub_or_stride, op.decimate_mode};
-}
-#endif
-
-#ifdef PECTIN_MIP_CACHE_TEST
-/* Lend the compiler's private storage to the single-threaded offline fixture. */
-struct pectin_mip_pipeline {
-   struct mfrp_pipeline *pipeline;
-   bool *fixed, *vertex_read, *fragment_read;
-   uint32_t *vertex_mask, *fragment_mask;
-   int *translation;
-};
-_Static_assert(sizeof(struct pectin_mip_pipeline) == 56, "mip pipeline fields");
-
-struct pectin_mip_pipeline
-pectin_mip_pipeline(void)
-{
-   struct mfrp_pipeline *p = calloc(1, sizeof(*p));
-   if (!p) return (struct pectin_mip_pipeline){0};
-   pthread_mutex_init(&p->lock, NULL);
-   return (struct pectin_mip_pipeline){p, &p->qc_fixed_position, &p->vs.read_only, &p->fs.read_only,
-                                       &p->vs.tex_mask, &p->fs.tex_mask, &p->xlate};
-}
-
-void
-pectin_mip_release_pipeline(struct mfrp_pipeline *p)
-{
-   pthread_mutex_destroy(&p->lock);
-   free(p);
 }
 #endif

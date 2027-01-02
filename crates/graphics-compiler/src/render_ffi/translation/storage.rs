@@ -11,7 +11,7 @@ use pectin_graphics_v3d::compiler::AirCache;
 // Only Mesa accesses these fields. A temporary blob needs the same size
 // and alignment as the two embedded blobs in the private pipeline.
 #[repr(C, align(8))]
-struct Blob([MaybeUninit<u8>; 32]);
+pub(in crate::render_ffi) struct Blob([MaybeUninit<u8>; 32]);
 
 #[repr(C)]
 struct View {

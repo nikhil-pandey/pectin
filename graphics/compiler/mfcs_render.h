@@ -86,9 +86,6 @@ _Static_assert(RP_V_QUEUED == 0 && RP_V_COMPILING == 1 && RP_V_DONE == 2 && RP_V
 
 /* Hold the queue lock while counting pending jobs. */
 uint32_t pectin_compile_pending(const struct pectin_compile_queue *);
-bool pectin_render_writes_memory(bool vertex_read_only, bool fragment_read_only);
-bool pectin_render_can_join(bool fixed, bool vertex_read_only, bool fragment_read_only,
-                            uint32_t vertex, uint32_t fragment);
 
 struct rp_key;
 struct pectin_lifetime_ops;
