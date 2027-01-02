@@ -5,6 +5,14 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [UART, HDMI and Mesa passes](rust-migration.md#uart-hdmi-and-mesa-passes).**
+At `7b7c7614` the 26 archive pairs share 523 names. The three kernel additions remain the Darwin
+logger and the two HDMI audio interrupt entries. Both modes built 36 native sources, selecting 481
+project functions, no data and two registration wrappers with 1,081 branch sites. Eight of 68 literal
+callback roots can reach the logger alone. Rust UART methods are installed in IOSerialFamily slots.
+Boot I/O and logging no longer cross the native controller table. The hosted SDIO fixture no
+longer links the Bluetooth kernel imports. Dynamic callback execution remains deferred.
+
 **January 2, 2027 · [RTC, NVRAM and HDMI](rust-migration.md#rtc-nvram-hdmi-and-graphics-storage).**
 At `3877f66b` both synthetic builds compiled 36 native sources. The 26 archive pairs share 522 names.
 The kernel adds `pectin_darwin_iolog_tramp`, `pectin_audio_acknowledge` and `pectin_audio_set_wrap_callback`.
@@ -671,13 +679,13 @@ Wi-Fi link requires the 26B131 inputs.
 - [Display](../crates/driver-display/src/modes/reconnect.rs) replaces `pectin_display_needs_scanout` with
   timing search, EDID comparison, scanout planning and mode table publication. KMS calls happen between
   Rust calls. The three scanout assertions now also compile in Rust.
-- [Bluetooth](../crates/driver-bluetooth/src/ffi/boot.rs) supplies the page range to the native mapper.
+- [Bluetooth](../crates/driver-bluetooth/src/ffi/boot.rs) uses the IOKit Rust mapper with XNU's `ml_io_map`.
   Both the page calculation and firmware checksum use direct Rust dependencies.
 - [Metal](../crates/graphics-metal/src/recording_ffi/resources.rs) adds three buffer operations.
   `pectin_metal_bind_texture` replaces `pectin_metal_bind_mips`. The 12 native objects directly import
   202 of the 233 renderer and device names on both Darwin architectures in both diagnostic modes.
   The new buffer callback retains the object synchronously. The same 23 selector names match methods
-  on Pectin classes. The 30 possible thread creation paths are unchanged. The [fragment pass](../crates/graphics-compiler/native/fragment_pass.h)
+  on Pectin classes. The 30 possible thread creation paths are unchanged. The [fragment pass](https://github.com/nikhil-pandey/pectin/blob/8d64de05b2184b63e153554768d0a9f736dae17c/crates/graphics-compiler/native/fragment_pass.h)
   shares its Mesa traversal without adding callbacks to the 72-byte table.
 
 Each feature scan covered 120 units across 56 packages. Neither found a direct call to a Rust export

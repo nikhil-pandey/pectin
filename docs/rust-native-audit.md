@@ -30,6 +30,16 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Render templates and compute passes
+
+Through `6f63e730` direct Rust calls handle pipeline creation, cancellation, release, visibility counters,
+render bounds and deferred flush traversal. The [template owner](../crates/graphics-compiler/src/render_ffi/translation/storage.rs)
+uses the [V3D serializer](../crates/graphics-v3d/src/shader/serialization.rs). A failed serialization
+retains the shader and its compiler options. Fragment remaps and [compute control flow](../crates/graphics-compiler/src/coarsen_ffi/passes.rs)
+use Rust builders. This removes `fragment_pass.h`, `compute_pass.h` and the native template storage table.
+Mesa-generated operations, NIR pass dispatch and SDK layout checks remain in the native compiler.
+Both Darwin architectures linked the affected workloads. Runtime graph comparisons remain deferred.
+
 ## Mesa fixtures and shadow storage
 
 [Shader fixtures](../crates/graphics-compiler/src/sampling_nir/fixture.rs) now own creation, cloning,
@@ -639,7 +649,7 @@ previous 32-bit end. The stride setter interprets the platform sentinel before c
 
 At `2c44b19a`, [fragment installation](../crates/graphics-compiler/src/render_ffi/variants/fragment.rs)
 started calling [the binding function](../crates/graphics-compiler/src/pass/bindings.rs) for each
-constant buffer index. The [Mesa cursor](../crates/graphics-compiler/native/fragment_pass.h) also
+constant buffer index. The [Mesa cursor](https://github.com/nikhil-pandey/pectin/blob/8d64de05b2184b63e153554768d0a9f736dae17c/crates/graphics-compiler/native/fragment_pass.h) also
 serves field discovery. Only discovery requires a constant byte offset. Installation advances Mesa
 metadata for every function even if no index changed. Keep the parameter block at slot 31.
 

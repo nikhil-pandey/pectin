@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `7b7c7614` all 58 roots, 463 exclusions and 22 fixed inputs resolve. The
+[UART model](../crates/driver-bluetooth/src/tests/worker.rs) is excluded. Its production worker,
+shared timer, HVS plane selection and HDMI completion logic remain runtime inputs.
+
 At `99165f7d` the 58 roots, 462 exclusions and 22 fixed inputs resolve. The RTC, NVRAM, HDMI and shared
 IOKit additions are production sources. The changed fixture modules already have test exclusions.
 

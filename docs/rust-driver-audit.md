@@ -46,6 +46,22 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## UART and HDMI
+
+At `fc0a0f46` both ARM64 builds checked the 1,048-byte service layout. The
+[worker](../crates/driver-bluetooth/src/worker.rs) ends its queue borrows before sleeping or publishing.
+The [UART workload](../crates/driver-bluetooth/src/tests/worker.rs) retains packet splits in both IRQ
+and polling modes, half-sent commands, full rings, truncated packets and BlueTool. At `2a103aa8` the
+[boot transport](../crates/driver-bluetooth/src/ffi/boot.rs) releases the property before mapping, powers
+the controller on each attempt and shares the [timer](../crates/kernel-iokit/src/timer.rs) with the fan.
+The native thread still coordinates board identity, interrupt setup and publication at that revision.
+
+The [audio slot workload](../crates/driver-audio/src/link/tests/packet.rs) at `852edf0a` covers the
+three guard failures, 56 packets per channel pair and 1,680 interruptions. It uses the production page
+mapper and lock guard. Through `7b7c7614` Rust emits the PHY and pixel sequences, completes and shuts down
+the link and publishes HVS descriptors after the device barrier. The native driver performs the sink
+write before releasing demand. Both modes linked. Service, timing and interrupt behavior await Pi checks.
+
 ## XNU controller registration and HDMI callbacks
 
 The [shared service constructor](../crates/kernel-iokit/src/service.rs) preserves XNU module lock order,
@@ -636,7 +652,7 @@ The table already counts these functions.
 ### Display and HDMI audio
 
 - **Transmitter sequence.** At `891d052d`, [Rust](../crates/driver-display/src/link/phy.rs) took over
-  [PHY startup and shutdown](../drivers/display/phy_sequence.hpp). Both HDMI connectors use the same
+  [PHY startup and shutdown](https://github.com/nikhil-pandey/pectin/blob/8d64de05b2184b63e153554768d0a9f736dae17c/drivers/display/phy_sequence.hpp). Both HDMI connectors use the same
   calibrated lane and PLL tables. The [KMS owner](../drivers/display/hdmi_kms_bcm2712.cpp) holds the lock
   and supplies register and timing callbacks. Check the gate order, pulse, failed mapping and reconnect
   on the reference board. The retained C++ validation still checks the original register sequence.
@@ -711,8 +727,8 @@ The table already counts these functions.
   [The driver](../drivers/display/display_bcm2712.cpp) still owns register access, barriers, plane publication,
   locks, waits, surface retention and interrupts. Check missed flips, cursor movement and hot-plug on two
   displays in the final Pi pass.
-- **Register sequences.** The plans in [`Setup::apply_checked`](../drivers/display/descriptor_setup.hpp),
-  [`preflight` and `execute`](../drivers/display/ordered_ops.hpp), [`valid` and `run`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/static_program.hpp)
+- **Register sequences.** The plans in [`Setup::apply_checked`](https://github.com/nikhil-pandey/pectin/blob/8d64de05b2184b63e153554768d0a9f736dae17c/drivers/display/descriptor_setup.hpp),
+  [`preflight` and `execute`](https://github.com/nikhil-pandey/pectin/blob/8d64de05b2184b63e153554768d0a9f736dae17c/drivers/display/ordered_ops.hpp), [`valid` and `run`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/static_program.hpp)
   and [`start_output` and `stop_output`](../drivers/display/output_engine.hpp) depend on compile-time tables,
   device lifetime and ordered callbacks. First compare validation, first-failure results and the exact write
   trace with the [KMS workload](../tests/drivers/hdmi_kms_notify_test.cpp). Keep register access, waits, fences
@@ -725,7 +741,7 @@ The table already counts these functions.
   [IOAudioFamily adapter](../drivers/audio/hdmi_audio_iokit.cpp) began checking stream identity before passing
   format and rate decisions, speaker counts and buffer bounds to Rust. Keep the device clock, register waits,
   DMA ownership and engine callbacks native. Run the
-  [formats](../crates/driver-audio/src/format/tests.rs) and [packet slot](../tests/drivers/hdmi_audio_slot_test.cpp)
+  [formats](../crates/driver-audio/src/format/tests.rs) and [packet slot](../crates/driver-audio/src/link/tests/packet.rs)
   workloads, then check live rate changes and teardown. The formats fixture exercises speaker layouts through
   the production [rate parser](../crates/driver-audio/src/sink.rs) after retiring `pectin_audio_has_speakers`.
 
@@ -893,7 +909,7 @@ The table already counts these functions.
   and [H4 replies](../crates/driver-bluetooth/src/h4.rs) directly. The [driver](../drivers/bluetooth/bluetooth_cyw43455.cpp)
   supplies register access, clock and sleep operations, board address lookup, power and logging. Review
   [command deadlines](issues/open/125-bluetooth-deadline.md) and [port logs](issues/open/127-bluetooth-session-log.md). The
-  [port mock](../tests/drivers/bluetooth_port_test.cpp) now reaches the [Rust worker](../crates/driver-bluetooth/src/port.rs)
+  [port model](../crates/driver-bluetooth/src/tests/worker.rs) now reaches the [Rust worker](../crates/driver-bluetooth/src/port.rs)
   through the locked port. At `1fdde29` only occupied ring slots are read. The worker reserves 260 bytes
   for a reply and keeps partially sent commands across flushes. At `a99b21e` [Rust](../crates/driver-bluetooth/src/session.rs)
   also selects port status, line events and wake actions. The 28-byte session excludes both the native
