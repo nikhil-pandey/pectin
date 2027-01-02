@@ -16,7 +16,7 @@ use crate::format::{self, AudioFormat, Available, SampleRate, StreamFormat, Stre
 
 use crate::sink::LpcmRates;
 use crate::stream::{self, Mode, Plan, Route};
-use crate::transport::{self, Dma, Progress, Ring, WatchdogSample};
+use crate::transport::{self, Dma, Ring};
 use crate::volume;
 
 type Loan = crate::loan::Loan<9>;
@@ -51,16 +51,6 @@ const _: () = {
     assert!(offset_of!(Plan, iec_rate) == 76 && offset_of!(Plan, word_length) == 77);
     assert!(size_of::<Route>() == 8 && align_of::<Route>() == 4);
     assert!(offset_of!(Route, dreq) == 0 && offset_of!(Route, config) == 4);
-    assert!(size_of::<Progress>() == 16 && align_of::<Progress>() == 8);
-    assert!(offset_of!(Progress, advanced) == 0 && offset_of!(Progress, wrapped) == 1);
-    assert!(offset_of!(Progress, present) == 2 && offset_of!(Progress, frame) == 4);
-    assert!(offset_of!(Progress, elapsed_ns) == 8);
-    assert!(size_of::<WatchdogSample>() == 32 && align_of::<WatchdogSample>() == 8);
-    assert!(offset_of!(WatchdogSample, now) == 0 && offset_of!(WatchdogSample, last_progress) == 8);
-    assert!(
-        offset_of!(WatchdogSample, stall_interval) == 16
-            && offset_of!(WatchdogSample, present) == 24
-    );
     assert!(size_of::<Loan>() == 80 && align_of::<Loan>() == 4);
     assert!(offset_of!(Loan, original_enabled) == 1 && offset_of!(Loan, expected_enabled) == 2);
     assert!(offset_of!(Loan, token) == 4);
@@ -131,15 +121,10 @@ pub unsafe extern "C" fn pectin_audio_change(
     format::change(sink, stream, format, rate, timer_armed)
 }
 
-/// # Safety
-/// A non-null sample must be aligned, initialized and immutable for the call.
-// SAFETY: start_engine passes null and timer_tick lends its own stack record.
+// SAFETY: The native engine supplies DMA interrupt availability by value.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_watchdog_ms(
-    irq: bool,
-    sample: Option<&WatchdogSample>,
-) -> u32 {
-    transport::watchdog_ms(irq, sample)
+pub extern "C" fn pectin_audio_watchdog_ms(irq: bool) -> u32 {
+    transport::watchdog_ms(irq)
 }
 
 /// # Safety

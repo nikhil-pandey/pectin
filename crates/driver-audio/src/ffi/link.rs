@@ -8,10 +8,10 @@ use crate::link::session::{self, Action, Report, Request, Session};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::link::{dma, notifications};
 use crate::sink::LpcmRates;
-use crate::transport::Progress;
-use core::ffi::c_char;
+use crate::transport::{Deadline, Watchdog};
+use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 #[cfg(target_os = "none")]
 use pectin_kernel_iokit::Mapping;
 #[cfg(not(target_os = "none"))]
@@ -34,7 +34,25 @@ struct LinkIo {
     barrier: extern "C" fn(),
 }
 
+#[repr(C)]
+struct TimerTick {
+    now: u64,
+    hz: *const u32,
+    engine: *mut c_void,
+    timestamp: unsafe extern "C" fn(*mut c_void, u64, u64),
+}
+
 const _: () = {
+    assert!(size_of::<AtomicU64>() == 8 && align_of::<AtomicU64>() == 8);
+    assert!(size_of::<Watchdog>() == 32 && align_of::<Watchdog>() == 8);
+    assert!(offset_of!(Watchdog, running) == 0 && offset_of!(Watchdog, frame) == 4);
+    assert!(offset_of!(Watchdog, polled) == 8 && offset_of!(Watchdog, last_progress) == 16);
+    assert!(offset_of!(Watchdog, stall_interval) == 24);
+    assert!(size_of::<TimerTick>() == 32 && align_of::<TimerTick>() == 8);
+    assert!(offset_of!(TimerTick, now) == 0 && offset_of!(TimerTick, hz) == 8);
+    assert!(offset_of!(TimerTick, engine) == 16 && offset_of!(TimerTick, timestamp) == 24);
+    assert!(size_of::<Deadline>() == 8 && align_of::<Deadline>() == 4);
+    assert!(offset_of!(Deadline, interval_ms) == 0 && offset_of!(Deadline, present) == 4);
     assert!(size_of::<dma::Window>() == 16 && align_of::<dma::Window>() == 8);
     assert!(offset_of!(dma::Window, address) == 0 && offset_of!(dma::Window, size) == 8);
     assert!(offset_of!(dma::Window, channel) == 12);
@@ -239,24 +257,38 @@ unsafe extern "C" fn pectin_audio_reconnect(
 
 /// # Safety
 /// Retain the HDMI, PHY, rate manager and DMA mappings and the pinned ring
-/// base. Supply initialized stream, cursor and rate records on the work loop.
+/// base. Supply initialized stream, cursor, IRQ and rate records on the work
+/// loop. Use matching aligned atomic accesses for the shared watchdog fields.
+/// The synchronous timestamp callback borrows a live IOAudioEngine.
 // SAFETY: timer_tick polls a running stream before publishing the next frame.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_audio_poll(
     io: &LinkIo,
     running: *const Running,
     base: &u64,
-    previous: *const u32,
-    hz: *const u32,
-) -> Progress {
-    dma::poll(
+    watchdog: &Watchdog,
+    tick: &TimerTick,
+    irq: *const bool,
+) -> Deadline {
+    let progress = dma::poll(
         io,
         &super::RING,
         // SAFETY: The driver retains the stream snapshot after the presence probe.
         || unsafe { running.read() },
         base,
-        // SAFETY: Sample work-loop state after the guarded register reads.
-        || unsafe { (previous.read(), hz.read()) },
+        || {
+            let previous = watchdog.polled.load(Ordering::Relaxed);
+            // SAFETY: The engine retains its rate for this timer tick.
+            (previous, unsafe { tick.hz.read() })
+        },
+    );
+    watchdog.update(
+        tick.now,
+        progress,
+        // SAFETY: Interrupt setup finishes before the timer starts.
+        || unsafe { irq.read() },
+        // SAFETY: The engine and the timestamp callback come from timer_tick.
+        |elapsed| unsafe { (tick.timestamp)(tick.engine, tick.now, elapsed) },
     )
 }
 
@@ -326,11 +358,19 @@ unsafe extern "C" fn pectin_audio_acknowledge(io: &LinkIo) -> bool {
 }
 
 /// # Safety
-/// Keep the active channel mapped and supply its pinned physical base.
-// SAFETY: The timer reads DMA10 synchronously and treats UINT32_MAX as failure.
+/// Supply shared atomic watchdog state. While running, retain the active
+/// channel mapping and pinned physical base.
+// SAFETY: IOAudioFamily may request the published frame even while stopped.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_dma_frame(io: &LinkIo, base: u64) -> u32 {
-    dma::frame(io, &super::RING, base).unwrap_or(u32::MAX)
+unsafe extern "C" fn pectin_audio_dma_frame(
+    io: &LinkIo,
+    base: *const u64,
+    watchdog: &Watchdog,
+) -> u32 {
+    watchdog.current_frame(|| {
+        // SAFETY: The running acquire precedes the pinned address read.
+        dma::frame(io, &super::RING, unsafe { base.read() })
+    })
 }
 
 /// # Safety

@@ -7,11 +7,14 @@ before lending a format record. Rust ignores the driver tag on input and sets it
 A supported request for the current format succeeds while playing. A different supported format requires
 the engine to pause first.
 
-The [watchdog](src/transport.rs) arms for 100 ms with DMA interrupts or 4 ms when polling. On a polled
-ring wrap it computes the elapsed time from the new frame, including a wrap to frame zero. The native
-timer converts nanoseconds to absolute time, publishes progress and samples the last progress timestamp
-again. An interrupt can have published a newer time. A link change stops the stream immediately, and an
-unchanged position times out after 64 ms.
+The [watchdog](src/transport.rs) follows `drivers/audio/hdmi_audio_iokit.cpp` at `789c6344`.
+It arms for 100 ms with DMA interrupts or 4 ms when polling. After advancing the progress
+timestamp, Rust reports a polled ring wrap to IOAudioFamily through the native time conversion
+callback, including a wrap to frame zero. It then publishes both frame words and reloads the
+progress timestamp with relaxed ordering. An interrupt can have published a newer time. A link
+change stops the stream immediately, and an unchanged position times out after 64 ms. A frame
+query acquires the engine's running flag before reading the pinned DMA cursor. Stopped engines
+and invalid cursor samples use the last published frame.
 
 The [link reader](src/link.rs) guards each register read and confirms the sink generation before publishing
 a snapshot. As in `drivers/audio/hdmi_audio_bcm2712.cpp` at `fac3ac6c`, each check acquires the same
@@ -50,9 +53,8 @@ check the native lock and register trace.
 The [timer probe](src/link/dma.rs) follows `drivers/audio/hdmi_audio_iokit.cpp` at `5e5ade2b`.
 It checks presence against the current sink generation and checks the clock against the stream's
 saved generation. Both must succeed before reading the DMA cursor. A failed cursor read leaves
-the last frame unchanged while the link remains present. Rust returns the frame, wrap duration and
-presence in the original 16-byte progress record. The native work loop retains timestamp publication,
-the relaxed progress sample shared with the IRQ and watchdog rearming.
+the last frame unchanged while the link remains present. The native work loop receives the
+rearm delay and link status, then rearms the timer or stops the engine through IOAudioFamily.
 
 The [DMA10 window](src/link/dma.rs) replaces `drivers/audio/{dma_window,hdmi_dma_route}.hpp`
 at `ebfacc23`. Compile-time checks bound the channel slot within the controller and verify the

@@ -5,7 +5,7 @@
 //! and Linux (https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/gpu/drm/vc4/vc4_hdmi.c).
 #![forbid(unsafe_code)]
 
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 const BLOCK_FRAMES: u32 = 192;
 pub const RING_FRAMES: u32 = 64 * BLOCK_FRAMES;
@@ -207,7 +207,6 @@ fn dma_frame(source: u32, info: u32, base: u64, channels: u8) -> Option<u32> {
     Some(((offset / stride) as u32).min(RING_FRAMES - 1))
 }
 
-#[repr(C)]
 pub struct Progress {
     pub advanced: bool,
     pub wrapped: bool,
@@ -236,24 +235,64 @@ pub fn progress(present: bool, previous: u32, position: Option<u32>, hz: u32) ->
     }
 }
 
+// Work-loop and IRQ state from drivers/audio/hdmi_audio_iokit.cpp at
+// 789c6344. The engine publishes startup and shutdown through running.
 #[repr(C)]
-pub struct WatchdogSample {
-    pub now: u64,
-    pub last_progress: u64,
-    pub stall_interval: u64,
+pub struct Watchdog {
+    pub running: AtomicU32,
+    pub frame: AtomicU32,
+    pub polled: AtomicU32,
+    pub last_progress: AtomicU64,
+    pub stall_interval: AtomicU64,
+}
+
+#[repr(C)]
+pub struct Deadline {
+    pub interval_ms: u32,
     pub present: bool,
 }
 
-/// Arm without a sample on startup. A later zero delay stops the stream.
-pub fn watchdog_ms(irq: bool, sample: Option<&WatchdogSample>) -> u32 {
-    if let Some(sample) = sample {
-        // A wrap interrupt can publish a newer time after the timer sampled now.
-        if !sample.present
-            || (sample.now > sample.last_progress
-                && sample.now - sample.last_progress >= sample.stall_interval)
+pub fn watchdog_ms(irq: bool) -> u32 {
+    if irq { 100 } else { 4 }
+}
+
+impl Watchdog {
+    pub fn current_frame(&self, position: impl FnOnce() -> Option<u32>) -> u32 {
+        if self.running.load(Ordering::Acquire) != 0
+            && let Some(frame) = position()
         {
-            return 0;
+            return frame;
+        }
+        self.frame.load(Ordering::Relaxed)
+    }
+
+    pub fn update(
+        &self,
+        now: u64,
+        progress: Progress,
+        irq: impl Fn() -> bool,
+        timestamp: impl FnOnce(u64),
+    ) -> Deadline {
+        if progress.advanced {
+            self.last_progress.store(now, Ordering::Relaxed);
+            if !irq() && progress.wrapped {
+                timestamp(progress.elapsed_ns);
+            }
+            self.polled.store(progress.frame, Ordering::Relaxed);
+            self.frame.store(progress.frame, Ordering::Relaxed);
+        }
+        // A wrap interrupt can publish a newer time after the timer sampled now.
+        let last = self.last_progress.load(Ordering::Relaxed);
+        let interval = self.stall_interval.load(Ordering::Relaxed);
+        let delay = watchdog_ms(irq());
+        let stalled = now > last && now - last >= interval;
+        Deadline {
+            interval_ms: if !progress.present || stalled {
+                0
+            } else {
+                delay
+            },
+            present: progress.present,
         }
     }
-    if irq { 100 } else { 4 }
 }

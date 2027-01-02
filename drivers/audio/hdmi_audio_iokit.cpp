@@ -36,20 +36,13 @@ struct AvailableFormat {
     SampleRate rate;
 };
 enum class FormatChange : uint8_t { Unsupported, Unchanged, Busy, Apply };
-struct WatchdogSample {
-    uint64_t now, last_progress, stall_interval;
-    bool present;
-};
-static_assert(sizeof(WatchdogSample) == 32 && alignof(WatchdogSample) == 8);
-static_assert(offsetof(WatchdogSample, now) == 0 && offsetof(WatchdogSample, last_progress) == 8);
-static_assert(offsetof(WatchdogSample, stall_interval) == 16 && offsetof(WatchdogSample, present) == 24);
 static_assert(sizeof(AvailableFormat) == 32 && alignof(AvailableFormat) == 4);
 static_assert(offsetof(AvailableFormat, format) == 0 && offsetof(AvailableFormat, rate) == 24);
 static_assert(kMaxChannels == 8);
 extern "C" uint32_t pectin_audio_next_format(LpcmRates, uint32_t cursor, AvailableFormat *) noexcept;
 extern "C" FormatChange pectin_audio_change(LpcmRates, StreamFormat *,
                                            const AudioFormat *, const SampleRate *, bool timer_armed) noexcept;
-extern "C" uint32_t pectin_audio_watchdog_ms(bool irq, const WatchdogSample *) noexcept;
+extern "C" uint32_t pectin_audio_watchdog_ms(bool irq) noexcept;
 extern "C" bool pectin_audio_valid_buffer(const AudioFormat *, StreamFormat, uint32_t, uint32_t) noexcept;
 extern "C" uint32_t pectin_audio_speaker_channels(LpcmRates) noexcept;
 
@@ -144,11 +137,9 @@ AudioStream *g_stream;
 IOBufferMemoryDescriptor *g_pcm_desc;
 void *g_pcm;
 uint64_t *g_device_vtable, *g_engine_vtable;
-uint32_t g_running, g_frame;
+Watchdog g_cursor{};
 LpcmRates g_rates;
 StreamFormat g_format;
-uint32_t g_last_polled_frame;
-uint64_t g_last_progress, g_stall_interval;
 IOTimerEventSource *g_watchdog, *g_refresh;
 bool g_timer_armed, g_restart_after_fault;
 // macOS remembers the volume of each output and sets it after startup.
@@ -262,10 +253,11 @@ IOReturn erase(AudioEngine *engine, const void *mix, void *pcm, uint32_t first, 
 }
 
 void stop_failed_stream(AudioEngine *engine, const char *why, bool hdmi_active) noexcept {
-    __atomic_store_n(&g_running, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_cursor.running, 0, __ATOMIC_RELEASE);
     g_restart_after_fault = true;
     log_transport_state(hdmi_active);
-    vlog("[pectin:audio] watchdog: %s, last frame=%u\n", why, g_last_polled_frame);
+    vlog("[pectin:audio] watchdog: %s, last frame=%u\n", why,
+         __atomic_load_n(&g_cursor.polled, __ATOMIC_RELAXED));
     // On the engine's work loop, use IOAudioFamily's stop path. It cancels
     // this timer via performAudioEngineStop, then updates state and notifies HAL.
     const IOReturn ret = kpi_IOAudioEngine_stopAudioEngine(engine);
@@ -274,44 +266,35 @@ void stop_failed_stream(AudioEngine *engine, const char *why, bool hdmi_active) 
 }
 
 void on_dma_wrap(void *ctx, uint64_t ts) noexcept {
-    if (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE) == 0) return;
+    if (__atomic_load_n(&g_cursor.running, __ATOMIC_ACQUIRE) == 0) return;
     auto *engine = static_cast<AudioEngine *>(ctx);
-    __atomic_store_n(&g_last_progress, ts, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_cursor.last_progress, ts, __ATOMIC_RELAXED);
     kpi_IOAudioEngine_takeTimeStamp(engine, true, &ts);
 }
 
+void timestamp_wrap(void *ctx, uint64_t now, uint64_t elapsed_ns) noexcept {
+    uint64_t elapsed = 0;
+    kpi_nanoseconds_to_absolutetime(elapsed_ns, &elapsed);
+    uint64_t timestamp = now >= elapsed ? now - elapsed : now;
+    kpi_IOAudioEngine_takeTimeStamp(static_cast<AudioEngine *>(ctx), true, &timestamp);
+}
+
 void timer_tick(OSObject *target, IOTimerEventSource *timer) noexcept {
-    if (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE) == 0) return;
+    if (__atomic_load_n(&g_cursor.running, __ATOMIC_ACQUIRE) == 0) return;
     auto *engine = reinterpret_cast<AudioEngine *>(target);
-    const uint64_t now = kpi_mach_absolute_time();
-    const auto progress = poll_progress(g_last_polled_frame, g_format.hz);
-    if (progress.advanced) {
-        __atomic_store_n(&g_last_progress, now, __ATOMIC_RELAXED);
-        if (!irq_active() && progress.wrapped) {
-            uint64_t elapsed = 0;
-            kpi_nanoseconds_to_absolutetime(progress.elapsed_ns, &elapsed);
-            uint64_t timestamp = now >= elapsed ? now - elapsed : now;
-            kpi_IOAudioEngine_takeTimeStamp(engine, true, &timestamp);
-        }
-        g_last_polled_frame = progress.frame;
-        __atomic_store_n(&g_frame, progress.frame, __ATOMIC_RELAXED);
-    }
-    const uint64_t last_prog = __atomic_load_n(&g_last_progress, __ATOMIC_RELAXED);
-    const WatchdogSample sample{now, last_prog, g_stall_interval, progress.present};
-    const uint32_t interval_ms = pectin_audio_watchdog_ms(irq_active(), &sample);
-    if (!interval_ms) {
-        stop_failed_stream(engine, progress.present ? "DMA position stalled" : "HDMI link changed", progress.present);
+    const TimerTick tick{kpi_mach_absolute_time(), &g_format.hz, engine, timestamp_wrap};
+    const auto next = poll_watchdog(g_cursor, tick);
+    if (!next.interval_ms) {
+        stop_failed_stream(engine, next.present ? "DMA position stalled" : "HDMI link changed", next.present);
         return;
     }
-    if (kpi_IOTimerEventSource_setTimeoutMS(timer, interval_ms) != kIOReturnSuccess) {
-        stop_failed_stream(engine, "could not rearm watchdog", progress.present);
+    if (kpi_IOTimerEventSource_setTimeoutMS(timer, next.interval_ms) != kIOReturnSuccess) {
+        stop_failed_stream(engine, "could not rearm watchdog", next.present);
     }
 }
 
 uint32_t current_frame(AudioEngine *) noexcept {
-    uint32_t frame;
-    if (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE) != 0 && dma_frame(frame)) return frame;
-    return __atomic_load_n(&g_frame, __ATOMIC_RELAXED);
+    return dma_frame(g_cursor);
 }
 
 bool high_res_intervals(AudioEngine *) noexcept { return false; }
@@ -342,15 +325,15 @@ IOReturn start_engine(AudioEngine *engine) noexcept {
          g_format.hz, g_format.channels, g_format.bits, g_timer_armed ? 1u : 0u);
     if (g_timer_armed) return kIOReturnBusy;
     if (const IOReturn ret = add_timer(engine, timer_tick, g_watchdog); ret != kIOReturnSuccess) return ret;
-    g_last_polled_frame = 0;
-    __atomic_store_n(&g_frame, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_cursor.polled, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_cursor.frame, 0, __ATOMIC_RELAXED);
     mem_zero(g_pcm, kPcmBytes);
     set_wrap_callback(on_dma_wrap, engine);
     if (!start(g_format)) return kPlaybackOffline;
     kpi_IOAudioEngine_takeTimeStamp(engine, false, nullptr);
-    g_last_progress = kpi_mach_absolute_time();
-    kpi_nanoseconds_to_absolutetime(kStallIntervalNs, &g_stall_interval);
-    const uint32_t interval_ms = pectin_audio_watchdog_ms(irq_active(), nullptr);
+    __atomic_store_n(&g_cursor.last_progress, kpi_mach_absolute_time(), __ATOMIC_RELAXED);
+    kpi_nanoseconds_to_absolutetime(kStallIntervalNs, &g_cursor.stall_interval);
+    const uint32_t interval_ms = pectin_audio_watchdog_ms(irq_active());
     const IOReturn ret = kpi_IOTimerEventSource_setTimeoutMS(g_watchdog, interval_ms);
     if (ret != kIOReturnSuccess) {
         vlog("[pectin:audio] start rejected: could not arm DMA watchdog rc=0x%08x\n", ret);
@@ -359,12 +342,12 @@ IOReturn start_engine(AudioEngine *engine) noexcept {
     }
     g_timer_armed = true;
     g_restart_after_fault = false;
-    __atomic_store_n(&g_running, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_cursor.running, 1, __ATOMIC_RELEASE);
     return kIOReturnSuccess;
 }
 
 IOReturn stop_engine(AudioEngine *) noexcept {
-    __atomic_store_n(&g_running, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_cursor.running, 0, __ATOMIC_RELEASE);
     if (g_timer_armed) {
         kpi_IOTimerEventSource_cancelTimeout(g_watchdog);
         g_timer_armed = false;

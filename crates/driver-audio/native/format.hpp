@@ -89,16 +89,34 @@ struct Running {
     uint32_t state, rm, vco, gate_mask;
 };
 
-struct FrameProgress {
-    bool advanced, wrapped, present;
-    uint32_t frame;
-    uint64_t elapsed_ns;
+// The work loop publishes running with release ordering. IRQ and frame
+// callbacks acquire it before sampling the active stream.
+struct Watchdog {
+    uint32_t running, frame, polled;
+    uint64_t last_progress, stall_interval;
 };
 
-static_assert(sizeof(FrameProgress) == 16 && alignof(FrameProgress) == 8);
-static_assert(offsetof(FrameProgress, advanced) == 0 && offsetof(FrameProgress, wrapped) == 1);
-static_assert(offsetof(FrameProgress, present) == 2 && offsetof(FrameProgress, frame) == 4);
-static_assert(offsetof(FrameProgress, elapsed_ns) == 8);
+struct TimerTick {
+    uint64_t now;
+    const uint32_t *hz;
+    void *engine;
+    void (*timestamp)(void *, uint64_t now, uint64_t elapsed_ns) noexcept;
+};
+
+struct Deadline {
+    uint32_t interval_ms;
+    bool present;
+};
+
+static_assert(sizeof(Watchdog) == 32 && alignof(Watchdog) == 8);
+static_assert(offsetof(Watchdog, running) == 0 && offsetof(Watchdog, frame) == 4);
+static_assert(offsetof(Watchdog, polled) == 8 && offsetof(Watchdog, last_progress) == 16);
+static_assert(offsetof(Watchdog, stall_interval) == 24);
+static_assert(sizeof(TimerTick) == 32 && alignof(TimerTick) == 8);
+static_assert(offsetof(TimerTick, now) == 0 && offsetof(TimerTick, hz) == 8);
+static_assert(offsetof(TimerTick, engine) == 16 && offsetof(TimerTick, timestamp) == 24);
+static_assert(sizeof(Deadline) == 8 && alignof(Deadline) == 4);
+static_assert(offsetof(Deadline, interval_ms) == 0 && offsetof(Deadline, present) == 4);
 
 static_assert(sizeof(uint32_t) == 4 && alignof(uint32_t) == 4);
 static_assert(sizeof(LinkIo) == 104 && alignof(LinkIo) == 8);
@@ -177,8 +195,8 @@ void pectin_audio_invalidate(const LinkIo *) noexcept;
 bool pectin_audio_reconnect(const LinkIo *, uint32_t port, const uint8_t *edid, size_t length,
                             const uint8_t *saved, const size_t *saved_length,
                             void (*replace)(LpcmRates, const uint8_t *, size_t) noexcept) noexcept;
-FrameProgress pectin_audio_poll(const LinkIo *, const Running *, const uint64_t *base,
-                                const uint32_t *previous, const uint32_t *hz) noexcept;
+Deadline pectin_audio_poll(const LinkIo *, const Running *, const uint64_t *base,
+                           Watchdog *, const TimerTick *, const bool *irq) noexcept;
 bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates *, LpcmRates *) noexcept;
 void pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state) noexcept;
 DmaWindow pectin_audio_window(uint32_t state) noexcept;
@@ -195,7 +213,7 @@ bool pectin_audio_describe(uint32_t *ring, uint64_t physical, uint64_t fifo, uin
 void pectin_audio_clip(uint32_t *ring, const uint8_t *mix, uint8_t *pcm, uint32_t first, uint32_t count,
                        const AudioFormat *format, uint32_t *applied, uint32_t target) noexcept;
 void pectin_audio_erase(uint32_t *ring, uint32_t first, uint32_t count) noexcept;
-uint32_t pectin_audio_dma_frame(const LinkIo *, uint64_t base) noexcept;
+uint32_t pectin_audio_dma_frame(const LinkIo *, const uint64_t *base, const Watchdog *) noexcept;
 }
 
 } // namespace pectin::hdmi_audio

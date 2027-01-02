@@ -131,10 +131,6 @@ void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept 
         cb(__atomic_load_n(&g_sink_ctx, __ATOMIC_RELAXED));
 }
 
-FrameProgress poll_progress(const uint32_t &previous, const uint32_t &hz) noexcept {
-    return pectin_audio_poll(&link_io, &g_running, &g_buffer.phys, &previous, &hz);
-}
-
 static void (*g_wrap_cb)(void *, uint64_t) noexcept = nullptr;
 static void *g_wrap_ctx = nullptr;
 static bool g_dma_irq_enabled = false;
@@ -261,11 +257,12 @@ bool stop_transport() noexcept {
     return lock && pectin_audio_finish(&link_io, g_running, &g_session, g_dma_config, Action::transport);
 }
 
-bool dma_frame(uint32_t &frame) noexcept {
-    const uint32_t position = pectin_audio_dma_frame(&link_io, g_buffer.phys);
-    if (position == UINT32_MAX) return false;
-    frame = position;
-    return true;
+Deadline poll_watchdog(Watchdog &watchdog, const TimerTick &tick) noexcept {
+    return pectin_audio_poll(&link_io, &g_running, &g_buffer.phys, &watchdog, &tick, &g_dma_irq_enabled);
+}
+
+uint32_t dma_frame(const Watchdog &watchdog) noexcept {
+    return pectin_audio_dma_frame(&link_io, &g_buffer.phys, &watchdog);
 }
 
 void log_transport_state(bool hdmi_active) noexcept {
