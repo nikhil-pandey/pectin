@@ -6,21 +6,21 @@ use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::sync::atomic::AtomicU32;
 
-use crate::ddc;
-use crate::link::apertures::Mapper;
-use crate::link::completion::{self, ModeSetResult, Waits};
+use crate::link::completion::{ModeSetResult, Waits};
 use crate::link::drive::{Engine, Port, Target, Values};
 use crate::link::prepare::Session;
 use crate::link::selection::Setup;
 use crate::link::sink::State;
 use crate::link::{self, AviImage, Channel, Plan, Plane, Raster, Rates};
-use crate::link::{phy, pipeline};
 use crate::modes::Timing;
 use pectin_kernel_io_pages::IoPages;
-use pectin_kernel_iokit::{LifetimeMutex, Operations, ScanoutStorage};
+use pectin_kernel_iokit::{LifetimeMutex, Mapping, Operations, ScanoutStorage};
 use pectin_platform_mailbox_channel::Channel as Mailbox;
 
+mod mmio;
 pub(crate) mod transaction;
+
+use mmio::Phy;
 
 #[repr(C)]
 pub struct Device {
@@ -28,6 +28,13 @@ pub struct Device {
     apertures: &'static Apertures,
     mutex: &'static LifetimeMutex,
     mailbox: extern "C" fn() -> &'static Mailbox,
+    delay_us: extern "C" fn(u32),
+    sleep_ms: extern "C" fn(u32),
+    now_usec: extern "C" fn() -> u64,
+    ddc_bases: [u64; 2],
+    map_ddc: unsafe extern "C" fn(u32, &IoPages, &mut Mapping) -> bool,
+    unconfirmed_hdr: extern "C" fn(u32),
+    report: unsafe extern "C" fn(u32, &Timing, u8, &ModeSetResult, bool, bool),
 }
 
 impl Device {
@@ -46,7 +53,7 @@ impl Device {
     }
 }
 
-// The callback lends the same boot-owned words and register-independent
+// The caller lends the same boot-owned words and register-independent
 // log sink as drivers/audio/hdmi_audio_bcm2712.cpp. Never borrow the entire
 // boot sink, which can be updated independently during reconnection.
 #[repr(C)]
@@ -109,19 +116,17 @@ impl Notification {
 }
 
 #[repr(C)]
-pub struct Window {
-    region: *mut c_void,
+struct Window {
+    region: *mut Mapping,
     base: u64,
     bytes: u32,
 }
 
 #[repr(C)]
-pub struct Apertures {
+struct Apertures {
     shared: [Window; 3],
     ports: [[Window; 7]; 2],
-    valid: unsafe extern "C" fn(*const c_void) -> bool,
-    map: unsafe extern "C" fn(*mut c_void, &IoPages, u32) -> bool,
-    chip_id: unsafe extern "C" fn() -> u32,
+    map_pages: unsafe extern "C" fn(u64, u64) -> usize,
     parse: unsafe extern "C" fn(*const c_char, *mut c_void, i32) -> i32,
 }
 
@@ -135,61 +140,6 @@ impl Session for Apertures {
     }
 }
 
-impl Mapper for Apertures {
-    type Window = Window;
-
-    fn shared(&self) -> &[Window; 3] {
-        &self.shared
-    }
-
-    fn ports(&self) -> &[[Window; 7]; 2] {
-        &self.ports
-    }
-
-    fn valid(&self, window: &Window) -> bool {
-        // SAFETY: The native adapter retains each mapping object for boot.
-        unsafe { (self.valid)(window.region) }
-    }
-
-    fn map(&self, window: &Window) -> bool {
-        let pages = IoPages::covering(window.base, window.bytes as usize, 16383);
-        // SAFETY: The lock protects the empty mapping. Each checked physical
-        // interval belongs to the corresponding native register bank.
-        unsafe { (self.map)(window.region, &pages, window.bytes) }
-    }
-
-    fn chip_id(&self) -> u32 {
-        // SAFETY: The caller just validated HVS before reading register zero.
-        unsafe { (self.chip_id)() }
-    }
-}
-
-#[repr(C)]
-pub struct Phy {
-    phy: *const c_void,
-    rate: *const c_void,
-    hdmi: *const c_void,
-    dvp: *const c_void,
-    valve: *const c_void,
-    csc: *const c_void,
-    video: *const c_void,
-    packet: *const c_void,
-    hvs: *const c_void,
-    controller: *const c_void,
-    valid: unsafe extern "C" fn(*const c_void) -> bool,
-    write: unsafe extern "C" fn(*const c_void, u32, u32),
-    read: unsafe extern "C" fn(*const c_void, u32, &mut u32) -> bool,
-    delay_us: extern "C" fn(u32),
-    sleep_ms: extern "C" fn(u32),
-    unconfirmed_hdr: extern "C" fn(u32),
-    dsb_sy: extern "C" fn(),
-    ddc_base: u64,
-    ddc: *mut c_void,
-    map_ddc: unsafe extern "C" fn(u32, &IoPages, *mut c_void) -> bool,
-    now_usec: extern "C" fn() -> u64,
-    report: unsafe extern "C" fn(u32, &Timing, u8, &ModeSetResult, bool, bool),
-}
-
 const _: () = {
     assert!(link::Rate::Invalid as u32 == 0 && link::Rate::Ordinary as u32 == 1);
     assert!(link::Rate::High as u32 == 2);
@@ -199,26 +149,17 @@ const _: () = {
             && offset_of!(Window, base) == 8
             && offset_of!(Window, bytes) == 16
     );
-    assert!(size_of::<Apertures>() == 440 && align_of::<Apertures>() == 8);
+    assert!(size_of::<Apertures>() == 424 && align_of::<Apertures>() == 8);
     assert!(offset_of!(Apertures, shared) == 0 && offset_of!(Apertures, ports) == 72);
-    assert!(offset_of!(Apertures, valid) == 408 && offset_of!(Apertures, map) == 416);
-    assert!(offset_of!(Apertures, chip_id) == 424 && offset_of!(Apertures, parse) == 432);
-    assert!(size_of::<Device>() == 32 && align_of::<Device>() == 8);
+    assert!(offset_of!(Apertures, map_pages) == 408 && offset_of!(Apertures, parse) == 416);
+    assert!(size_of::<Device>() == 96 && align_of::<Device>() == 8);
     assert!(offset_of!(Device, engine) == 0 && offset_of!(Device, apertures) == 8);
     assert!(offset_of!(Device, mutex) == 16 && offset_of!(Device, mailbox) == 24);
+    assert!(offset_of!(Device, delay_us) == 32 && offset_of!(Device, sleep_ms) == 40);
+    assert!(offset_of!(Device, now_usec) == 48 && offset_of!(Device, ddc_bases) == 56);
+    assert!(offset_of!(Device, map_ddc) == 72 && offset_of!(Device, unconfirmed_hdr) == 80);
+    assert!(offset_of!(Device, report) == 88);
     assert!(offset_of!(Engine, ready) == 18);
-    assert!(size_of::<Phy>() == 176 && align_of::<Phy>() == 8);
-    assert!(offset_of!(Phy, phy) == 0 && offset_of!(Phy, rate) == 8);
-    assert!(offset_of!(Phy, hdmi) == 16 && offset_of!(Phy, dvp) == 24);
-    assert!(offset_of!(Phy, valve) == 32 && offset_of!(Phy, csc) == 40);
-    assert!(offset_of!(Phy, video) == 48 && offset_of!(Phy, packet) == 56);
-    assert!(offset_of!(Phy, hvs) == 64 && offset_of!(Phy, controller) == 72);
-    assert!(offset_of!(Phy, valid) == 80);
-    assert!(offset_of!(Phy, write) == 88 && offset_of!(Phy, read) == 96);
-    assert!(offset_of!(Phy, delay_us) == 104 && offset_of!(Phy, sleep_ms) == 112);
-    assert!(offset_of!(Phy, unconfirmed_hdr) == 120 && offset_of!(Phy, dsb_sy) == 128);
-    assert!(offset_of!(Phy, ddc_base) == 136 && offset_of!(Phy, ddc) == 144);
-    assert!(offset_of!(Phy, map_ddc) == 152 && offset_of!(Phy, now_usec) == 160);
     assert!(size_of::<Setup>() == 1 && align_of::<Setup>() == 1);
     assert!(size_of::<ModeSetResult>() == 52 && align_of::<ModeSetResult>() == 4);
     assert!(offset_of!(ModeSetResult, ok) == 0 && offset_of!(ModeSetResult, hvs_d0) == 1);
@@ -229,7 +170,6 @@ const _: () = {
     );
     assert!(size_of::<Waits>() == 2 && align_of::<Waits>() == 1);
     assert!(offset_of!(Waits, checked) == 0 && offset_of!(Waits, expired) == 1);
-    assert!(offset_of!(Phy, report) == 168);
     assert!(size_of::<Port>() == 8 && align_of::<Port>() == 4);
     assert!(
         offset_of!(Port, rate) == 0
@@ -272,186 +212,6 @@ const _: () = {
     assert!(offset_of!(Rates, second) == 4 && offset_of!(Rates, third) == 8);
 };
 
-impl phy::Bus for Phy {
-    fn write_phy(&self, offset: u32, value: u32) {
-        // SAFETY: The locked transmitter owns the mapped PHY. The fixed
-        // program checks every aligned offset against the aperture at build time.
-        unsafe { (self.write)(self.phy, offset, value) }
-    }
-
-    fn write_rate(&self, offset: u32, value: u32) {
-        // SAFETY: Only startup writes the checked rate-manager word.
-        unsafe { (self.write)(self.rate, offset, value) }
-    }
-
-    fn read_phy(&self, offset: u32) -> Option<u32> {
-        let mut word = 0;
-        // SAFETY: The adapter checks mapping validity before the pulse read
-        // and writes only this local word before returning synchronously.
-        unsafe { (self.read)(self.phy, offset, &mut word) }.then_some(word)
-    }
-
-    fn delay_us(&self, us: u32) {
-        (self.delay_us)(us)
-    }
-
-    fn sleep_ms(&self, ms: u32) {
-        (self.sleep_ms)(ms)
-    }
-}
-
-struct Region<'a, const BYTES: u32> {
-    io: &'a Phy,
-    bank: *const c_void,
-}
-
-impl<const BYTES: u32> pipeline::Region for Region<'_, BYTES> {
-    const BYTES: u32 = BYTES;
-
-    fn valid(&self) -> bool {
-        // SAFETY: The mapping object is borrowed throughout the locked call.
-        unsafe { (self.io.valid)(self.bank) }
-    }
-
-    fn read(&self, offset: u32) -> Option<u32> {
-        if !offset.is_multiple_of(4) || offset >= BYTES {
-            return None;
-        }
-        let mut word = 0;
-        // SAFETY: Each aperture spans BYTES whole, aligned bytes in multiples
-        // of four. The adapter checks validity before reading one register.
-        unsafe { (self.io.read)(self.bank, offset, &mut word) }.then_some(word)
-    }
-
-    fn write(&self, offset: u32, value: u32) {
-        if offset.is_multiple_of(4) && offset < BYTES {
-            // SAFETY: The mode setter owns this live, word-aligned window
-            // exclusively. Stores follow the stage's validity check.
-            unsafe { (self.io.write)(self.bank, offset, value) }
-        }
-    }
-}
-
-// The native adapter copies the controller into private scratch on each
-// successful map. No Rust reference ever borrows the shared EDID cache.
-struct Ddc<'a>(&'a Phy);
-
-impl ddc::Bus for Ddc<'_> {
-    fn read(&self, offset: u32) -> u32 {
-        let mut word = 0;
-        // SAFETY: Only DDC control and status are read here. Both are aligned
-        // words inside the current, live 0x58-byte window.
-        unsafe { (self.0.read)(self.0.ddc, offset, &mut word) };
-        word
-    }
-
-    fn write(&self, offset: u32, value: u32) {
-        // SAFETY: The SCDC write program uses only aligned register offsets
-        // from 0 through 0x50, within the same controller snapshot.
-        unsafe { (self.0.write)(self.0.ddc, offset, value) }
-    }
-
-    fn now(&self) -> u64 {
-        (self.0.now_usec)()
-    }
-
-    fn delay(&self, us: u32) {
-        (self.0.delay_us)(us)
-    }
-}
-
-impl completion::Bus for Phy {
-    fn scdc_write(&self, port: u32, offset: u8, value: u8) -> bool {
-        ddc::scdc(&Ddc(self), self.ddc_base, offset, value, |pages| {
-            // SAFETY: Each attempt borrows the port's private controller
-            // snapshot before the first DDC access under the HDMI lock.
-            unsafe { (self.map_ddc)(port, pages, self.ddc) }
-        })
-    }
-
-    fn hdmi(&self) -> impl pipeline::Region {
-        Region::<0x300> {
-            io: self,
-            bank: self.hdmi,
-        }
-    }
-
-    fn dvp(&self) -> impl pipeline::Region {
-        Region::<0x200> {
-            io: self,
-            bank: self.dvp,
-        }
-    }
-
-    fn valve(&self) -> impl pipeline::Region {
-        Region::<0x100> {
-            io: self,
-            bank: self.valve,
-        }
-    }
-
-    fn csc(&self) -> impl pipeline::Region {
-        Region::<0x80> {
-            io: self,
-            bank: self.csc,
-        }
-    }
-
-    fn video(&self) -> impl pipeline::Region {
-        Region::<0x100> {
-            io: self,
-            bank: self.video,
-        }
-    }
-
-    fn hvs(&self) -> impl pipeline::Region {
-        Region::<0x1a000> {
-            io: self,
-            bank: self.hvs,
-        }
-    }
-
-    fn controller(&self) -> impl pipeline::Region {
-        Region::<0x10> {
-            io: self,
-            bank: self.controller,
-        }
-    }
-
-    fn dsb_sy(&self) {
-        (self.dsb_sy)()
-    }
-
-    fn packet(&self) -> impl pipeline::Region {
-        Region::<0x200> {
-            io: self,
-            bank: self.packet,
-        }
-    }
-
-    fn separate_packet_bank(&self) -> bool {
-        self.hdmi != self.packet
-    }
-
-    fn unconfirmed_hdr(&self, port: u32) {
-        (self.unconfirmed_hdr)(port)
-    }
-
-    fn report(
-        &self,
-        port: u32,
-        timing: &Timing,
-        chip: u8,
-        out: &ModeSetResult,
-        high: bool,
-        acknowledged: bool,
-    ) {
-        // SAFETY: The native logger reads these initialized snapshots
-        // synchronously and retains neither pointer.
-        unsafe { (self.report)(port, timing, chip, out, high, acknowledged) }
-    }
-}
-
 /// # Safety
 /// Supply the boot-owned mode setter and call from an ordinary thread
 /// outside the shared HDMI lock. No callback may reenter modesetting.
@@ -477,15 +237,13 @@ pub unsafe extern "C" fn pectin_display_detached(device: &Device, port: u32) {
 }
 
 /// # Safety
-/// Lend the boot-owned device and the selected port's register interface,
-/// including exclusive DDC scratch, outside the HDMI lock. Supply disjoint
-/// writable storage for the optional admission flag.
+/// Lend the boot-owned device outside the HDMI lock and disjoint writable
+/// storage for the optional admission flag.
 // SAFETY: The display owner keeps the selected mappings live through shutdown.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_display_stop(
     device: &Device,
     port: u32,
-    io: Option<&Phy>,
     began: Option<&mut MaybeUninit<bool>>,
 ) -> bool {
     device.locked(|mut engine| {
@@ -495,17 +253,17 @@ pub unsafe extern "C" fn pectin_display_stop(
         if let Some(began) = began {
             began.write(admitted);
         }
-        let (Some(engine), Some(io)) = (engine, io) else {
+        let (Some(engine), Some(io)) = (engine, Phy::new(device, port)) else {
             return false;
         };
-        admitted && engine.ready.get(port as usize) == Some(&true) && engine.stop(io, port)
+        admitted && engine.ready.get(port as usize) == Some(&true) && engine.stop(&io, port)
     })
 }
 
 /// # Safety
 /// Lend the boot-owned device outside its lock. Each request must lend a
-/// readable timing through validation, a private initialized target, its
-/// own register interface and DDC scratch, and a disjoint writable result.
+/// readable timing through validation, a private initialized target and
+/// a disjoint writable result.
 /// The inactive lists must be disjoint from each other and all live lists.
 /// A single-port notification may reuse the timing. It must supply the
 /// native owners' records for Notification::apply. No callback may unwind,
@@ -515,24 +273,26 @@ pub unsafe extern "C" fn pectin_display_stop(
 pub unsafe extern "C" fn pectin_display_program(
     device: &Device,
     primary: u32,
-    first: &mut transaction::Request<'_, Phy>,
-    second: Option<&mut transaction::Request<'_, Phy>>,
-    notify: Option<unsafe extern "C" fn() -> Notification>,
+    first: &mut transaction::Request<'_>,
+    second: Option<&mut transaction::Request<'_>>,
+    notify: Option<&Notification>,
 ) -> bool {
     device.locked(|engine| {
         let mailbox = (device.mailbox)();
+        let first_io = Phy::new(device, primary);
+        let peer_io = second.as_ref().and_then(|_| Phy::new(device, primary ^ 1));
         transaction::program(
             engine,
             device.apertures,
             mailbox,
             primary,
-            first,
-            second,
+            (first, first_io.as_ref()),
+            second.map(|request| (request, peer_io.as_ref())),
             || {
                 if let Some(notify) = notify {
                     // SAFETY: The callback runs once after timing validation
                     // under the lock. Its records stay live through the change.
-                    unsafe { notify().apply() };
+                    unsafe { notify.apply() };
                 }
             },
         )

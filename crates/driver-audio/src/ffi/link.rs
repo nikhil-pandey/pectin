@@ -160,7 +160,10 @@ impl Registers for LinkIo {
             // SAFETY: DMA10 CS is an aligned word in the pinned device
             // mapping. The channel accesses only the native DMA buffer.
             // An IRQ may acknowledge CS independently of the display lock.
-            unsafe { self.region(bank).write_irq32(offset as usize, value) };
+            unsafe {
+                self.region(bank)
+                    .write_shared_device32(offset as usize, value)
+            };
             return;
         }
         // SAFETY: The display lock gives the stream exclusive access to this

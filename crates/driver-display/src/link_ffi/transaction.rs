@@ -12,24 +12,23 @@ use core::mem::MaybeUninit;
 use pectin_platform_mailbox_channel::Mailbox;
 
 #[repr(C)]
-pub struct Request<'a, B> {
+pub struct Request<'a> {
     timing: *const Timing,
     target: &'a mut Target,
-    io: Option<&'a B>,
     result: &'a mut MaybeUninit<ModeSetResult>,
 }
 
 const _: () = {
-    type Native = Request<'static, super::Phy>;
-    assert!(size_of::<Native>() == 32 && align_of::<Native>() == 8);
+    type Native = Request<'static>;
+    assert!(size_of::<Native>() == 24 && align_of::<Native>() == 8);
     assert!(
         core::mem::offset_of!(Native, timing) == 0 && core::mem::offset_of!(Native, target) == 8
     );
-    assert!(core::mem::offset_of!(Native, io) == 16 && core::mem::offset_of!(Native, result) == 24);
+    assert!(core::mem::offset_of!(Native, result) == 16);
 };
 
 #[cfg(test)]
-impl<'a, B> Request<'a, B> {
+impl<'a> Request<'a> {
     /// # Safety
     /// Keep the caller cell unchanged until the notification releases
     /// the preflight borrow. The callback may then reuse the timing.
@@ -40,17 +39,17 @@ impl<'a, B> Request<'a, B> {
     pub unsafe fn borrowed(
         timing: &'a core::cell::Cell<Timing>,
         target: &'a mut Target,
-        io: &'a B,
         result: &'a mut MaybeUninit<ModeSetResult>,
     ) -> Self {
         Self {
             timing: timing.as_ptr(),
             target,
-            io: Some(io),
             result,
         }
     }
 }
+
+type Candidate<'a, 'b, B> = (&'a mut Request<'b>, Option<&'a B>);
 
 struct Mode<'a, B> {
     timing: *const Timing,
@@ -60,11 +59,11 @@ struct Mode<'a, B> {
 }
 
 impl<'a, B> Mode<'a, B> {
-    fn begin(request: &'a mut Request<'_, B>) -> Self {
+    fn begin((request, io): Candidate<'a, '_, B>) -> Self {
         Self {
             timing: request.timing,
             target: request.target,
-            io: request.io,
+            io,
             result: request.result.write(ModeSetResult::default()),
         }
     }
@@ -99,8 +98,8 @@ pub fn program<B: Bus>(
     session: &impl Session,
     mailbox: &impl Mailbox,
     primary: u32,
-    first: &mut Request<'_, B>,
-    second: Option<&mut Request<'_, B>>,
+    first: Candidate<'_, '_, B>,
+    second: Option<Candidate<'_, '_, B>>,
     notify: impl FnOnce(),
 ) -> bool {
     // Failed lock acquisition must still clear both reports before return.

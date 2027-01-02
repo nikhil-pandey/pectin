@@ -280,16 +280,15 @@ impl Board {
         // SAFETY: The map, boot argument and clock scripts cannot reach
         // the caller cell. Only the post-validation callback reuses it.
         #[allow(unsafe_code, reason = "Model the original caller's timing lifetime")]
-        let mut mode = unsafe {
-            transaction::Request::borrowed(timing, &mut target, &guard, report.storage())
-        };
+        let mut mode =
+            unsafe { transaction::Request::borrowed(timing, &mut target, report.storage()) };
         let mailbox = Simulated::new(|words| guard.respond(words)).expect_immediate_reply();
         let accepted = transaction::program(
             Some(&mut engine),
             &guard,
             &mailbox,
             self.port,
-            &mut mode,
+            (&mut mode, Some(&guard)),
             None,
             || {
                 if request.notify {
@@ -680,7 +679,7 @@ impl completion::Bus for Guard<'_> {
 
     fn scdc_write(&self, port: u32, offset: u8, value: u8) -> bool {
         let controllers = [0x107d508200, 0x107d508280];
-        ddc::scdc(self, controllers[port as usize], offset, value, |pages| {
+        ddc::scdc(controllers[port as usize], offset, value, |pages| {
             self.programming();
             assert_eq!(port, self.board.port);
             assert_eq!(
@@ -688,12 +687,12 @@ impl completion::Bus for Guard<'_> {
                 controllers[self.board.port as usize]
             );
             assert_eq!(pages.length, 16384);
-            true
+            Some(self)
         })
     }
 }
 
-impl ddc::Bus for Guard<'_> {
+impl ddc::Bus for &Guard<'_> {
     fn read(&self, offset: u32) -> u32 {
         match offset {
             0x28 => 0,

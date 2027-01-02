@@ -62,7 +62,6 @@ SOURCES = [
     "v3d71_hw.cpp",
     "v3d_service.cpp",
     "display_bcm2712.cpp",
-    "hdmi_kms_bcm2712.cpp",
     "hdmi_audio_bcm2712.cpp",
     "hdmi_audio_iokit.cpp",
     "eth_rp1_macb.cpp",

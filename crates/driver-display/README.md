@@ -79,16 +79,18 @@ against the actual kernel declarations.
 `drivers/display/phy_sequence.hpp` and `hdmi_kms_bcm2712.cpp` at `1082000a`. The nine PLL calibration words
 and three lane profiles come from `phy_sequence.hpp` and `output_signal.hpp` at `852edf0a`.
 
-The [native adapter](native/link_policy.hpp) lends the timing, target, result and register callbacks for
-a locked transaction. Startup clears the gates at offsets `0x04` and `0x00`, in that order, before programming
+The [native ABI](native/link_policy.hpp) lends each timing, target and result to the mode setter. The
+[Rust register interface](src/link_ffi/mmio.rs) replaces the access callbacks from
+`drivers/display/hdmi_kms_bcm2712.cpp` at `b9ab399f`. Startup clears the gates at offsets
+`0x04` and `0x00`, in that order, before programming
 the PHY and rate manager. Rust checks the register windows, calibration span, repeated
 destinations and 17,003 µs delay budget at compile time. The
-[mode setter](../../drivers/display/hdmi_kms_bcm2712.cpp) checks both ports' aperture sizes.
+[board table](../../drivers/display/display_bcm2712.cpp) checks both ports' aperture sizes.
 
 [Register acquisition](src/link/apertures.rs) follows `drivers/display/display_apertures.hpp` and
 `display_session.hpp` at `8d93c49b`. It identifies the silicon from HVS before acquiring the three shared
 and seven per-port windows in order. Each successful map must expose a valid region. Failed requests keep
-previous mappings available for a retry. The adapter supplies the board's addresses and uses the shared
+previous mappings available for a retry. Rust takes addresses from the board table and uses the shared
 [16 KiB page calculation](../kernel-io-pages/src/lib.rs) before the native mapping call.
 
 [Mode preparation](src/link/prepare.rs) follows `drivers/display/board_mode.hpp`, `board_timing.hpp`,
@@ -100,9 +102,12 @@ after mapping and stages all images before reserving clocks. The
 and retains the snapshot and images through the subsequent register writes. Register images are written field by field to keep the freestanding build free of
 bulk copies that use XNU's reserved x18.
 
-At offset `0x190` the adapter checks that the mapping is still valid. Failure ends the sequence with the earlier
+At offset `0x190` Rust checks that the mapping is still valid. Failure ends the sequence with the earlier
 writes intact. On success Rust clears bit zero, waits 3 µs, then sets the bit using the same register snapshot.
-It opens the gates 17 ms apart. The adapter performs every volatile access, barrier and wait under the HDMI lock.
+It opens the gates 17 ms apart. The HDMI lock covers the mode setter's volatile accesses, barriers and waits.
+The [IOKit mappings](../kernel-iokit/src/mmio.rs) retain the 32-bit device access widths and ARM barriers.
+The cursor can independently use HVS. SCDC writes take a private controller snapshot at each attempt.
+Whether an EDID probe can overlap a transfer remains open in [P133](../../docs/issues/open/133-hdmi-ddc-ownership.md).
 
 The [pixel pipeline](src/link/pipeline.rs) follows `drivers/display/pixel_pipeline.hpp` and `rgb_identity.hpp`
 at `852edf0a`. It programs both progressive fields, announces the packer depth, samples PixelValve control

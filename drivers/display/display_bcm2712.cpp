@@ -16,7 +16,9 @@
 #include "../../crates/driver-display/native/edid.hpp"
 #include "../../crates/kernel-iokit/native/storage.hpp"
 #include "scanout.hpp"
-#include "hdmi_kms_bcm2712.hpp"
+#include "bus_contract.hpp"
+#include "core_positions.hpp"
+#include "hdmi_clock_bcm2712.hpp"
 #include "receiver_gate.hpp"
 #include "bcm2712_resources.hpp"
 #include "hdmi_audio_bcm2712.hpp"
@@ -24,7 +26,121 @@
 #include "vc_mailbox.hpp"
 #include "platform.hpp"
 #include "vma2_kpi.hpp"
+#include "hdmi_access.hpp"
 #include "v3d71_hw.hpp"
+
+namespace pectin::hdmi_kms {
+
+// Both ports share a lock. A missing firmware rate does not mean the port is idle.
+struct PortRegions {
+    IoMapping pixelvalve, hdmi, dvp, phy, rm, packet, csc;
+};
+static constinit IoMapping hvs{}, hd{}, controller{};
+static constinit PortRegions ports[2]{};
+static constinit display_link::Engine engine{};
+
+namespace device = bcm2712_resources;
+
+static constexpr display_link::Window window(IoMapping& region, device::Interval range) noexcept {
+    return {&region, range.base, range.size};
+}
+
+static constexpr display_link::Apertures apertures{
+    {window(hvs, device::hvs), window(hd, device::hd), window(controller, device::dvp_controller)},
+    {
+        {window(ports[0].pixelvalve, device::pixelvalve0),
+         window(ports[0].hdmi, device::hdmi0.hdmi), window(ports[0].dvp, device::hdmi0.dvp),
+         window(ports[0].phy, device::hdmi0.phy), window(ports[0].rm, device::hdmi0.rm),
+         window(ports[0].packet, device::hdmi0.packet), window(ports[0].csc, device::hdmi0.csc)},
+        {window(ports[1].pixelvalve, device::pixelvalve1),
+         window(ports[1].hdmi, device::hdmi1.hdmi), window(ports[1].dvp, device::hdmi1.dvp),
+         window(ports[1].phy, device::hdmi1.phy), window(ports[1].rm, device::hdmi1.rm),
+         window(ports[1].packet, device::hdmi1.packet), window(ports[1].csc, device::hdmi1.csc)},
+    },
+    kpi_ml_io_map,
+    kpi_PE_parse_boot_argn,
+};
+
+// Preserve the native mapping identities exercised by hdmi_kms_notify_test.cpp
+// at 2160ada4. Rust checks each failed acquisition and retry in this order.
+static_assert([] {
+    constexpr auto matches = [](const display_link::Window& view, const IoMapping& region,
+                                device::Interval bank) {
+        return view.region == &region && view.base == bank.base && view.bytes == bank.size;
+    };
+    if (!matches(apertures.shared[0], hvs, device::hvs) ||
+        !matches(apertures.shared[1], hd, device::hd) ||
+        !matches(apertures.shared[2], controller, device::dvp_controller)) return false;
+    for (uint32_t port = 0; port < 2; ++port) {
+        const auto& h = port ? device::hdmi1 : device::hdmi0;
+        const auto& valve = port ? device::pixelvalve1 : device::pixelvalve0;
+        const auto& views = apertures.ports[port];
+        const auto& local = ports[port];
+        bus_contract::Resource ddc{};
+        if (!bus_contract::lookup(port, ddc) || ddc.size != 0x58 ||
+            ddc.base != (port ? 0x107d508280 : 0x107d508200) ||
+            !matches(views[0], local.pixelvalve, valve) ||
+            !matches(views[1], local.hdmi, h.hdmi) ||
+            !matches(views[2], local.dvp, h.dvp) ||
+            !matches(views[3], local.phy, h.phy) ||
+            !matches(views[4], local.rm, h.rm) ||
+            !matches(views[5], local.packet, h.packet) ||
+            !matches(views[6], local.csc, h.csc)) return false;
+    }
+    return true;
+}());
+
+static_assert(device::hdmi0.reset_selector == 1 && device::hdmi1.reset_selector == 2);
+static_assert(device::dvp_controller.size == 0x10 && device::hvs.size == 0x1a000);
+static_assert(device::pixelvalve0.size >= 0x100 && device::pixelvalve1.size >= 0x100);
+static_assert(device::hdmi0.phy.size == device::hdmi1.phy.size &&
+              device::hdmi0.rm.size == device::hdmi1.rm.size);
+
+// The Rust PHY program checks all locations, both gates and the 17,003 us delay budget.
+static_assert(device::hdmi0.phy.size == 0x300 && device::hdmi0.rm.size == 0x80);
+static_assert([] {
+    constexpr const device::HdmiResources* ports[] = {&device::hdmi0, &device::hdmi1};
+    for (const auto* port : ports) {
+        if (port->hdmi.size < 0x300 || port->dvp.size < 0x200 || port->csc.size < 0x80)
+            return false;
+    }
+    return true;
+}());
+static_assert(hdmi_phy::reference == 0x2036 && hdmi_phy::post == 9);
+static_assert(device::hd.size == 0x100 && device::hdmi0.packet.size == 0x200 &&
+              device::hdmi1.packet.size == 0x200 && device::hdmi0.hdmi.size == device::hdmi1.hdmi.size);
+static_assert(mbox::kClkM2mc == 13 && mbox::kClkPixelBvb == 14 && mbox::kClkDisp == 16);
+static_assert(display::hvs::context == 0xc0c0c0c0u);
+static_assert(packet::Slot<2, 2>::mask == 4 && packet::Slot<2, 2>::byte_offset == 2 * 36);
+static_assert(packet::Slot<7, 7>::mask == 128 && packet::Slot<7, 7>::byte_offset == 7 * 36);
+
+static void report(uint32_t port, const mbox::EdidTiming *timing, uint8_t chip,
+                   const ModeSetResult *result, bool high, bool acknowledged) noexcept {
+    const auto& t = *timing;
+    const auto& out = *result;
+    klog("[pectin:kms] port %u %ux%u %u mHz pixel %u kHz chip %02x div %u mult %u "
+         "SCDC required %u accepted %u ctrl0 %08x hdr %u\n",
+         port, t.width, t.height, t.refresh_mhz, t.pclk_hz / 1000, chip,
+         out.vco_div, out.rm_offset, high, acknowledged, out.hvs_ctrl0,
+         unsigned(t.hdr_peak));
+}
+
+static constexpr uint64_t ddc_base(uint32_t port) noexcept {
+    bus_contract::Resource bus{};
+    (void)bus_contract::lookup(port, bus);
+    return bus.base;
+}
+
+static constexpr display_link::Device session{
+    &engine, &apertures, &hdmi_access::mutex, mbox::board_channel,
+    udelay, kpi_IOSleep, now_usec, {ddc_base(0), ddc_base(1)}, mbox::scdc_region,
+    [](uint32_t port) noexcept {
+        klog("[pectin:kms] port %u: no confirmation for the HDR metadata\n", port);
+    },
+    report,
+};
+
+} // namespace pectin::hdmi_kms
 
 namespace pectin::display {
 
@@ -982,15 +1098,6 @@ struct DisplayChange {
 
 enum class ModeChange { Runtime, Boot, AdoptStage1, Hotplug };
 
-// These run once the request is accepted, right before the old output stops.
-// The old picture has another row length and would show as noise at the new size.
-hdmi_kms::Notification before_primary_mode() noexcept {
-    return {&hdmi_audio::invalidation, &g_kms_fb0, &kStorageOps, &g_primary.clear_bytes};
-}
-hdmi_kms::Notification before_secondary_mode() noexcept {
-    return {nullptr, &g_kms_fb1, &kStorageOps, &g_secondary.clear_bytes};
-}
-
 /* Native BCM2712 HDMI0/HDMI1 KMS mode switch: allocates/reuses a contiguous XNU DRAM
  * framebuffer (supporting up to 4K 3840x2160 / 4096x2160 without VideoCore's 16 MiB FB cap),
  * reprograms PHY/PLL/SCDC/PV/HVS6 directly, re-arms the hardware cursor & two-buffer scanout,
@@ -1000,7 +1107,7 @@ bool kms_apply_mode(DisplayState &d, const mbox::EdidTiming &requested,
                     ModeChange change = ModeChange::Runtime, const mbox::EdidMode *incoming = nullptr,
                     const hdmi_kms::ModeSetResult *completed = nullptr) noexcept {
     const bool is_boot = change == ModeChange::Boot || change == ModeChange::AdoptStage1;
-    if (d.blocked() || (!completed && !hdmi_kms::is_supported())) return false;
+    if (d.blocked() || (!completed && !pectin_display_supported(&hdmi_kms::session))) return false;
     // Validate the arriving display before allocating or disturbing either
     // output. Paired starts also check both receivers before their first stop.
     const auto *sink = incoming ? incoming : (d.has_edid ? &d.edid_mode : nullptr);
@@ -1079,10 +1186,17 @@ bool kms_apply_mode(DisplayState &d, const mbox::EdidTiming &requested,
                                d.fb.height == timing.height &&
                                (d.fb.hdr_white != 0u) == (timing.hdr_peak != 0u);
     d.clear_bytes = is_boot || allocated_new || keeps_picture ? 0u : frame_bytes;
-    const auto notify = is_boot ? nullptr : d.secondary ? before_secondary_mode : before_primary_mode;
+    // Clear only after acceptance, before the old row length becomes stale.
+    const hdmi_kms::Notification notify{
+        d.secondary ? nullptr : &hdmi_audio::invalidation,
+        d.secondary ? &g_kms_fb1 : &g_kms_fb0, &kStorageOps,
+        d.secondary ? &g_secondary.clear_bytes : &g_primary.clear_bytes,
+    };
+    hdmi_kms::BootTarget target{{}, target_pa, stride, dlist_slot, is_hdmi, scdc_ok};
+    display_link::Request request{&timing, &target, &res};
     if (completed) res = *completed;
-    const bool started = completed || hdmi_kms::set_mode(d.port, timing, target_pa, stride, dlist_slot,
-                                            is_hdmi, scdc_ok, res, notify);
+    const bool started = completed || pectin_display_program(
+        &hdmi_kms::session, d.port, &request, nullptr, is_boot ? nullptr : &notify);
     if (!started || !res.ok) {
         // Once programming may have started, pin both buffers and block retries.
         const bool uncertain = started || res.waits.checked || res.waits.expired || res.ok;
@@ -1240,7 +1354,7 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
     const uint32_t color_id = choice.color;
     // Query the display manager for every accepted non-fixed request. Sample
     // the live white level only when color alone could force a modeset.
-    if (choice.status != ModeStatus::fixed && hdmi_kms::is_supported()) {
+    if (choice.status != ModeStatus::fixed && pectin_display_supported(&hdmi_kms::session)) {
         const bool hdr = choice.status == ModeStatus::check_hdr && d.fb.hdr_white != 0u;
         mbox::EdidTiming t{};
         const auto action = pectin_display_runtime_timing(&choice, chosen, sink, hdr, &t);
@@ -1328,7 +1442,7 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
         dict_set_bool(disp_attr, "DefaultColorSpaceIsSRGB", !own_colors || (m.features & 0x04u) != 0u);
         dict_set_bool(disp_attr, "SupportsStandby", true);
         const bool hdr = d.has_edid && pectin_display_hdr(&m, 0u).ready &&
-                         hdmi_kms::is_supported() && !d.fixed_timing;
+                         pectin_display_supported(&hdmi_kms::session) && !d.fixed_timing;
         dict_set_bool(disp_attr, "SupportsPQEOTF", hdr);
         dict_set_bool(disp_attr, "SupportsBT2020YCC", hdr);
         dict_set_bool(disp_attr, "SupportsHDRStaticMetadataType1", hdr);
@@ -1407,7 +1521,7 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
      * A resolution lists the HDR colors only when they fit through the cable: macOS does not check that. */
     bool any_hdr = false;
     const auto shows_hdr = [&](const DisplayModeEntry &m) {
-        return d.has_edid && !d.fixed_timing && hdmi_kms::is_supported() &&
+        return d.has_edid && !d.fixed_timing && pectin_display_supported(&hdmi_kms::session) &&
                pectin_display_hdr(&d.edid_mode, m.pclk_hz).peak != 0u;
     };
     for (uint32_t i = 0; i < d.mode_count; ++i) any_hdr = any_hdr || shows_hdr(d.modes[i]);
@@ -2428,7 +2542,8 @@ bool g_boot_scanouts_valid = false;
         klog("[pectin:disp] Boot scanout HDMI0 and HDMI1 overlap\n");
         return;
     }
-    hdmi_kms::retain_firmware_clocks();
+    // Reserve both firmware clock domains before exposing either port.
+    hdmi_kms::engine.ports[0].firmware = hdmi_kms::engine.ports[1].firmware = true;
     mem_copy(g_boot_scanouts, scanouts, sizeof(g_boot_scanouts));
     __atomic_store_n(&g_boot_scanouts_valid, true, __ATOMIC_RELEASE);
 }
@@ -2446,6 +2561,7 @@ bool boot_hdmi_scanout(uint32_t port, BootHdmiScanout &out) noexcept {
 static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept {
     const auto &second = g_secondary.edid_mode.timings[0];
     if (g_secondary.port != (g_primary.port ^ 1u)) return false;
+    mbox::EdidTiming timings[2];
     hdmi_kms::BootTarget targets[2];
     for (unsigned i = 0; i != 2u; ++i) {
         auto &d = i ? g_secondary : g_primary;
@@ -2459,7 +2575,8 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
             !display_guard::permits(t.pclk_hz, d.edid_mode.max_tmds_mhz, d.edid_mode.scdc_supported)) return false;
         if (!d.fb_lock) d.fb_lock = kpi_IOLockAlloc();
         if (!d.fb_lock) return false;
-        targets[i] = {t, storage.phys, stride, list_base(i != 0),
+        timings[i] = t;
+        targets[i] = {{}, storage.phys, stride, list_base(i != 0),
                       d.edid_mode.is_hdmi, d.edid_mode.scdc_supported};
     }
     if (copy_console && !g_text_boot) {
@@ -2469,7 +2586,11 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         cpu_cache_clean_inv(pixels, targets[0].stride * first.height);
     }
     hdmi_kms::ModeSetResult results[2]{};
-    const bool began = hdmi_kms::set_boot_pair(g_primary.port, targets, results);
+    display_link::Request requests[2]{
+        {&timings[0], &targets[0], &results[0]}, {&timings[1], &targets[1], &results[1]},
+    };
+    const bool began = pectin_display_program(&hdmi_kms::session, g_primary.port,
+                                              &requests[0], &requests[1], nullptr);
     if (!began || !results[0].ok || !results[1].ok) {
         if (began) {
             for (unsigned i = 0; i != 2; ++i) {
@@ -2578,7 +2699,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
          vid.v_rowBytes >= vid.v_width * 4ul);
     const bool stage1_matches =
         stage1_valid && ((vid.v_width == req_w && vid.v_height == req_h) ||
-                         g_display_count >= 2u || hdmi_kms::is_supported());
+                         g_display_count >= 2u || pectin_display_supported(&hdmi_kms::session));
 
     mbox::FramebufferInfo fbi{};
     if (stage1_matches) {
@@ -2679,7 +2800,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         d.has_edid = mbox::read_ddc_edid_on_port(d.port, d.edid_raw, &d.edid_len) &&
                      mbox::parse_edid_full(d.edid_raw, d.edid_len, d.edid_mode, d.port);
         g_secondary_prepared = d.has_edid;
-    } else if (hdmi_kms::is_supported()) {
+    } else if (pectin_display_supported(&hdmi_kms::session)) {
         uint32_t dual_en = 1u;
         (void)kpi_PE_parse_boot_argn("pectin_dual_hdmi", &dual_en, sizeof(dual_en));
         if (dual_en != 0u) {
@@ -2723,7 +2844,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
     /* Pre-allocate contiguous XNU DRAM scanout buffers while early-boot RAM is unfragmented,
      * so runtime switches to 2560x2160 PBP / 3840x2160 4K60 or late hot-plugging a 2nd display
      * never fail contiguous DMA allocation after macOS has been running. */
-    if (hdmi_kms::is_supported()) {
+    if (pectin_display_supported(&hdmi_kms::session)) {
         constexpr uint32_t kMaxKmsFbBytes = 4096u * 2160u * 4u; /* 33.75 MiB */
         constexpr uint32_t kPbpKmsFbBytes = 2560u * 2160u * 4u; /* 21.09 MiB */
         if (!g_kms_fb0.valid()) {
@@ -2774,7 +2895,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
     /* Native BCM2712 HDMI KMS boot modeset (primary HDMI, and secondary HDMI when dual-display):
      * upgrades each connected display from the bootloader's 1080p cap to its real preferred EDID
      * mode (e.g. 2560x1080, dual 2560x2160 PBP = 5120x2160 5K2K, 3840x2160 4K60, or >60 Hz). */
-    if (hdmi_kms::is_supported() && g_primary.has_edid && g_primary.edid_mode.timing_count > 0u) {
+    if (pectin_display_supported(&hdmi_kms::session) && g_primary.has_edid && g_primary.edid_mode.timing_count > 0u) {
         const hotplug::Boot request{{g_primary.fb.width, g_primary.fb.height},
                                     {boot_w, boot_h}, has_boot_res, g_secondary_prepared};
         mbox::EdidTiming target{};
@@ -2814,7 +2935,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         // fixed_timing. Keep the actual active mode first even on rejection.
         g_secondary.fixed_timing = false;
     }
-    if (!paired && g_secondary_prepared && hdmi_kms::is_supported() && g_secondary.has_edid &&
+    if (!paired && g_secondary_prepared && pectin_display_supported(&hdmi_kms::session) && g_secondary.has_edid &&
         g_secondary.edid_mode.timing_count > 0u) {
         const hotplug::Boot request{
             .current = {g_secondary.fb.width, g_secondary.fb.height},
@@ -3533,7 +3654,7 @@ namespace {
         klog("[pectin:dual-hdmi] could not publish the second display count\n");
         return;
     }
-    const bool kms_ok = hdmi_kms::is_supported();
+    const bool kms_ok = pectin_display_supported(&hdmi_kms::session);
     g_primary.fixed_timing = !kms_ok;
     g_secondary.fixed_timing = !kms_ok;
     build_display_mode_table(g_primary);
@@ -4089,7 +4210,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     if (realloc) {
         hdmi_audio::invalidate_link();
         bool kms_ok = false;
-        if (hdmi_kms::is_supported() && mode.timing_count > 0u) {
+        if (pectin_display_supported(&hdmi_kms::session) && mode.timing_count > 0u) {
             if (port_switched && !dual_displays_published()) {
                 /* Disable the previous HVS6 channel + PV + PHY before re-using dlist slot 0x600
                  * on the new port; otherwise both channels collide on the same display list & UPM! */
@@ -4101,7 +4222,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
                 g_primary.scan_broken = true;
                 if (g_primary.fb_lock) kpi_IOLockUnlock(g_primary.fb_lock);
                 bool began = false;
-                if (!hdmi_kms::disable_port(old_port, &began)) {
+                if (!pectin_display_stop(&hdmi_kms::session, old_port, &began)) {
                     if (g_primary.fb_lock) kpi_IOLockLock(g_primary.fb_lock);
                     if (began) {
                         __atomic_store_n(&g_primary.kms_uncertain, true, __ATOMIC_RELEASE);
@@ -4160,7 +4281,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
             }
         }
     } else if (kind != ConnectKind::kFirstEdid && g_primary.fb_dram && g_primary.kms_active &&
-               hdmi_kms::is_supported()) {
+               pectin_display_supported(&hdmi_kms::session)) {
         /* Same monitor / active HDMI->DP bridge replugged on a KMS-owned output:
          * re-train PHY/PLL, AVI InfoFrame, and HDMI 2.0 SCDC scrambling (>340 MHz) so
          * active DP adapters that lost power/SCDC state on unplug recover immediately. */
@@ -4205,7 +4326,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     const bool present = mbox::probe_ddc(d.port, head) == mbox::DdcProbe::kEdid;
     const uint8_t *addon = nullptr;
     hotplug::Mode desktop{};
-    if (!present && !d.secondary && g_addon_edid && d.fb_dram && addon_watching() && hdmi_kms::is_supported()) {
+    if (!present && !d.secondary && g_addon_edid && d.fb_dram && addon_watching() && pectin_display_supported(&hdmi_kms::session)) {
         addon = g_addon_edid;
         desktop = {d.fb.width, d.fb.height};
     }
@@ -4269,7 +4390,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     // A monitor that replaces the held display: macOS sees that one go first.
     const bool held = !d.secondary && g_addon_holds;
     if (event == hotplug::Event::kDisconnect || event == hotplug::Event::kChanged || held) {
-        hdmi_kms::receiver_detached(d.port);
+        pectin_display_detached(&hdmi_kms::session, d.port);
         __atomic_store_n(&d.digital_out_state, 0u, __ATOMIC_RELEASE);
         kpi_IORegistryEntry_setPropBool(service, "PectinDisplayConnected", false);
         if (!d.secondary) hdmi_audio::invalidate_link();
@@ -4287,7 +4408,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     }
     const auto incoming_id = hotplug::edid_id_from(raw, id_port);
 
-    if (d.fb_dram && hdmi_kms::is_supported()) {
+    if (d.fb_dram && pectin_display_supported(&hdmi_kms::session)) {
         /* KMS-owned output (works identically on C0 and D0, including standby port first-connect):
          * always re-train PHY/PLL, AVI InfoFrame, and HDMI 2.0 SCDC (>340 MHz) on reconnect so
          * active HDMI->DP adapters and late-plugged 2nd monitors come up cleanly without reboot. */
@@ -4447,7 +4568,7 @@ uint32_t hp_sleep_or_hpd(uint32_t ms) noexcept {
             case hotplug::Event::kChanged: {
                 g_hp_port = port;
                 const bool first_edid = !g_primary.has_edid || !g_edid_from_ddc;
-                if (!first_edid) hdmi_kms::receiver_detached(g_primary.port);
+                if (!first_edid) pectin_display_detached(&hdmi_kms::session, g_primary.port);
                 const ConnectKind kind = first_edid ? ConnectKind::kFirstEdid : ConnectKind::kSwap;
                 if (hp_connect(kind, port, id)) {
                     g_mon.connected(id);
@@ -4462,7 +4583,7 @@ uint32_t hp_sleep_or_hpd(uint32_t ms) noexcept {
             }
             case hotplug::Event::kDisconnect:
                 if (hold_for_addon()) break;
-                hdmi_kms::receiver_detached(g_primary.port);
+                pectin_display_detached(&hdmi_kms::session, g_primary.port);
                 klog("[pectin:hotplug] monitor removed (DDC silent for %u polls): display disconnected\n",
                      hotplug::Monitor::kRemoveConfirm);
                 hp_set_connection(0u);

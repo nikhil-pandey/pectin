@@ -111,14 +111,15 @@ impl Mapping {
         unsafe { self.store(offset, value) }
     }
 
-    /// Write a device register also used by its interrupt handler. The
-    /// barriers order this access without serializing a read-modify-write.
+    /// Write a hardware register also used by an IRQ or by a separate
+    /// display client. The barriers order this access without serializing
+    /// a read-modify-write or a multi-register transaction.
     ///
     /// # Safety
     /// Keep the mapping live. Supply a writable, naturally aligned 32-bit
     /// device register outside all Rust allocations. Its accesses must not
-    /// trap or change Rust memory. The driver owns the interrupt protocol.
-    pub unsafe fn write_irq32(&self, offset: usize, value: u32) {
+    /// trap or change Rust memory. The driver owns the register protocol.
+    pub unsafe fn write_shared_device32(&self, offset: usize, value: u32) {
         // SAFETY: The caller establishes the MMIO-only contract above.
         unsafe { self.store(offset, value) }
     }

@@ -538,14 +538,17 @@ bool read_ddc_edid_on_port(uint32_t port, uint8_t out_edid[256], uint32_t *out_l
     return read_ddc_edid_mask(1u << port, out_edid, out_len, nullptr, out_attempts);
 }
 
-bool scdc_region(uint32_t port, const IoPages *pages, void *region) noexcept {
-    // Rust already checked the page range. Keep this callback entirely native.
-    return ddc_region(port, *static_cast<MmioRegion *>(region),
+bool scdc_region(uint32_t port, const IoPages *pages, IoMapping *region) noexcept {
+    // Borrow only a snapshot. A monitor probe may independently use g_ddc.
+    // Rust supplied the page plan, so no call back into Rust is needed.
+    MmioRegion snapshot{};
+    if (!ddc_region(port, snapshot,
         [pages](MmioRegion &cached, bus_contract::Resource range) noexcept {
             return cached.map_pages(*pages, range.size);
-        });
+        })) return false;
+    *region = snapshot.mapping();
+    return true;
 }
-
 
 DdcProbe probe_ddc(uint32_t port, uint8_t out_head[32], uint32_t *out_st) noexcept {
     if (out_st) *out_st = 0u;
