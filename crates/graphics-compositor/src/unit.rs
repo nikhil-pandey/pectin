@@ -6,7 +6,14 @@
 
 extern crate std;
 
-use pectin_graphics_pipeline_target as v3d;
+mod v3d {
+    pub(crate) use crate::geometry_test::{blur_uif_bytes, cover_job};
+    pub(crate) use pectin_graphics_pipeline_target::PipelineTarget;
+}
+
+mod drawing_ffi {
+    pub(crate) use crate::inputs;
+}
 
 #[path = "order_ffi/access.rs"]
 mod access;
@@ -38,14 +45,20 @@ mod draw_plan;
     reason = "device submission and waits require the native backend"
 )]
 mod flight;
-#[path = "geometry/primitives.rs"]
 mod geometry;
+#[allow(
+    dead_code,
+    reason = "the renderer also reads texture identities for target switches"
+)]
+mod geometry_ffi;
+#[path = "geometry/tests.rs"]
+mod geometry_test;
 #[allow(
     dead_code,
     reason = "only the renderer needs the vertex and job fields"
 )]
 #[path = "drawing_ffi/inputs.rs"]
-mod inputs;
+pub(crate) mod inputs;
 #[allow(
     dead_code,
     reason = "native job operations consume the order controller"

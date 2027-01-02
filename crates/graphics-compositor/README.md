@@ -123,9 +123,11 @@ directly from [V3D](../graphics-v3d/src/compositor.rs).
 Vertex positions, blur halos and the display contrast offset use the same [Rust multiply-add](src/geometry_ffi.rs).
 The original ARM64 Clang build uses one rounding step at both `-O0` and `-O2`. The Intel build rounds the
 product separately. The production render table no longer contains a scale callback. The
-[geometry comparison](../../tests/graphics/geometry_parity.c) keeps its C callback because the host GCC
-reference rounds twice at `-O0` and once at `-O2` on ARM64. Both sides of that comparison use the same
-host compiler settings. Production vertices and blur crops also run in the offline compositor workload.
+[geometry workload](src/geometry/tests.rs) compares 11,412 vertex lists, strips, validity masks and
+viewport sizes. It checks the full vertex reservation, scissor, texture reads, crop and coverage rectangles.
+ARM64 Linux debug builds preserve the two rounding steps of the unoptimized GCC reference. The optimized
+ARM64 and both ARM64 Mac profiles use a fused operation. The size probe keeps the original eight bytes
+per pixel for the RGBA16F crop. Production vertices and blur crops also run in the offline compositor workload.
 
 The [draw fields](src/drawing_ffi/inputs.rs) also supply the active shader settings. Rust reads only the
 parameters required by the selected stages, including the copy rectangle and two-plane video matrix.
@@ -210,8 +212,7 @@ Run `bazel test --config=ci //crates/graphics-compositor:tests` for the Rust and
 `testonly` target `//crates/graphics-compositor:comparison` enables the `comparison` feature for standalone C
 workloads that inspect intermediate results. Compile those callers with `PECTIN_COMPOSITOR_COMPARISON` so the
 operation tables include the scripted clocks, job capacity and allocator callbacks. Both variants check their
-native and Rust layouts. The geometry fixture uses the comparison archive to inspect rectangles before V3D
-consumes them.
+native and Rust layouts. The native `mfws.c` fixtures still use the geometry callbacks in this archive.
 
 Run `bazel test //crates/graphics-compositor:unit` for the portable Rust workloads. Alongside scanout damage,
 they check [picture history](src/picture/tests.rs) across colliding handles, [ring reservations](src/rings/tests.rs)

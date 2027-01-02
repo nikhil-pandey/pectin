@@ -10,8 +10,10 @@ mod tests;
 use super::descriptor::{ClientDraw, Draw, Source};
 use crate::batch::SurfaceRef;
 use crate::compositor::{RGBA16F, X420, YCC_2P};
-use crate::geometry::{Point, Vertex};
+use crate::geometry::{BlurSource, MAX_TRIANGLES, Point, Rect, Vertex};
+use crate::geometry_ffi::CoverageInputs;
 use crate::pipeline::{self, Pipeline, Texture};
+use crate::stage;
 use crate::stage::Stages;
 use crate::stage::{
     BLUR, COPY_CLAMP, CS_BLUR, CS_CAP_DS, GLASS_TEX, HDR_BACKDROP_QUARTER, Raster, VBLUR,
@@ -202,5 +204,98 @@ impl Inputs {
                 texels,
             }
         }
+    }
+}
+
+impl ClientDraw {
+    /// # Safety
+    /// Supply a normalized and validated draw with its clip, write mask,
+    /// vertex count and the six blend bytes only for a custom state.
+    pub(super) unsafe fn raster(draw: Draw) -> stage::Draw {
+        let draw = draw.cast::<Self>();
+        // SAFETY: The custom blend branch is the only one that reads state.
+        unsafe {
+            let blend = (*draw).blend;
+            stage::Draw {
+                format: (*draw).dst.fmt,
+                blend,
+                state: if blend == stage::STATE {
+                    (*draw).blend_state
+                } else {
+                    [0; 6]
+                },
+                mask: (*draw).write_mask,
+                clip: Rect {
+                    x0: (*draw).clip_x0,
+                    y0: (*draw).clip_y0,
+                    x1: (*draw).clip_x1,
+                    y1: (*draw).clip_y1,
+                },
+                target: [(*draw).dst.width, (*draw).dst.height],
+                vertices: (*draw).count,
+                strip: (*draw).strip != 0,
+            }
+        }
+    }
+
+    /// # Safety
+    /// Supply a validated blur with a live first texture.
+    pub(super) unsafe fn blur_source(draw: Draw) -> BlurSource {
+        let draw = draw.cast::<Self>();
+        // SAFETY: CPU textures lend neither a BO offset nor a clean flag.
+        unsafe {
+            let src = &raw const (*draw).textures[0];
+            let handle = (*src).reference.handle;
+            BlurSource {
+                taps: (*draw).blur_taps,
+                symmetry: (*draw).blur_sym,
+                dst_width: (*draw).dst.width,
+                dst_height: (*draw).dst.height,
+                handle,
+                width: (*src).width,
+                height: (*src).height,
+                pitch: (*src).pitch,
+                offset: if handle != 0 { (*src).offset } else { 0 },
+                format: (*src).fmt,
+                clean: handle != 0 && (*src).clean != 0,
+                normalized: (*src).normalized != 0,
+                linear: (*src).linear != 0,
+            }
+        }
+    }
+
+    /// # Safety
+    /// Supply a live admitted draw and disjoint initialized scratch arrays
+    /// under g_lock. Retain all pointers through the last coverage query.
+    pub(super) unsafe fn coverage(
+        draw: Draw,
+        touch: *mut [Rect; MAX_TRIANGLES],
+        full: *mut [Rect; MAX_TRIANGLES / 2],
+    ) -> CoverageInputs {
+        let draw = draw.cast::<Self>();
+        // SAFETY: Emission requires the client's vertex and validity pointers.
+        unsafe {
+            CoverageInputs {
+                vertices: (*draw).verts,
+                valid: (*draw).vok,
+                touch,
+                full,
+                strip: (*draw).strip != 0,
+            }
+        }
+    }
+}
+
+impl Inputs {
+    /// # Safety
+    /// Supply the first recorded blur's validated tap pairs and first
+    /// texture. Unused trailing tap storage may be uninitialized.
+    pub(super) unsafe fn blur_reach(&self) -> i32 {
+        let source = self.textures[0];
+        // SAFETY: Only the first recorded blur reaches this diagnostic.
+        let (count, width, height) = unsafe { (*self.taps, (*source).width, (*source).height) };
+        // SAFETY: The normalized blur provides one through eight pairs.
+        let offsets = unsafe { core::slice::from_raw_parts(self.offsets, count as usize) };
+        crate::draw_plan::blur_reach(offsets, width, height)
     }
 }

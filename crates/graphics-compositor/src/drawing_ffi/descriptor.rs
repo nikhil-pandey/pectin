@@ -64,6 +64,7 @@ const _: () = {
 };
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct ClientDraw {
     pub(super) dst: Source,
     pub(super) fs: i32,

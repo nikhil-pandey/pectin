@@ -252,11 +252,14 @@ impl Renderer for Encoder<'_> {
         let source = unsafe { ClientDraw::blur_source(self.draw) };
         // SAFETY: No state borrow survives while reading the locked switch cache.
         let jobs = unsafe { self.ops.textures.order.driver() };
-        if !source.eligible(|| jobs.off(c"blurtmu")) {
+        if !source.eligible(|name| jobs.off(name)) {
             return false;
         }
         // SAFETY: The eligible source and its geometry stay live through measurement.
-        unsafe { self.fields.crop(crop) }
+        unsafe {
+            self.fields
+                .crop(crop, crate::geometry_ffi::Transform::Metal)
+        }
     }
 
     #[cfg(feature = "comparison")]
@@ -346,7 +349,15 @@ impl Renderer for Encoder<'_> {
         // No rectangle storage is touched until the job accepts this draw.
         let coverage = unsafe { ClientDraw::coverage(self.draw, self.ops.touch, self.ops.full) };
         // SAFETY: Client vertices and the writable output are disjoint.
-        let count = unsafe { coverage.emit(&self.fields, self.target, vertices, clip) };
+        let count = unsafe {
+            coverage.emit(
+                &self.fields,
+                self.target,
+                crate::geometry_ffi::Transform::Metal,
+                vertices,
+                clip,
+            )
+        };
         if count == 0 {
             return 0;
         }

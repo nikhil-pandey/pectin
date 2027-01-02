@@ -182,6 +182,9 @@ rust_test(
         "src/drawing_ffi/surface.rs",
         "src/flight.rs",
         "src/flight/tests.rs",
+        "src/geometry.rs",
+        "src/geometry/tests.rs",
+        "src/geometry_ffi.rs",
         "src/order.rs",
         "src/order/tests.rs",
         "src/order_ffi/access.rs",
@@ -262,6 +265,5 @@ test_suite(
         ":stream_test",
         ":unit",
         "//tests/graphics:drawing_parity",
-        "//tests/graphics:geometry_parity",
     ],
 )

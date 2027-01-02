@@ -228,7 +228,7 @@ pub struct BlurSource {
 }
 
 impl BlurSource {
-    pub fn eligible(&self, disabled: impl FnOnce() -> bool) -> bool {
+    pub fn eligible(&self, disabled: impl FnOnce(&core::ffi::CStr) -> bool) -> bool {
         self.taps == 4
             && self.symmetry == 2
             && self.dst_width == 64
@@ -241,7 +241,7 @@ impl BlurSource {
             && (self.pitch | self.offset) & 63 == 0
             && (1..=8192).contains(&self.width)
             && (1..=8192).contains(&self.height)
-            && !disabled()
+            && !disabled(c"blurtmu")
     }
 }
 

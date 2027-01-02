@@ -44,6 +44,8 @@ pub(crate) fn scale_and_add(coordinate: f32, scale: f32, offset: f32) -> f32 {
 pub(crate) enum Transform {
     #[cfg(not(feature = "comparison"))]
     Metal,
+    #[cfg(test)]
+    Separate,
     #[cfg(feature = "comparison")]
     Reference(extern "C" fn(f32, f32, f32) -> f32),
 }
@@ -53,6 +55,8 @@ impl Transform {
         match self {
             #[cfg(not(feature = "comparison"))]
             Self::Metal => scale_and_add(point, scale, offset),
+            #[cfg(test)]
+            Self::Separate => point * scale + offset,
             #[cfg(feature = "comparison")]
             Self::Reference(callback) => callback(point, scale, offset),
         }
@@ -148,13 +152,13 @@ impl Inputs {
 
     /// # Safety
     /// Supply an eligible blur and a live validity array or null.
-    pub(crate) unsafe fn crop(&self, crop: &mut geometry::Crop) -> bool {
+    pub(crate) unsafe fn crop(&self, crop: &mut geometry::Crop, transform: Transform) -> bool {
         // SAFETY: Only an admitted blur has initialized taps and validity.
         let mut input = unsafe { self.footprint(true) };
         // SAFETY: The optional validity array covers all vertex slots.
         input.valid = unsafe { *self.valid };
         // SAFETY: Every selected UV and tap pair is initialized.
-        let bounds = unsafe { input.measure(Some(Transform::Metal)) };
+        let bounds = unsafe { input.measure(Some(transform)) };
         bounds.is_some_and(|bounds| crop.measure(bounds, crate::v3d::blur_uif_bytes))
     }
 }
@@ -308,6 +312,7 @@ impl CoverageInputs {
         &self,
         fields: &Inputs,
         target: &crate::display::Target,
+        transform: Transform,
         output: *mut Vertex,
         clip: &mut Rect,
     ) -> u32 {
@@ -323,7 +328,7 @@ impl CoverageInputs {
             emit(
                 input,
                 [target.width, target.height],
-                Transform::Metal,
+                transform,
                 output,
                 clip,
             )
@@ -509,7 +514,7 @@ unsafe extern "C" fn pectin_blur_source(
     off: unsafe extern "C" fn(*const core::ffi::c_char) -> bool,
 ) -> bool {
     // SAFETY: The literal is NUL-terminated and valid throughout the call.
-    source.eligible(|| unsafe { off(c"blurtmu".as_ptr()) })
+    source.eligible(|name| unsafe { off(name.as_ptr()) })
 }
 
 #[cfg(feature = "comparison")]

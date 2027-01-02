@@ -140,6 +140,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/graphics-compositor/src/drawing_ffi/keys_test.rs",
     "crates/graphics-compositor/src/drawing_ffi/parameters_test.rs",
     "crates/graphics-compositor/src/flight/tests.rs",
+    "crates/graphics-compositor/src/geometry/tests.rs",
     "crates/graphics-compositor/src/order/tests.rs",
     "crates/graphics-compositor/src/order_ffi/access/tests.rs",
     "crates/graphics-compositor/src/picture/tests.rs",

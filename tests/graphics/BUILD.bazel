@@ -171,48 +171,44 @@ cc_test(
     ],
 )
 
-[
-    cc_test(
-        name = component + "_parity",
-        size = "small",
-        srcs = [
-            component + "_parity.c",
-            component + "_reference.inc",
-            "//graphics/compositor:mfws.h",
-            "//graphics/compositor:" + component + ".h",
-        ] + ([
-            "//graphics/compositor:batch.h",
-            "//graphics/compositor:rings.h",
-            "//graphics/compositor:stage.h",
-            "//graphics/compositor:storage.h",
-            "//graphics/compositor:upload.h",
-            "//graphics/compositor:validation.h",
-            "//graphics/compositor:params.h",
-            "//graphics/compositor:pipeline.h",
-            "//graphics/compositor:draw_plan.h",
-            "//graphics/compositor:display.h",
-            "//graphics/compositor:flight.h",
-            "//graphics/compositor:picture.h",
-            "//graphics/compositor:recording.h",
-            "//graphics/compositor:schedule.h",
-            "//graphics/compositor:submission.h",
-            "//graphics/compositor:order.h",
-            "//graphics/compositor:runtime.h",
-            "//graphics/compositor:render.h",
-        ] if component == "drawing" else []),
-        copts = [
-            "-Igraphics/compositor",
-            "-UNDEBUG",
-        ],
-        local_defines = ["PECTIN_COMPOSITOR_COMPARISON"],
-        linkopts = ["-lm"],
-        visibility = ["//crates/graphics-compositor:__pkg__"],
-        deps = [
-            "//crates/graphics-compositor:comparison",
-            "//tests/graphics/stream:stream_abi",
-        ] + (["//crates/graphics-v3d:device_abi"] if component == "drawing" else []) + (
-            ["//graphics/v3d:offline_headers"] if component != "geometry" else []
-        ),
-    )
-    for component in ["drawing", "geometry"]
-]
+cc_test(
+    name = "drawing_parity",
+    size = "small",
+    srcs = [
+        "drawing_parity.c",
+        "drawing_reference.inc",
+        "//graphics/compositor:batch.h",
+        "//graphics/compositor:display.h",
+        "//graphics/compositor:draw_plan.h",
+        "//graphics/compositor:drawing.h",
+        "//graphics/compositor:flight.h",
+        "//graphics/compositor:mfws.h",
+        "//graphics/compositor:order.h",
+        "//graphics/compositor:params.h",
+        "//graphics/compositor:picture.h",
+        "//graphics/compositor:pipeline.h",
+        "//graphics/compositor:recording.h",
+        "//graphics/compositor:render.h",
+        "//graphics/compositor:rings.h",
+        "//graphics/compositor:runtime.h",
+        "//graphics/compositor:schedule.h",
+        "//graphics/compositor:stage.h",
+        "//graphics/compositor:storage.h",
+        "//graphics/compositor:submission.h",
+        "//graphics/compositor:upload.h",
+        "//graphics/compositor:validation.h",
+    ],
+    copts = [
+        "-Igraphics/compositor",
+        "-UNDEBUG",
+    ],
+    local_defines = ["PECTIN_COMPOSITOR_COMPARISON"],
+    linkopts = ["-lm"],
+    visibility = ["//crates/graphics-compositor:__pkg__"],
+    deps = [
+        "//crates/graphics-compositor:comparison",
+        "//crates/graphics-v3d:device_abi",
+        "//graphics/v3d:offline_headers",
+        "//tests/graphics/stream:stream_abi",
+    ],
+)
