@@ -10,10 +10,11 @@ keep the previous output after a failed discovery.
 The [hosted link cases](src/link_host.rs) drive the production [ControlLink](../../drivers/wifi/cyw43455_link.cpp)
 against one [timed firmware model](src/link_host/firmware.rs). Both profiles exercise the same joins, hidden networks,
 scan timing, DAT1 registration, packet flow and halt reporting. The C++ profile uses its original SDPCM
-parsers and packers. The Rust profile calls [control](src/control.rs) directly. The [native fixture](../../tests/wifi/test_wifi_link.cpp)
-constructs the controller objects in dependency order, retains the class references and exposes the private interrupt
-state for the [virtual clock and FIFO](src/link_host/radio.rs). The [host bindings](src/link_host/native.rs) call
-the out-of-line driver methods through the Darwin and Linux C++ ABI.
+parsers and packers. The Rust profile calls [control](src/control.rs) directly.
+The [native fixture](../../tests/wifi/test_wifi_link.cpp) constructs the controller objects in dependency
+order, retains the class references and exposes the private interrupt state for the
+[virtual clock and FIFO](src/link_host/radio.rs). The [host bindings](src/link_host/native.rs) call the out-of-line
+driver methods through the Darwin and Linux C++ ABI.
 
 The [SDPCM link](src/link.rs) waits up to one second for version 4, acknowledges mailbox and frame indications,
 and remembers a firmware halt even if an ordinary command sees it first. Its [transport](src/link_ffi.rs) uses
@@ -26,8 +27,15 @@ FIFO write. The C++ comparison profile retains its original 802.1D priority, flo
 [Receive](src/link_ffi/receive.rs) reads 64 bytes first and bounds the remaining transfer by the channel limit.
 The worker updates credits from the descriptor and then from the validated aggregate header. It validates all
 subframes before delivering the first one. The station still owns the native input and event callbacks, so its
-dispatch method and class pointer are borrowed for a single synchronous read. Neither a transport borrow nor an
-aggregate slice spans a callback. This boundary can go when the station and event handlers move to Rust.
+dispatch method and class pointer are borrowed through a synchronous command or service pass. Neither a
+transport borrow nor an aggregate slice spans a callback. The station and event ports will remove this boundary.
+
+[Control commands](src/link_command.rs) share the worker's sequence with data frames. A single
+[exchange](src/link_ffi/command.rs) waits up to 300 ms, processes pending frames before sending and matches the
+reply by both command and request ID. The channel selector and output may share storage. A short reply writes
+a trailing zero only when the caller allows it and the destination has room. The worker erases the full padded
+PMK or key command immediately after the FIFO operation, including a failed write. Each service pass polls once
+and drains up to 64 frames.
 
 The [kernel adapter](src/sdio_ffi.rs) gives the worker exclusive command state. The interrupt filter
 borrows only the stable controller mapping and can mask DAT1 during a command. The station must stay

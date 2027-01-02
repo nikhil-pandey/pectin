@@ -56,10 +56,7 @@ unsafe extern "C" {
     fn pectin_link_close(session: Ptr);
     fn pectin_link_station(link: Ptr) -> u8;
     fn pectin_link_tx_ring(link: Ptr, service: unsafe extern "C" fn(Ptr) -> u8);
-    #[cfg(native_wifi_cpp)]
-    static pectin_link_header: unsafe extern "C" fn(*mut u8, u16, u8);
-    #[link_name = "_ZN6pectin4wifi11ControlLink7serviceEv"]
-    fn service(link: Ptr) -> bool;
+    fn pectin_link_worker(link: Ptr) -> crate::link_ffi::Worker;
     #[link_name = "_ZN6pectin4wifi11ControlLink10read_noiseERs"]
     fn read_noise(link: Ptr, value: *mut i16) -> bool;
     #[link_name = "_ZN6pectin4wifi11ControlLink9read_rssiERs"]
@@ -126,18 +123,13 @@ pub(crate) fn pack_station_data(frame: &mut [u8; 16], size: u16, sequence: u8, c
     unsafe { pectin_link_data(frame.as_mut_ptr(), size, sequence, category) }
 }
 
-#[cfg(native_wifi_cpp)]
 pub(super) fn header(size: u16) -> [u8; 12] {
+    #[cfg(native_wifi_cpp)]
+    use super::frames::pack_header;
+    #[cfg(not(native_wifi_cpp))]
+    use crate::control::pack_header;
     let mut header = [0; 12];
-    // SAFETY: The native constexpr packer initializes one SDPCM header.
-    unsafe { pectin_link_header(header.as_mut_ptr(), size, 0) };
-    header
-}
-
-#[cfg(not(native_wifi_cpp))]
-pub(super) fn header(size: u16) -> [u8; 12] {
-    let mut header = [0; 12];
-    crate::control::pack_header(&mut header, size, 0);
+    pack_header(&mut header, size, 0);
     header
 }
 
@@ -309,7 +301,7 @@ impl Link {
 
     pub fn service(&self) -> bool {
         // SAFETY: The native session retains the link for this call.
-        unsafe { service(self.handles.link) }
+        unsafe { pectin_link_worker(self.handles.link).service() }
     }
 
     pub fn start(&self) -> bool {

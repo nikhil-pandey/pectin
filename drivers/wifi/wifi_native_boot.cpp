@@ -820,7 +820,7 @@ void worker(void *context) noexcept {
         service_join(*station, prev_state);
         const uint64_t rx_before = station->rx_ok;
         const uint64_t tx_before = station->tx_ok;
-        if (!station->radio.service()) {
+        if (!pectin_wifi_link_service(station->radio.worker())) {
             if (restart_firmware(*station, irq_ok, prev_state)) continue;
             kpi_IOLockLock(station->endpoint.lock);
             station->endpoint.radio_up = false;

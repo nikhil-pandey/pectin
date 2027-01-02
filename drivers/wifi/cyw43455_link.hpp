@@ -25,11 +25,14 @@ struct LinkTransport {
     uint8_t *tx{}, *rx{}, *glom{};
     LinkMailbox mailbox{};
     LinkFlow flow{};
+    uint16_t request{};
+    uint32_t firmware_status{};
 };
 
+static_assert(kSdpcmRxMaximum == 2048 && kSdpcmGlomFrames == 64);
 static_assert(kSdpcmFirstRead == 64 && kSdpcmControlChannel == 0 && kSdpcmGlomChannel == 3);
 static_assert(kControlRxMaximum == 2112 && kControlFrameMax == 2560 && kSdpcmGlomMaximum == 32768);
-static_assert(sizeof(LinkTransport) == 56 && alignof(LinkTransport) == 8);
+static_assert(sizeof(LinkTransport) == 64 && alignof(LinkTransport) == 8);
 static_assert(offsetof(LinkTransport, host) == 0 && offsetof(LinkTransport, card) == 8);
 static_assert(offsetof(LinkTransport, tx) == 16 && offsetof(LinkTransport, rx) == 24);
 static_assert(offsetof(LinkTransport, glom) == 32 && offsetof(LinkTransport, mailbox) == 40);
@@ -39,13 +42,25 @@ static_assert(offsetof(LinkMailbox, drain) == 5 && offsetof(LinkMailbox, halted)
 
 static_assert(offsetof(LinkTransport, flow) == 48 && sizeof(LinkFlow) == 3 && alignof(LinkFlow) == 1);
 static_assert(offsetof(LinkFlow, sequence) == 0 && offsetof(LinkFlow, credit) == 1 && offsetof(LinkFlow, priority) == 2);
+static_assert(offsetof(LinkTransport, request) == 52 && offsetof(LinkTransport, firmware_status) == 56);
+static_assert(kSdpcmHeader == 12 && kBcdcHeader == 16 && kControlPayloadMax == 2048);
 static_assert(kStationFrameMax == 1514 && kStationFrameHead == 16 && kSdioF2Block == 512);
 static_assert(sdpcm_round_block(kStationFrameHead + kStationFrameMax) == 1536);
 
-extern "C" bool pectin_wifi_link_write(LinkTransport *, uint32_t) noexcept;
 extern "C" bool pectin_wifi_link_ready(LinkTransport *, uint32_t core) noexcept;
-extern "C" bool pectin_wifi_link_poll(LinkTransport *, uint32_t *signals) noexcept;
 extern "C" void pectin_wifi_link_close(LinkTransport *) noexcept;
+
+class ControlLink;
+struct LinkWorker {
+    LinkTransport *transport;
+    ControlLink *owner;
+    void (*dispatch)(ControlLink *, ByteView, unsigned) noexcept;
+};
+
+static_assert(sizeof(LinkWorker) == 24 && alignof(LinkWorker) == 8);
+static_assert(offsetof(LinkWorker, transport) == 0 && offsetof(LinkWorker, owner) == 8);
+static_assert(offsetof(LinkWorker, dispatch) == 16);
+extern "C" bool pectin_wifi_link_service(LinkWorker) noexcept;
 
 class ControlLink {
 public:
@@ -119,7 +134,7 @@ public:
     bool set_radio_power(bool on) noexcept;
     void log_current_peer() noexcept;
     bool disconnect() noexcept;
-    bool service() noexcept;
+    LinkWorker worker() noexcept { return {&transport, this, dispatch}; }
     bool has_rx_pending() const noexcept { return transport.mailbox.drain; }
     Station station() const noexcept { return station_; }
     bool iovar(uint32_t command, const char *name, uint8_t *data, uint32_t bytes, bool allow_short = false) noexcept {
@@ -169,8 +184,6 @@ private:
     ScanReport scan_report_ = nullptr;
     void *scan_context_ = nullptr;
     uint16_t scan_id_ = 0x1233;
-    uint32_t firmware_status_ = 0;
-    uint16_t request_ = 0;
     bool scan_pending_ = false;
     uint32_t scan_status_ = 0;
     unsigned scan_reports_ = 0;

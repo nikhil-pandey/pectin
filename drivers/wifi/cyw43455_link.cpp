@@ -15,9 +15,6 @@ ControlLink::~ControlLink() {
 
 // Rust calls this class method synchronously until event and station
 // delivery move with the remaining native callback state.
-extern "C" bool pectin_wifi_link_receive(LinkTransport *, SdpcmHeader *, ControlLink *,
-                                           void (*)(ControlLink *, ByteView, unsigned) noexcept) noexcept;
-
 void ControlLink::dispatch(ControlLink *link, ByteView body, unsigned channel) noexcept {
     if (channel == kSdpcmEventChannel) {
         link->receive_event(body);
@@ -33,70 +30,12 @@ void ControlLink::dispatch(ControlLink *link, ByteView body, unsigned channel) n
     }
 }
 
+extern "C" bool pectin_wifi_link_exchange(LinkWorker, uint32_t, bool, const char *, uint8_t *,
+                                          uint32_t, bool, ByteView, uint32_t *) noexcept;
+
 bool ControlLink::exchange(uint32_t command, bool set, const char *name, uint8_t *data,
                            uint32_t bytes, bool allow_short, ByteView selector, uint32_t *read_bytes) noexcept {
-    auto *frame = transport.tx;
-    constexpr uint32_t payload_offset = kSdpcmHeader + kBcdcHeader;
-    uint32_t name_bytes = 0;
-    if (name) do { ++name_bytes; } while (name[name_bytes - 1]);
-    if (bytes > kControlPayloadMax || name_bytes > kControlPayloadMax - bytes ||
-        selector.count > bytes) return false;
-    const char *label = name ? name : "WLC";
-    firmware_status_ = 0;
-    const auto start = probe_usec();
-    bool sent = false;
-    const uint16_t request = ++request_;
-    do {
-        uint32_t signals = 0;
-        if (!pectin_wifi_link_poll(&transport, &signals)) return false;
-        if (transport.mailbox.drain) {
-            SdpcmHeader rx{};
-            if (!pectin_wifi_link_receive(&transport, &rx, this, dispatch)) {
-                klog("[pectin:wifi] invalid SDPCM receive frame (%s)\n", label);
-                return false;
-            }
-            transport.mailbox.drain = rx.size != 0;
-            if (transport.mailbox.drain && rx.channel == kSdpcmControlChannel && sent) {
-                const uint32_t available = rx.size - rx.offset;
-                const uint8_t *bcdc = transport.rx + rx.offset;
-                if (!match_bcdc(bcdc, available, command, request, firmware_status_) || firmware_status_) {
-                    klog("[pectin:wifi] BCDC response rejected (%s cmd=%u id=%u status=%08x)\n",
-                         label, command, request, firmware_status_);
-                    return false;
-                }
-                if (!set) {
-                    const uint32_t body = available - kBcdcHeader;
-                    if (!body || (body < bytes && !allow_short)) return false;
-                    const uint32_t copied = body < bytes ? body : bytes;
-                    mem_copy(data, bcdc + kBcdcHeader, copied);
-                    if (body < bytes) data[body] = 0;
-                    if (read_bytes) *read_bytes = copied;
-                }
-                return true;
-            }
-        }
-        const auto credit = static_cast<uint8_t>(transport.flow.credit - transport.flow.sequence);
-        if (!sent && credit && credit < 0x80u && !(signals & (1u << 4))) {
-            const uint32_t size = payload_offset + name_bytes + bytes;
-            const uint32_t padded = size > kSdioF2Block ? sdpcm_round_block(size) : (size + 3u) & ~3u;
-            mem_zero(frame, padded);
-            pack_sdpcm_control(frame, static_cast<uint16_t>(size), transport.flow.sequence);
-            pack_bcdc(frame + kSdpcmHeader, command, name_bytes + bytes, request, set);
-            if (name_bytes) mem_copy(frame + payload_offset, name, name_bytes);
-            if (set && bytes) mem_copy(frame + payload_offset + name_bytes, data, bytes);
-            if (!set && selector.count) mem_copy(frame + payload_offset + name_bytes, selector.bytes, selector.count);
-            const bool written = pectin_wifi_link_write(&transport, padded);
-            if (command == 268u ||
-                (name_bytes == 9 && same_bytes(reinterpret_cast<const uint8_t *>(name),
-                                               reinterpret_cast<const uint8_t *>("wsec_key"), 9))) erase_secret(frame, padded);
-            if (!written) return false;
-            ++transport.flow.sequence;
-            sent = true;
-        }
-        if (!transport.mailbox.drain) kpi_IOSleep(1);
-    } while (probe_usec() - start < 300000);
-    klog("[pectin:wifi] BCDC timeout (%s cmd=%u id=%u sent=%u)\n", label, command, request, sent);
-    return false;
+    return pectin_wifi_link_exchange(worker(), command, set, name, data, bytes, allow_short, selector, read_bytes);
 }
 
 void ControlLink::receive_event(ByteView body) noexcept {
@@ -150,7 +89,7 @@ bool ControlLink::scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *conte
     uint8_t events[16]{}; // Legacy event_msgs supports ESCAN_RESULT (69).
     if (completion) *completion = {};
     const bool version2 = iovar(kGetIovar, "scan_ver", value, sizeof(value));
-    if (!version2 && firmware_status_ != unsupported) return false;
+    if (!version2 && transport.firmware_status != unsupported) return false;
     mem_zero(value, sizeof(value));
     if ((!input_ && !exchange(up, true, nullptr, value, sizeof(value), false)) ||
         !iovar(kGetIovar, "event_msgs", events, sizeof(events))) return false;
@@ -198,7 +137,7 @@ bool ControlLink::scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *conte
             }
             (void)dat1->wait(wake);
         }
-        if (!service()) return false;
+        if (!pectin_wifi_link_service(worker())) return false;
         tx = service_tx_ring_ && station_ == Station::Connected ? service_tx_ring_(input_context_) : TxRing::Idle;
         if (!transport.mailbox.drain && scan_pending_ && tx != TxRing::More) {
             if (dat1) {
@@ -595,7 +534,7 @@ bool ControlLink::read_nrate(uint32_t &word) noexcept {
     uint8_t raw[4]{};
     if (station_ != Station::Connected || nrate_refused_) return false;
     if (!iovar(kGetIovar, "nrate", raw, sizeof(raw))) {
-        nrate_refused_ = firmware_status_ != 0;
+        nrate_refused_ = transport.firmware_status != 0;
         return false;
     }
     word = load_le32(raw);
@@ -800,17 +739,6 @@ void ControlLink::station_event(const FirmwareEvent &event) noexcept {
              open_ ? "open -> connected" : (fw_supplicant_ ? "awaiting firmware PSK_SUP" :
                                             (sae_ ? "awaiting host WPA3 handshake" : "awaiting host WPA2 handshake")));
     }
-}
-
-bool ControlLink::service() noexcept {
-    uint32_t signals = 0;
-    if (!pectin_wifi_link_poll(&transport, &signals)) return false;
-    for (unsigned n = 0; n < 64 && transport.mailbox.drain; ++n) {
-        SdpcmHeader header{};
-        if (!pectin_wifi_link_receive(&transport, &header, this, dispatch)) return false;
-        transport.mailbox.drain = header.size != 0;
-    }
-    return true;
 }
 
 } // namespace pectin::wifi

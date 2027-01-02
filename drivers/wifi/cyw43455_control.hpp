@@ -29,6 +29,7 @@ constexpr void store_le16(uint8_t *bytes, uint16_t value) noexcept {
     bytes[1] = static_cast<uint8_t>(value >> 8);
 }
 
+#ifndef PECTIN_RUST_WIFI
 struct SdpcmHeader {
     uint16_t size;
     uint8_t channel;
@@ -43,6 +44,7 @@ struct SdpcmGlom {
     unsigned count;
     unsigned bytes;
 };
+#endif
 
 inline constexpr uint32_t kGetIovar = 262;
 inline constexpr uint32_t kSetIovar = 263;
@@ -141,7 +143,3 @@ constexpr bool match_bcdc(const uint8_t *message, size_t length, uint32_t comman
 #endif
 
 } // namespace pectin::wifi
-
-#ifdef PECTIN_RUST_WIFI
-#include "control.hpp"
-#endif

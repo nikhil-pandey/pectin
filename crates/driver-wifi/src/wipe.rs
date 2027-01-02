@@ -11,6 +11,7 @@ pub fn bytes(value: &mut [u8]) {
     }
 }
 
+#[cfg(any(test, target_os = "none"))]
 pub fn words(value: &mut [u32]) {
     for word in value {
         // SAFETY: Each word is aligned, writable and admits zero.

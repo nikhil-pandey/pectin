@@ -71,7 +71,8 @@ extern "C" Handles pectin_link_open() noexcept {
 }
 extern "C" void pectin_link_close(Session *session) noexcept { delete session; }
 
-// These two accessors are inline in the native class.
+// These accessors are inline in the native class.
+extern "C" LinkWorker pectin_link_worker(ControlLink *link) noexcept { return link->worker(); }
 extern "C" ControlLink::Station pectin_link_station(ControlLink *link) noexcept { return link->station(); }
 extern "C" void pectin_link_tx_ring(ControlLink *link, ControlLink::ServiceTxRing service) noexcept {
     link->send_during_scans(service);
@@ -91,6 +92,8 @@ extern "C" decltype(&sdpcm_remaining) const pectin_link_remaining = sdpcm_remain
 extern "C" decltype(&parse_sdpcm_glom_descriptor) const pectin_link_descriptor = parse_sdpcm_glom_descriptor;
 extern "C" decltype(&validate_sdpcm_glom) const pectin_link_validate = validate_sdpcm_glom;
 extern "C" decltype(&sdpcm_glom_subframe) const pectin_link_subframe = sdpcm_glom_subframe;
+extern "C" decltype(&pack_bcdc) const pectin_link_bcdc = pack_bcdc;
+extern "C" decltype(&match_bcdc) const pectin_link_match = match_bcdc;
 extern "C" decltype(&pack_sdpcm_control) const pectin_link_header = pack_sdpcm_control;
 extern "C" decltype(&eapol_frame) const pectin_link_eapol = eapol_frame;
 extern "C" decltype(&flow_stopped) const pectin_link_priority = flow_stopped;

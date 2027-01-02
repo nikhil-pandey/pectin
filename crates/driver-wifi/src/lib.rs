@@ -15,6 +15,7 @@ mod backplane;
 mod backplane_ffi;
 #[cfg(target_os = "none")]
 mod boot_ffi;
+#[cfg(any(target_os = "none", native_wifi_link, test))]
 mod control;
 #[cfg(target_os = "none")]
 mod dat1_ffi;
@@ -22,6 +23,8 @@ mod ffi;
 mod firmware;
 #[cfg(any(target_os = "none", native_wifi_link))]
 mod link;
+#[cfg(any(target_os = "none", native_wifi_link))]
+mod link_command;
 #[cfg(any(target_os = "none", native_wifi_link))]
 mod link_ffi;
 #[cfg(native_wifi_link)]
@@ -45,7 +48,7 @@ mod station;
 mod station_ffi;
 #[cfg(target_os = "none")]
 mod wcl_ffi;
-#[cfg(any(test, target_os = "none"))]
+#[cfg(any(test, target_os = "none", native_wifi_link))]
 mod wipe;
 mod worker;
 #[cfg(any(test, target_os = "none"))]

@@ -2,28 +2,16 @@
 //! Each successful FIFO read initializes the entire requested span, including
 //! block padding. A failed operation never publishes the incomplete frame.
 
-use super::{GLOM, Port, RX, Transport, allocate};
+use super::{Active, GLOM, Port, RX, Transport, allocate};
 #[cfg(not(native_wifi_cpp))]
 use crate::control as profile;
-use crate::control::{FRAME_LIMIT, Glom, Header, round_block};
+use crate::control::{FRAME_LIMIT, Glom, HEADER, Header, round_block};
 #[cfg(native_wifi_cpp)]
 use crate::link_host::frames as profile;
-use crate::station_ffi::ByteView;
-use core::ffi::c_void;
 use core::slice;
 
 const FIRST: usize = 64;
 const AGGREGATE: u8 = 3;
-
-type Dispatch = unsafe extern "C" fn(*mut c_void, ByteView, u32);
-
-/// A single synchronous call from the radio worker. No transport borrow
-/// spans dispatch, which may itself access the link to transmit a response.
-pub(super) struct Worker {
-    pub(super) transport: *mut Transport,
-    pub(super) owner: *mut c_void,
-    pub(super) dispatch: Dispatch,
-}
 
 impl Transport {
     fn credits(&mut self, header: Header) {
@@ -97,14 +85,10 @@ impl Transport {
     }
 }
 
-impl Worker {
-    /// # Safety
-    /// The caller owns this live controller and its bus throughout delivery.
-    /// The class dispatch method borrows frames synchronously and cannot
-    /// destroy the controller or replace either receive buffer.
-    pub(super) unsafe fn receive(&self) -> Option<Header> {
-        // SAFETY: The worker has exclusive controller access until dispatch.
-        let transport = unsafe { &mut *self.transport };
+impl Active<'_> {
+    pub(super) fn receive(&mut self) -> Option<Header> {
+        let worker = self.0;
+        let transport = self.transport();
         let header = transport.read_header()?;
         if header.size == 0 {
             return Some(header);
@@ -114,12 +98,12 @@ impl Worker {
         if header.channel != AGGREGATE {
             let body = frame.get(header.offset as usize..)?;
             // SAFETY: The class receives only this frame's initialized body.
-            unsafe { (self.dispatch)(self.owner, body.into(), header.channel.into()) };
+            unsafe { (worker.dispatch)(worker.owner, body.into(), header.channel.into()) };
             return Some(header);
         }
         // Unlike ordinary frames, aggregate descriptors begin immediately
         // after the fixed SDPCM header, independently of its offset field.
-        let descriptor = frame.get(12..)?;
+        let descriptor = frame.get(HEADER..)?;
         let mut glom = Glom {
             segments: [0; 64],
             count: 0,
@@ -161,31 +145,9 @@ impl Worker {
             let sub = profile::subframe(part)?;
             let body = part.get(sub.offset as usize..sub.size as usize)?;
             // SAFETY: Dispatch borrows this subframe until it returns.
-            unsafe { (self.dispatch)(self.owner, body.into(), sub.channel.into()) };
+            unsafe { (worker.dispatch)(worker.owner, body.into(), sub.channel.into()) };
             start = end;
         }
         Some(header)
     }
-}
-
-// SAFETY: Both callers supply their live class, a disjoint output header
-// and the synchronous class method. Nothing retains the owner or callback.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_receive(
-    transport: *mut Transport,
-    out: &mut Header,
-    owner: *mut c_void,
-    dispatch: Dispatch,
-) -> bool {
-    let worker = Worker {
-        transport,
-        owner,
-        dispatch,
-    };
-    // SAFETY: The worker borrows its controller just for this native call.
-    let Some(header) = (unsafe { worker.receive() }) else {
-        return false;
-    };
-    *out = header;
-    true
 }

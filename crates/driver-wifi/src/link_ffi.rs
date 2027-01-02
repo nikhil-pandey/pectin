@@ -10,12 +10,15 @@ use crate::backplane::{Backplane, Card};
 use crate::link::{Flow, MAX_FRAME, Mailbox, Port, Tx};
 #[cfg(target_os = "none")]
 use crate::sdio_ffi::Radio;
+use crate::station_ffi::ByteView;
 #[cfg(native_wifi_link)]
 use core::ffi::c_void as Card;
 #[cfg(native_wifi_link)]
 use core::ffi::c_void as Radio;
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
+mod command;
 mod receive;
 
 const RX: usize = 2112;
@@ -31,14 +34,17 @@ pub(crate) struct Transport {
     glom: *mut MaybeUninit<u8>,
     mailbox: Mailbox,
     flow: Flow,
+    request: u16,
+    firmware_status: u32,
 }
 
 const _: () = {
-    assert!(size_of::<Transport>() == 56 && align_of::<Transport>() == 8);
+    assert!(size_of::<Transport>() == 64 && align_of::<Transport>() == 8);
     assert!(offset_of!(Transport, host) == 0 && offset_of!(Transport, card) == 8);
     assert!(offset_of!(Transport, tx) == 16 && offset_of!(Transport, rx) == 24);
     assert!(offset_of!(Transport, glom) == 32 && offset_of!(Transport, mailbox) == 40);
     assert!(offset_of!(Transport, flow) == 48);
+    assert!(offset_of!(Transport, request) == 52 && offset_of!(Transport, firmware_status) == 56);
     assert!(size_of::<Flow>() == 3 && align_of::<Flow>() == 1);
     assert!(offset_of!(Flow, sequence) == 0 && offset_of!(Flow, credit) == 1);
     assert!(offset_of!(Flow, priority) == 2);
@@ -183,18 +189,6 @@ unsafe extern "C" fn pectin_wifi_link_ready(transport: &mut Transport, core: u32
     unsafe { transport.ready(core) }
 }
 
-// SAFETY: The worker lends its link for one synchronous poll. The output
-// is a disjoint local and is consumed only if the poll succeeded.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_poll(transport: &mut Transport, signals: &mut u32) -> bool {
-    let (mailbox, mut bus) = transport.split();
-    let Some((status, _)) = mailbox.poll(&mut bus) else {
-        return false;
-    };
-    *signals = status;
-    true
-}
-
 // SAFETY: The ControlLink destructor runs once, after the final synchronous
 // operation and before the backplane can be reconstructed for a restart.
 #[unsafe(no_mangle)]
@@ -237,14 +231,68 @@ extern "C" fn pectin_wifi_link_blocked(transport: &Transport, category: u8) -> b
     transport.blocked(category)
 }
 
-// SAFETY: The worker has packed and padded the first size bytes in the
-// controller's TX buffer and lends them for this synchronous transfer.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_write(transport: &mut Transport, size: u32) -> bool {
-    if size as usize > TX || transport.tx.is_null() {
-        return false;
+/// Passed by value to a synchronous worker operation. The station still
+/// owns dispatch until its data and event handlers move into this crate.
+#[repr(C)]
+pub(crate) struct Worker {
+    transport: *mut Transport,
+    owner: *mut c_void,
+    dispatch: unsafe extern "C" fn(*mut c_void, ByteView, u32),
+}
+
+const _: () = {
+    assert!(size_of::<Worker>() == 24 && align_of::<Worker>() == 8);
+    assert!(offset_of!(Worker, transport) == 0 && offset_of!(Worker, owner) == 8);
+    assert!(offset_of!(Worker, dispatch) == 16);
+};
+
+/// The worker has exclusive use of its controller except while dispatching
+/// a callback. Each mutable transport borrow ends before entering C++.
+struct Active<'a>(&'a Worker);
+
+impl Active<'_> {
+    fn transport(&mut self) -> &mut Transport {
+        // SAFETY: Both native entry points require a live, exclusive worker
+        // for the operation. The result borrows self to prevent dispatch.
+        unsafe { &mut *self.0.transport }
     }
-    // SAFETY: exchange initialized the entire padded frame before this call.
-    let frame = unsafe { core::slice::from_raw_parts(transport.tx.cast(), size as usize) };
-    transport.split().1.write_frame(frame)
+
+    fn poll(&mut self) -> Option<u32> {
+        let (mailbox, mut bus) = self.transport().split();
+        mailbox.poll(&mut bus).map(|(signals, _)| signals)
+    }
+
+    fn service(&mut self) -> bool {
+        if self.poll().is_none() {
+            return false;
+        }
+        for _ in 0..64 {
+            if !self.transport().mailbox.drain {
+                break;
+            }
+            let Some(header) = self.receive() else {
+                return false;
+            };
+            self.transport().mailbox.drain = header.size != 0;
+        }
+        true
+    }
+}
+
+impl Worker {
+    /// # Safety
+    /// Borrow the active controller and both stable SDIO records exclusively.
+    /// Its class method must return synchronously without replacing the link
+    /// or either receive buffer.
+    pub(crate) unsafe fn service(&self) -> bool {
+        Active(self).service()
+    }
+}
+
+// SAFETY: The worker supplies a fresh borrow of its class and method for
+// this bounded service pass. No references escape the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_wifi_link_service(worker: Worker) -> bool {
+    // SAFETY: Each caller runs on the controller's sole station worker.
+    unsafe { worker.service() }
 }

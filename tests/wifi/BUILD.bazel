@@ -25,7 +25,6 @@ _STATION = [
 ]
 
 _STATION_ADAPTERS = [
-    "control.hpp",
     "station.hpp",
     "station_scan.hpp",
 ]

@@ -414,7 +414,7 @@ errno_t process(DebugStation &station, wifi_debug_request &request, bool admin_u
                 }
                 if (result == ControlLink::Tx::Failed) return 5;
                 kpi_IOSleep(1);
-                if (!station.link.service()) return 5;
+                if (!pectin_wifi_link_service(station.link.worker())) return 5;
                 if (request.association_generation != station.link.association_generation()) return kStaleAssociation;
             } while (now_usec() < end);
             return 60;
@@ -489,7 +489,7 @@ void worker(void *context) {
             if (admin_up) klog("[pectin:wifi] wifi-debug authentication owner expired\n");
             disconnect(station);
         }
-        if (!station.link.service()) {
+        if (!pectin_wifi_link_service(station.link.worker())) {
             publish(station, WIFI_DEBUG_TRANSPORT_FAILED);
             kpi_IOLockLock(station.request_lock);
             station.transport_failed = true;
