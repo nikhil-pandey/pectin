@@ -4,11 +4,13 @@
     reason = "Shared XNU locks and volatile VideoCore property DMA"
 )]
 
+mod setup;
+
 use crate::transport;
 use core::cell::UnsafeCell;
 use core::ffi::{CStr, c_void};
 use core::mem::offset_of;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use pectin_kernel_iokit::{Mapping, delay_us};
 
 type Object = *mut c_void;
@@ -48,7 +50,7 @@ pub struct Channel {
     lock: UnsafeCell<Object>,
     registers: UnsafeCell<Mapping>,
     dma: UnsafeCell<Mapping>,
-    irq_lock: UnsafeCell<Object>,
+    irq_lock: AtomicPtr<c_void>,
     event: UnsafeCell<u32>,
     owed: UnsafeCell<u32>,
     failures: UnsafeCell<u32>,
@@ -168,8 +170,7 @@ impl transport::Transfer for Transfer<'_> {
         if !c.irq_enabled.load(Ordering::Acquire) {
             return self.delay();
         }
-        // SAFETY: The enable flag publishes the permanent interrupt lock.
-        let lock = unsafe { *c.irq_lock.get() };
+        let lock = c.irq_lock.load(Ordering::Acquire);
         if lock.is_null() {
             return self.delay();
         }

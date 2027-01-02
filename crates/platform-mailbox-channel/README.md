@@ -33,7 +33,14 @@ A [channel request](src/channel.rs) acquires the mailbox lock on the calling thr
 claim on the ISP and HEVC clocks and releases the lock after the exchange. A locked sender borrows an
 already-held lock across a larger transaction such as display selection. Its caller has checked readiness and
 owns clock arbitration. The startup thread publishes the permanent lock and device windows before marking
-the channel ready. It publishes the interrupt lock separately when interrupts become available.
+the channel ready. [Channel setup](src/channel/device/setup.rs) replaces the mapping and IRQ paths in
+`vc_mailbox.cpp` at `a5fffc73`. The board reader uses the same Rust preparation method as the native
+mailbox adapter. If mapping fails, preparation frees the lock and retains any successfully mapped page.
+
+Governor startup registers the mailbox IOService with the permanent channel as its interrupt context.
+It enables the service before requesting the EL2 relay for GIC interrupt 65. Failure at either step
+unregisters the handler. Only a successful setup enables interrupt waits. The interrupt handler clears
+the configuration register before waking all enrolled callers.
 
 A waiting sender disables local interrupts, takes the same simple lock as the handler and checks the FIFO.
 When the FIFO is empty the sender enables the interrupt and checks again before enrolling. It releases the

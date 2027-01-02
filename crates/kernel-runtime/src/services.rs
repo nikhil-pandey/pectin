@@ -64,8 +64,6 @@ unsafe extern "C" {
     safe fn revision() -> u32;
     #[link_name = "_ZN6pectin4mbox19board_revision_slotEv"]
     fn revision_slot() -> *mut u32;
-    #[link_name = "_ZN6pectin4mbox7prepareEv"]
-    safe fn prepare_mailbox() -> bool;
     #[link_name = "_ZN6pectin3eth15get_mac_addressEPh"]
     fn address(output: *mut u8) -> bool;
     static pectin_ethernet_hooks: EthernetHooks;
@@ -172,7 +170,7 @@ pub(super) unsafe fn keys() {
     // SAFETY: This is the initial, serialized acquisition. AES and journal
     // readers reach the same cache only after this operation has returned.
     unsafe {
-        pectin_kernel_keystore::init(channel(), revision_slot(), prepare_mailbox, address, log);
+        pectin_kernel_keystore::init(channel(), revision_slot(), address, log);
     }
 }
 

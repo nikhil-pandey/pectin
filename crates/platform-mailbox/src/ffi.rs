@@ -9,6 +9,22 @@ use crate::decoder::{self, Report};
 use crate::telemetry::{self, Startup, Telemetry};
 use pectin_platform_mailbox_channel::{Channel, Sender, clock};
 
+// SAFETY: Native startup serializes the first preparation and retains
+// the same channel and both successful mappings for the entire boot.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_mailbox_prepare(channel: &Channel) -> bool {
+    // SAFETY: The serialized startup caller meets the mapping contract.
+    unsafe { channel.prepare() }
+}
+
+// SAFETY: The native governor starts on the boot thread after the clock
+// probe. It installs the interrupt only on this permanent channel.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_mailbox_interrupts(channel: &'static Channel) {
+    // SAFETY: Initialization completed before the governor call.
+    unsafe { channel.enable_interrupts() }
+}
+
 const _: () = {
     assert!(size_of::<AtomicBool>() == 1 && align_of::<AtomicBool>() == 1);
     assert!(size_of::<Startup>() == 32 && align_of::<Startup>() == 4);

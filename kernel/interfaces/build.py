@@ -747,6 +747,11 @@ MAILBOX_IO_IMPORTS = frozenset({
     "kpi_nanoseconds_to_absolutetime",
     "kpi_thread_block",
 })
+MAILBOX_PREPARE_IMPORTS = frozenset({
+    "kpi_IOLockAlloc",
+    "kpi_IOLockFree",
+    "kpi_ml_io_map",
+})
 KERNEL_IMPORTS = {
     "driver-storage": frozenset({
         "kpi_IOBSDNameMatching",
@@ -781,7 +786,16 @@ KERNEL_IMPORTS = {
         "kpi_gIOServicePlane",
         "kpi_uuid_parse",
     }),
-    "platform-mailbox": MAILBOX_IO_IMPORTS,
+    "platform-mailbox": MAILBOX_IO_IMPORTS | MAILBOX_PREPARE_IMPORTS | frozenset({
+        "kpi_IOBSDRegistryEntryForDeviceTree",
+        "kpi_IOService_enableInterrupt",
+        "kpi_IOService_registerInterrupt",
+        "kpi_IOService_unregisterInterrupt",
+        "kpi_IOSimpleLockAlloc",
+        "kpi_OSMetaClassBase_metaCast",
+        "kpi_OSObject_release",
+        "kpi_thread_wakeup_prim",
+    }),
     "driver-display": MAILBOX_IO_IMPORTS | frozenset({
         "kpi_IOLog",
         "kpi_IOMallocData",
@@ -791,7 +805,7 @@ KERNEL_IMPORTS = {
         "kpi_clock_get_uptime",
         "kpi_ml_io_map",
     }),
-    "kernel-keystore": MAILBOX_IO_IMPORTS | IOKIT_IMPORTS | STORAGE_IMPORTS | frozenset({
+    "kernel-keystore": MAILBOX_IO_IMPORTS | MAILBOX_PREPARE_IMPORTS | IOKIT_IMPORTS | STORAGE_IMPORTS | frozenset({
         "kpi_IOCreateThread",
         "kpi_IOFreeData",
         "kpi_IOLockAlloc",

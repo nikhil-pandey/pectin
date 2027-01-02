@@ -31,11 +31,10 @@ pub(super) unsafe fn published() -> &'static BoardKeys {
 /// The serial board startup path must complete the first call before AES
 /// registration permits concurrent readers. No provider may reenter during
 /// acquisition. Lend the revision cache exclusively on that first call and
-/// retain the initialized channel and synchronous callbacks for the call.
+/// retain the channel and synchronous callbacks for the call.
 pub unsafe fn init(
     channel: &Channel,
     revision: *mut u32,
-    prepare: extern "C" fn() -> bool,
     ethernet: unsafe extern "C" fn(*mut u8) -> bool,
     report: unsafe fn(&CStr, &[u64]),
 ) -> *const BoardKeys {
@@ -46,7 +45,9 @@ pub unsafe fn init(
             input,
             channel,
             revision,
-            || prepare(),
+            // SAFETY: Only serialized initial discovery can prepare
+            // the permanent property channel. Later calls use the cache.
+            || unsafe { channel.prepare() },
             |address| {
                 // SAFETY: The native getter writes at most six bytes synchronously.
                 unsafe { ethernet(address.as_mut_ptr()) }
@@ -60,25 +61,16 @@ pub unsafe fn init(
 
 #[cfg(target_os = "none")]
 // SAFETY: Native AES and Rust EAN callers share the same permanent board cache.
-// The mailbox supplies its boot-owned revision location and both providers.
+// The caller supplies the permanent channel, revision location and Ethernet getter.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_keystore_init(
     channel: &Channel,
     revision: *mut u32,
-    prepare: extern "C" fn() -> bool,
     ethernet: unsafe extern "C" fn(*mut u8) -> bool,
 ) -> *const BoardKeys {
     // SAFETY: Startup serializes acquisition. The logger borrows only the
     // matching static format and initialized words for this synchronous call.
-    unsafe {
-        init(
-            channel,
-            revision,
-            prepare,
-            ethernet,
-            pectin_kernel_iokit::log_words,
-        )
-    }
+    unsafe { init(channel, revision, ethernet, pectin_kernel_iokit::log_words) }
 }
 
 /// # Safety

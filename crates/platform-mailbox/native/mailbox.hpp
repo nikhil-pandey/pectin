@@ -6,6 +6,9 @@ namespace pectin::mbox::clock_policy { struct Range; }
 
 namespace pectin::mbox::property {
 
+extern "C" bool pectin_mailbox_prepare(const Channel *) noexcept;
+extern "C" void pectin_mailbox_interrupts(const Channel *) noexcept;
+
 // A locked sender borrows a ready mailbox whose lock is already held by
 // this thread. An ordinary sender takes the lock separately for each request.
 struct Sender {

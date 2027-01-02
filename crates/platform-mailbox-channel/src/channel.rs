@@ -1,14 +1,19 @@
 //! The native owner lends one channel for the duration of each synchronous
 //! operation. Only the mailbox lock protects the DMA buffer and late replies.
 
-use crate::transport;
 mod device;
+
+use crate::transport;
 use core::mem::{align_of, offset_of, size_of};
 pub use device::Channel;
 use device::Transfer;
 
 #[cfg(all(feature = "simulation", not(target_os = "none")))]
 pub(crate) mod simulation;
+
+const DMA_BYTES: usize = 4096;
+const DMA_WORDS: usize = DMA_BYTES / size_of::<u32>();
+const _: () = assert!(DMA_WORDS == 1024);
 
 pub enum Reply {
     Unavailable,
@@ -67,7 +72,7 @@ pub trait Mailbox {
     fn command(&self, input: &[u8], output: &mut [u8]) -> Option<(u32, usize)> {
         const CAPACITY: usize = 1024;
         const WORDS: usize = 7 + CAPACITY / 4;
-        const _: () = assert!(WORDS * 4 <= 4096);
+        const _: () = assert!(WORDS * 4 <= DMA_BYTES);
         if input.len() >= CAPACITY - 1 || output.len() < 2 {
             return None;
         }
@@ -122,7 +127,7 @@ impl Mailbox for Channel {
         if !self.ready() {
             return Reply::Unavailable;
         }
-        if !(4..=1024).contains(&words.len()) {
+        if !(4..=DMA_WORDS).contains(&words.len()) {
             return Reply::Failed;
         }
         let guard = self.acquire();
@@ -171,7 +176,7 @@ impl Channel {
             return false;
         };
         let tag = *tag;
-        if words.len() > 1024 {
+        if words.len() > DMA_WORDS {
             return false;
         }
         transport::exchange(

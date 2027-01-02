@@ -2,7 +2,7 @@
 /* Board-bound keystore identity and UID0 key derivation for Raspberry Pi 5 (BCM2712).
  *
  * kernel-keystore owns the property reads, derivation and boot cache. The mailbox owner
- * supplies the platform channel, revision cache and native callbacks.
+ * supplies the platform channel, revision cache and native Ethernet getter.
  *
  * Security model:
  *  - Every Raspberry Pi 5 / CM5 / Pi 500+ has factory-fused OTP board revision, MAC address, and
@@ -59,7 +59,6 @@ static_assert(static_cast<uint8_t>(UidSource::BoardIdentity) == 1);
 static_assert(static_cast<uint8_t>(UidSource::BoardOtp) == 2);
 
 extern "C" const BoardKeys *pectin_keystore_init(const mbox::property::Channel *, uint32_t *revision,
-                                                  bool (*prepare)() noexcept,
                                                   bool (*ethernet)(uint8_t *) noexcept) noexcept;
 
 } // namespace pectin::keystore

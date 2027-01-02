@@ -9,22 +9,11 @@
 #include "identity_guard.hpp"
 #include "../../crates/driver-power/native/dvfs_policy.hpp"
 #include "../../crates/driver-power/native/pmic_policy.hpp"
-#include "../../crates/platform-mailbox-channel/native/channel.hpp"
 #include "vma2_kpi.hpp"
 
 namespace pectin::mbox {
 
 namespace {
-
-/* Verified BCM2712 physical addresses (bcm2712-rpi-5-b.dtb).
- * Low-RAM DMA arena at 0x06000000 is clear of EEPROM image (<0x05000000),
- * optional initramfs (0x08000000), and XNU RAM (0x40000000+). */
-inline constexpr uint64_t kVcMboxPhys  = 0x107c013880ULL;
-inline constexpr uint64_t kMboxDmaPhys = 0x06000000ULL;
-inline constexpr uint32_t kMboxDmaBytes = 0x1000u;   /* mapped DMA arena; bounds one property call */
-
-inline constexpr uint32_t kMboxRegConfig = 0x1cu;
-inline constexpr unsigned kMboxIntId     = 65u;         /* BCM2712 GIC SPI 33 */
 
 inline constexpr uint32_t kTagGetBoardRev      = 0x00010002u;
 inline constexpr uint32_t kTagGetBoardMac      = 0x00010003u;
@@ -57,52 +46,13 @@ struct State {
     uint32_t core_max_hz;
     bool thermal_throttled;
     bool arm_governed;
-    IOService *irq_nub;
 };
 
 State g{};
 
 constinit property::Channel channel{};
 
-int64_t mbox_relay(bool enable) noexcept {
-    register uint64_t x0 __asm__("x0") = 0x77770008ULL;
-    register uint64_t x1 __asm__("x1") = kMboxIntId;
-    register uint64_t x2 __asm__("x2") = enable ? 1u : 0u;
-    __asm__ volatile("hvc #0" : "+r"(x0) : "r"(x1), "r"(x2) : "memory");
-    return static_cast<int64_t>(x0);
-}
-
-void mbox_irq_handler(OSObject *, void *, IOService *, int) noexcept {
-    if (!channel.irq_lock) return;
-    kpi_IOSimpleLockLock(channel.irq_lock);
-    channel.reg.wr32(kMboxRegConfig, 0u);
-    (void)kpi_thread_wakeup_prim(&channel.irq_chan, false, 0);
-    kpi_IOSimpleLockUnlock(channel.irq_lock);
-}
-
-void setup_mbox_irq() noexcept {
-    if (__atomic_load_n(&channel.irq_enabled, __ATOMIC_ACQUIRE) || !g.initialized) return;
-    channel.irq_lock = kpi_IOSimpleLockAlloc();
-    if (!channel.irq_lock) return;
-    IORegistryEntry *entry = kpi_IOBSDRegistryEntryForDeviceTree("/arm-io/mailbox");
-    if (!entry) return;
-    g.irq_nub = static_cast<IOService *>(kpi_OSMetaClassBase_metaCast(entry, "IOService"));
-    if (!g.irq_nub) {
-        kpi_OSObject_release(reinterpret_cast<const OSObject *>(entry));
-        return;
-    }
-    auto *owner = reinterpret_cast<OSObject *>(g.irq_nub);
-    if (kpi_IOService_registerInterrupt(g.irq_nub, 0, owner, mbox_irq_handler, nullptr) != kIOReturnSuccess) return;
-    if (kpi_IOService_enableInterrupt(g.irq_nub, 0) != kIOReturnSuccess || mbox_relay(true) != 0) {
-        (void)kpi_IOService_unregisterInterrupt(g.irq_nub, 0);
-        return;
-    }
-    channel.reg.wr32(kMboxRegConfig, 0u);
-    __atomic_store_n(&channel.irq_enabled, true, __ATOMIC_RELEASE);
-    klog("[pectin:mbox] VideoCore mailbox interrupt enabled (GIC INTID=%u)\n", kMboxIntId);
-}
-
-static_assert(kMboxDmaPhys == 0x06000000 && kMboxDmaBytes == 4096 && kClkIsp == 7 && kClkHevc == 11);
+static_assert(kClkIsp == 7 && kClkHevc == 11);
 static_assert(kTagSetClockState == 0x38001 && kTagSetClockRate == 0x38002);
 constexpr property::Sender call_property{&channel, false};
 constexpr property::Sender call_property_locked{&channel, true};
@@ -179,17 +129,7 @@ void thermal_watchdog_thread(void *) {
 }  // namespace
 
 bool prepare() noexcept {
-    if (is_ready()) return true;
-    channel.lock = kpi_IOLockAlloc();
-    if (!channel.lock) return false;
-    if (!channel.reg.map(kVcMboxPhys, 0x1000u) || !channel.dma.map(kMboxDmaPhys, kMboxDmaBytes)) {
-        klog("[pectin:mailbox] failed to map VideoCore mailbox MMIO/DMA\n");
-        kpi_IOLockFree(channel.lock);
-        channel.lock = nullptr;
-        return false;
-    }
-    __atomic_store_n(&channel.ready, true, __ATOMIC_RELEASE);
-    return true;
+    return property::pectin_mailbox_prepare(&channel);
 }
 
 bool init() noexcept {
@@ -501,7 +441,7 @@ void rail_value(OSDictionary *rail, const char *name, uint64_t value) noexcept {
 void sample_rails() noexcept {
     if (!g_pmic_period_s) return;
     pmic::Rail rails[pmic::kRailCount];
-    static_assert(kTagGetGencmdResult == 0x30080 && kGencmdMaxString == 1024 && kMboxDmaBytes == 4096);
+    static_assert(kTagGetGencmdResult == 0x30080 && kGencmdMaxString == 1024);
     pmic::pectin_pmic_sample(&channel, g_pmic_text, rails, now_nsec(), report_pmic);
     const auto &core = rails[0]; // VDD_CORE
     const bool paired = core.paired;
@@ -635,7 +575,7 @@ void cpu_dvfs_thread(void *) {
 }  // namespace
 
 void cpu_dvfs_start() noexcept {
-    setup_mbox_irq();
+    if (g.initialized) property::pectin_mailbox_interrupts(&channel);
     uint32_t on = 1u, ms = dv::kDefaultSampleMs, up = dv::kDefaultUpPermille / 10u;
     uint32_t down = dv::kDefaultDownFactor;
     kpi_PE_parse_boot_argn("pi5_dvfs", &on, sizeof(on));
@@ -699,7 +639,6 @@ bool latest_pmic(uint64_t *out_uv, uint64_t *out_ua) noexcept {
 
 namespace pectin::keystore {
 const BoardKeys &init() noexcept {
-    return *pectin_keystore_init(&mbox::channel, &mbox::g.board_rev, mbox::prepare,
-                                 eth::get_mac_address);
+    return *pectin_keystore_init(&mbox::channel, &mbox::g.board_rev, eth::get_mac_address);
 }
 } // namespace pectin::keystore

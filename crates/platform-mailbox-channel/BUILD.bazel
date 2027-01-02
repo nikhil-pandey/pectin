@@ -9,6 +9,7 @@ exports_files(
 CHANNEL_SRCS = [
     "src/channel.rs",
     "src/channel/device.rs",
+    "src/channel/device/setup.rs",
     "src/clock.rs",
     "src/display.rs",
     "src/lib.rs",
