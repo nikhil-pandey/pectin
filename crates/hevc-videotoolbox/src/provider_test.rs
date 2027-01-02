@@ -1,4 +1,4 @@
-//! The standalone provider workload runs the live SPI adapter and scripts
+//! The standalone provider workload uses the live SPI records and scripts
 //! the frameworks, engine, software decoder and delivery thread in Rust.
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]

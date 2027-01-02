@@ -17,11 +17,12 @@ use crate::{engine, sand_ffi, software_session};
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr::{self, NonNull, null, null_mut};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+
+mod classes;
 
 type Object = *const c_void;
 type Context = *mut c_void;
-type Note = unsafe extern "C" fn(*const c_char, i32);
 #[cfg(not(test))]
 type Factory = unsafe extern "C" fn(u32, Object, *mut Context) -> i32;
 #[cfg(test)]
@@ -39,8 +40,9 @@ use mock::{
     _dyld_register_func_for_add_image, CFArrayGetCount, CFArrayGetTypeID, CFArrayGetValueAtIndex,
     CFDataGetBytePtr, CFDataGetLength, CFDataGetTypeID, CFDictionaryContainsKey,
     CFDictionaryCreate, CFDictionaryGetTypeID, CFDictionaryGetValue, CFEqual, CFGetTypeID,
-    CFNumberCreate, CFRelease, CFRetain, kCFBooleanFalse, kCFBooleanTrue,
-    kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks,
+    CFNumberCreate, CFRelease, CFRetain, dladdr, getprogname, kCFBooleanFalse, kCFBooleanTrue,
+    kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, mhp_hvcc, mhp_info_keys,
+    mhp_lhvc, mhp_log, mhp_names, os_log_create,
 };
 #[cfg(test)]
 #[path = "provider_test/workload.rs"]
@@ -57,7 +59,7 @@ pub(crate) struct Provider {
     offered: Pixels,
 }
 
-// Match the CoreMedia storage reserved by provider_spi.c.
+// Match the storage requested by the CoreMedia class.
 const _: () = {
     assert!(size_of::<Provider>() == 40 && align_of::<Provider>() == 8);
     assert!(offset_of!(Provider, session) == 0 && offset_of!(Provider, engine) == 8);
@@ -65,19 +67,19 @@ const _: () = {
     assert!(offset_of!(Provider, offered) == 28);
 };
 
-// SAFETY: provider_spi.c supplies immutable literals, a VTVideoDecoderVTable
-// whose first member is CMBaseVTable, and dyld's borrowed image path.
-// CoreFoundation and libSystem are already linked into the Metal bundle.
+// Only dli_fname is read. libSystem fills four pointer-sized fields.
+#[repr(C)]
+struct Image {
+    name: *const c_char,
+    base: Object,
+    symbol: *const c_char,
+    address: Object,
+}
+
+const _: () = assert!(size_of::<Image>() == 32 && offset_of!(Image, name) == 0);
+
+// SAFETY: These are the C allocator entry points on both production and test hosts.
 unsafe extern "C" {
-    #[cfg(not(test))]
-    static mhp_table: u8;
-    #[cfg(test)]
-    static mhp_table: mock::VTable;
-    static mhp_hvcc: Object;
-    static mhp_lhvc: Object;
-    static mhp_info_keys: [Object; 3];
-    static mhp_names: [Object; 5];
-    fn mhp_image_name(header: Object) -> *const c_char;
     fn malloc(size: usize) -> Context;
     fn free(data: Context);
 }
@@ -85,6 +87,14 @@ unsafe extern "C" {
 // SAFETY: The Metal bundle links the system CoreFoundation and dyld entry points.
 #[cfg(not(test))]
 unsafe extern "C" {
+    static mhp_hvcc: Object;
+    static mhp_lhvc: Object;
+    static mhp_info_keys: [Object; 3];
+    static mhp_names: [Object; 5];
+    fn dladdr(header: Object, image: *mut Image) -> i32;
+    safe fn getprogname() -> *const c_char;
+    fn os_log_create(subsystem: *const c_char, category: *const c_char) -> Context;
+    fn mhp_log(log: Context, program: *const c_char, what: *const c_char, value: i32);
     fn _dyld_register_func_for_add_image(callback: unsafe extern "C" fn(Object, isize));
     fn CFGetTypeID(value: Object) -> usize;
     fn CFDictionaryGetTypeID() -> usize;
@@ -195,15 +205,23 @@ unsafe fn vt() -> &'static Api {
     unsafe { &*(&raw const API).cast::<Api>() }
 }
 
-// The constructor installs the native logger before publishing any callback.
-static mut LOGGER: Option<Note> = None;
+// The process filter enables logging before dyld publishes any callback.
+static LOGGING: AtomicBool = AtomicBool::new(false);
+static LOG: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 
 pub(crate) fn note(what: &CStr, value: i32) {
-    // SAFETY: The constructor's function lives for the life of the bundle.
-    if let Some(log) = unsafe { LOGGER } {
-        // SAFETY: No reference to the message escapes the logging call.
-        unsafe { log(what.as_ptr(), value) };
+    if !LOGGING.load(Ordering::Acquire) {
+        return;
     }
+    let mut log = LOG.load(Ordering::Acquire);
+    if log.is_null() {
+        // SAFETY: Both literals and the returned logger live for the process.
+        log =
+            unsafe { os_log_create(c"io.github.cosmo.pectin.hevc".as_ptr(), c"decoder".as_ptr()) };
+        LOG.store(log, Ordering::Release);
+    }
+    // SAFETY: The logger consumes the process name and message synchronously.
+    unsafe { mhp_log(log, getprogname(), what.as_ptr(), value) };
 }
 
 // A +1 CF reference. Keep the inner pointer private to this module.
@@ -580,12 +598,10 @@ pub(crate) unsafe fn emit(
     }
 }
 
-// Keep the eight C entry points in the Clang class records. The workload
-// checks each slot against its native address and calls its Rust body.
+// VideoToolbox calls these private ABI entries by address. Rust callers
+// and the hosted workload use the bodies directly.
 macro_rules! class_slot {
     ($symbol:ident => $body:ident($($arg:ident: $ty:ty),*) $(-> $result:ty)?) => {
-        // SAFETY: Each symbol is declared once by provider_spi.c with this signature.
-        #[unsafe(no_mangle)]
         unsafe extern "C" fn $symbol($($arg: $ty),*) $(-> $result)? {
             // SAFETY: The SPI caller supplies the arguments required by the body.
             unsafe { $body($($arg),*) }
@@ -901,14 +917,14 @@ unsafe fn make(codec: u32, allocator: Object, out: *mut Context, software: bool)
             return UNSUPPORTED;
         }
     }
-    // SAFETY: mhp_table starts with CMBaseVTable and reserves exactly the
+    // SAFETY: The class table starts with CMBaseVTable and reserves exactly the
     // checked Provider size. CoreMedia returns aligned, exclusive storage.
     unsafe {
         let vt = vt();
         let mut object = null_mut();
         let result = (vt.CMDerivedObjectCreate)(
             allocator,
-            (&raw const mhp_table).cast(),
+            (&raw const classes::TABLE).cast(),
             (vt.VTVideoDecoderGetClassID)(),
             &mut object,
         );
@@ -1029,28 +1045,50 @@ unsafe extern "C" fn image_added(header: Object, slide: isize) {
 /// # Safety
 /// The header must remain valid throughout the image notification.
 unsafe fn on_image(header: Object, _: isize) {
-    // SAFETY: dladdr returns a borrowed terminated path or null.
-    let path = unsafe { mhp_image_name(header) };
+    let mut image = MaybeUninit::<Image>::uninit();
+    // SAFETY: dyld lends the header for the duration of this callback.
+    if unsafe { dladdr(header, image.as_mut_ptr()) } == 0 {
+        return;
+    }
+    // SAFETY: Successful lookup initializes the path field, which may be null.
+    let path = unsafe { (&raw const (*image.as_ptr()).name).read() };
     // SAFETY: The image name remains live through this callback.
     if !path.is_null() && hook::is_videotoolbox(unsafe { CStr::from_ptr(path) }) {
         enroll();
     }
 }
 
-/// # Safety
-/// The plug-in constructor passes a nullable terminated process name and a
-/// process-lifetime logging callback before any provider call is possible.
-// SAFETY: provider_spi.c invokes this once at load time.
+// SAFETY: The native constructor references this entry once at load time.
+// That reference also pulls the provider out of the Metal static archive.
+#[cfg(not(test))]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mhp_start(program: *const c_char, log: Note) {
+extern "C" fn mhp_start() {
+    install();
+}
+
+// Run the same installation logic before the host workload begins.
+#[cfg(test)]
+#[used]
+// SAFETY: Both loader sections contain pointers to no-argument C functions.
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__mod_init_func")
+)]
+#[cfg_attr(not(target_vendor = "apple"), unsafe(link_section = ".init_array"))]
+static INSTALL: extern "C" fn() = {
+    extern "C" fn initialize() {
+        install();
+    }
+    initialize
+};
+
+fn install() {
+    let program = getprogname();
     // SAFETY: A non-null getprogname result is terminated and borrowed here.
     let name = (!program.is_null()).then(|| unsafe { CStr::from_ptr(program) });
     if hook::install_in(name) {
-        // SAFETY: Only the constructor writes the note hook, before publication.
-        // dyld takes a process-lifetime callback, including for images already loaded.
-        unsafe {
-            LOGGER = Some(log);
-            _dyld_register_func_for_add_image(image_added);
-        }
+        LOGGING.store(true, Ordering::Release);
+        // SAFETY: dyld takes a process-lifetime callback, including for images already loaded.
+        unsafe { _dyld_register_func_for_add_image(image_added) };
     }
 }

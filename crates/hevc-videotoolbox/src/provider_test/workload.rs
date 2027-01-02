@@ -12,12 +12,6 @@ use crate::software::Time;
 use core::ffi::c_char;
 use core::ptr::{null, null_mut};
 
-// SAFETY: The test build of the live native adapter exposes its constructor
-// so the script can repeat it with each process name.
-unsafe extern "C" {
-    static mhp_install: unsafe extern "C" fn();
-}
-
 fn source(format: [u8; 4], width: u32, height: u32) {
     script(|s| {
         let image = &mut s.values[SOURCE];
@@ -316,14 +310,14 @@ fn exercise_session(mut object: Context) {
 fn registration() {
     // The constructor saw WindowServer before this test began.
     assert!(ADDED.get().is_none());
-    // SAFETY: The native constructor only reads the scripted program name
+    // SAFETY: The constructor only reads the scripted program name
     // and supplies its process-lifetime logger. A mock header consists of
     // one borrowed path pointer, live until the last notification returns.
     unsafe {
-        mhp_install();
+        super::install();
         assert!(ADDED.get().is_none());
         quicktime();
-        mhp_install();
+        super::install();
         let added = ADDED.get().unwrap();
         added(null(), 0);
         let no_name: *const c_char = null();

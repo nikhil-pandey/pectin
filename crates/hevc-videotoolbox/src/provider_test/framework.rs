@@ -1,5 +1,5 @@
-//! The process exports the provider's dlsym names. Only the constructor,
-//! class records, image lookup and logger cross the live C adapter boundary.
+//! The process exports the provider's dlsym names. Direct Rust fixtures
+//! supply process, logger and image data to the same class records.
 #![allow(
     non_snake_case,
     non_upper_case_globals,
@@ -165,29 +165,40 @@ pub(super) unsafe fn _dyld_register_func_for_add_image(callback: unsafe fn(Objec
     assert!(ADDED.set(callback).is_ok());
 }
 
-// SAFETY: The test adapter requests a process-lifetime C string.
-#[unsafe(no_mangle)]
-extern "C" fn test_getprogname() -> *const c_char {
+pub(super) const mhp_hvcc: Object = c"hvcC".as_ptr().cast();
+pub(super) const mhp_lhvc: Object = c"lhvC".as_ptr().cast();
+pub(super) const mhp_info_keys: [Object; 3] = [
+    c"CMClassImplementationID".as_ptr().cast(),
+    c"VTIsHardwareAccelerated".as_ptr().cast(),
+    c"VTRating".as_ptr().cast(),
+];
+pub(super) const mhp_names: [Object; 5] = [
+    c"io.github.cosmo.pectin.hevc.hvc1".as_ptr().cast(),
+    c"io.github.cosmo.pectin.hevc.hev1".as_ptr().cast(),
+    c"io.github.cosmo.pectin.hevc.hev1.pq".as_ptr().cast(),
+    c"io.github.cosmo.pectin.hevc.hev1.software".as_ptr().cast(),
+    c"io.github.cosmo.pectin.hevc.hev1.software.pq"
+        .as_ptr()
+        .cast(),
+];
+
+pub(super) fn getprogname() -> *const c_char {
     PROGRAM.load(Ordering::Relaxed)
 }
 
-// SAFETY: provider_spi.c checks that dli_fname is the first Dl_info field.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn test_dladdr(header: Object, image: *mut *const c_char) -> i32 {
+pub(super) unsafe fn dladdr(header: Object, image: *mut super::Image) -> i32 {
     if header.is_null() {
         return 0;
     }
     // SAFETY: The script lends a single path pointer as its image header.
-    // The native adapter provides writable Dl_info storage for the result.
-    unsafe { image.write(header.cast::<*const c_char>().read()) };
+    // The provider supplies writable storage for the path field.
+    unsafe { (&raw mut (*image).name).write(header.cast::<*const c_char>().read()) };
     1
 }
 
 static LOG: u8 = 0;
 
-// SAFETY: Only the native logger uses these test declarations.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn os_log_create(subsystem: *const c_char, category: *const c_char) -> Context {
+pub(super) unsafe fn os_log_create(subsystem: *const c_char, category: *const c_char) -> Context {
     // SAFETY: The logger passes two static string literals.
     unsafe {
         assert_eq!(CStr::from_ptr(subsystem), c"io.github.cosmo.pectin.hevc");
@@ -196,23 +207,12 @@ unsafe extern "C" fn os_log_create(subsystem: *const c_char, category: *const c_
     (&raw const LOG).cast_mut().cast()
 }
 
-// SAFETY: The test os/log.h declares exactly these five arguments.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn os_log(
-    log: Context,
-    format: *const c_char,
-    app: *const c_char,
-    what: *const c_char,
-    value: i32,
-) {
+pub(super) unsafe fn mhp_log(log: Context, app: *const c_char, what: *const c_char, value: i32) {
     assert_eq!(log, (&raw const LOG).cast_mut().cast());
     assert_eq!(app, PROGRAM.load(Ordering::Relaxed).cast_const());
     assert!(!what.is_null());
-    // SAFETY: The adapter lends a static format and the provider's CStr.
-    let message = unsafe {
-        assert_eq!(CStr::from_ptr(format), c"%{public}s %{public}s %d");
-        CStr::from_ptr(what).to_bytes()
-    };
+    // SAFETY: The provider lends a CStr through the logging call.
+    let message = unsafe { CStr::from_ptr(what).to_bytes() };
     if message.starts_with(b"registered") {
         assert_eq!(value, 0);
     } else {
@@ -396,7 +396,7 @@ macro_rules! exports {
     };
 }
 
-// Prefixes of the class records checked by the native adapter.
+// Independent prefixes of the complete class records advertised to the system.
 #[repr(C)]
 pub(super) struct VTable {
     reserved: Object,
@@ -469,8 +469,8 @@ exports! {
     fn CMDerivedObjectCreate(allocator: Object, table: Object, class: Context, out: *mut Context) -> i32 {
         assert!(allocator.is_null());
         assert_eq!(class, handle(ENGINE));
-        assert_eq!(table, (&raw const super::mhp_table).cast());
-        // SAFETY: The adapter defines static, immutable class records. The
+        assert_eq!(table, (&raw const super::classes::TABLE).cast());
+        // SAFETY: The provider defines static, immutable class records. The
         // declarations above cover exactly the slots read by this comparison.
         let (base, decoder) = unsafe {
             let table = &*table.cast::<VTable>();

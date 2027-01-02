@@ -1,10 +1,9 @@
-// Clang owns the pinned WebKit class records, CFSTR literals, constructor
-// and os_log format encoding. Session policy and callbacks live in Rust.
+// Clang verifies the SDK and WebKit layouts and supplies CFSTR literals,
+// the os_log format and the load-time reference to the Rust static archive.
 #include <VideoToolbox/VideoToolbox.h>
 #include <dlfcn.h>
 #include <os/log.h>
 #include <stddef.h>
-#include <stdlib.h>
 
 typedef struct CMBaseProtocolVTable CMBaseProtocolVTable;
 typedef struct CMBaseProtocolTable CMBaseProtocolTable;
@@ -30,29 +29,16 @@ _Static_assert(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange == '420v' &&
                kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange == 'x420' &&
                kCVPixelFormatType_420YpCbCr10BiPlanarFullRange == 'xf20', "pixel formats");
 
-extern OSStatus mhp_invalidate(CMBaseObjectRef);
-extern void mhp_finalize(CMBaseObjectRef);
-extern OSStatus mhp_copy_property(CMBaseObjectRef, CFStringRef, CFAllocatorRef, void *);
-extern OSStatus mhp_start_session(VTVideoDecoderRef, VTVideoDecoderSession, CMVideoFormatDescriptionRef);
-extern OSStatus mhp_decode(VTVideoDecoderRef, VTVideoDecoderFrame, CMSampleBufferRef, VTDecodeFrameFlags, VTDecodeInfoFlags *);
-extern OSStatus mhp_copy_supported(VTVideoDecoderRef, CFDictionaryRef *);
-extern Boolean mhp_accepts(VTVideoDecoderRef, CMVideoFormatDescriptionRef);
-extern OSStatus mhp_finish(VTVideoDecoderRef);
-
-static const CMBaseClass base __attribute__((aligned(8))) = {
-    .version = kCMBaseObject_ClassVersion_1,
-    .derivedStorageSize = 40, // sizeof(Provider), checked in provider_ffi.rs
-    .invalidate = mhp_invalidate, .finalize = mhp_finalize, .copyProperty = mhp_copy_property,
-};
-// VideoToolbox asks canAcceptFormatDescription starting at version 2.
-static const VTVideoDecoderClass codec __attribute__((aligned(8))) = {
-    .version = kVTVideoDecoder_ClassVersion_2,
-    .startSession = mhp_start_session, .decodeFrame = mhp_decode,
-    .copySupportedPropertyDictionary = (VTVideoDecoderFunction_TBD)(void *)mhp_copy_supported,
-    .canAcceptFormatDescription = (VTVideoDecoderFunction_TBD)(void *)mhp_accepts,
-    .finishDelayedFrames = (VTVideoDecoderFunction_TBD)(void *)mhp_finish,
-};
-const VTVideoDecoderVTable mhp_table __attribute__((aligned(8))) = {{0, &base}, &codec};
+_Static_assert(kCMBaseObject_ClassVersion_1 == 1 && kVTVideoDecoder_ClassVersion_2 == 2, "versions");
+_Static_assert(sizeof(VTVideoDecoderVTable) == 24 && offsetof(CMBaseVTable, baseClass) == 8 &&
+               offsetof(VTVideoDecoderVTable, videoDecoderClass) == 16, "decoder vtable");
+_Static_assert(sizeof(CMBaseClass) == 80 && offsetof(CMBaseClass, version) == 0 &&
+               offsetof(CMBaseClass, finalize) == 32 && offsetof(CMBaseClass, copyProperty) == 48, "base slots");
+_Static_assert(sizeof(VTVideoDecoderClass) == 88 && offsetof(VTVideoDecoderClass, version) == 0 &&
+               offsetof(VTVideoDecoderClass, decodeFrame) == 16 &&
+               offsetof(VTVideoDecoderClass, copySupportedPropertyDictionary) == 24 &&
+               offsetof(VTVideoDecoderClass, canAcceptFormatDescription) == 48, "decoder slots");
+_Static_assert(sizeof(Dl_info) == 32 && offsetof(Dl_info, dli_fname) == 0, "image path");
 
 const CFStringRef mhp_hvcc = CFSTR("hvcC"), mhp_lhvc = CFSTR("lhvC");
 const CFStringRef mhp_info_keys[] = {
@@ -66,32 +52,11 @@ const CFStringRef mhp_names[] = {
     CFSTR("io.github.cosmo.pectin.hevc.hev1.software.pq"),
 };
 
-const char *mhp_image_name(const void *header) {
-    Dl_info image;
-    return dladdr(header, &image) ? image.dli_fname : NULL;
+void mhp_log(os_log_t log, const char *program, const char *what, int value) {
+    os_log(log, "%{public}s %{public}s %d", program, what, value);
 }
 
-static void log_note(const char *what, int value) {
-    static os_log_t log;
-    if (!log) log = os_log_create("io.github.cosmo.pectin.hevc", "decoder");
-    os_log(log, "%{public}s %{public}s %d", getprogname(), what, value);
-}
-extern void mhp_start(const char *, void (*)(const char *, int));
+extern void mhp_start(void);
 __attribute__((constructor)) static void install(void) {
-    mhp_start(getprogname(), log_note);
+    mhp_start();
 }
-
-#ifdef PECTIN_PROVIDER_TEST
-// The host workload inspects the class records and repeats the constructor
-// with another process name. Keep this handle out of the Metal bundle.
-_Static_assert(sizeof(VTVideoDecoderVTable) == 24 && offsetof(CMBaseVTable, baseClass) == 8 &&
-               offsetof(VTVideoDecoderVTable, videoDecoderClass) == 16, "decoder vtable");
-_Static_assert(sizeof(CMBaseClass) == 56 && offsetof(CMBaseClass, version) == 0 &&
-               offsetof(CMBaseClass, finalize) == 32 && offsetof(CMBaseClass, copyProperty) == 48, "base slots");
-_Static_assert(sizeof(VTVideoDecoderClass) == 64 && offsetof(VTVideoDecoderClass, version) == 0 &&
-               offsetof(VTVideoDecoderClass, decodeFrame) == 16 &&
-               offsetof(VTVideoDecoderClass, copySupportedPropertyDictionary) == 24 &&
-               offsetof(VTVideoDecoderClass, canAcceptFormatDescription) == 48, "decoder slots");
-_Static_assert(offsetof(Dl_info, dli_fname) == 0, "image path");
-void (*const mhp_install)(void) = install;
-#endif

@@ -1,9 +1,11 @@
 # Pectin HEVC provider
 
-The ARM64 Metal plug-in links `//crates/hevc-videotoolbox` and
-[`native/provider_spi.c`](native/provider_spi.c). The native constructor gives Rust the process name and
-logger. Rust registers for dyld notifications outside WindowServer and supplies the eight VideoToolbox class
-callbacks. The Intel Metal slice omits this provider. The [Cargo manifest](Cargo.toml) and
+The ARM64 Metal plug-in links `//crates/hevc-videotoolbox`. The [Rust provider](src/provider_ffi.rs)
+checks the process name, registers for dyld notifications outside WindowServer, resolves image paths and
+owns the logger and [VideoToolbox class records](src/provider_ffi/classes.rs). The eight callback addresses
+are private to the records. The [native adapter](native/provider_spi.c) checks SDK and pinned WebKit
+declarations, supplies CFSTR literals and the os_log format, and pulls the Rust entry point into the bundle
+through its constructor. The Intel Metal slice omits this provider. The [Cargo manifest](Cargo.toml) and
 [Bazel target](BUILD.bazel) select the decoder and layout dependencies for ARM64 production only.
 The engine workload uses both dependencies on ARM64 and Intel.
 
@@ -53,8 +55,8 @@ at 1080p and 2160p, with full frames and 64-row bands.
 
 The [provider workload](src/provider_test.rs) checks all session counters, the output format and every byte of
 both cropped planes against fixed expectations. The [registration and session script](src/provider_test/workload.rs)
-repeats the live SPI constructor with two process names. Its [framework mock](src/provider_test/framework.rs)
-checks all eight native class slots and compares 28 function and eight key addresses with the process's
+repeats the Rust installation routine with two process names. Its [framework mock](src/provider_test/framework.rs)
+reads independent class prefixes, checks all eight slots and compares 28 function and eight key addresses with the process's
 `dlsym` results. It calls the Rust implementations directly, including the [engine and software callbacks](src/provider_test/session.rs).
 The Metal build continues to check its SDK constants and pinned WebKit declarations in the native adapter.
 See [the C workload at `7fe014b1`](https://github.com/nikhil-pandey/pectin/blob/7fe014b1/tests/hevc/provider_framework.c)

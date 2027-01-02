@@ -176,7 +176,7 @@ The bundle includes the [MIT notice](third_party/licenses/rust.txt) from the [pi
 ## HEVC
 
 - The decoder uses the [HM-16.22 reference tables](https://vcgit.hhi.fraunhofer.de/jct-vc/HM/-/blob/HM-16.22/source/Lib/TLibCommon/ContextTables.h). Those tables supply the [CABAC initialization values](crates/hevc-bitstream/src/cabac.rs), copyright 2010–2020 ITU/ISO/IEC, under the [HM BSD license](third_party/licenses/hm.txt). The [table generator](crates/hevc-bitstream/src/generate_contexts.rs) checks the source header’s SHA-256 digest. The Rust table retains all 154 rows, in order, from `media/hevc/lib/cabac.h` at `b3735588`.
-- **WebKit** provides the two interface headers used to build the VideoToolbox provider. The headers are [external build inputs](docs/runtime.md#local-prerequisites) from a [pinned WebKit revision](media/hevc/spi/WEBKIT.rev), copyright 2020 Apple Inc. See [Apple’s two-clause notice](third_party/licenses/webkit.txt).
+- **WebKit** provides the two interface headers used to build the VideoToolbox provider. The [Rust class records](crates/hevc-videotoolbox/src/provider_ffi/classes.rs) follow the field order in `CMBaseObjectSPI.h` and `VTVideoDecoderSPI.h`. The headers are [external build inputs](docs/runtime.md#local-prerequisites) from a [pinned WebKit revision](media/hevc/spi/WEBKIT.rev), copyright 2020 Apple Inc. See [Apple’s two-clause notice](third_party/licenses/webkit.txt).
 
 ## Board pictures
 

@@ -2,11 +2,6 @@ load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/provider_spi.c"],
-    visibility = ["//tests/hevc:__pkg__"],
-)
-
 config_setting(
     name = "metal",
     constraint_values = ["@platforms//os:macos"],
@@ -104,6 +99,7 @@ rust_static_library(
         "src/platform.rs",
         "src/provider.rs",
         "src/provider_ffi.rs",
+        "src/provider_ffi/classes.rs",
     ],
     crate_name = "pectin_hevc_videotoolbox",
     edition = "2024",
@@ -253,6 +249,7 @@ rust_test(
         "src/hook.rs",
         "src/provider.rs",
         "src/provider_ffi.rs",
+        "src/provider_ffi/classes.rs",
         "src/provider_test.rs",
         "src/provider_test/framework.rs",
         "src/provider_test/session.rs",
@@ -266,10 +263,5 @@ rust_test(
     rustc_flags = select({
         "@platforms//os:macos": ["-Clink-arg=-Wl,-export_dynamic"],
         "//conditions:default": ["-Clink-arg=-rdynamic"],
-    }) + select({
-        # Let the C compiler driver link the instrumented SPI adapter's sanitizer runtimes.
-        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
-        "//conditions:default": [],
     }),
-    deps = ["//tests/hevc:provider_spi"],
 )

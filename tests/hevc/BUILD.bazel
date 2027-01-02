@@ -38,35 +38,3 @@ cc_library(
         "//conditions:default": [":software_headers"],
     }),
 )
-
-cc_library(
-    name = "provider_headers",
-    testonly = True,
-    hdrs = [
-        "provider/VTVideoDecoderSPI.h",
-        "provider/VideoToolbox/VideoToolbox.h",
-        "provider/os/log.h",
-    ],
-    strip_include_prefix = "provider",
-    deps = [":software_headers"],
-)
-
-cc_library(
-    name = "provider_spi",
-    testonly = True,
-    srcs = ["//crates/hevc-videotoolbox:native/provider_spi.c"],
-    copts = ["-Wno-multichar"],  # The SDK and the SPI adapter use FourCharCode literals.
-    linkopts = select({
-        "@platforms//os:macos": [],
-        "//conditions:default": [
-            "-ldl",
-            "-pthread",
-        ],
-    }),
-    local_defines = [
-        "PECTIN_PROVIDER_TEST",
-        "_GNU_SOURCE",
-    ],
-    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
-    deps = [":provider_headers"],
-)
