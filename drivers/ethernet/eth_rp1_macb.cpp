@@ -14,9 +14,8 @@
  */
 
 #include "eth_rp1_macb.hpp"
-#include "packets.hpp"
+#include "gem.hpp"
 #include "interface.hpp"
-#include "queue_memory.hpp"
 #include "boot_device.hpp"
 #include "rp1.hpp"
 #include "rp1_msi.hpp"
@@ -631,7 +630,7 @@ bool init_rings() noexcept {
     static_assert(kTxRingSize * sizeof(gem::Descriptor) <= kHostPageSize);
     RingMemory memory;
     void *mapped[gem::page_count]{};
-    if (!gem::allocate_pages(memory, g_drv->owners, mapped, g_drv->physical)) return false;
+    if (!gem::allocate(memory, g_drv->owners, mapped, g_drv->physical)) return false;
     g_drv->rx_ring = static_cast<gem::Descriptor *>(mapped[gem::receive]);
     g_drv->tx_ring = static_cast<gem::Descriptor *>(mapped[gem::transmit]);
     g_drv->dummy_desc = static_cast<gem::Descriptor *>(mapped[gem::parked]);
@@ -669,11 +668,11 @@ void recover_tx_locked(DriverState &d, unsigned completed) noexcept {
 /* Reclaim all hardware-completed TX descriptors (caller MUST hold tx_lock). Room in the ring
  * restarts a start callback that stopped on a full ring. */
 uint32_t reclaim_tx_locked(const gem::TxControl *ack = nullptr) noexcept {
-    const gem::TxCompletion completion{
+    gem::TxCompletion completion{
         [](mbuf_t m) { kpi_mbuf_freem(m); }, ack, platform::dsb_ld, platform::dsb_st,
     };
-    const unsigned total = gem::retire<kTxRingSize>(
-        g_drv->tx_ring, g_drv->tx_meta, g_drv->tx_tail, g_drv->tx_head, g_drv->tx_lin_busy, completion);
+    const unsigned total = gem::reclaim(g_drv->tx_ring, g_drv->tx_meta, g_drv->tx_tail, g_drv->tx_head,
+                                        TxRing::mask, g_drv->tx_lin_busy, completion);
     // Return the exclusive tail and busy flag before waking the interface.
     recover_tx_locked(*g_drv, total);
     return total;
@@ -758,8 +757,8 @@ uint32_t poll_rx_batch() noexcept {
     platform::ScopedIoLock guard(g_drv->rx_lock);
     if (g_drv->rx_polled) return 0;
     InputBatch batch{*g_drv};
-    auto count = gem::drain<kRxRingSize>(g_drv->rx_ring, g_drv->rx_tail, kRxBatchMax,
-                                         kRxBufSize - kRxBufOffset, batch);
+    auto count = gem::drain_batch(g_drv->rx_ring, g_drv->rx_tail, RxRing::mask, kRxBatchMax,
+                                  kRxBufSize - kRxBufOffset, batch);
     batch.submit();
     return count;
 }
@@ -770,7 +769,8 @@ void macb_input_poll(ifnet_t, uint32_t, uint32_t max_count, mbuf_t *first, mbuf_
     InputBatch batch{*g_drv};
     if (g_drv->running && max_count) {
         platform::ScopedIoLock guard(g_drv->rx_lock);
-        gem::drain<kRxRingSize>(g_drv->rx_ring, g_drv->rx_tail, max_count, kRxBufSize - kRxBufOffset, batch);
+        gem::drain_batch(g_drv->rx_ring, g_drv->rx_tail, RxRing::mask, max_count,
+                         kRxBufSize - kRxBufOffset, batch);
         batch.check_status();
     }
     if (first) *first = batch.first;
@@ -1271,7 +1271,7 @@ bool register_ethernet() noexcept {
     const auto tx = to_rp1_dma(g_drv->physical[gem::transmit]);
     QueueRegisters registers{g_drv->mmio};
     const auto parked = to_rp1_dma(g_drv->physical[gem::parked]);
-    const auto dmacfg = gem::program_queues(registers, rx, tx, parked, dcfg6, kRxBufSize);
+    const auto dmacfg = gem::program(registers, rx, tx, parked, dcfg6, kRxBufSize);
     klog("[pectin:ethernet] Rings rx_dma=0x%llx tx_dma=0x%llx DMACFG=0x%08x\n",
          static_cast<unsigned long long>(rx), static_cast<unsigned long long>(tx), dmacfg);
 

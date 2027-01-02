@@ -33,6 +33,7 @@ rust_test(
     srcs = ETHERNET_SRCS + [
         "src/gem/tests.rs",
         "src/ring/tests.rs",
+        "src/tests.rs",
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
@@ -54,9 +55,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:ethernet_host_cpp",
-        "//tests/drivers:ethernet_host_rust",
-        "//tests/drivers:ethernet_interface_cpp",
-        "//tests/drivers:ethernet_interface_rust",
+        "//tests/drivers:ethernet_descriptors",
+        "//tests/drivers:ethernet_interface",
     ],
 )

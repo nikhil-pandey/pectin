@@ -11,9 +11,9 @@ BCM54213PE RGMII delays, EEE advertisement settings, restart sequence and diagno
 [the original driver at `b7a753e`](../../drivers/ethernet/eth_rp1_macb.cpp). Startup takes its extra
 autonegotiation sample even when discovery failed. The worker polls the latch-low link bit twice,
 updates the MAC and interface on mode changes, and posts an event only when the carrier changes.
-The pre-reset ID reads and host MDIO fixture use the single transaction entry point. Probe, setup
-and link polling call that same Rust operation directly. The [negotiated mode assertions](src/gem/tests.rs)
-check the original auxiliary status values without a separate driver export.
+Pre-reset ID reads use the native transaction entry point. Probe, setup, link polling and the
+[MDIO fixture](src/gem/tests.rs) call the same Rust operation directly. The fixture checks the
+maintenance command, both timeout paths, negotiated modes and MAC configuration.
 
 The [queue startup](src/ring/queues.rs) requests all four DMA pages before attempting any mappings.
 The native driver owns the IOKit descriptors and keeps the linear transmit buffer cached. Rust parks
@@ -55,8 +55,12 @@ The interrupt worker probes the receive and transmit cursors under their respect
 each lock before taking the next, with interrupts restored before either probe. It still checks the
 pending interrupt under the IRQ lock before sleeping.
 
-The [host workload](../../tests/drivers/ethernet_host_test.cpp) builds against the original C++ templates
-and the Rust-backed adapters. Its mapping and descriptor checks use the same submission entry point
-as the kernel. The receive fixture uses the production drain path. The
-[standalone assertions](src/ring/tests.rs) check every head and tail combination, receive status bits
-and checksum flags directly in Rust. The interface workload also needs the Darwin SDK.
+Run `bazelisk test //crates/driver-ethernet:unit` for the MDIO checks, [fragment mapping](src/tests.rs)
+and [queue and receive cases](src/ring/tests.rs). These cover every head and tail combination, all queue
+enable masks, page allocation failures, receive budgets and the shared transmit buffer decision.
+
+The [native descriptor probe](../../tests/drivers/ethernet_descriptors_test.cpp) checks the volatile stores
+on either side of the ownership fences, ring wrap and packet release through the driver's production adapters.
+The [interface probe](../../tests/drivers/ethernet_interface_test.cpp) uses Darwin SDK request codes,
+packed records, media flags and copy errors. Run the [full suite](../../tests/drivers/run_ethernet_tests.sh)
+on macOS. Link negotiation and packet traffic remain in the final Pi pass.

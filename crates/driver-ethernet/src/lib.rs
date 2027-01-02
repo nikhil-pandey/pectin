@@ -11,3 +11,6 @@ mod ffi;
 mod gem;
 mod interface;
 mod ring;
+
+#[cfg(test)]
+mod tests;

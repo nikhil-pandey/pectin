@@ -264,42 +264,26 @@ cc_library(
 
 [
     cc_test(
-        name = "ethernet_" + suite + "_" + implementation,
+        name = "ethernet_" + suite,
         size = "small",
         srcs = [
             "ethernet_" + suite + "_test.cpp",
             "//:drivers/ethernet/gem.hpp",
-        ] + headers + adapters,
+            "//crates/driver-ethernet:native/ethernet_policy.hpp",
+        ] + headers,
         copts = [
             "-std=c++20",
             "-UNDEBUG",
             "-Idrivers/ethernet",
         ],
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
         # Only the interface workload checks Darwin's ioctl codes and struct layouts.
         target_compatible_with = ["@platforms//os:macos"] if suite == "interface" else [],
         visibility = ["//crates/driver-ethernet:__pkg__"],
-        deps = ["//crates/driver-ethernet"] if implementation == "rust" else [],
+        deps = ["//crates/driver-ethernet"],
     )
     for suite, headers in [
-        (
-            "host",
-            [
-                "//:drivers/ethernet/packets.hpp",
-                "//:drivers/ethernet/queue_memory.hpp",
-            ],
-        ),
-        (
-            "interface",
-            ["//:drivers/ethernet/interface.hpp"],
-        ),
-    ]
-    for implementation, adapters in [
-        ("cpp", []),
-        (
-            "rust",
-            ["//crates/driver-ethernet:native/ethernet_policy.hpp"],
-        ),
+        ("descriptors", []),
+        ("interface", ["//:drivers/ethernet/interface.hpp"]),
     ]
 ]
 
