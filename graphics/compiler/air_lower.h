@@ -28,21 +28,13 @@ _Static_assert(sizeof(struct mf_air_address) == 56 && _Alignof(struct mf_air_add
                offsetof(struct mf_air_address, nn) == 40 && offsetof(struct mf_air_address, which) == 48,
                "AIR address layout");
 
-/* Only the comparison archive accepts scripted operand reads. Exactly
- * one memory output is non-null. False indicates a failed lookup. */
 #ifdef PECTIN_AIR_POINTER_TEST
 struct mf_air_texture_operand;
 typedef struct {
    void *data;
-   bool (*read)(void *, LLVMValueRef, struct mf_air_address *, nir_def **);
-} mf_air_memory_lookup;
-typedef struct {
-   void *data;
    struct mf_air_texture_operand (*read)(void *, LLVMValueRef, bool);
 } mf_air_texture_lookup;
-_Static_assert(sizeof(mf_air_memory_lookup) == 16 && _Alignof(mf_air_memory_lookup) == 8 &&
-               offsetof(mf_air_memory_lookup, data) == 0 && offsetof(mf_air_memory_lookup, read) == 8 &&
-               sizeof(mf_air_texture_lookup) == 16 && _Alignof(mf_air_texture_lookup) == 8 &&
+_Static_assert(sizeof(mf_air_texture_lookup) == 16 && _Alignof(mf_air_texture_lookup) == 8 &&
                offsetof(mf_air_texture_lookup, data) == 0 && offsetof(mf_air_texture_lookup, read) == 8,
                "AIR comparison readers");
 
@@ -120,41 +112,10 @@ _Static_assert(sizeof(struct mf_air_simd_result) == 16 && _Alignof(struct mf_air
                offsetof(struct mf_air_simd_result, status) == 8 && offsetof(struct mf_air_simd_result, has_subgroups) == 12,
                "AIR SIMD result");
 
-/* Pass NULL for tile outside tile functions. args is the same array as mf_air_intrinsic. */
+/* Pass NULL for tile outside tile functions. args supplies up to four operands. */
 struct mf_air_simd_result mf_air_simd_call(nir_builder *b, LLVMValueRef inst, const char *name, nir_def *const *args,
                                            uint32_t count, bool int64, struct mf_air_tile_state *tile,
                                            void *blocks, mf_air_same_block same_block);
-
-/* Store errors still leave the primary result available. An empty
- * normalized name uses the callee. */
-struct mf_air_arithmetic_result {
-   nir_def *value;
-   const char *error;
-   uint32_t reverse_bits;
-   bool has_subgroups, demote;
-   char normalized[96];
-   bool writes_addresses;
-   const char *store_error;
-};
-_Static_assert(sizeof(struct mf_air_arithmetic_result) == 128 && _Alignof(struct mf_air_arithmetic_result) == 8 &&
-               offsetof(struct mf_air_arithmetic_result, error) == 8 &&
-               offsetof(struct mf_air_arithmetic_result, reverse_bits) == 16 &&
-               offsetof(struct mf_air_arithmetic_result, has_subgroups) == 20 &&
-               offsetof(struct mf_air_arithmetic_result, demote) == 21 &&
-               offsetof(struct mf_air_arithmetic_result, normalized) == 22 &&
-               offsetof(struct mf_air_arithmetic_result, writes_addresses) == 118 &&
-               offsetof(struct mf_air_arithmetic_result, store_error) == 120, "AIR arithmetic result");
-
-struct mf_air_arithmetic_result mf_air_arithmetic_call(nir_builder *b, LLVMValueRef inst, uint32_t count,
-                                                       bool opencl, bool int64, mf_air_memory_lookup lookup,
-                                                       struct mf_air_tile_state *tile, void *blocks,
-                                                       mf_air_same_block same_block);
-
-/* name is normalized by emit_call. args holds the first min(count, 4) operands.
- * Return NULL when no arithmetic intrinsic matches. */
-nir_def *mf_air_intrinsic(nir_builder *b, const char *name, nir_def *const *args, uint32_t count,
-                          uint32_t bits, uint32_t width, uint32_t fpclass_mask, bool compared_fast_root,
-                          bool opencl);
 #endif
 
 #endif

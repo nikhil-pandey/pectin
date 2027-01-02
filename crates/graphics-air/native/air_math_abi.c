@@ -1,5 +1,6 @@
 /* Mesa's inline builders, generated opcodes and private fields for nir/math.rs and nir/air2nir.rs. */
-#include "air_math.h"
+#include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_builtin_builder.h"
 #include "air_imageblock.h"
 #include "compiler/nir/nir_format_convert.h"
 
@@ -666,6 +667,24 @@ pectin_test_image_store(nir_builder *b, value const *src, uint32_t slot, uint32_
    if (slot + 1 > b->shader->info.num_images)
       b->shader->info.num_images = slot + 1;
    b->shader->info.writes_memory = true;
+}
+
+/* A secondary arithmetic result must use its resolved shared offset
+ * exclusively as source 1 of shared stores. */
+size_t
+pectin_test_shared_stores(nir_def *offset)
+{
+   size_t count = 0;
+   nir_foreach_use(src, offset) {
+      nir_instr *instr = nir_src_use_instr(src);
+      if (instr->type != nir_instr_type_intrinsic)
+         return SIZE_MAX;
+      nir_intrinsic_instr *op = nir_instr_as_intrinsic(instr);
+      if (op->intrinsic != nir_intrinsic_store_shared || src != &op->src[1])
+         return SIZE_MAX;
+      ++count;
+   }
+   return count;
 }
 
 void

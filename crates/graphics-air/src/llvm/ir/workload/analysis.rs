@@ -77,8 +77,12 @@ impl Type {
 
 // The original shape probe runs narrow, then wide, before each call.
 pub(crate) fn wide_shape(value: Value<'_>) -> (bool, u32, u32, bool) {
+    fixture_shape(value, true)
+}
+
+pub(crate) fn fixture_shape(value: Value<'_>, int64: bool) -> (bool, u32, u32, bool) {
     let ty = Type::of(value);
-    let (supported, width, bits, float) = ty.shape(true);
+    let (supported, width, bits, float) = ty.shape(int64);
     (
         supported,
         width,

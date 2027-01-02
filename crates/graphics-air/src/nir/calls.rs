@@ -4,7 +4,7 @@
 use super::{
     Builder, Def,
     interface::Info,
-    simd::{State, Tile},
+    simd::{Blocks, State, Tile},
     values::Values,
 };
 use crate::air2nir::{
@@ -84,8 +84,7 @@ impl<'a> Calls<'a> {
     pub(crate) fn tile(&mut self) -> Option<Tile<'a, '_>> {
         self.tile.as_mut().map(|state| Tile {
             state,
-            blocks: self.graph,
-            same_block: pectin_air_same_block,
+            blocks: Blocks::Native(self.graph, pectin_air_same_block),
         })
     }
 

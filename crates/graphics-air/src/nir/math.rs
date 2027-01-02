@@ -1,4 +1,4 @@
-//! Mesa and AIR boundaries for the arithmetic builders in air_math.h.
+//! Mesa arithmetic and control-flow builders for AIR lowering.
 
 use super::{Builder, Def, Pred};
 use core::ffi::{CStr, c_char, c_void};
@@ -357,84 +357,6 @@ unsafe fn loop_end(b: Builder<'_>, state: &Loop) {
 }
 
 // Direct probes of the arithmetic builders and balanced control-flow operations.
-#[cfg(feature = "comparison")]
-mod comparison {
-    use super::{Builder, Def};
-    use crate::math;
-    use core::ffi::{CStr, c_char, c_void};
-    use core::ptr::null_mut;
-    use core::slice;
-
-    /// # Safety
-    /// Supply an exclusive builder, a NUL-terminated name and the first min(count, 3)
-    /// readable operands of that AIR intrinsic, live in this shader throughout.
-    // SAFETY: Sole definition of air_math.h's mf_air_math.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_air_math<'a>(
-        b: Builder<'a>,
-        op: *const c_char,
-        a: *const Def<'a>,
-        count: u32,
-        signed: bool,
-    ) -> *mut c_void {
-        if count == 0 {
-            return null_mut();
-        }
-        // SAFETY: The name and operand array are borrowed only for this call.
-        let op = unsafe { CStr::from_ptr(op) }.to_bytes();
-        let used = math::operand_count(op, count as usize);
-        // SAFETY: At most the first three caller-provided arguments are read.
-        let args = unsafe { slice::from_raw_parts(a, used) };
-        math::math(b, op, args, signed).map_or(null_mut(), |result| result.0)
-    }
-
-    /// # Safety
-    /// Supply an exclusive builder, a NUL-terminated name and count readable
-    /// shader operands for calls with one or two arguments.
-    // SAFETY: Sole definition of air_math.h's mf_air_precise_math.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_air_precise_math<'a>(
-        b: Builder<'a>,
-        op: *const c_char,
-        a: *const Def<'a>,
-        count: u32,
-    ) -> *mut c_void {
-        if !(1..=2).contains(&count) {
-            return null_mut();
-        }
-        // SAFETY: The caller provides a live string and at most two operands.
-        let op = unsafe { CStr::from_ptr(op) }.to_bytes();
-        // SAFETY: The operand array stays readable until the call returns.
-        let args = unsafe { slice::from_raw_parts(a, count as usize) };
-        math::precise_math(b, op, args).map_or(null_mut(), |result| result.0)
-    }
-
-    /// # Safety
-    /// Supply an exclusive builder, same-width shader operands and writable space
-    /// for one nir_def pointer. The shader retains both results.
-    // SAFETY: Sole definition of air_math.h's mf_air_remainder.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_air_remainder<'a>(
-        b: Builder<'a>,
-        x: Def<'a>,
-        y: Def<'a>,
-        quotient: *mut Def<'a>,
-    ) -> Def<'a> {
-        let (r, q) = math::remainder(b, x, y);
-        // SAFETY: The caller supplies aligned, writable output storage.
-        unsafe { quotient.write(q) };
-        r
-    }
-
-    /// # Safety
-    /// Supply an exclusive builder and live floating operand in its shader.
-    // SAFETY: Sole definition of air_math.h's mf_air_gamma_sign.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_air_gamma_sign<'a>(b: Builder<'a>, x: Def<'a>) -> Def<'a> {
-        math::gamma_sign(b, x)
-    }
-}
-
 #[cfg(native_math_test)]
 mod control;
 #[cfg(native_math_test)]

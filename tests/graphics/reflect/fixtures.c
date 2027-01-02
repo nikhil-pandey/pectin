@@ -12,7 +12,6 @@
 #include "util/hash_table.h"
 #include "texture_parity.inc"
 #include "simd_parity.inc"
-#include "call_parity.inc"
 
 void pectin_test_call(LLVMValueRef inst) {
     /* The shape comparisons preceding every call finish in the wide mode. */
@@ -21,8 +20,7 @@ void pectin_test_call(LLVMValueRef inst) {
     compare_simd(inst);
 }
 
-void pectin_test_totals(uint32_t counts[3]) {
+void pectin_test_totals(uint32_t counts[2]) {
     counts[0] = simd_checks;
-    counts[1] = call_checks;
-    counts[2] = texture_checks;
+    counts[1] = texture_checks;
 }

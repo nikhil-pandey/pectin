@@ -1,18 +1,10 @@
-//! air_lower.h exports and Mesa builders used only by the translator.
+//! Mesa builders used by the AIR translator.
 
 use super::{
     Builder, Def, Pred,
     math::{int_width, pectin_nir_restore},
 };
-#[cfg(feature = "comparison")]
-use crate::air2nir::intrinsic;
 use core::ffi::c_void;
-#[cfg(feature = "comparison")]
-use core::{
-    ffi::{CStr, c_char},
-    ptr::null_mut,
-    slice,
-};
 
 fn float_width(bits: u32) -> bool {
     matches!(bits, 16 | 32 | 64)
@@ -87,42 +79,6 @@ builders! {
     rgb(x: Def<'a>) -> Def if x.components() >= 3;
     format_linear_to_srgb(x: Def<'a>) -> Def;
     format_srgb_to_linear(x: Def<'a>) -> Def;
-}
-
-/// # Safety
-/// Supply an exclusive builder, a NUL-terminated normalized name and a readable
-/// array holding the first min(count, 4) live operands from the same shader.
-/// The operands and result shape must match the indicated AIR or LLVM intrinsic.
-// SAFETY: Sole definition of mf_air_intrinsic in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_intrinsic<'a>(
-    b: Builder<'a>,
-    name: *const c_char,
-    args: *const Def<'a>,
-    count: u32,
-    bits: u32,
-    width: u32,
-    fpclass_mask: u32,
-    compared_fast_root: bool,
-    opencl: bool,
-) -> *mut c_void {
-    // SAFETY: Both borrows end before returning to the caller. Its
-    // four-element array is live and aligned even for a zero-argument call.
-    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
-    // SAFETY: The caller initializes exactly this many input slots.
-    let args = unsafe { slice::from_raw_parts(args, count.min(4) as usize) };
-    if !int_width(bits) || args.iter().any(|x| x.0.is_null()) {
-        return null_mut();
-    }
-    let call = intrinsic::Call {
-        bits,
-        width,
-        fpclass_mask,
-        compared_fast_root,
-        opencl,
-    };
-    intrinsic::emit(b, name, args, call).map_or(null_mut(), |v| v.0)
 }
 
 // SAFETY: air_entry_abi.c updates the two requested builder flags and

@@ -1,9 +1,6 @@
 //! Mesa exposes the NIR builders as C inline functions. Use opaque, scoped
 //! handles for the definitions belonging to this builder.
-#![allow(
-    unsafe_code,
-    reason = "Mesa generated NIR builders, air_bc.h and air_math.h"
-)]
+#![allow(unsafe_code, reason = "Mesa generated NIR builders and air_bc.h")]
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -119,8 +116,6 @@ pub(crate) fn with_glsl(compare: impl FnOnce() -> i32) -> i32 {
 
 #[cfg(native_bc_test)]
 mod bc_workload;
-#[cfg(all(not(test), feature = "comparison"))]
-mod call;
 #[cfg(not(test))]
 pub(crate) mod calls;
 #[cfg(any(

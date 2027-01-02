@@ -169,10 +169,30 @@ const _: () = {
 
 pub(super) type SameBlock<'a> = unsafe extern "C" fn(*mut c_void, Block<'a>, Def<'a>) -> bool;
 
+pub(super) enum Blocks<'a> {
+    Native(*mut c_void, SameBlock<'a>),
+    #[cfg(native_reflection_test)]
+    Fixture(Builder<'a>, [Option<Block<'a>>; 4]),
+}
+
 pub(crate) struct Tile<'a, 's> {
     pub(super) state: &'s mut State,
-    pub(super) blocks: *mut c_void,
-    pub(super) same_block: SameBlock<'a>,
+    pub(super) blocks: Blocks<'a>,
+}
+
+#[cfg(native_reflection_test)]
+impl State {
+    pub(super) fn fixture(uniform_args: u64, scratch: u32) -> Self {
+        Self {
+            uniform_args,
+            scratch,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn scratch_bytes(&self) -> u32 {
+        self.scratch
+    }
 }
 
 impl<'a> Tile<'a, '_> {
@@ -205,9 +225,15 @@ impl<'a> Tile<'a, '_> {
     }
 
     pub(crate) fn same_block(&self, block: Block<'a>, value: Def<'a>) -> bool {
-        // SAFETY: The map, LLVM block and NIR definition all belong to
-        // this translation. The callback only reads the map.
-        unsafe { (self.same_block)(self.blocks, block, value) }
+        match &self.blocks {
+            Blocks::Native(map, same_block) => {
+                // SAFETY: The map, LLVM block and NIR definition all belong to
+                // this translation. The callback only reads the map.
+                unsafe { same_block(*map, block, value) }
+            }
+            #[cfg(native_reflection_test)]
+            Blocks::Fixture(b, mapped) => mapped.contains(&Some(block)) && b.in_entry(value),
+        }
     }
 }
 
@@ -250,8 +276,7 @@ unsafe extern "C" fn mf_air_simd_call<'a>(
     // SAFETY: Only the tile path supplies its exclusive, initialized state.
     let tile = unsafe { tile.as_mut() }.map(|state| Tile {
         state,
-        blocks,
-        same_block,
+        blocks: Blocks::Native(blocks, same_block),
     });
     let call = simd::Call {
         b,

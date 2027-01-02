@@ -77,8 +77,6 @@ _Static_assert(sizeof(struct mf_air_io_plan) == 32 && _Alignof(struct mf_air_io_
                "AIR interface plan");
 
 #ifdef PECTIN_AIR_POINTER_TEST
-bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
-
 /* For emulated 32-lane SIMD groups, all threads must reach a barrier equally
  * often. Bits in uniform_args denote threadgroup-uniform function arguments. */
 bool mf_air_block_uniform(LLVMBasicBlockRef block, uint64_t uniform_args, bool *in_cycle);

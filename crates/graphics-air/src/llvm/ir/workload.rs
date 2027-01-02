@@ -9,7 +9,7 @@ use core::slice;
 use std::ffi::CString;
 
 mod analysis;
-pub(crate) use analysis::wide_shape;
+pub(crate) use analysis::{fixture_shape, wide_shape};
 mod flow;
 mod pointer;
 
@@ -40,8 +40,7 @@ unsafe extern "C" {
 // borrow the given calls synchronously.
 unsafe extern "C" {
     fn pectin_test_call(inst: Value<'_>);
-    fn compare_arithmetic(inst: Value<'_>);
-    fn pectin_test_totals(counts: &mut [u32; 3]);
+    fn pectin_test_totals(counts: &mut [u32; 2]);
 }
 
 impl Module {
@@ -152,8 +151,7 @@ impl<'m> Function<'m> {
                 unsafe { pectin_test_call(inst.value()) };
                 counts.imageblock += nir::reflection::compare_imageblock(inst);
                 if arithmetic {
-                    // SAFETY: The fixture only reads calls from arithmetic_cases.
-                    unsafe { compare_arithmetic(inst.value()) };
+                    counts.calls += nir::reflection::compare_arithmetic(inst);
                 }
             }
             for operand in inst.operands() {
@@ -171,6 +169,7 @@ struct Counts {
     globals: usize,
     constants: usize,
     imageblock: usize,
+    calls: usize,
     pointers: usize,
     orders: usize,
     uniformity: usize,
@@ -212,10 +211,10 @@ impl Counts {
     }
 
     fn report(self, modules: usize) {
-        let mut totals = [0; 3];
-        // SAFETY: The fixture writes exactly three uint32_t counters.
+        let mut totals = [0; 2];
+        // SAFETY: The fixture writes exactly two uint32_t counters.
         unsafe { pectin_test_totals(&mut totals) };
-        let [simd, calls, textures] = totals;
+        let [simd, textures] = totals;
         std::println!(
             "PASS AIR function constant specialization matched for {} cases",
             self.constants
@@ -225,7 +224,10 @@ impl Counts {
             "PASS AIR imageblock lowering matched for {} calls",
             self.imageblock
         );
-        std::println!("PASS AIR arithmetic dispatch matched for {calls} calls");
+        std::println!(
+            "PASS AIR arithmetic dispatch matched for {} calls",
+            self.calls
+        );
         std::println!("PASS AIR texture lowering matched for {textures} calls");
         std::println!(
             "PASS AIR reflection matched for {} lookups in {modules} modules",

@@ -20,7 +20,7 @@ pub(crate) mod texture;
 #[cfg(native_reflection_test)]
 mod workload;
 #[cfg(native_reflection_test)]
-pub(crate) use workload::wide_shape;
+pub(crate) use workload::{fixture_shape, wide_shape};
 
 // SAFETY: llvm-c/Core.h uses borrowed opaque pointers for all handles.
 // air_analysis.h checks LLVMTypeKind, LLVMOpcode and LLVMLinkage against
@@ -435,13 +435,4 @@ impl Value<'_> {
         };
         fixed.then_some(init)
     }
-}
-
-/// # Safety
-/// Supply a live LLVM value and keep its module immutable for the call.
-// SAFETY: Sole definition of mf_air_sqrt_feeds_compare in air_analysis.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_sqrt_feeds_compare(root: Value<'_>) -> bool {
-    analysis::sqrt_feeds_compare(root)
 }

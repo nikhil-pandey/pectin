@@ -43,3 +43,19 @@ fn image_store<'a>(
     // into a single instruction and does not retain the source array.
     unsafe { pectin_test_image_store(b, src.as_ptr(), slot, dim, array, format, kind) };
 }
+
+mod arithmetic;
+pub(crate) use arithmetic::compare as compare_arithmetic;
+
+// AIR call errors use an optional, byte-limited callee substitution.
+fn diagnostic(template: &[u8], name: &[u8]) -> std::vec::Vec<u8> {
+    let Some(at) = template.iter().position(|&b| b == b'%') else {
+        return template.to_vec();
+    };
+    let (prefix, tail) = template.split_at(at);
+    if let Some(suffix) = tail.strip_prefix(b"%.60s") {
+        [prefix, &name[..name.len().min(60)], suffix].concat()
+    } else {
+        [prefix, name, tail.strip_prefix(b"%s").unwrap()].concat()
+    }
+}
