@@ -82,7 +82,7 @@ fn draw(width: u32) {
     };
     // SAFETY: Both command mappings belong to storage and remain stationary.
     // Shader constants and the mesh layout are immutable for every call.
-    let encode = |ctx: &mut Renderer, draw| unsafe { pectin_test_draw(ctx, draw) != 0 };
+    let encode = |ctx: &mut Renderer, draw| unsafe { commands::draw(ctx, draw) != 0 };
     assert!(encode(&mut ctx, draw));
     assert_eq!((ctx.pass.draws, ctx.pass.indirect_bytes), (1, 544));
     let state = [
@@ -654,10 +654,9 @@ fn record_revision() {
             },
             ..Draw::default()
         };
-        let mut address = 0;
         // SAFETY: The generated quad uses the static constants and layout.
         // The record and attributes are written to the live indirect mapping.
-        assert!(unsafe { pectin_test_shader_state(&mut ctx, &draw, &mut address) });
+        let address = unsafe { commands::shader_state(&mut ctx, &draw) }.expect("quad state");
         let record = &storage.data[((address - ctx.indirect.address) / 4) as usize..];
         assert_ne!(record[0] & (1 << if d0 { 12 } else { 8 }), 0);
         assert_ne!(record[0] & (1 << if d0 { 15 } else { 12 }), 0);

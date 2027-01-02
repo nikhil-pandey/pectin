@@ -1,6 +1,6 @@
 //! Checked renderer records shared by the Metal device, simulated user
 //! client and live Pi scene.
-use super::Stream;
+use super::{Layout, Range, Stream};
 use crate::fixed_pass::Target;
 use core::mem::offset_of;
 
@@ -129,6 +129,85 @@ layout!(
 layout!(Inputs, 24, 8, storage = 8);
 layout!(Info, 136, 8, version = 28, revision = 32, counters = 104);
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Draw {
+    pipe: i32,
+    layout: *const Layout,
+    vertex: u32,
+    limit: u32,
+    first: u32,
+    count: u32,
+    index: u32,
+    index_bytes: u32,
+    index_width: u32,
+    bindings: Inputs,
+    cull: bool,
+    depth: bool,
+    write_depth: bool,
+    blend: i32,
+}
+
+layout!(
+    Draw,
+    80,
+    8,
+    pipe = 0,
+    layout = 8,
+    vertex = 16,
+    limit = 20,
+    first = 24,
+    count = 28,
+    index = 32,
+    index_bytes = 36,
+    index_width = 40,
+    bindings = 48,
+    cull = 72,
+    depth = 73,
+    write_depth = 74,
+    blend = 76
+);
+
+#[repr(C)]
+struct Program {
+    offset: u16,
+    uniforms: Range,
+    threads: u8,
+    single_segment: u8,
+    vpm_in: u8,
+    vpm_out: u8,
+    input_segments: u8,
+    output_segments: u8,
+    inputs: u8,
+    writes_z: u8,
+    disable_early_z: u8,
+    center_w: u8,
+    lock_scoreboard: u8,
+    implicit_point_line: u8,
+    attributes: [u8; 4],
+}
+
+layout!(
+    Program,
+    22,
+    2,
+    offset = 0,
+    uniforms = 2,
+    threads = 6,
+    single_segment = 7,
+    vpm_in = 8,
+    vpm_out = 9,
+    input_segments = 10,
+    output_segments = 11,
+    inputs = 12,
+    writes_z = 13,
+    disable_early_z = 14,
+    center_w = 15,
+    lock_scoreboard = 16,
+    implicit_point_line = 17,
+    attributes = 18
+);
+
 // Match the records emitted by Mesa 26.3.2 src/broadcom/cle/gen_pack_header.py.
 // graphics/metal/renderer/packets.h checks the packer signature and layout.
 macro_rules! record {
@@ -173,6 +252,8 @@ impl Renderer {
 
 #[path = "fixed_client.rs"]
 mod client;
+#[path = "fixed_commands.rs"]
+mod commands;
 #[path = "fixed_packets.rs"]
 mod packets;
 #[path = "fixed_pass_ffi.rs"]

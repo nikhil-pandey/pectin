@@ -34,8 +34,7 @@
    _Static_assert(offsetof(struct V3D71_##name, field) == byte && \
                   sizeof(((struct V3D71_##name *)0)->field) == width, #name "." #field)
 
-#define PECTIN_PACKET(stream, packet, ...) do {                              \
-    const struct V3D71_##packet value = { V3D71_##packet##_header, __VA_ARGS__ }; \
-    V3D71_##packet##_pack(NULL, (stream)->cur, &value);                      \
-    (stream)->cur += V3D71_##packet##_length;                               \
-} while (0)
+#define PECTIN_COMMAND(name, length, bytes) \
+   PECTIN_PACKER(name, length, bytes); \
+   PECTIN_MEMBER(name, opcode, 0, 4); \
+   const struct V3D71_##name pectin_header_##name = { V3D71_##name##_header }

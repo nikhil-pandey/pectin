@@ -34,6 +34,7 @@ DEVICE_SRCS = [
     "src/encoder_ffi.rs",
     "src/encoder_ffi/reflection.rs",
     "src/fixed_client.rs",
+    "src/fixed_commands.rs",
     "src/fixed_compute.rs",
     "src/fixed_draw.rs",
     "src/fixed_draw_ffi.rs",

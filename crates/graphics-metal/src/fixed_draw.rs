@@ -90,7 +90,6 @@ impl Stream {
     }
 }
 
-#[repr(C)]
 pub(crate) struct State {
     pub record: Allocation,
     pub uniforms: [u32; 3],
@@ -130,7 +129,6 @@ impl Uniform {
     }
 }
 
-#[repr(C)]
 pub(crate) struct Draw {
     pub used: usize,
     pub capacity: u32,
@@ -145,7 +143,6 @@ pub(crate) struct Draw {
     pub write_depth: bool,
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub(crate) struct Packets {
     pub valid: bool,

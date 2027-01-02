@@ -793,8 +793,9 @@ Pi checks for live bindings, deferred replay and rendered output.
 ### Fixed-function render lists
 
 [Fixed draws](src/fixed_draw.rs) follow [draw.h](../../graphics/metal/renderer/draw.h) at `1082000a`.
-The allocator accounts for alignment padding even when a request fails. Shader state reserves coordinate,
-vertex and fragment uniforms in order before the 32-byte-aligned record. Each uniform list writes the
+The allocator accounts for alignment padding even when a request fails. [Shader state](src/fixed_commands.rs)
+reserves coordinate, vertex and fragment uniforms in order before the 32-byte-aligned record. The
+V3D 7.1.10 draw-index layout keeps the implicit varying flag out of the primitive ID field. Each uniform list writes the
 prefetch guard and leaves the padding word untouched. [Compute](src/fixed_compute.rs) uses the same
 uniform writer with a private copy of the cursor for synchronous fill and SAXPY submissions.
 

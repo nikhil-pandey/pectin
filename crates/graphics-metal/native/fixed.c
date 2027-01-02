@@ -63,20 +63,6 @@ _Static_assert(PECTIN_QUAD_BGRA == 1 && PECTIN_QUAD_HALF == 2 && PECTIN_QUAD_XR 
 #define FIELD(type, field, offset) \
    _Static_assert(offsetof(Pectin##type, field) == offset, #type "." #field)
 
-LAYOUT(Draw, 80, 8);
-FIELD(Draw, layout, 8);
-FIELD(Draw, vertex, 16);
-FIELD(Draw, limit, 20);
-FIELD(Draw, first, 24);
-FIELD(Draw, count, 28);
-FIELD(Draw, index, 32);
-FIELD(Draw, index_bytes, 36);
-FIELD(Draw, index_width, 40);
-FIELD(Draw, bindings, 48);
-FIELD(Draw, cull, 72);
-FIELD(Draw, depth, 73);
-FIELD(Draw, write_depth, 74);
-FIELD(Draw, blend, 76);
 #ifdef PECTIN_FIXED_TEST
 LAYOUT(MeshInput, 180, 4);
 FIELD(MeshInput, has_uv, 176);
@@ -111,10 +97,8 @@ _Static_assert(PECTIN_QUAD_SOLID == 0 && PECTIN_QUAD_SAMPLER == 5 && PECTIN_MESH
                "fixed shader slots");
 
 #define ENTRY(name) __typeof__(&pectin_##name) const pectin_test_##name = pectin_##name
-ENTRY(draw);
 ENTRY(draw_quad);
 #ifdef PECTIN_FIXED_TEST
-ENTRY(shader_state);
 ENTRY(mesh_input);
 ENTRY(stage_mesh);
 ENTRY(desktop_input);

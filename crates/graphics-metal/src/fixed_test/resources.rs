@@ -296,7 +296,7 @@ fn pipelines(mut ctx: Renderer, shaders: &[u8; 65536]) {
         // streams. The immutable input words span every generated program.
         unsafe {
             assert!(pass::begin(&mut ctx, target));
-            assert_ne!(pectin_test_draw(&mut ctx, draw), 0);
+            assert_ne!(commands::draw(&mut ctx, draw), 0);
         }
     }
     fingerprint(

@@ -70,8 +70,6 @@ pub(in crate::fixed_draw_ffi::renderer) mod resources;
 // the actual inline functions. The layouts above and the native headers
 // check both sides of each call. The caller retains all pointed-to storage.
 unsafe extern "C" {
-    safe static pectin_test_shader_state:
-        unsafe extern "C" fn(&mut Renderer, &Draw, &mut u32) -> bool;
     safe static pectin_test_mesh_input: unsafe extern "C" fn(*const u8, usize) -> MeshInput;
     safe static pectin_test_stage_mesh:
         unsafe extern "C" fn(&mut Renderer, Span, bool, usize, usize, Span, u32, &mut u32) -> Stage;

@@ -1,4 +1,5 @@
 //! V3D 7.1 fixed renderer packets from graphics/metal/renderer/pass.h at a9eb672e.
+//! Draw sequence from native/fixed_draw.h at d9d81aee.
 //! Copyright (c) 2026 cam396. See third_party/licenses/cam396.txt.
 //! Layouts follow Mesa 26.3.2 src/broadcom/cle/{v3d_packet.xml,gen_pack_header.py}.
 //! Copyright (C) 2016 Intel Corporation
@@ -348,5 +349,100 @@ pub(super) unsafe fn render(
             }
         }
         emit!(stream, End);
+    }
+}
+
+packet!(Config, CFG_BITS, 4, 40,
+    z_clipping_mode: u32 => 4,
+    direct3d_provoking_vertex: bool => 8,
+    direct3d_point_fill_mode: bool => 9,
+    blend_enable: bool => 10,
+    stencil_enable: bool => 11,
+    z_updates_enable: bool => 12,
+    depth_test_function: u32 => 16,
+    direct3d_wireframe_triangles_mode: bool => 20,
+    z_clamp_mode: bool => 21,
+    rasterizer_oversample_mode: u32 => 24,
+    depth_bounds_test_enable: bool => 28,
+    line_rasterization: u32 => 32,
+    enable_depth_offset: bool => 36,
+    clockwise_primitives: bool => 37,
+    enable_reverse_facing_primitive: bool => 38,
+    enable_forward_facing_primitive: bool => 39,
+);
+packet!(BlendEnables, BLEND_ENABLES, 2, 8, mask: u32 => 4);
+packet!(Blend, BLEND_CFG, 5, 32,
+    render_target_mask: u32 => 4,
+    color_blend_dst_factor: u32 => 8,
+    color_blend_src_factor: u32 => 12,
+    color_blend_mode: u32 => 16,
+    alpha_blend_dst_factor: u32 => 20,
+    alpha_blend_src_factor: u32 => 24,
+    alpha_blend_mode: u32 => 28,
+);
+packet!(ShaderState, GL_SHADER_STATE, 5, 12, address: u32 => 4, number_of_attribute_arrays: u32 => 8);
+packet!(IndexBuffer, INDEX_BUFFER_SETUP, 9, 12, address: u32 => 4, size: u32 => 8);
+packet!(Indexed, INDEXED_PRIM_LIST, 10, 24,
+    index_offset: u32 => 4,
+    enable_primitive_restarts: bool => 8,
+    length: u32 => 12,
+    index_type: u32 => 16,
+    mode: u32 => 20,
+);
+packet!(Vertices, VERTEX_ARRAY_PRIMS, 10, 16,
+    index_of_first_vertex: u32 => 4,
+    length: u32 => 8,
+    mode: u32 => 12,
+);
+
+/// # Safety
+/// The draw plan must have validated the complete command reservation.
+/// Keep the selected vertex layout and any index buffer live through recording.
+pub(super) unsafe fn draw(
+    stream: &mut Commands,
+    draw: &super::Draw,
+    plan: crate::fixed_draw::Packets,
+    state: u32,
+    attributes: u8,
+) {
+    // The fixed pipeline always emits triangles and uses additive blending
+    // with an inverse source alpha destination factor.
+    const TRIANGLES: u32 = 4;
+    const ADD: u32 = 0;
+    const INV_SRC_ALPHA: u32 = 7;
+    // SAFETY: The checked 256-byte draw budget covers every branch below.
+    unsafe {
+        emit!(stream, Config,
+            enable_forward_facing_primitive: true,
+            enable_reverse_facing_primitive: plan.reverse,
+            clockwise_primitives: true,
+            z_clipping_mode: 2, // V3D_Z_CLIP_MODE_ZERO_TO_ONE
+            z_updates_enable: plan.write_depth,
+            depth_test_function: plan.compare.into(),
+            blend_enable: plan.blend);
+        emit!(stream, BlendEnables, mask: plan.blend.into());
+        if plan.blend {
+            emit!(stream, Blend,
+                render_target_mask: 1,
+                alpha_blend_mode: ADD,
+                color_blend_mode: ADD,
+                alpha_blend_dst_factor: INV_SRC_ALPHA,
+                color_blend_dst_factor: INV_SRC_ALPHA,
+                alpha_blend_src_factor: 1,
+                color_blend_src_factor: plan.source_factor.into());
+        }
+        emit!(stream, ShaderState, address: state, number_of_attribute_arrays: attributes.into());
+        if plan.index_type != 0 {
+            emit!(stream, IndexBuffer, address: draw.index, size: draw.index_bytes);
+            emit!(stream, Indexed,
+                mode: TRIANGLES,
+                length: draw.count,
+                index_type: plan.index_type.into());
+        } else {
+            emit!(stream, Vertices,
+                mode: TRIANGLES,
+                length: draw.count,
+                index_of_first_vertex: draw.first);
+        }
     }
 }

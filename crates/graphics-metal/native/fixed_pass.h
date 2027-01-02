@@ -44,10 +44,7 @@ _Static_assert(V3D_OUTPUT_IMAGE_FORMAT_RGBA8 == 27 && V3D_MEMORY_FORMAT_RASTER =
 _Static_assert(V3D_INTERNAL_TYPE_DEPTH_32F == 0 && EARLY_Z_DIRECTION_LT_LE == 0 &&
                V3D_INTERNAL_BPP_32 == 0 && V3D_RENDER_TARGET_TYPE_CLAMP_8 == 8, "Fixed target");
 
-#define PACKET(name, length, bytes) \
-   PECTIN_PACKER(name, length, bytes); \
-   PECTIN_MEMBER(name, opcode, 0, 4); \
-   const struct V3D71_##name pectin_header_##name = { V3D71_##name##_header }
+#define PACKET PECTIN_COMMAND
 #define MEMBER PECTIN_MEMBER
 
 PACKET(CLIP_WINDOW, 9, 20);

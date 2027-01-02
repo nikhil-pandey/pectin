@@ -4,7 +4,7 @@
     reason = "Metal renderer ABI, synchronous IOKit calls and borrowed shader memory"
 )]
 
-use crate::fixed_draw::{Allocation, Draw, Layout, Packets, State, Stream, Uniform};
+use crate::fixed_draw::{Allocation, Layout, Stream, Uniform};
 use core::{mem::offset_of, slice};
 
 #[path = "fixed_renderer.rs"]
@@ -17,7 +17,6 @@ struct Range {
     count: u16,
 }
 
-#[repr(C)]
 struct Bindings {
     table: *const Uniform,
     entries: usize,
@@ -38,33 +37,13 @@ const _: () = {
     assert!(size_of::<Stream>() == 16 && align_of::<Stream>() == 8);
     assert!(offset_of!(Stream, size) == 0 && offset_of!(Stream, base) == 8);
     assert!(offset_of!(Stream, used) == 12);
-    assert!(size_of::<State>() == 44 && align_of::<State>() == 4);
-    assert!(offset_of!(State, record) == 0 && offset_of!(State, uniforms) == 12);
-    assert!(offset_of!(State, attributes) == 24 && offset_of!(State, vectors) == 40);
     assert!(size_of::<Uniform>() == 8 && align_of::<Uniform>() == 4);
     assert!(offset_of!(Uniform, kind) == 0 && offset_of!(Uniform, value) == 4);
     assert!(size_of::<Range>() == 4 && align_of::<Range>() == 2);
     assert!(offset_of!(Range, first) == 0 && offset_of!(Range, count) == 2);
-    assert!(size_of::<Bindings>() == 64 && align_of::<Bindings>() == 8);
-    assert!(offset_of!(Bindings, table) == 0 && offset_of!(Bindings, entries) == 8);
-    assert!(offset_of!(Bindings, width) == 16 && offset_of!(Bindings, height) == 24);
-    assert!(offset_of!(Bindings, cpu) == 32 && offset_of!(Bindings, constants) == 40);
-    assert!(offset_of!(Bindings, storage) == 48);
-    assert!(size_of::<Draw>() == 40 && align_of::<Draw>() == 8);
-    assert!(offset_of!(Draw, used) == 0 && offset_of!(Draw, capacity) == 8);
-    assert!(offset_of!(Draw, pipeline) == 12 && offset_of!(Draw, pipelines) == 16);
-    assert!(offset_of!(Draw, count) == 20 && offset_of!(Draw, index) == 24);
-    assert!(offset_of!(Draw, index_width) == 28 && offset_of!(Draw, blend) == 32);
-    assert!(offset_of!(Draw, cull) == 36 && offset_of!(Draw, depth) == 37);
-    assert!(offset_of!(Draw, write_depth) == 38);
-    assert!(size_of::<Packets>() == 7 && align_of::<Packets>() == 1);
-    assert!(offset_of!(Packets, valid) == 0 && offset_of!(Packets, reverse) == 1);
-    assert!(offset_of!(Packets, write_depth) == 2 && offset_of!(Packets, compare) == 3);
-    assert!(offset_of!(Packets, blend) == 4 && offset_of!(Packets, source_factor) == 5);
-    assert!(offset_of!(Packets, index_type) == 6);
 };
 
-// SAFETY: Sole immutable definitions of the two fixed layouts in renderer/draw.h.
+// SAFETY: Sole immutable definitions of the two fixed layouts in native/fixed_draw.h.
 #[unsafe(no_mangle)]
 static pectin_quad: Layout = Layout::QUAD;
 // SAFETY: Layout matches the vertex fields checked by native/fixed_draw.h.
@@ -105,28 +84,4 @@ impl Bindings {
         unsafe { words.add(count).write_unaligned(0) };
         block.address
     }
-}
-
-/// # Safety
-/// Lend three initialized program ranges, the generated uniform table,
-/// readable selected constants and exclusive writable indirect storage.
-// SAFETY: Unique native/fixed_draw.h record entry. No storage is retained.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_fixed_state(
-    stream: &mut Stream,
-    bindings: Bindings,
-    ranges: &[Range; 3],
-    layout: &Layout,
-    vertex: u32,
-) -> State {
-    // SAFETY: Each stage uses its own range and a new reservation in the
-    // same exclusive mapping. A failed allocation does not skip later stages.
-    let uniforms = ranges.map(|range| unsafe { bindings.write(stream, range) });
-    stream.state(vertex, layout, uniforms)
-}
-
-// SAFETY: Unique native/fixed_draw.h packet selection entry with copied fields.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_fixed_packets(draw: Draw) -> Packets {
-    draw.packets()
 }

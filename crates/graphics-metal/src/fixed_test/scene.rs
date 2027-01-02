@@ -238,14 +238,14 @@ impl<'a> Scene<'a> {
             ..Draw::default()
         };
         // SAFETY: The allocator reserved six contiguous vertices at a 16-byte
-        // aligned offset. Native draw borrows the live uniforms synchronously.
+        // aligned offset. The draw borrows the live uniforms synchronously.
         unsafe {
             gpu.vertices
                 .cpu
                 .add(block.start as usize)
                 .cast::<[[f32; 12]; 6]>()
                 .write(vertices);
-            pectin_test_draw(gpu, draw) != 0
+            commands::draw(gpu, draw) != 0
         }
     }
 

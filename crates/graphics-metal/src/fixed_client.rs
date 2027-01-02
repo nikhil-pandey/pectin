@@ -2,10 +2,10 @@
 //! graphics/metal/renderer/{resources,compute}.h at 5c3e0bb2.
 //! Copyright (c) 2026 cam396. Retains Cam396's Project Malum credit.
 //! See third_party/licenses/cam396.txt.
-use super::{Buffer, Info, Inputs, Renderer};
+use super::{Buffer, Info, Inputs, Program, Renderer};
 use crate::fixed_compute::Dispatch;
 use crate::fixed_draw::Uniform;
-use crate::fixed_draw_ffi::{Bindings, Range};
+use crate::fixed_draw_ffi::Bindings;
 #[cfg(not(feature = "fixed-test"))]
 use core::ffi::c_void;
 use core::mem::offset_of;
@@ -24,26 +24,7 @@ struct Upload {
     count: u16,
 }
 
-#[repr(C)]
-struct Program {
-    offset: u16,
-    uniforms: Range,
-    threads: u8,
-    single_segment: u8,
-    _render: [u8; 14],
-}
-
 layout!(Upload, 4, 2, first = 0, count = 2);
-layout!(
-    Program,
-    22,
-    2,
-    offset = 0,
-    uniforms = 2,
-    threads = 6,
-    single_segment = 7
-);
-
 // SAFETY: fixed_compute.h checks the generated records in the same
 // translation unit as these immutable pointers and counts.
 unsafe extern "C" {
@@ -280,6 +261,20 @@ pub(super) unsafe fn initialize(ctx: *mut Renderer, connection: u32, info: *cons
     true
 }
 
+impl Renderer {
+    pub(super) fn bindings(&self, inputs: Inputs) -> Bindings {
+        Bindings {
+            table: pectin_fixed_uniforms,
+            entries: pectin_fixed_entries,
+            width: self.pass.target.width,
+            height: self.pass.target.height,
+            cpu: self.indirect.cpu,
+            constants: inputs.constants,
+            storage: inputs.storage,
+        }
+    }
+}
+
 /// # Safety
 /// Supply a null or live exclusive renderer, initialized constants and
 /// storage for the selected shader, one fill or three SAXPY handles, and
@@ -312,15 +307,7 @@ pub(super) unsafe fn compute(
         saxpy,
     };
     let stream = ctx.indirect_stream();
-    let bindings = Bindings {
-        table: pectin_fixed_uniforms,
-        entries: pectin_fixed_entries,
-        width: ctx.pass.target.width,
-        height: ctx.pass.target.height,
-        cpu: ctx.indirect.cpu,
-        constants: inputs.constants,
-        storage: inputs.storage,
-    };
+    let bindings = ctx.bindings(inputs);
     let plan = dispatch.plan(stream, |cursor| {
         // SAFETY: Synchronous compute borrows a private cursor in the
         // retained stream and the generated range for this shader.

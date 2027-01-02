@@ -1,6 +1,6 @@
 #pragma once
 
-// Included by renderer/draw.h after the generated program and renderer types.
+// Included by fixed_draw.h after the generated program and renderer types.
 #include <broadcom/common/v3d_csd.h>
 
 _Static_assert(V3D_CSD_CFG012_WG_COUNT_SHIFT == 16 && V3D_CSD_CFG3_OVERLAP_WITH_PREV == (1u << 26) &&
@@ -68,6 +68,36 @@ FIELD(Program, first_uniform, 2);
 FIELD(Program, uniform_count, 4);
 FIELD(Program, threads, 6);
 FIELD(Program, single_seg, 7);
+FIELD(Program, vpm_in, 8);
+FIELD(Program, vpm_out, 9);
+FIELD(Program, As, 10);
+FIELD(Program, Ve, 11);
+FIELD(Program, num_inputs, 12);
+FIELD(Program, writes_z, 13);
+FIELD(Program, disable_ez, 14);
+FIELD(Program, uses_center_w, 15);
+FIELD(Program, lock_sb, 16);
+FIELD(Program, impl_pl, 17);
+FIELD(Program, vattr_sizes, 18);
+LAYOUT(Pipeline, 66, 2);
+FIELD(Pipeline, coordinate, 0);
+FIELD(Pipeline, vertex, 22);
+FIELD(Pipeline, fragment, 44);
+LAYOUT(Draw, 80, 8);
+FIELD(Draw, pipe, 0);
+FIELD(Draw, layout, 8);
+FIELD(Draw, vertex, 16);
+FIELD(Draw, limit, 20);
+FIELD(Draw, first, 24);
+FIELD(Draw, count, 28);
+FIELD(Draw, index, 32);
+FIELD(Draw, index_bytes, 36);
+FIELD(Draw, index_width, 40);
+FIELD(Draw, bindings, 48);
+FIELD(Draw, cull, 72);
+FIELD(Draw, depth, 73);
+FIELD(Draw, write_depth, 74);
+FIELD(Draw, blend, 76);
 #undef FIELD
 #undef LAYOUT
 
