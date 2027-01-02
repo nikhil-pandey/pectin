@@ -32,5 +32,5 @@ nonrecovering UBSan on the decoder. Require successful validation and identical 
 
 - [Pinned Mesa archive](../../../third_party/mesa/build.sh)
 - [Diagnostic build](../../../crates/tools-gpu-test/native/build.sh)
-- [Command validation](../../../tests/graphics/command_decoder.c)
+- [Command validation](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/tests/graphics/command_decoder.c)
 - [Offline comparison](../../../tests/graphics.sh)

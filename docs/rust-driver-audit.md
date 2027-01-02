@@ -46,6 +46,31 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Registration and device access
+
+At `30146a4f` the [registration port](../crates/kernel-iokit/src/registration.rs) used the same six XNU
+imports as `kernel/runtime/iokit.cpp` at `96b915a6`. The [linker](../kernel/interfaces/build.py) verifies the
+exact set for this object and requires all other selected Rust objects to be self-contained. The ARM64
+logger kept its 17 instructions. Pre-load acquires the optional recursive lock before raw registration and
+releases on failure. Post-load samples the lock after the raw call and preserves its return code.
+
+The [HEVC bus](../crates/driver-hevc/src/bus.rs) retains a single 16 KiB mapping, 21 log identifiers,
+the second store barrier before the 50 µs poll and cache invalidation in 64-byte steps. The
+[USB walk](../crates/driver-usb/src/dma.rs) retains its 16 GiB aperture, 16 KiB splits and
+[Project Malum credit](apple-usb.md#source-and-credit). The [RP1 fan](../crates/driver-sensors/src/fan/rp1.rs)
+keeps the full-cooling sequence, GPIO45 bit, 2 ms probe, 4,000 tachometer samples and duty publication.
+The [audio ring](../crates/driver-audio/src/transport.rs) at `b6ad2590` keeps relaxed byte accesses,
+volatile sample words and the final barrier. Its [cases](../crates/driver-audio/src/transport/tests.rs)
+retain all 65,536 sample values for seven rates on both ports and revisions and 36 surround layouts.
+
+At `0022adac` the [NVMe host buffer](../crates/driver-nvme/src/ffi/host_memory.rs) began using the same
+Rust DMA operations as IOKit. At `10c7539f` ordinary and polled NVMe and mapped SD requests began using
+[shared segment dispatch](../crates/kernel-iokit/src/segment.rs). Both driver objects load byte offset
+`0x158` and pass `0x800`. The native slot assertions check 43 against the generated 26B131 bindings.
+Raw SD supplies no descriptor. The NVMe buffer record shrank from 88 to 80 bytes. Both synthetic links
+passed and the three previous NVMe DMA callback returns disappeared. See the
+[remaining callback paths](rust-ffi.md#current-interfaces). All hardware checks remain pending.
+
 ## Card, queue and address mapping
 
 The [bus cases](../crates/driver-sdhci/src/bus/tests.rs) and [NVMe requests](../crates/driver-nvme/src/ffi/smart.rs)
@@ -629,7 +654,7 @@ The table already counts these functions.
   [The service](../drivers/gpu/v3d_service.cpp) reads the clock and publishes the sampled percentages.
   Preserve the first sample, counter rollback and overlapping renderer and tiler time.
   [Rust cases](../crates/driver-gpu/src/tests.rs) cover wide addresses and lengths directly. The
-  [GPU workload](../tests/drivers/gpu_host_test.cpp) now checks native index mutations through the production
+  [GPU workload](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/tests/drivers/gpu_host_test.cpp) now checks native index mutations through the production
   endpoint callback after retiring `pectin_gpu_resolve`. It exercises [diagnostic helpers](https://github.com/nikhil-pandey/pectin/blob/ed9a47f7844120c812a41bc409fa73f5a01b4608/drivers/gpu/diagnostics.hpp)
   too. Confirm a production caller before scheduling a separate port of those benchmark functions.
 
@@ -801,7 +826,7 @@ The table already counts these functions.
   Verify the translated image digest and live exception handling separately.
   Check the [16 KiB EL1 limit](../kernel/translation/el1.py) and [reserved register](issues/open/082-reserved-register.md).
 - **Kernel ABI.** [`MmioRegion::map`, `clone_vtable`, `set_vslot` and `install_vptr`](../kernel/runtime/vma2_kpi.hpp)
-  own mappings and the native calling convention. Keep them with [IOKit registration](../kernel/runtime/iokit.cpp),
+  own mappings and the native calling convention. Keep them with [IOKit registration](https://github.com/nikhil-pandey/pectin/blob/96b915a67d8af403fa5d9c61bbafd399ac787e1e/kernel/runtime/iokit.cpp),
   [accelerator callbacks](../kernel/runtime/aes_accel.cpp),
   [hardware identity acquisition](../kernel/runtime/keystore_identity.cpp)
   and [root discovery effects](../kernel/runtime/root_search.cpp). The Rust page bounds, process matching,

@@ -30,6 +30,31 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Window, compiler and decoder workloads
+
+At `b0d1f0e1` the [window workload](../crates/graphics-compositor/src/drawing_ffi/window.rs)
+replaced `test_mfws.c` and eleven comparison exports. The 79 cases in ten tables retain sparse edits
+in the 2048 × 1408 capture, HDR, distance fields, asynchronous dependencies, four and sixteen taps,
+packed and two-plane video, x420 and invalid ranges. All three Linux sanitizer links and both Darwin
+architecture links had one main and no project imports left. The Darwin links used dynamic lookup
+for external interfaces. These checks establish linkage only.
+
+The [compiler cases](../crates/graphics-compiler/src/mfcs_test.rs) keep the original random stream,
+capture order, both render replay orders, barriers, non-finite bit comparisons, the 257-layer rejection,
+split MSAA passes and 22 sampler presets. Two unused size fields in the 32-byte sampling argument now
+start at zero instead of carrying indeterminate bytes. Core Image replay picks the first matching
+capture in byte order without spawning a shell. At `38f9115f` the
+[WindowServer storm](../crates/graphics-compiler/src/mfcs_test/quartz/storm.rs) kept the application mode,
+cancellation, pipeline status and Mach footprint checks with SDK assertions for both Darwin targets.
+
+The [decoder](../crates/graphics-v3d/src/decoder.rs) returns errors and statistics directly to Rust.
+Mesa's generated unpackers and verified bitfields remain native. The [QPU reader](../crates/graphics-v3d/src/qpu.rs)
+uses 92 bytes aligned to four. The three [stage records](../crates/graphics-v3d/src/job/draw/records.rs)
+use 344, 152 and 168 bytes aligned to eight. Independent C layout assertions remain. At `10bce2c9`
+[serialization](../crates/graphics-v3d/src/shader/serialization.rs) moved to Rust with the original Mesa
+options, memory ownership and cache behavior. The six Linux diagnostic links used Mesa, LLVM and platform
+stubs. ARM64 Darwin links kept external lookup enabled and had no unresolved project symbols.
+
 ## Render checks and the window pixel reference
 
 Through `4b020a27` the [compiler suite](../crates/graphics-compiler/BUILD.bazel) absorbed dispatch, render and
@@ -117,7 +142,7 @@ takes the existing compiler lock before releasing two idle passes, as required b
 The [V3D workloads](../crates/graphics-v3d/README.md#native-consumers) include 64 trials with 128 temporaries
 and a sparse graph beyond 8,192 nodes, 28 packed dot cases and three scheduled signedness modes. The
 prepared-cache workload counts six preparation calls across uncached runs, reuse, damage and compute.
-The [Mesa fixture](../tests/graphics/device_mesa.c) exposes inline or file-local operations in separate
+The [Mesa fixture](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/tests/graphics/device_mesa.c) exposes inline or file-local operations in separate
 test builds. Keep the same `NDEBUG` setting as the linked Mesa library for shader validation.
 
 All three ARM64 Linux profiles linked the V3D workloads against Mesa with ASan and UBSan native adapters.
@@ -791,7 +816,7 @@ both the remaining decisions and the native code that applies decisions already 
 | Render pipelines in the same file | 94 | `rp_lower_base_vertex` through `rp_predict_key`. Review `rp_validate_inputs`, `rp_restore_template`, `rp_compile_worker` and `rp_enqueue`. Move decisions on copied inputs. Keep Mesa mutations, pthread locks, wakeups and reference releases ordered around Rust scheduling. |
 | Render passes in the same file | 122 | `rp_window_server` through `mfrp_pass_end_mip`. Inspect `rp_pool_get`, `shadow_acquire_step`, `rp_submit_async`, `rp_draw_step` and `rp_cover_draw`. Preserve submission receipts, store marks on failure, copy completion and the distinction between uploaded and live vertex data. |
 | Compiler headers used by `mfcs.c`, excluding shared AIR and V3D | 63 | [Coarsening](../graphics/compiler/mfcs_coarsen.h) (35), [hoisting](../graphics/compiler/mfcs_hoist.h) (9), [imageblocks](../graphics/compiler/mfcs_imageblock.h) (3), [sampling](../graphics/compiler/mfcs_sample.h) (12) and [TMU](../graphics/compiler/mfcs_tmu.h) (4) expose Mesa operations. Check whether `wg_kind`, `ib_detail` and `texture_op` can return classifications by value. Keep private graph handles in callbacks. |
-| Other `mfcs.c` headers | 10 | [Dispatch](../graphics/compiler/mfcs_dispatch.h) (2), [render](../graphics/compiler/mfcs_render.h) (3), [fetch](../graphics/compiler/texel_fetch.h) (1) and [access](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/graphics/compiler/texture_access.h) (4). `base_copy_only` must read only active handles. Keep `cs_decay` under the existing compiler flags until slice traces match each architecture’s original rounding. ARM64 can fuse the multiply-add. Intel rounds twice. |
+| Other `mfcs.c` headers | 10 | [Dispatch](../graphics/compiler/mfcs_dispatch.h) (2), [render](../graphics/compiler/mfcs_render.h) (3), [fetch](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/graphics/compiler/texel_fetch.h) (1) and [access](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/graphics/compiler/texture_access.h) (4). `base_copy_only` must read only active handles. Keep `cs_decay` under the existing compiler flags until slice traces match each architecture’s original rounding. ARM64 can fuse the multiply-add. Intel rounds twice. |
 
 The remaining eight selected compiler definitions are in [bc67.h](../graphics/compiler/bc67.h). Both Metal and the
 plug-in consume `bc_texel` and its helpers. The four [PVRTC helpers](../graphics/compiler/pvrtc.h) appear via
@@ -981,7 +1006,7 @@ matched the original on 86,016 batches across all 24 slots. Each run destroyed t
 
 | Source and owner | Definitions | Work and existing checks |
 | --- | ---: | --- |
-| [Grid](../graphics/v3d/grid.h) and [buffer metadata](../graphics/v3d/mfv3d.h) → `graphics-v3d` | 4 | [V3D](../crates/graphics-v3d/src/job/render.rs) calls `Grid::new` directly with budget 255. [Metal](../crates/graphics-metal/src/fixed_pass.rs) calls the same [layout code](../crates/graphics-layout/src/lib.rs) directly with 256. Both Rust comparisons use the layout crate directly. Preserve height-first ties and byte-sized dimensions in [draw tests](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/tests/graphics/test_draw.c). Preserve `mf_bo_wrote` mapping zero bytes to one and the 64-bit mask limit in `mf_skip_pre_sync` and `mf_render_needs_wait`. Replay [wait checks](../tests/graphics/test_mfws.c). |
+| [Grid](../graphics/v3d/grid.h) and [buffer metadata](../graphics/v3d/mfv3d.h) → `graphics-v3d` | 4 | [V3D](../crates/graphics-v3d/src/job/render.rs) calls `Grid::new` directly with budget 255. [Metal](../crates/graphics-metal/src/fixed_pass.rs) calls the same [layout code](../crates/graphics-layout/src/lib.rs) directly with 256. Both Rust comparisons use the layout crate directly. Preserve height-first ties and byte-sized dimensions in [draw tests](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/tests/graphics/test_draw.c). Preserve `mf_bo_wrote` mapping zero bytes to one and the 64-bit mask limit in `mf_skip_pre_sync` and `mf_render_needs_wait`. Replay [wait checks](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/tests/graphics/test_mfws.c). |
 | [mfws.c](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) → [graphics-compositor](../crates/graphics-compositor/src/) | 100 | Initialization through `go_dead` (16), shader creation and waits (10), held targets through `flush_locked` (19), pooled surfaces and uploads (17), draws through `mfws_onepass_pair` (13), scanout and clears (15), submission and stats (10). Replay [failed submissions](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/tests/graphics/test_compositor_failures.c) against `submission_failed`. Keep client reads in `hash_bytes` native where texels can be unwritten. |
 | Headers included by `mfws.c` in its directory | 56 | [Color builders](../graphics/compositor/color_nir.h) (17) expose inline Mesa operations. Review `pipeline_settings`, `copy_surface_planes`, `blur_region` and `normalise` across `pipeline.h`, `upload.h`, `geometry.h` and `stage.h`. The remaining headers are `display.h`, `draw_plan.h`, `mfws.h`, `params.h`, `storage.h` and `validation.h`. Preserve optional-field reads and the existing [parity workloads](../tests/graphics/BUILD.bazel). |
 | [Damage](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/graphics/compositor/stage_damage.inc) → `graphics-compositor` | 6 | The [Rust state machine](../crates/graphics-compositor/src/damage.rs) handles lookup, invalidation, recording, regions, triangle draws and consumption. Both paths passed the [damage workload](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/graphics/test_damage.c) for clipping, seed changes, full conversion and resetting before conversion. The fixture does not exhaust the 96-rectangle limit. |
@@ -1071,12 +1096,12 @@ at the baseline included these distinct interfaces.
 | Owner | Definitions | Keep at the interface and inspect separately |
 | --- | ---: | --- |
 | [graphics-air](../crates/graphics-air/native/) | 242 | `air_math_abi.c` (208) and `air_nir_abi.c` (34) expose inline builders and generated opcodes. Inspect `pectin_air_children`, `pectin_air_optimize` and `pectin_air_zero_undef64` for decisions separable from Mesa traversal. Compare serialized NIR before optimization. |
-| [graphics-v3d](../crates/graphics-v3d/native/) | 94 | Device (5), job (8), shader (81) and IOKit (0, layout checks). Keep `pectin_v3d_draw_info` with private Mesa records. Preserve [per-architecture rounding](rust-migration.md#v3d-verification-evidence) in `pectin_v3d_xr_scale`. [Rust file checks](../crates/graphics-v3d/src/shader/files.rs) now cover permissions, symlink handling and atomic rename. Check concurrent writers and teardown. |
+| [graphics-v3d](../crates/graphics-v3d/native/) | 94 | Device (5), job (8), shader (81) and IOKit (0, layout checks). At `f4190e5c` [Rust](../crates/graphics-v3d/src/job/draw/records.rs) replaced `pectin_v3d_draw_info`. Preserve [per-architecture rounding](rust-migration.md#v3d-verification-evidence) in `pectin_v3d_xr_scale`. [Rust file checks](../crates/graphics-v3d/src/shader/files.rs) now cover permissions, symlink handling and atomic rename. Check concurrent writers and teardown. |
 | [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep native lock initializers. Rust handles scheduling, startup and synchronization. Check [stream behavior](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/graphics/test_stream.c) and priority on a live desktop. |
 | [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47) at the baseline. Rust now selects stage keys and maps uniform IDs. Keep private Mesa field access and generated builders native. Preserve the [29 program hashes](../graphics/metal/shaders/programs.sha256). |
 | [hevc-videotoolbox](../crates/hevc-videotoolbox/native/provider_spi.c) | 3 | `mhp_image_name`, `log_note` and `install` use dyld, the SDK log encoder and constructor. Preserve the pinned class records, constants and callback layouts. Session logic is in Rust. The Intel slice omits this provider. |
 | [kernel-el1](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/tools-cpu-translate/native/host_abi.c) | 23 | At the baseline, EL1 (18) and host (5) both called [a76.h](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Both now call [kernel-a76](../crates/kernel-a76/src/lib.rs) directly. Neither C file contributes code to the production links. Keep the [platform comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/cpu/platform.c) and [CPU harness](../tests/cpu/run.py). |
-| [tools-gpu-test](../crates/tools-gpu-test/native/) | 56 | NIR (27) and device (29). Inspect draw defaults in `pectin_gpu_draw_init` and see [Rust validation](../crates/tools-gpu-test/src/ffi/device.rs), which replaced `pectin_gpu_validate`. Keep `probe_bo_memory` signal recovery wholly native. The [build](../crates/tools-gpu-test/native/build.sh) links [command_decoder.c](../tests/graphics/command_decoder.c) from the test tree. Keep that consumer when retiring comparisons. |
+| [tools-gpu-test](../crates/tools-gpu-test/native/) | 56 | NIR (27) and device (29). Inspect draw defaults in `pectin_gpu_draw_init` and see [Rust validation](../crates/tools-gpu-test/src/ffi/device.rs), which replaced `pectin_gpu_validate`. Keep `probe_bo_memory` signal recovery wholly native. The [build](../crates/tools-gpu-test/native/build.sh) links [command_decoder.c](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/tests/graphics/command_decoder.c) from the test tree. Keep that consumer when retiring comparisons. |
 
 ### C++ headers in crates
 
@@ -1148,14 +1173,14 @@ These changes follow `9c4c52b`. The counts above stay tied to the original audit
   through up to three absolute value, negate, saturate or move operations to find a comparison. The
   [Mesa adapter](../crates/graphics-v3d/native/mfv3d_shader_abi.c) exposes one ALU use at a time through
   `pectin_half_next_use`. It retains opcode names, use lists and exact flag updates. The
-  [prepared shader](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/test_prepared.c), [compositor](../tests/graphics/test_mfws.c)
+  [prepared shader](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/test_prepared.c), [compositor](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/tests/graphics/test_mfws.c)
   and offline diagnostic runs reached no qualifying traversal. A separate trace of 1,920 graphs matched
   [the retained C implementation](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/graphics/v3d/mfv3d_shader.c) on serialized NIR and 8,320 ordered visits
   across 1,280 qualifying traversals. Check live rounding and cache reuse in the final Pi pass.
 - **V3D teardown.** At `39e83ec`, [`mf_device_finish`](../crates/graphics-v3d/src/device_ffi.rs) began calling
   [`free_cache`](../crates/graphics-v3d/src/shader/sys.rs) directly in Rust. After GPU use and compilation end,
   teardown drains the cache queue and frees the cache before destroying the compiler. The production ABI dropped
-  `mf_shader_cache_free`. The [host stub](../tests/graphics/device_mesa.c) still checks this ordering.
+  `mf_shader_cache_free`. The [host stub](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/tests/graphics/device_mesa.c) still checks this ordering.
 - **V3D cache tests.** Only [the prepared shader workload](https://github.com/nikhil-pandey/pectin/blob/2380d8a49de09b0d23792dacfe4c5f9d0801a72c/tests/graphics/test_prepared.c) needs
   `pectin_prepare_render`, `pectin_prepare_kernel`, `pectin_prepare_stored` and `pectin_shader_is_entry`.
   [Its test adapter](../crates/graphics-v3d/src/shader/nir/prepared_test.rs) now builds in

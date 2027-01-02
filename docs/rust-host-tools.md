@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `10c7539f` all 58 trees, 22 fixed inputs and 446 exclusions resolve. The [IOKit segment cases](../crates/kernel-iokit/src/segment/tests.rs),
+window vectors and compiler captures are excluded. The production descriptor, QPU, Mesa stage and
+registration modules remain inputs.
+
 At `9d15ab38` the installer tracked 58 input trees and 22 fixed files. All 405 individual exclusions existed.
 The [compiler](../crates/graphics-compiler/BUILD.bazel) and [window](../crates/graphics-compositor/BUILD.bazel)
 comparison files stay outside the runtime key. Retiring the comparison-only pitch wrapper also removed its exclusion.

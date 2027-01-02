@@ -8,7 +8,7 @@
 
 At `30c0a82` the [job exports](../../../crates/graphics-v3d/src/job_ffi.rs) limited `mf_format_block`
 to the standalone V3D library and compiler comparisons. The [diagnostic](../../../crates/tools-gpu-test/native/build.sh)
-uses a hosted V3D library and links a [command decoder](../../../tests/graphics/command_decoder.c) that
+uses a hosted V3D library and links a [command decoder](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/tests/graphics/command_decoder.c) that
 needs ASTC block dimensions. The renderer alone does not need that symbol.
 
 ## Code and checks
