@@ -4,6 +4,8 @@
     reason = "native/metallib.h supplies process-lifetime mappings and borrowed Metal names"
 )]
 
+mod opengl;
+
 use crate::metallib::{self, Compute, Render, Source};
 use core::ffi::{CStr, c_char};
 use core::mem::offset_of;

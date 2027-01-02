@@ -165,6 +165,14 @@ replaces the unsynchronized native cache fields with one atomic claim per librar
 file, so an overlapping lookup can still miss immediately. Failed opens remain final. Publishing the pointer with
 release ordering after the length lets acquiring readers observe a complete archive.
 
+[OpenGL functions](src/metallib_ffi/opengl.rs) keep the driver's in-process translation path.
+AppleMetalOpenGLRenderer can supply packed AIR or fixed-function state. The first OpenGL request opens
+the matching GLD plug-in and GPUCompiler LLVM libraries under the existing unfair lock. Success and
+failure are both final. The library handles stay open because other threads can call the loaded functions
+after the lock is released. Each request copies LLVM's output to an NSData before releasing its buffer,
+module and context. The [Objective-C host](../../graphics/metal/reflection.h) supplies the registered
+selectors. Ordinary AIR functions keep their original bitcode object.
+
 ### Texture allocation
 
 The [graphics build](../../graphics/build.sh) builds `//crates/graphics-metal:device` separately for arm64 and

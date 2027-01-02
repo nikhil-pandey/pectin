@@ -53,3 +53,16 @@ PectinMetalRenderName pectin_metal_render_name(const char *name, int32_t fragmen
 // The optional name is borrowed until return. The synchronous mapper must leave
 // every successful read-only mapping live for the lifetime of the plug-in.
 PectinMetalCode pectin_metal_library_air(int32_t source, const char *name, PectinMetalMapping (*open)(int32_t));
+
+#ifdef __OBJC__
+// The loader registers these selectors from the same Objective-C image as the device.
+typedef struct {
+    SEL responds, bitcode, type, plugin, bytes, length, data;
+} PectinMetalAirSelectors;
+_Static_assert(sizeof(PectinMetalAirSelectors) == 56 && _Alignof(PectinMetalAirSelectors) == 8 &&
+               offsetof(PectinMetalAirSelectors, responds) == 0 && offsetof(PectinMetalAirSelectors, bitcode) == 8 &&
+               offsetof(PectinMetalAirSelectors, type) == 16 && offsetof(PectinMetalAirSelectors, plugin) == 24 &&
+               offsetof(PectinMetalAirSelectors, bytes) == 32 && offsetof(PectinMetalAirSelectors, length) == 40 &&
+               offsetof(PectinMetalAirSelectors, data) == 48, "Metal function and data selectors");
+id pectin_metal_function_air(id function, const PectinMetalAirSelectors *);
+#endif

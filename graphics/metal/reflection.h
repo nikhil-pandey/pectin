@@ -2,12 +2,14 @@
 // AIR has the names, slots and types (air_reflect.h). SceneKit binds its buffers by them.
 #pragma once
 #include "air_reflect.h"
-#include "opengl.h"
 
 enum { REFLECT_BY_VALUE = 22 };  // the binding type of an OpenCL kernel's argument that is not a pointer
 enum { REFLECT_OPTIONS = 1 | 2 | 4 };  // MTLPipelineOptionBindingInfo, BufferTypeInfo and FailOnBinaryArchiveMiss. Metal does the same for all.
 
 @interface NSObject (PectinReflection)
+- (unsigned char)bitcodeType;
+- (id)pluginData;
+- (float)sampleCoverage;
 - (id)initWithDataType:(NSUInteger)type;
 - (id)initWithMembers:(id *)members count:(NSUInteger)count typeName:(NSString *)name;
 - (id)initWithName:(NSString *)name offset:(NSUInteger)offset dataType:(NSUInteger)type pixelFormat:(NSUInteger)format
@@ -35,6 +37,14 @@ raster_order_group:(NSUInteger)group details:(id)details;
 - (void)setIsArgument:(BOOL)argument;
 - (void)setVertexDescriptorBuffer:(BOOL)buffer;
 @end
+
+static id rv_function_air(id function) {
+    const PectinMetalAirSelectors selectors = {
+        @selector(respondsToSelector:), @selector(bitcodeData), @selector(bitcodeType), @selector(pluginData),
+        @selector(bytes), @selector(length), @selector(dataWithBytes:length:),
+    };
+    return pectin_metal_function_air(function, &selectors);
+}
 
 typedef struct objc_ivar *Ivar;
 extern Ivar class_getInstanceVariable(Class cls, const char *name);
