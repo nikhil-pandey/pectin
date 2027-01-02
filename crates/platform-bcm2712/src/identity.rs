@@ -1,10 +1,9 @@
 //! Decode the firmware board revision and the BCM2712 product ID.
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "none")]
 use core::ffi::CStr;
 use core::slice::IterMut;
-
-pub(crate) const MIN_PRODUCT_NAME_CAPACITY: u32 = 32;
 
 pub(crate) struct BoardRevision(u32);
 
@@ -60,6 +59,7 @@ impl BoardRevision {
         }
     }
 
+    #[cfg(target_os = "none")]
     pub(crate) fn decode_soc_name(&self) -> Option<&'static CStr> {
         match (self.0 >> 12) & 0xf {
             0 => Some(c"Broadcom BCM2835"),

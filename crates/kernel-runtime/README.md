@@ -6,8 +6,8 @@ also publishes its UUID. The [BSD entry point](src/ffi.rs) and the Apple silicon
 [discovery sequence](src/discovery.rs) from `kernel/runtime/root_search.cpp` at `164adca9`. It starts board
 services once, releases deferred SD devices on every retry and dispatches [add-on callbacks](src/addon.rs).
 
-The [service bindings](src/services.rs) call the Rust RP1, Ethernet, identity, power, RTC, NVRAM, fan and
-Bluetooth owners directly. Other services still expose their freestanding C++ names. The
+The [service bindings](src/services.rs) call the Rust RP1, Ethernet, identity, [board information](../platform-bcm2712/README.md),
+power, RTC, NVRAM, fan and Bluetooth owners directly. Other services still expose their freestanding C++ names. The
 [driver builder](../../kernel/interfaces/build.py) checks each Rust owner's imports separately and links one copy of each
 service and its state from the runtime archive. Its four method lists use the same verified release profile
 as the remaining native interfaces.

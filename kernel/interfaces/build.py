@@ -80,7 +80,6 @@ SOURCES = [
     "cyw43455_link.cpp",
     "cyw43455_debug.cpp",
     "aes_accel.cpp",
-    "sysinfo_pi5.cpp",
 ]
 
 NATIVE_WIFI_SOURCES = (
@@ -654,6 +653,17 @@ KERNEL_IMPORTS = {
     "driver-storage": STORAGE_IMPORTS,
     "driver-sensors": SENSOR_IMPORTS,
     "kernel-iokit": IOKIT_IMPORTS,
+    "platform-bcm2712": frozenset({
+        "kpi_IOLog",
+        "kpi_IORegistryEntry_fromPath",
+        "kpi_IORegistryEntry_getPlane",
+        "kpi_IORegistryEntry_setPropObj",
+        "kpi_OSData_withBytes",
+        "kpi_OSObject_release",
+        "kpi_PE_parse_boot_argn",
+        "kpi_ml_get_cpu_count",
+        "kpi_ml_io_map",
+    }),
     "platform-rp1": RP1_IMPORTS,
     "driver-gpu": GPU_IMPORTS,
     "driver-power": POWER_IMPORTS,
@@ -664,7 +674,7 @@ KERNEL_IMPORTS = {
 # their Rust APIs, while native callers can still select their other methods.
 STARTUP_OWNERS = (
     "driver-bluetooth", "driver-ethernet", "driver-nvram", "driver-power",
-    "driver-rtc", "driver-sensors", "kernel-keystore", "platform-rp1",
+    "driver-rtc", "driver-sensors", "kernel-keystore", "platform-bcm2712", "platform-rp1",
 )
 
 
@@ -715,7 +725,7 @@ def build_rust_objects(
     crates = (
         "driver-audio", "driver-camera", "driver-display", "driver-gpio", "driver-gpu", "driver-hevc",
         "driver-i2c", "driver-nvme", "driver-sdhci", "driver-serial", "driver-spi", "driver-storage",
-        "driver-usb", "driver-wifi", "kernel-iokit", "kernel-runtime", "platform-bcm2712", "platform-mailbox",
+        "driver-usb", "driver-wifi", "kernel-iokit", "kernel-runtime", "platform-mailbox",
     )
     # The native Wi-Fi and diagnostic builds use different subsets of the ABI.
     # Keep host-only exports out of both. Never select a compiler helper as a root.
@@ -888,7 +898,7 @@ def main() -> None:
     # use -Oz, the V3D queue and service use -Os, and block I/O keeps -O2.
     compact = {
         "header.cpp", "pl011.cpp", "boot_device.cpp", "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
-        "vc_mailbox.cpp", "sysinfo_pi5.cpp",
+        "vc_mailbox.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
         "pwrbtn_bcm2712.cpp", "smc_pi5.cpp",
         "nvstore_ean.cpp",

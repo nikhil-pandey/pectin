@@ -4,8 +4,9 @@
 
 The [ACT LED](../driver-power/src/led_ffi.rs) and [SD rails](../driver-sdhci/src/ffi/start.rs) use the
 [shared Bank 0 operations](src/aon.rs) from `platform/bcm2712/aon_gpio.cpp` at `594a223f`. Each driver links
-`//crates/platform-bcm2712:aon` directly. Only the board archive enables the `board` feature and exports the
-identity entry points.
+the same GPIO implementation. SD uses `//crates/platform-bcm2712:aon`. ACT and Bluetooth share
+`//crates/platform-bcm2712:startup` in the runtime archive. Only the power button and Wi-Fi still use
+the [native D0 query](src/ffi.rs).
 
 The [native interfaces](../../platform/bcm2712/aon_gpio.hpp) use two mappings at `0x107d517c00` and point
 to the same lock slot. Startup initializes that slot before either client can write. Without a configured
@@ -15,17 +16,26 @@ load, `dmb st` before the store and `dsb sy` before releasing the lock.
 
 ## System Information
 
-The [board driver](../../platform/bcm2712/sysinfo_pi5.cpp) lends the [VideoCore channel](../platform-mailbox-channel/)
-to [Rust](src/firmware.rs) for each request. The channel takes and releases its own lock. Each reply is
-parsed before returning to the native caller. Only the EEPROM configuration retains its terminating NUL in
-the length passed to IORegistry.
+[Board publication](src/sysinfo.rs) follows `platform/bcm2712/sysinfo_pi5.cpp` at `ee8f3c23`.
+[Startup](../kernel-runtime/src/discovery.rs) publishes once after mailbox initialization. The live
+IODeviceTree changes leave the boot tree's single CPU scheduling tier in place. Publication requires all
+four CPU nodes before setting the Cortex-A76 cluster type and count. The chip revision comes from the
+BCM2712 product register at `0x1001504004`. A missing `/chosen` entry stops the remaining updates.
 
-MR5 supplies the JEDEC identifier. An unlisted manufacturer still has an ID and receives no guessed name.
-Verbose reporting reads MR7 only after a successful MR6 and independently reads the MR8 density and width.
-Only an unexpected, successfully returned register string is logged as malformed. The board revision
-selects the [product and processor names](src/identity.rs) in one operation. The native driver supplies a zeroed
-96-byte buffer. The [identity workload](src/identity/tests.rs) checks names, housing colors and chip
-revisions directly in Rust.
+The [firmware requests](src/firmware.rs) use the [VideoCore channel](../platform-mailbox-channel/README.md).
+Each exchange acquires and releases its own lock. MR5 supplies the JEDEC identifier. The board maker in
+the revision code can differ from the memory supplier. An unlisted manufacturer still has an ID and receives
+no guessed name. Verbose reporting reads MR7 only after a successful MR6 and independently reads the MR8
+density and width. Only a malformed, successfully returned register string triggers a diagnostic.
 
-Native code owns the registry entries and copies data into OSData. Verify the raw register replies,
-bootloader configuration, firmware version and System Information properties on the reference Pi.
+System Information reads the bootloader version from `system-firmware-version`. The VideoCore version appears
+only in verbose diagnostics because XNU uses `firmware-version` for the OS loader.
+[Registry writes](src/sysinfo/registry.rs) use NUL-terminated OSData, including the vendor field's 16-byte minimum and the
+EEPROM configuration's final NUL. Each retained property object and registry entry is released after use.
+
+The original `/chosen` policy reports shipping silicon for System Information unless `pectin_devfused=1`.
+The boot tree's certificate and SEP fields remain unchanged. The driver samples the board revision before
+all six original telemetry reads. It then publishes the housing color and
+[product and processor names](src/identity.rs). The [identity workload](src/identity/tests.rs) checks names, housing colors and chip
+revisions directly in Rust. Verify the raw register replies, bootloader configuration, firmware version
+and System Information properties on the reference Pi.

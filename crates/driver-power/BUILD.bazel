@@ -23,7 +23,6 @@ POWER_SRCS = [
 
 POWER_DEPS = [
     "//crates/kernel-io-pages",
-    "//crates/platform-bcm2712:aon",
     "//crates/platform-firmware",
     "//crates/platform-mailbox-channel",
 ]
@@ -34,7 +33,10 @@ rust_library(
     crate_name = "pectin_driver_power",
     edition = "2024",
     visibility = ["//crates/kernel-runtime:__pkg__"],
-    deps = POWER_DEPS + ["//crates/kernel-iokit:registration"],
+    deps = POWER_DEPS + [
+        "//crates/kernel-iokit:registration",
+        "//crates/platform-bcm2712:startup",
+    ],
 )
 
 rust_static_library(
@@ -44,7 +46,10 @@ rust_static_library(
     crate_name = "pectin_driver_power",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = POWER_DEPS + ["//crates/kernel-iokit:dma"],
+    deps = POWER_DEPS + [
+        "//crates/kernel-iokit:dma",
+        "//crates/platform-bcm2712:aon",
+    ],
 )
 
 rust_test(

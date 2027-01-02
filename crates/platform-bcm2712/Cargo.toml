@@ -9,8 +9,10 @@ publish.workspace = true
 crate-type = ["rlib", "staticlib"]
 
 [features]
-default = ["board"]
-board = ["dep:pectin-platform-mailbox-channel"]
+default = ["native"]
+native = ["board"]
+board = ["dep:pectin-kernel-iokit", "dep:pectin-platform-mailbox-channel"]
 
-[dependencies]
+[target.'cfg(target_os = "none")'.dependencies]
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"], optional = true }
 pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel", optional = true }

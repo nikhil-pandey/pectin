@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 
 use core::ffi::CStr;
-use core::mem::MaybeUninit;
 use pectin_platform_mailbox_channel::{Channel, Mailbox};
 
 pub(crate) enum ReadError {
@@ -10,7 +9,7 @@ pub(crate) enum ReadError {
     Malformed,
 }
 
-// Only publish a manufacturer name for an MR5 ID listed by sysinfo_pi5.cpp.
+// Only publish a manufacturer name for an MR5 ID listed by sysinfo_pi5.cpp at ee8f3c23.
 pub(crate) fn vendor(id: u8) -> Option<&'static CStr> {
     Some(match id {
         0x01 => c"Samsung",
@@ -46,11 +45,7 @@ pub(crate) fn register(
         .ok_or(ReadError::Malformed)
 }
 
-pub(crate) fn version(
-    channel: &Channel,
-    bootloader: bool,
-    output: &mut [MaybeUninit<u8>; 128],
-) -> bool {
+pub(crate) fn version(channel: &Channel, bootloader: bool, output: &mut [u8; 128]) -> bool {
     let (command, lines): (&[u8], u32) = if bootloader {
         (b"bootloader_version", 2)
     } else {
@@ -103,7 +98,7 @@ pub(crate) fn read_mr(reply: &[u8]) -> Option<u8> {
     u8::try_from(parse_readmr(reply)?).ok()
 }
 
-pub(crate) fn version_line(reply: &[u8], lines: u32, out: &mut [MaybeUninit<u8>]) -> bool {
+pub(crate) fn version_line(reply: &[u8], lines: u32, out: &mut [u8]) -> bool {
     if reply.is_empty() || reply.starts_with(b"error=") {
         return false;
     }
@@ -133,10 +128,10 @@ pub(crate) fn version_line(reply: &[u8], lines: u32, out: &mut [MaybeUninit<u8>]
                 && remaining.len() > 2
                 && let Some(slot) = remaining.next()
             {
-                slot.write(b' ');
+                *slot = b' ';
             }
             if let Some(slot) = remaining.next() {
-                slot.write(byte);
+                *slot = byte;
                 written = true;
             }
             space = false;
@@ -144,7 +139,7 @@ pub(crate) fn version_line(reply: &[u8], lines: u32, out: &mut [MaybeUninit<u8>]
         space = written;
     }
     if let Some(terminator) = remaining.next() {
-        terminator.write(0);
+        *terminator = 0;
     }
     written
 }

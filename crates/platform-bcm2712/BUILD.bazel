@@ -23,15 +23,39 @@ SRCS = AON_SRCS + [
     "src/ffi.rs",
     "src/firmware.rs",
     "src/identity.rs",
+    "src/sysinfo.rs",
+    "src/sysinfo/registry.rs",
 ]
 
-rust_static_library(
-    name = "platform-bcm2712",
+BOARD_DEPS = select({
+    "@platforms//os:none": [
+        "//crates/kernel-iokit:registration",
+        "//crates/platform-mailbox-channel",
+    ],
+    "//conditions:default": [],
+})
+
+rust_library(
+    name = "startup",
     srcs = SRCS,
     crate_features = ["board"],
     crate_name = "pectin_platform_bcm2712",
     edition = "2024",
-    deps = ["//crates/platform-mailbox-channel"],
+    visibility = [
+        "//crates/driver-bluetooth:__pkg__",
+        "//crates/driver-power:__pkg__",
+        "//crates/kernel-runtime:__pkg__",
+    ],
+    deps = BOARD_DEPS,
+)
+
+rust_static_library(
+    name = "platform-bcm2712",
+    srcs = SRCS,
+    crate_features = ["board", "native"],
+    crate_name = "pectin_platform_bcm2712",
+    edition = "2024",
+    deps = BOARD_DEPS,
 )
 
 rust_test(
@@ -42,17 +66,17 @@ rust_test(
     crate_root = "src/lib.rs",
     edition = "2024",
     visibility = ["//crates/platform-rp1:__pkg__"],
-    deps = ["//crates/platform-mailbox-channel"],
+    deps = BOARD_DEPS,
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":aon", ":platform-bcm2712", ":unit"],
+    targets = [":aon", ":platform-bcm2712", ":startup", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":aon", ":platform-bcm2712", ":unit"],
+    targets = [":aon", ":platform-bcm2712", ":startup", ":unit"],
 )
 
 test_suite(

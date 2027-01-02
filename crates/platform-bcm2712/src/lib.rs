@@ -19,11 +19,16 @@ pub fn is_d0(revision: u32) -> bool {
     }
 }
 
-// The LED and SD drivers link only the shared Rust GPIO code. The board
-// archive supplies the native identity entry points and its own panic trap.
+// The startup archive supplies the pin-controller ABI for native callers
+// and publishes the board facts directly. SD needs only the shared GPIO.
 #[cfg(feature = "board")]
 mod ffi;
-#[cfg(feature = "board")]
+#[cfg(all(feature = "board", target_os = "none"))]
 mod firmware;
-#[cfg(feature = "board")]
+#[cfg(all(feature = "board", any(test, target_os = "none")))]
 mod identity;
+#[cfg(all(feature = "board", target_os = "none"))]
+mod sysinfo;
+
+#[cfg(all(feature = "board", target_os = "none"))]
+pub use sysinfo::publish;

@@ -30,6 +30,7 @@ rust_static_library(
             "//crates/driver-sensors:startup",
             "//crates/kernel-iokit:registration",
             "//crates/kernel-keystore:startup",
+            "//crates/platform-bcm2712:startup",
             "//crates/platform-mailbox-channel",
             "//crates/platform-rp1:startup",
         ],

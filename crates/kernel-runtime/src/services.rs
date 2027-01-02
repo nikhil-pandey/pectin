@@ -29,8 +29,6 @@ unsafe extern "C" {
     pub(super) fn aes() -> bool;
     #[link_name = "_ZN6pectin4mbox4initEv"]
     pub(super) fn mailbox() -> bool;
-    #[link_name = "_ZN6pectin7sysinfo7publishEv"]
-    pub(super) fn board();
     #[link_name = "_ZN6pectin7nvstore4initEv"]
     pub(super) fn store();
     #[link_name = "_ZN6pectin5sdhci16register_serviceEv"]
@@ -166,6 +164,12 @@ pub(super) unsafe fn keys() {
     unsafe {
         pectin_kernel_keystore::init(channel(), revision_slot(), prepare_mailbox, address, log);
     }
+}
+
+pub(super) unsafe fn board() {
+    // SAFETY: Serialized discovery has prepared the permanent mailbox.
+    // Publication checks readiness before reading or modifying the registry.
+    unsafe { pectin_platform_bcm2712::publish(channel(), revision) }
 }
 
 pub(super) unsafe fn led() {
