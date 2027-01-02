@@ -58,6 +58,28 @@ The [native adapter](../../tests/graphics/job_packets.c) checks their layouts an
 V3D 7.1 packers. The reference also uses Mesa's workgroup selection and the existing UIF padding query.
 See the [Mesa license](../../third_party/licenses/mesa.txt).
 
+## Mesa packet bindings
+
+The [build tool](test_support/packet_bindings.rs) reads the V3D 7.1 packer header generated from Mesa 26.3.2
+`src/broadcom/cle/v3d_packet.xml`. Bazel builds `//crates/graphics-v3d:mesa_packets` from `@mesa//:job_packets`
+for the comparison workloads. It generates [Rust packet records](src/device_test/packets.rs) and the
+[native adapter's](../../tests/graphics/job_packets.c) calls to Mesa's actual packers. Both languages check
+the size, alignment and field offsets of every record. Packet defaults retain the native opcodes and sub-IDs.
+The comparison supplies resolved GPU addresses and checks buffer residency separately. The generated files
+stay in Bazel's output tree. See the [Mesa license](../../third_party/licenses/mesa.txt).
+
+## Draw commands
+
+The [draw workload](src/device_test/draw.rs) in `//crates/graphics-v3d:device_test` follows the
+[original inputs](https://github.com/nikhil-pandey/pectin/blob/cbfb63c9/tests/graphics/draw_parity.c)
+and [draw encoder](https://github.com/nikhil-pandey/pectin/blob/cbfb63c9/graphics/v3d/mfv3d_job.c).
+It checks 1,838 encodings, including two draws for each of 512 combinations, both shader record revisions,
+inline and extended uniforms, command buffer limits, missing bindings and incompatible pipelines.
+The [binning](src/device_test/draw_binning.rs) and [indirect](src/device_test/draw_records.rs) references
+use Mesa's packers. The workload compares both complete mappings, including partially written lists and
+untouched bytes, plus preflight counts, buffer order, bounds and counter state. The production
+[stage metadata reader](native/mfv3d_job_abi.c) still reads the vertex, fragment and geometry records.
+
 ## Queue ordering
 
 The [queue workload](src/iokit/sys/tests.rs) in `//crates/graphics-v3d:iokit_test` ports the

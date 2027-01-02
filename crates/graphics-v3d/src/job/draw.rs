@@ -4,6 +4,9 @@
 //! and © 2021 Raspberry Pi Ltd. MIT, see third_party/licenses/mesa.txt.
 
 mod binning;
+#[cfg(native_device_test)]
+#[path = "../device_test/draw_inputs.rs"]
+pub(crate) mod fixture;
 mod records;
 
 use super::Surface;
@@ -408,6 +411,7 @@ impl Inputs<'_> {
         (self.ubo)(slot as usize)
     }
 
+    #[cfg(any(not(test), native_device_test))]
     pub(crate) fn new_buffers(&self, buffers: &Buffers) -> u32 {
         // The preflight list is larger than the job's. Preserve the original
         // 160-entry limit on deduplication, including oversize draws.

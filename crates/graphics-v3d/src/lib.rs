@@ -69,6 +69,9 @@ mod job_ffi;
 mod mesa_packets;
 mod offline;
 mod offline_ffi;
+#[cfg(native_device_test)]
+#[path = "device_test/commands.rs"]
+mod reference_commands;
 #[cfg(native_failure_test)]
 pub use offline_ffi::failures;
 #[cfg_attr(

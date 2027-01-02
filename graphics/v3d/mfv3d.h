@@ -804,11 +804,6 @@ struct mf_draw_rt {
 };
 
 bool mf_job_draw(struct mf_job *job, const struct mf_draw *draw);
-/* Number of BOs mf_job_draw(job, draw) would add to the job's list (at most
- * MF_MAX_JOB_BOS per job): the shader code, the constant buffers and textures
- * the shaders' uniform streams reference, spill memory, vertex and index
- * buffers that are not in the list yet. */
-uint32_t mf_job_draw_new_bos(const struct mf_job *job, const struct mf_draw *draw);
 
 /* Finish BCL + RCL and fill the submit descriptor (does not submit). */
 bool mf_job_end(struct mf_job *job, struct mf_submit_cl *submit);

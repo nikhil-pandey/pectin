@@ -258,9 +258,14 @@ rust_test(
     size = "small",
     srcs = BACKEND_SRCS + COMPUTE_SRCS + TEST_COMPILER + [
         "src/device_test.rs",
+        "src/device_test/commands.rs",
         "src/device_test/compute.rs",
         "src/device_test/compute_packets.rs",
         "src/device_test/counters.rs",
+        "src/device_test/draw.rs",
+        "src/device_test/draw_binning.rs",
+        "src/device_test/draw_inputs.rs",
+        "src/device_test/draw_records.rs",
         "src/device_test/mesa_packets.rs",
         "src/device_test/packets.rs",
         "src/device_test/texture.rs",
@@ -320,7 +325,6 @@ test_suite(
         ":iokit_test",
         ":offline_unit",
         ":rustfmt",
-        "//tests/graphics:draw_parity",
         "//tests/graphics:job_parity",
     ],
 )

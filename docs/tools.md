@@ -20,6 +20,7 @@ Run the examples from the repository root. The table shows which tools run on th
 | Build Metal shaders and slices | [Metal build tools](../crates/graphics-metal/README.md) on the build Mac | The graphics build runs `compile-fixed` for V3D programs and `prepare-slice` for the renderer archives, links, resources, arm64e intermediate and universal merge. |
 | Inspect a Metal library | [metallib.py](../tools/graphics/metallib.py) with Python 3 and Bazelisk | Lists functions or architecture slices. Extraction writes files to the destination you choose. |
 | Generate HEVC context tables | [contexts.py](../tools/hevc/contexts.py) with Python 3, Bazelisk and Clang | The [Rust generator](../crates/hevc-bitstream/README.md) checks the pinned HM-16.22 header and writes [154 CABAC rows](../crates/hevc-bitstream/src/cabac.rs) as a Rust module to standard output. |
+| Generate V3D packet bindings | [Mesa packet bindings](../crates/graphics-v3d/README.md#mesa-packet-bindings) on a Mac or Linux host | Bazel runs `//crates/graphics-v3d:packet_bindings` to derive Rust records and native layout checks for the V3D comparisons. |
 | Examine V3D command generation | [GPU test](../crates/tools-gpu-test/README.md) | `make gpu-test` runs `assemble-gpu-test` to build the decoder and diagnostic. The compiled test validates jobs on a Mac with `--offline`. Hardware mode submits jobs to the Pi GPU. |
 
 ## Regenerate the boot logo

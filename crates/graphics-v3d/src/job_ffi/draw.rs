@@ -233,20 +233,14 @@ unsafe fn buffers(job: &Job) -> Result<Buffers, Error> {
     })
 }
 
-/// # Safety
-/// Lend a live initialized job, draw and pipeline read-only. Retain the
-/// job's BOs and the active inputs required by with_inputs for this call.
-// SAFETY: Unique mfv3d.h buffer preflight entry point.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_draw_new_bos(raw: *const Job, draw: *const Draw) -> u32 {
-    // SAFETY: The job, draw and pipeline are immutable during preflight.
-    unsafe { new_bos(&*raw, &*draw) }
-}
+#[cfg(native_device_test)]
+#[path = "../device_test/draw.rs"]
+mod tests;
 
 /// # Safety
 /// Retain the active draw bindings, compiled pipeline and job buffers
 /// immutably through this preflight.
+#[cfg(any(not(test), native_device_test))]
 unsafe fn new_bos(job: &Job, draw: &Draw) -> u32 {
     // SAFETY: The caller retains the initialized pipeline.
     let pipeline = unsafe { &*draw.pipeline };

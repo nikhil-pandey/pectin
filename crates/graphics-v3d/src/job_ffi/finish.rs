@@ -37,7 +37,7 @@ const CLEAR_MATH: ClearMath = ClearMath {
     rgb9e5: pectin_v3d_rgb9e5,
 };
 
-// SAFETY: The native blend packet in mfv3d_job.c passes one scalar float.
+// SAFETY: The native conversion comparison in job_parity.c passes one scalar float.
 #[cfg(test)]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_v3d_half(value: f32) -> u16 {
