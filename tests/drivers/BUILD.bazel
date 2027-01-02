@@ -152,7 +152,7 @@ sh_test(
         copts = _STORAGE_COPTS,
         local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
         target_compatible_with = _APPLE_SILICON,
-        deps = ["//crates/kernel-keystore"] if implementation == "rust" else [],
+        deps = ["//crates/kernel-iokit"] + (["//crates/kernel-keystore"] if implementation == "rust" else []),
     )
     for implementation, headers in [
         ("cpp", []),
@@ -257,7 +257,10 @@ cc_test(
     copts = _KPI_COPTS + ["-Idrivers/gpu"],
     target_compatible_with = _APPLE_SILICON,
     visibility = ["//crates/driver-gpu:__pkg__"],
-    deps = ["//drivers/gpu:jobs"],
+    deps = [
+        "//crates/kernel-iokit",
+        "//drivers/gpu:jobs",
+    ],
 )
 
 # The slot workload includes the driver and provides both log sinks. Extract

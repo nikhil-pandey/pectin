@@ -36,6 +36,12 @@ kernel interface on Apple silicon. Live device access and cache visibility await
 
 ## Class registration and logging
 
+[Method tables](src/class.rs) preserve both Itanium prefix words. The OSMetaClass clone has 30 slots,
+with the allocation override at index 21. The kernel constructor receives zeroed storage and installs
+its own address point. Only then does Rust publish the private table in both the object and the
+class record. The [fixture](src/class/tests.rs) checks allocation failure, constructor arguments,
+all 32 table words and both published pointers.
+
 [Registration](src/registration.rs) holds the optional OSKext recursive lock across a successful
 OSMetaClass pre-load and its matching post-load. Acquiring the OSKext lock first follows the kernel's
 lock order during concurrent driver registration. A failed pre-load releases it immediately.

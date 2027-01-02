@@ -498,6 +498,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/kernel-el1/src/tests.rs",
     "crates/kernel-el2/src/firmware/tests.rs",
     "crates/kernel-el2/src/qemu_entry.rs",
+    "crates/kernel-iokit/src/class/tests.rs",
     "crates/kernel-iokit/src/dma/tests.rs",
     "crates/kernel-iokit/src/segment/tests.rs",
     "crates/kernel-iokit/src/storage/tests.rs",

@@ -124,25 +124,16 @@ public:
     void wr32(uint32_t off, uint32_t v) const noexcept { store(off, v); }
 };
 
-// The linker supplies the start of the Itanium ABI table. An object's
-// address point skips the signed top adjustment and type information.
-struct MethodTable {
-    int64_t adjustment;
-    uint64_t type;
-    uint64_t *methods() noexcept { return reinterpret_cast<uint64_t *>(this + 1); }
+struct CustomMetaClass;
 
-    static MethodTable *duplicate(const uint64_t *table, uint32_t count) noexcept {
-        const size_t bytes = sizeof(MethodTable) + sizeof(uint64_t) * count;
-        auto *result = static_cast<MethodTable *>(kpi_IOMallocData(bytes));
-        if (result) mem_copy(result, table, bytes);
-        return result;
-    }
-};
-static_assert(sizeof(MethodTable) == 16);
+extern "C" uint64_t *pectin_iokit_clone_vtable(
+    const uint64_t *, uint32_t, decltype(&kpi_IOMallocData)) noexcept;
+extern "C" bool pectin_iokit_init_class(
+    CustomMetaClass *, const uint64_t *, const char *, const OSMetaClass *, uint32_t, uintptr_t,
+    decltype(&kpi_IOMallocData), decltype(&kpi_OSMetaClass_ctor)) noexcept;
 
 inline uint64_t *clone_vtable(const uint64_t *table, uint32_t count) noexcept {
-    auto *copy = MethodTable::duplicate(table, count);
-    return copy ? copy->methods() : nullptr;
+    return pectin_iokit_clone_vtable(table, count, kpi_IOMallocData);
 }
 
 template<class Fn>
@@ -165,20 +156,12 @@ struct alignas(8) CustomMetaClass {
     }
 
     bool init(const char *name, const OSMetaClass *parent, uint32_t bytes, Factory create) noexcept {
-        static_assert(kpi::kSlotMetaClassAlloc < kpi::kVtableSlotsOSMetaClass);
-        auto *table = MethodTable::duplicate(kpi_vtable_OSMetaClass, kpi::kVtableSlotsOSMetaClass);
-        if (!table) return false;
-        // Prepare the override privately. Construction installs XNU's own
-        // address point, so publish our table only after it returns.
-        auto *methods = table->methods();
-        set_vslot(methods, kpi::kSlotMetaClassAlloc, create);
-        mem_zero(storage, sizeof storage);
-        kpi_OSMetaClass_ctor(as_meta(), name, parent, bytes);
-        vptr = methods;
-        install_vptr(storage, methods);
-        return true;
+        static_assert(kpi::kSlotMetaClassAlloc == 21 && kpi::kVtableSlotsOSMetaClass == 30);
+        return pectin_iokit_init_class(this, kpi_vtable_OSMetaClass, name, parent, bytes,
+                                       reinterpret_cast<uintptr_t>(create), kpi_IOMallocData, kpi_OSMetaClass_ctor);
     }
 };
-static_assert(sizeof(CustomMetaClass) == 72);
+static_assert(sizeof(CustomMetaClass) == 72 && alignof(CustomMetaClass) == 8);
+static_assert(offsetof(CustomMetaClass, storage) == 0 && offsetof(CustomMetaClass, vptr) == 64);
 
 }  // namespace pectin

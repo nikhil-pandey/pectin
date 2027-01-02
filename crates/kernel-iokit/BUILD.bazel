@@ -30,6 +30,7 @@ rust_library(
 )
 
 IOKIT_SRCS = DMA_SRCS + [
+    "src/class.rs",
     "src/ffi.rs",
     "src/registration.rs",
 ]
@@ -48,6 +49,7 @@ rust_test(
     name = "unit",
     size = "small",
     srcs = IOKIT_SRCS + [
+        "src/class/tests.rs",
         "src/dma/tests.rs",
         "src/segment/tests.rs",
         "src/storage/tests.rs",

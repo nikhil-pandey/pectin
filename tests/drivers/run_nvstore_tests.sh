@@ -12,7 +12,7 @@ if test "${1:-}" != --binary; then
     (
         cd "$root"
         bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
-            --symlink_prefix="$W/bazel-" -c opt //crates/kernel-keystore
+            --symlink_prefix="$W/bazel-" -c opt //crates/kernel-keystore //crates/kernel-iokit
     )
     build_nvstore() {
         /usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w \
@@ -20,7 +20,8 @@ if test "${1:-}" != --binary; then
             -I "$root/drivers/storage" -I "$root/drivers/storage/nvme" \
             -I "$root/drivers/ethernet" -I "$root/drivers/display" -I "$OBJ" \
             "$H/nvstore_host_test.cpp" "$root/kernel/runtime/keystore_identity.cpp" \
-            "$root/kernel/runtime/nvstore_ean.cpp" "$@" -o "$W/nvtest"
+            "$root/kernel/runtime/nvstore_ean.cpp" "$@" \
+            "$W/bazel-bin/crates/kernel-iokit/libpectin_kernel_iokit.a" -o "$W/nvtest"
         sh "$H/run_nvstore_tests.sh" --binary "$W/nvtest"
     }
     build_nvstore -DPECTIN_CPP_REFERENCE

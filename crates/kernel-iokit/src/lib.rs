@@ -7,6 +7,8 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+#[cfg(feature = "native")]
+mod class;
 mod dma;
 #[cfg(feature = "native")]
 mod ffi;
