@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Run each case in a fresh process to reset cached mappings.
 #include <cstdlib>
-#include <cstdio>
 #include <map>
 #include <set>
 #include "vma2_kpi.hpp"
@@ -32,7 +31,6 @@ static_assert([] {
 
 IOLock engine;
 unsigned chip, port;
-uint32_t clock_ceiling = 700'000'000;
 bool enabled = true;
 uint64_t deny;
 bool empty_success;
@@ -41,54 +39,45 @@ std::map<uint64_t, uint32_t> registers;
 
 using Checks = hdmi_kms::ModeWaits;
 constexpr auto avi = packet::Slot<2, 2>::mask;
-using HdrPacket = packet::Slot<7, 7>;
 
 // The native fixture observes the outputs of the Rust builders. Keep the
 // register addresses and expected images independent of those calls.
 constexpr uint32_t heads[2][2] = {{0x3c, 0x5c}, {0x110, 0x150}};
 constexpr uint64_t controllers[] = {0x107d508200, 0x107d508280};
 
-// Each check can remain unmatched or match on its first or final sample.
-// FIFO bit zero represents the initial read, followed by up to eleven polls.
-struct WaitModel {
-    unsigned expected_slot = 0x600;
+// The full register and timeout matrices run through the Rust mode setter
+// in crates/driver-display/src/tests/kms. Acknowledge the real adapter's
+// reads here to exercise its lock, mappings, callback and borrowed records.
+struct Registers {
     bool hdmi = true;
-    unsigned faults = 0, last = 0, fifo = 0xfff;
     unsigned valve_writes = 0, scheduler_writes = 0, fifo_reads = 0;
-    unsigned packet_words = 0, enables = 0, arms = 0;
-    unsigned stop = 0, scheduler = 0, idle = 0, active = 0;
-    enum { none, waiting, sent } hdr = none;   // the HDR packet goes before the AVI one
-
-    bool matches(Checks::Check which, unsigned &count, unsigned budget) {
-        ++count;
-        assert(count <= budget);
-        return !(faults & which) && (!(last & which) || count == budget);
-    }
+    unsigned stop = 0, scheduler = 0, idle = 0, active = 0, enables = 0;
 
     uint32_t read(uint64_t base, uint32_t off, uint32_t word) {
         const auto &h = port ? banks::hdmi1 : banks::hdmi0;
         const auto &valve = port ? banks::pixelvalve1 : banks::pixelvalve0;
         if (base == valve.base && off == 4 && valve_writes == 1) {
-            return matches(Checks::valve_stop, stop, 6) ? word & ~1u : word | 1u;
+            ++stop;
+            assert(stop <= 6);
+            return word & ~1u;
         }
         if (base != h.hdmi.base) return word;
         if (off == 0xe8 && scheduler_writes == 2) {
+            ++scheduler;
+            assert(scheduler <= 201);
             const auto mask = pectin::scheduler::mode_active;
-            return matches(Checks::scheduler, scheduler, 201) == hdmi ? word | mask : word & ~mask;
+            return hdmi ? word | mask : word & ~mask;
         }
         if (off == 0xcc) {
-            if (hdr == waiting) return 0;
-            if (hdr == sent) {
-                hdr = none;
-                return HdrPacket::mask;
-            }
-            if (enables) return matches(Checks::avi_active, active, 51) ? avi : 0;
-            return matches(Checks::avi_idle, idle, 51) ? 0 : avi;
+            auto &count = enables ? active : idle;
+            ++count;
+            assert(count <= 51);
+            return enables ? avi : 0;
         }
         if (off == 0x7c) {
-            assert(fifo_reads < 12);
-            const auto mask = pectin::fifo::recenter_done;
-            return ((fifo >> fifo_reads++) & 1u) ? word | mask : word & ~mask;
+            ++fifo_reads;
+            assert(fifo_reads <= 12);
+            return word | pectin::fifo::recenter_done;
         }
         return word;
     }
@@ -99,17 +88,8 @@ struct WaitModel {
         if (base == valve.base && off == 4) ++valve_writes;
         if (base == h.hdmi.base && off == 0xe8) ++scheduler_writes;
         if (base == h.hdmi.base && off == 0xc4 && (value & avi)) ++enables;
-        if (base == h.hdmi.base && off == 0xc4 && hdr == waiting && (value & HdrPacket::mask)) hdr = sent;
-        if (base == h.packet.base && hdr == waiting) {
-            assert(off >= HdrPacket::byte_offset && off < HdrPacket::byte_offset + 0x24);
-        } else if (base == h.packet.base) {
-            assert(idle && !(faults & Checks::avi_idle) && !enables);
-            ++packet_words;
-        }
-        if (base == banks::hvs.base && off == heads[chip == 0x54][port]) {
-            assert(value == expected_slot);
-            ++arms;
-        }
+        if (base == h.packet.base) assert(idle && !enables);
+        if (base == banks::hvs.base && off == heads[chip == 0x54][port]) assert(value == 0x600);
     }
 };
 
@@ -118,10 +98,8 @@ struct Trace {
     unsigned reset_writes{};
     uint32_t reset_values[2]{};
     unsigned locks{}, unlocks{}, denials{}, callbacks{}, accesses{}, writes{}, clocks{}, scdc{};
-    uint32_t rates[3]{};
-    unsigned enabled_clocks{};
     uint8_t sink_config{};
-    WaitModel waits{};
+    Registers bus{};
 } trace;
 
 void before_program() noexcept {
@@ -180,7 +158,7 @@ uint32_t MmioRegion::rd32(uint32_t off) const noexcept {
         return chip;
     }
     programming();
-    return trace.waits.read(base, off, registers[base + off]);
+    return trace.bus.read(base, off, registers[base + off]);
 }
 void MmioRegion::wr32(uint32_t off, uint32_t value) const noexcept {
     assert(valid() && off % 4 == 0 && off + 4ull <= bytes);
@@ -195,7 +173,7 @@ void MmioRegion::wr32(uint32_t off, uint32_t value) const noexcept {
     }
     programming();
     ++trace.writes;
-    trace.waits.write(base, off, value);
+    trace.bus.write(base, off, value);
     if (base == banks::dvp_controller.base && off == 4) {
         assert(trace.reset_writes < 2);
         trace.reset_values[trace.reset_writes++] = value;
@@ -206,9 +184,8 @@ void MmioRegion::wr32(uint32_t off, uint32_t value) const noexcept {
 void kpi_IOSleep(unsigned) { programming(); }
 void pectin::udelay(uint32_t) noexcept { programming(); }
 uint64_t pectin::now_usec() noexcept { return 0; }
-static unsigned clock_index(uint32_t id) {
+static void check_clock(uint32_t id) {
     assert(id == mbox::kClkM2mc || id == mbox::kClkPixelBvb || id == mbox::kClkDisp);
-    return id == mbox::kClkM2mc ? 0u : id == mbox::kClkPixelBvb ? 1u : 2u;
 }
 
 // Echo each request through the same property channel as the mode setter.
@@ -227,16 +204,16 @@ const mbox::property::Channel *mbox::board_channel() noexcept {
             switch (dma[2]) {
             case 0x30004: // Both maximum queries precede the callback and shutdown.
                 assert(engine.held && !trace.callbacks && !trace.accesses);
-                dma[6] = clock_ceiling;
+                dma[6] = 700'000'000;
                 break;
             case 0x38001:
                 programming();
                 assert(dma[6] == 1);
-                trace.enabled_clocks |= 1u << clock_index(id);
+                check_clock(id);
                 break;
             case 0x38002:
                 programming();
-                trace.rates[clock_index(id)] = dma[6];
+                check_clock(id);
                 ++trace.clocks;
                 break;
             default:
@@ -278,23 +255,20 @@ constexpr mbox::EdidTiming mode{
     .pclk_hz = 148'500'000, .flags = mbox::kEdidFlagHPos | mbox::kEdidFlagVPos,
     .vic = 16, .preferred = false, .hdr_peak = 0,
 };
-void request(bool accept, mbox::EdidTiming t = mode, bool notify = true,
-             uint64_t pa = 0x100000000ull, unsigned stride = 7680, unsigned slot = 0x600) {
+void request(bool accept, mbox::EdidTiming t = mode, bool notify = true) {
     trace = {.accept = accept, .notify = notify};
-    trace.waits.expected_slot = slot;
-    if (t.hdr_peak) trace.waits.hdr = WaitModel::waiting;
     const uint32_t initial = notify ? 0xaaaaaaaau : 0x55555555u;
     registers[banks::dvp_controller.base + 4] = initial;
     hdmi_kms::ModeSetResult out;
     std::memset(&out, 0xff, sizeof out);
-    const bool ok = hdmi_kms::set_mode(port, t, pa, stride, slot, true, true, out,
+    const bool ok = hdmi_kms::set_mode(port, t, 0x100000000ull, 7680, 0x600, true, true, out,
                                        notify ? before_program : nullptr);
     assert(ok == accept && !engine.held && trace.locks == 1 && trace.unlocks == 1);
     assert(trace.callbacks == unsigned(accept && notify));
     if (ok) {
         assert(out.ok && out.pclk_hz == t.pclk_hz && out.hvs_d0 == (chip == 0x54));
         assert(trace.writes && trace.clocks);
-        if (t.pclk_hz == 148'500'000 && !t.hdr_peak) {
+        if (t.pclk_hz == 148'500'000) {
             const auto& device = port ? banks::hdmi1 : banks::hdmi0;
             assert(registers.at(device.phy.base + 0x2c) == 0x407);
             assert(registers.at(device.rm.base + 0x18) == 0x98100000);
@@ -307,7 +281,7 @@ void request(bool accept, mbox::EdidTiming t = mode, bool notify = true,
         assert(out.waits.checked == 31u);
         assert(out.waits.expired == 0);
         assert(out.pclk_hz == t.pclk_hz);
-        assert(trace.waits.scheduler == 1 && trace.waits.fifo_reads == 2);
+        assert(trace.bus.scheduler == 1 && trace.bus.fifo_reads == 2);
         if (t.pclk_hz > 340'000'000u) assert(trace.scdc == 2 && trace.sink_config == 3);
     } else {
         const unsigned char zero[sizeof out]{};
@@ -315,96 +289,6 @@ void request(bool accept, mbox::EdidTiming t = mode, bool notify = true,
     }
 }
 
-void check_waits(bool hdmi, unsigned faults, unsigned last, unsigned fifo,
-                 uint32_t hz = mode.pclk_hz) {
-    auto t = mode;
-    t.pclk_hz = hz;
-    trace = {.accept = true, .notify = true,
-             .waits = {.hdmi = hdmi, .faults = faults, .last = last, .fifo = fifo}};
-    hdmi_kms::ModeSetResult out;
-    std::memset(&out, 0xff, sizeof out);
-    constexpr uint64_t address = 0x123450000ull;
-    const bool started = hdmi_kms::set_mode(port, t, address, 7680, 0x600, hdmi, hdmi, out, before_program);
-    assert(started && trace.callbacks == 1 && !engine.held && trace.locks == 1 && trace.unlocks == 1);
-    const auto &w = trace.waits;
-    unsigned checked = 0, expired = 0;
-    const auto poll = [&](Checks::Check bit, unsigned count, unsigned limit) {
-        if (expired) {
-            assert(count == 0);
-            return;
-        }
-        checked |= bit;
-        expired = faults & bit;
-        assert(count == (expired || (last & bit) ? limit : 1));
-    };
-    poll(Checks::valve_stop, w.stop, 6);
-    assert(w.arms == unsigned(!expired));
-    if (expired) {
-        assert(!trace.clocks && !trace.reset_writes);
-    } else {
-        constexpr uint32_t controls[2][2] = {{0x30, 0x50}, {0x100, 0x140}};
-        assert(registers[banks::hvs.base + controls[chip == 0x54][port]] & (1u << 31));
-        assert(((uint64_t(out.hvs_primary[5] & 0xffu) << 32) | out.hvs_primary[6]) == address);
-    }
-
-    poll(Checks::scheduler, w.scheduler, 201);
-    if (hdmi) {
-        poll(Checks::avi_idle, w.idle, 51);
-        assert(w.packet_words == (expired ? 0u : 9u));
-        assert(w.enables == unsigned(!expired));
-        poll(Checks::avi_active, w.active, 51);
-    } else {
-        assert(!w.idle && !w.active && !w.packet_words && !w.enables);
-    }
-    if (expired) {
-        assert(!w.fifo_reads);
-    } else {
-        checked |= Checks::alignment;
-        unsigned polls = 1;
-        while (polls <= 11 && !(fifo & (1u << polls))) ++polls;
-        if (polls > 11) expired = Checks::alignment;
-        assert(w.fifo_reads == 1 + (expired ? 11 : polls));
-    }
-    assert(out.waits.checked == checked && out.waits.expired == expired);
-    assert(out.ok == !expired);
-
-}
-
-void wait_matrix() {
-    // Model every combination of misses. Only the prefix through the first
-    // failed check may run. Both the first and last allowed matches count.
-    for (bool hdmi : {false, true}) {
-        for (unsigned faults = 0; faults < 32; ++faults) {
-            for (unsigned last : {0u, 31u}) {
-                const unsigned fifo = (faults & Checks::alignment) ? 0 : (last ? 1u << 11 : 2u);
-                check_waits(hdmi, faults, last, fifo);
-            }
-        }
-        // All initial levels and eleven-poll histories, including continuous
-        // high, continuous low and every possible first matching sample.
-        for (unsigned history = 0; history < 4096; ++history) {
-            check_waits(hdmi, 0, 0, history);
-        }
-    }
-
-    // Synthetic clocks around the accepted bounds and profile thresholds.
-    // Vary three preceding poll delays independently for each missed FIFO.
-    constexpr uint32_t rates[] = {
-        25'000'000, 25'000'001, 25'175'000, 74'250'000,
-        148'499'999, 148'500'000, 148'500'001, 221'999'999, 222'000'000, 222'000'001,
-        234'590'000, 241'500'000, 296'999'999, 297'000'000, 297'000'001, 319'750'000,
-        339'999'999, 340'000'000, 340'000'001, 594'000'000, 599'999'999, 600'000'000
-    };
-    unsigned low = 0;
-    for (uint32_t hz : rates) {
-        for (unsigned last = 0; last < 8; ++last) {
-            check_waits(true, 0, last, 0, hz);
-            ++low;
-        }
-    }
-    std::printf("PASS chip=%u port=%u 128 wait combinations, 8192 FIFO histories, "
-                "%u all-low FIFO starts unconfirmed\n", chip, port, low);
-}
 }
 
 int main(int argc, char **argv) {
@@ -449,174 +333,11 @@ int main(int argc, char **argv) {
     port = 2;
     request(false);
     port = selected;
-    for (auto field : {&mbox::EdidTiming::width, &mbox::EdidTiming::height,
-                       &mbox::EdidTiming::h_blank, &mbox::EdidTiming::v_blank,
-                       &mbox::EdidTiming::h_sw, &mbox::EdidTiming::v_sw}) {
-        auto invalid = mode;
-        invalid.*field = 0;
-        request(false, invalid);
-    }
-    for (auto hz : {24'999'999u, 600'000'001u}) {
-        auto invalid = mode;
-        invalid.pclk_hz = hz;
-        request(false, invalid);
-    }
-    for (bool horizontal : {false, true}) {
-        auto edge = mode;
-        auto &front = horizontal ? edge.h_fp : edge.v_fp;
-        auto &blank = horizontal ? edge.h_blank : edge.v_blank;
-        const auto sync = horizontal ? edge.h_sw : edge.v_sw;
-        blank = front + sync;
-        request(false, edge); // no back porch
-        ++blank;
-        request(true, edge);  // smallest positive back porch
-        front = 0;
-        request(true, edge);  // zero front porch is supported
-        front = UINT16_MAX;
-        request(false, edge); // front plus sync overflows 16 bits
-    }
-    // Never program a different vertical interval by wrapping a count.
-    auto beyond = mode;
-    beyond.v_sw = 32;
-    beyond.v_blank = 33 + beyond.v_fp;
-    request(false, beyond);
-    beyond = mode;
-    beyond.v_blank = 512 + beyond.v_sw + beyond.v_fp;
-    request(false, beyond);
-    // Reject invalid descriptors before notification or the first programming access.
-    constexpr auto top = 1ull << 40;
-    constexpr auto end_aligned = top - 7680ull * mode.height;
-    request(false, mode, true, top);
-    request(false, mode, true, end_aligned + 1);
-    request(false, mode, true, UINT64_MAX);
-    request(false, mode, true, 0x100000000ull, 1u << 17);
-    request(false, mode, true, 0x100000000ull, 7680, 4087);
-    request(false, mode, true, 0x100000000ull, 7680, 4095);
-    request(true, mode, true, end_aligned, 7680, 4086);
-    request(false, mode, true, 0);
-    request(false, mode, true, 0x100000000ull, 7679);
+    auto invalid = mode;
+    invalid.width = 0;
+    request(false, invalid); // A rejected plan must not trigger the callback.
     request(true);
     request(true, mode, false);
-
-    // Cover all three clock bands on both silicon revisions.
-    struct Example {
-        unsigned width, height, hblank, hfront, hsync, vblank, vfront, vsync, pixel_hz;
-        uint32_t first, second;
-        bool vpositive;
-    };
-    constexpr Example timings[] = {
-        {3840, 2160, 560, 176, 88, 90, 8, 10, 297'000'000, 0x0a000870, 72, true},
-        {3840, 2160, 560, 176, 88, 90, 8, 10, 594'000'000, 0x0a000870, 72, true},
-        {3840, 2160, 560, 176, 88, 90, 8, 10, 339'999'000, 0x0a000870, 72, true},
-        {3840, 2160, 560, 176, 88, 90, 8, 10, 340'000'000, 0x0a000870, 72, true},
-        {3840, 2160, 560, 176, 88, 90, 8, 10, 340'001'000, 0x0a000870, 72, true},
-        {1920, 1080, 280,  88, 44, 45, 4,  5, 148'500'000, 0x05000438, 36, true},
-        {1920, 1080, 720, 528, 44, 45, 4,  5, 221'999'000, 0x05000438, 36, true},
-        {1920, 1080, 720, 528, 44, 45, 4,  5, 222'000'000, 0x05000438, 36, true},
-        {1920, 1080, 720, 528, 44, 45, 4,  5, 296'999'000, 0x05000438, 36, true},
-        {1024, 2160, 160,  48, 32, 62, 3, 10, 157'860'000, 0x0a000870, 49, false},
-        {1024, 2160, 160,  48, 32, 62, 3, 10, 315'710'000, 0x0a000870, 49, false},
-    };
-    for (const auto& ex : timings) {
-        auto actual = mode;
-        actual.width = ex.width;
-        actual.height = ex.height;
-        actual.h_blank = ex.hblank;
-        actual.h_fp = ex.hfront;
-        actual.h_sw = ex.hsync;
-        actual.v_blank = ex.vblank;
-        actual.v_fp = ex.vfront;
-        actual.v_sw = ex.vsync;
-        actual.pclk_hz = ex.pixel_hz;
-        actual.flags = mbox::kEdidFlagHPos | (ex.vpositive ? mbox::kEdidFlagVPos : 0);
-        actual.vic = 0;
-        const auto frame = (ex.width + ex.hblank) * (ex.height + ex.vblank);
-        actual.refresh_mhz = (uint64_t{ex.pixel_hz} * 1000 + frame / 2) / frame;
-        for (auto off : {0xec, 0xf4, 0xf8, 0x100, 0x104})
-            registers[h.hdmi.base + off] = UINT32_MAX;
-        for (auto off : {8, 12, 16, 20, 0x54})
-            registers[h.phy.base + off] = UINT32_MAX;
-        request(true, actual, true, 0x100000000ull, ex.width * 4);
-        const auto data = ex.pixel_hz < 222'000'000 ? 0x80828700u :
-                          ex.pixel_hz < 297'000'000 ? 0xc0870000u : 0x848f8700u;
-        const auto clock = ex.pixel_hz < 222'000'000 ? 0x80828700u :
-                           ex.pixel_hz < 297'000'000 ? 0xc0870800u : 0x849f8f00u;
-        for (auto off : {8, 12, 16})
-            assert(registers.at(h.phy.base + off) == data);
-        assert(registers.at(h.phy.base + 20) == clock);
-        assert(registers.at(h.phy.base + 0x54) == (ex.pixel_hz >= 340'000'000 ? 3u : 0u));
-        // A lower rate can still retire the preceding high-rate config.
-        assert(trace.sink_config == (ex.pixel_hz > 340'000'000 ? 3 : 0));
-        // Check polarity at the register boundary.
-        const auto signs = ex.vpositive ? 0xc000u : 0x4000u;
-        assert(registers.at(h.hdmi.base + 0xec) == ((ex.hfront << 16) | signs | ex.width));
-        for (auto first : {0xf4, 0x100}) {
-            assert(registers.at(h.hdmi.base + first) == ex.first);
-            assert(registers.at(h.hdmi.base + first + 4) == ex.second);
-        }
-        assert(registers.at(valve.base + 0x14) == (ex.second << 16 | ex.vsync));
-        assert(registers.at(valve.base + 0x18) == (ex.vfront << 16 | ex.height));
-    }
-
-    // Carry register state across a 60 → 120 → 60 Hz transition.
-    clock_ceiling = 648'000'000;
-    constexpr mbox::EdidTiming boot{
-        .width = 2560, .height = 1080, .refresh_mhz = 60001,
-        .h_blank = 160, .h_fp = 48, .h_sw = 32, .v_blank = 31, .v_fp = 3, .v_sw = 10,
-        .pclk_hz = 181'320'000, .flags = mbox::kEdidFlagHasDtd | mbox::kEdidFlagHPos,
-        .vic = 0, .preferred = true, .hdr_peak = 0,
-    };
-    auto desktop = boot;
-    desktop.refresh_mhz = 119951;
-    desktop.v_blank = 64;
-    desktop.pclk_hz = 373'250'000;
-    desktop.preferred = false;
-    auto check_link = [&](bool high) {
-        assert(registers.at(h.phy.base) == 0x4f);
-        assert(registers.at(h.phy.base + 4) == 0x1cf);
-        assert(registers.at(h.phy.base + 0x2c) == (high ? 0x403u : 0x405u));
-        assert(registers.at(h.rm.base + 0x18) == (high ? 0x99eb8e38u : 0x94fc71c7u));
-        assert(registers.at(h.phy.base + 0x54) == (high ? 3u : 0u));
-        assert(trace.sink_config == (high ? 3u : 0u));
-        assert(trace.clocks == 3 && trace.enabled_clocks == 7);
-        const uint32_t expected[]{high ? 376'982'500u : 183'133'200u,
-                                  high ? 300'000'000u : 150'000'000u, 648'000'000u};
-        for (unsigned i = 0; i < 3; ++i) assert(trace.rates[i] == expected[i]);
-    };
-    request(true, boot, false, 0x100000000ull, 10240);
-    check_link(false);
-    request(true, desktop, true, 0x100000000ull, 10240);
-    check_link(true);
-    request(true, boot, true, 0x100000000ull, 10240);
-    check_link(false);
-    assert(trace.scdc); // Clear the high-rate configuration on return.
-    clock_ceiling = 700'000'000;
-
-    // HDR10 needs 5/4 of the clock for ten bits, and leaves nothing behind for the SDR mode after it.
-    auto hdr = mode;
-    hdr.hdr_peak = 0x62;
-    const auto check_depth = [&](bool ten) {
-        assert((registers.at(h.hdmi.base + 0x18c) & 0x70f) == (ten ? 0x205u : 0x200u));
-        assert((registers.at(h.hdmi.base + 0x198) & 0xffff) == (ten ? 0x0510u : 0x0010u));
-        assert(trace.rates[0] == (ten ? 187'481'250u : 149'985'000u));
-        const auto packets = registers.at(h.hdmi.base + 0xc4);
-        assert((packets & avi) && ((packets & HdrPacket::mask) != 0) == ten);
-        // BT.2020 in the AVI frame: extended colorimetry, then its code in the next byte
-        assert(((registers.at(h.packet.base + 2 * 0x24 + 4) & 0x60c00000u) == 0x60c00000u) == ten);
-        // Packet RAM for peak brightness code 0x62 at 5466c56a.
-        constexpr uint32_t light[] = {
-            0x001a0187, 0x480002e8, 0x0039088a, 0x9baa2134, 0x00fc1996,
-            0x423d1308, 0x0001a040, 0x01a00000, 0,
-        };
-        for (unsigned i = 0; ten && i < 9; ++i)
-            assert(registers.at(h.packet.base + HdrPacket::byte_offset + 4 * i) == light[i]);
-    };
-    request(true, hdr);
-    check_depth(true);
-    request(true);
-    check_depth(false);
-    hdr.pclk_hz = 594'000'000;   // 742.5 MHz through the cable
-    request(false, hdr);
 
     // A caller may reuse its request during the callback. Program the validated snapshot.
     static auto caller = mode;
@@ -636,7 +357,7 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 8; ++i) assert(snapshot.hvs_primary[i] == plane[i]);
 
     // DVI skips both AVI waits. Reuse an HDMI result to catch stale bits.
-    trace = {.accept = true, .waits = {.hdmi = false}};
+    trace = {.accept = true, .bus = {.hdmi = false}};
     assert(hdmi_kms::set_mode(port, mode, 0x100000000ull, 7680, 0x600, false, false, snapshot, nullptr));
     assert(snapshot.waits.checked == (Checks::valve_stop | Checks::scheduler | Checks::alignment));
     assert(snapshot.ok && snapshot.waits.expired == 0);
@@ -645,5 +366,4 @@ int main(int argc, char **argv) {
     high.pclk_hz = 594'000'000;
     request(true, high);
     assert(trace.scdc);
-    wait_matrix();
 }

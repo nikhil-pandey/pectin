@@ -147,13 +147,15 @@ secondary first. They restart primary first. Every failure retains earlier effec
 steps. Only two confirmed startups can publish a paired mode. The [paired-start cases](src/tests/kms.rs)
 retain all five failure positions, success and rejection without a clock plan.
 
-The [Rust KMS cases](src/tests/kms.rs) cover timing and storage limits, the three drive profiles, the
-60 → 120 → 60 Hz transition, SCDC writes, HDR10 and SDR packets and both revisions' primary HVS words.
-The [ARM64 fixture](../../tests/drivers/hdmi_kms_notify_test.cpp) checks the actual register writes, callback
-order, rejected plans and lock ownership. It preserves the ten failed mappings, 128 wait combinations,
-8,192 FIFO histories and 176 all-low FIFO cases per supported chip and port. The expected HDR, AVI and
-HVS words come from the C++ builders at `5466c56a`.
+The [Rust KMS cases](src/tests/kms.rs) and [mode matrix](src/tests/kms/timings.rs) cover timing and storage
+limits, the three drive profiles, the 60 → 120 → 60 Hz transition, SCDC writes, HDR10 and SDR packets and
+both revisions' primary HVS words. The [register model](src/tests/kms/model.rs) carries the same hardware
+state between requests as `hdmi_kms_notify_test.cpp` at `f0ea123c`. The [wait matrix](src/tests/kms/waits.rs)
+preserves 128 wait combinations, 8,192 FIFO histories and 176 all-low FIFO cases per supported chip and port.
+The expected HDR, AVI and HVS words come from the C++ builders at `5466c56a`.
 
+The [ARM64 fixture](../../tests/drivers/hdmi_kms_notify_test.cpp) checks the native register and mailbox
+callbacks, ten failed mappings and retries, notification order, caller and result reuse, and lock ownership.
 The [forced rejections](src/tests/kms/rejection.rs) preserve the missing AVI, empty plan and invalid profile
 cases from `hdmi_kms_notify_test.cpp` at `521ceb41` on both chips and ports. The
 [runner](../../tests/drivers/run_hdmi_kms_notify.sh) includes these Rust cases and the native mode setter.

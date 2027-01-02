@@ -5,7 +5,10 @@
 //! HDMI settings retain Cam396's Project Malum credit.
 //! Copyright (c) 2026 cam396. See third_party/licenses/cam396.txt.
 
+mod model;
 mod rejection;
+mod timings;
+mod waits;
 
 use crate::link::sink::{Phase, State};
 use crate::link::{self, Axis, PlaneRequest, Rates, Request, Storage, raster};
