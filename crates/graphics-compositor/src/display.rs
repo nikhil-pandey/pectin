@@ -74,6 +74,20 @@ pub struct Displays {
     next: u32,
 }
 
+#[cfg(test)]
+impl Displays {
+    pub(crate) fn starting_at(next: u32) -> Self {
+        Self {
+            pairs: Default::default(),
+            next,
+        }
+    }
+
+    pub(crate) fn cursor(&self) -> u32 {
+        self.next
+    }
+}
+
 impl Displays {
     pub(crate) fn attach(
         &mut self,

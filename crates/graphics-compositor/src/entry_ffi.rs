@@ -13,7 +13,7 @@ use crate::order_ffi::Native;
 use crate::recording::Receipt;
 #[cfg(any(feature = "standalone", feature = "compiler-test"))]
 use crate::runtime_ffi;
-use crate::{display_ffi, order, order_ffi, pool_ffi, scanout_ffi};
+use crate::{order, order_ffi, pool_ffi, scanout_ffi};
 #[cfg(any(feature = "standalone", feature = "compiler-test"))]
 use core::ffi::c_char;
 use core::ffi::c_void;
@@ -149,7 +149,7 @@ unsafe extern "C" fn mfws_onepass_pair(src: *const Source, bgra: *const Source) 
     unsafe {
         ctx.draw
             .session
-            .locked(|| display_ffi::attach_scanout(&mut *ctx.scanout.displays, src, bgra))
+            .locked(|| drawing_ffi::attach_scanout(&mut *ctx.scanout.displays, src, bgra))
     }
 }
 

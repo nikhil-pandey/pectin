@@ -18,6 +18,8 @@ mod render;
 pub(crate) use render::submit_clear;
 #[cfg(not(feature = "comparison"))]
 mod surface;
+#[cfg(not(feature = "comparison"))]
+pub(crate) use surface::attach_scanout;
 
 use crate::batch::SyncHistory;
 use crate::drawing::{self, Fields, ResultCode, Tables, Texture, Textures};

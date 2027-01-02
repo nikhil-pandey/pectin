@@ -7,13 +7,9 @@
 
 #[cfg(not(feature = "comparison"))]
 use crate::storage::StreamBuffers;
-use crate::storage::{Buffer, Handle, Storage, UploadPool, UploadSlot};
 #[cfg(feature = "comparison")]
-use crate::{
-    compositor::Image,
-    rings::Usage,
-    storage::{self, Client, Raster, Selected, Stage, StreamBuffers},
-};
+use crate::storage::{self, Client, Raster};
+use crate::storage::{Buffer, Handle, Storage, UploadPool, UploadSlot};
 #[cfg(not(feature = "comparison"))]
 use crate::{runtime::report::Report, runtime_ffi::log};
 use core::ffi::CStr;
@@ -118,65 +114,10 @@ extern "C" fn pectin_wrap_target(client: Client, twin: bool) -> Buffer {
 }
 
 #[cfg(feature = "comparison")]
-// SAFETY: Unique by-value export matching storage.h. No BO is dereferenced.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_select_streams(
-    streams: StreamBuffers,
-    used: Usage,
-    vertices: u32,
-    params: u32,
-) -> Selected {
-    streams.select(used, vertices, params)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The caller supplies the initialized prefix of the job's BO list under
-/// g_lock. The list may be null for an empty job. No BO is dereferenced.
-// SAFETY: Unique definition matching storage.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_draw_fits(
-    bos: *const Handle,
-    count: u32,
-    used: Usage,
-    vertices: u32,
-    params: u32,
-    streams: StreamBuffers,
-) -> bool {
-    let job = if count == 0 {
-        &[]
-    } else {
-        // SAFETY: The locked job contains count initialized buffer pointers.
-        unsafe { core::slice::from_raw_parts(bos, count as usize) }
-    };
-    streams.fits(job, used, vertices, params)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend the NSUB initialized cache-reader flags immutably under g_lock.
-// SAFETY: Unique definition matching storage.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_drain_cache(
-    miss: bool,
-    active: bool,
-    readers: &crate::schedule::Pending,
-) -> bool {
-    storage::drain_cache(miss, active, readers)
-}
-
-#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching storage.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_raster_storage(format: i32, offset: u32, alpha: u32) -> Raster {
     storage::raster(format, offset, alpha)
-}
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique by-value export matching storage.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_stage_plan(image: Image, have_big: bool) -> Stage {
-    storage::stage(image, have_big)
 }
 
 #[repr(C)]

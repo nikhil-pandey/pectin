@@ -18,6 +18,7 @@ mod damage;
 mod damage_ffi;
 #[path = "drawing_ffi/descriptor.rs"]
 mod descriptor;
+use descriptor::Source;
 #[allow(
     dead_code,
     reason = "the renderer consumes display pairing and conversion plans"
@@ -51,12 +52,20 @@ mod picture;
 mod pipeline;
 #[path = "upload_ffi/planes.rs"]
 mod planes;
+#[allow(
+    dead_code,
+    reason = "pool operations also use the native job controller"
+)]
+mod pool;
 mod receipt_ffi;
 #[allow(
     dead_code,
     reason = "the controller owns submission and failure callbacks"
 )]
 mod recording;
+#[cfg(test)]
+#[path = "draw_plan/records_test.rs"]
+mod records_test;
 mod rings;
 #[allow(
     dead_code,
@@ -79,6 +88,13 @@ mod storage;
     reason = "slot initialization belongs to the runtime workload"
 )]
 mod submission;
+#[allow(
+    unsafe_code,
+    dead_code,
+    reason = "read the active fields of a native surface descriptor"
+)]
+#[path = "drawing_ffi/surface.rs"]
+mod surface;
 #[allow(
     dead_code,
     reason = "the renderer builds the CPU image after texture validation"

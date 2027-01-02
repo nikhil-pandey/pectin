@@ -3,20 +3,11 @@
 
 mod planes;
 
-#[cfg(feature = "comparison")]
-use crate::compositor::bytes_per_pixel;
 use crate::storage::{Binding, Buffer};
 use core::ffi::c_void;
 use core::ptr::NonNull;
 pub(crate) use planes::Upload;
 use planes::same_rows;
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique upload.h export for the draw-plan comparison.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_fmt_bpp(fmt: i32) -> u32 {
-    bytes_per_pixel(fmt)
-}
 
 /// # Safety
 /// The binding names a live native BO with an initialized map field and

@@ -5,7 +5,6 @@
 #include "validation.h"
 #include <string.h>
 
-struct pectin_pipeline;
 struct pectin_draw_inputs {
    struct pectin_stage_plan stages[2];
    bool hits[2], big_miss;
@@ -39,7 +38,6 @@ struct pectin_draw_job {
    bool (*has_room)(const struct mf_job *, uint32_t bcl_bytes, uint32_t indirect_bytes);
 #endif
 };
-enum { PECTIN_DRAW_CONTINUE, PECTIN_DRAW_QUEUE, PECTIN_DRAW_DRAIN };
 struct pectin_draw_bindings {
    const struct mf_render_pipeline *pipeline;
    struct mf_bo *vertex, *params, *textures[2];
@@ -59,15 +57,6 @@ struct pectin_pixels {
    struct pectin_sample sources[2];
 };
 
-const char *pectin_draw_input(struct pectin_draw_inputs *, uint32_t slot, struct pectin_surface, int op,
-                              uint32_t target);
-bool pectin_reserve_inputs(struct pectin_draw_inputs *);
-struct pectin_draw_plan pectin_plan_draw(const struct pectin_pipeline *, const struct pectin_raster *,
-                                          uint64_t textures, uint32_t blocks, bool unbounded, bool cropped,
-                                          uint32_t prior_ops);
-uint32_t pectin_draw_action(const struct pectin_draw_plan *, const struct pectin_draw_inputs *,
-                            const struct pectin_draw_room *, const bool readers[24], struct mf_bo *const *bos);
-bool pectin_record_draw(struct pectin_draw_progress *, uint32_t op, uint32_t vertices, uint32_t params);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 int pectin_blur_reach(const float *offsets, uint32_t taps, uint32_t width, uint32_t height);
 void pectin_draw_record(struct mf_draw *, const struct pectin_draw_bindings *, const struct pectin_raster *);

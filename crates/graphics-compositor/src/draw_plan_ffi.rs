@@ -8,16 +8,7 @@
 use crate::draw_plan::{self, Bindings, Pixels, Plan, Record, Room, Sample};
 use crate::stage::Raster;
 use crate::storage::{Handle, StreamBuffers};
-#[cfg(feature = "comparison")]
-use crate::{
-    draw_plan::{Action, Inputs, Progress},
-    pipeline::Pipeline,
-    schedule::Pending,
-    validation::Surface,
-};
 use core::ffi::c_void;
-#[cfg(feature = "comparison")]
-use core::ffi::{CStr, c_char};
 use core::mem::MaybeUninit;
 
 // Borrow just the fields that the compositor needs. V3D checks the two
@@ -137,76 +128,6 @@ const _: () = {
 
 #[cfg(feature = "comparison")]
 /// # Safety
-/// Lend an exclusive zero-initialized plan, then its updated state in slot
-/// order. Supply one initialized surface per used texture slot (zero or one).
-// SAFETY: Unique draw_plan.h export, returning null or a static diagnostic.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_draw_input(
-    inputs: &mut Inputs,
-    slot: u32,
-    src: Surface,
-    op: i32,
-    target: u32,
-) -> *const c_char {
-    inputs
-        .prepare(slot, src, op, target)
-        .err()
-        .map_or(core::ptr::null(), CStr::as_ptr)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend the same plan exclusively after completing its snapshot lookups.
-// SAFETY: Unique definition matching draw_plan.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_reserve_inputs(inputs: &mut Inputs) -> bool {
-    inputs.reserve()
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the initialized pipeline and an accepted raster plan. The block
-/// count is the number of texture programs in the key (at most two).
-// SAFETY: Unique definition matching draw_plan.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_plan_draw(
-    pipeline: &Pipeline,
-    raster: &Raster,
-    textures: u64,
-    blocks: u32,
-    unbounded: bool,
-    cropped: bool,
-    prior_ops: u32,
-) -> Plan {
-    Plan::new(
-        pipeline, raster, textures, blocks, unbounded, cropped, prior_ops,
-    )
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend initialized plans, batch metadata and all NSUB cache flags. For an
-/// active job, provide count immutable BO pointers. No BO is dereferenced.
-// SAFETY: Unique definition matching draw_plan.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_draw_action(
-    plan: &Plan,
-    inputs: &Inputs,
-    batch: &Room,
-    readers: &Pending,
-    bos: *const Handle,
-) -> Action {
-    let buffers = if !batch.active || batch.count == 0 {
-        &[]
-    } else {
-        // SAFETY: Only the active prefix of the locked job's list is initialized.
-        unsafe { core::slice::from_raw_parts(bos, batch.count as usize) }
-    };
-    plan.action(inputs, batch, readers, buffers)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
 /// Lend the zeroed mf_draw exclusively and supply disjoint initialized
 /// bindings. A null raster selects the full-screen presentation copy. Keep
 /// the native objects named in the record alive for the V3D encoder.
@@ -218,21 +139,6 @@ unsafe extern "C" fn pectin_draw_record(
     raster: Option<&Raster>,
 ) {
     out.write(bindings, raster);
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend the current batch's initialized progress exclusively after a
-/// successful draw, with the actual number of emitted vertices.
-// SAFETY: Unique definition matching draw_plan.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_record_draw(
-    progress: &mut Progress,
-    op: u32,
-    vertices: u32,
-    params: u32,
-) -> bool {
-    progress.record(op, vertices, params)
 }
 
 #[cfg(feature = "comparison")]

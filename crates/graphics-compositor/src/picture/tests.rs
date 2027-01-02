@@ -1,6 +1,19 @@
 //! Picture eligibility and history from tests/graphics/picture_parity.c at d3a24cc5.
 use super::{Drawn, eligible, record, source, start};
 
+// mfws.c copied each native word with memcpy, padding the final short
+// word of each call before mixing the next field, color or packed row.
+pub(crate) fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
+    for chunk in bytes.chunks(8) {
+        let mut word = [0; 8];
+        word[..chunk.len()].copy_from_slice(chunk);
+        let argument = u64::from_ne_bytes(word) ^ hash ^ 0x9e37_79b9_7f4a_7c15;
+        let product = u128::from(argument) * 0xd6e8_feb8_6659_fd93;
+        hash = (product ^ (product >> 64)) as u64 ^ hash.rotate_right(41);
+    }
+    hash.max(1)
+}
+
 #[test]
 fn eligible_pictures_and_sources() {
     assert_eq!(start(0, 512, 512), 1);

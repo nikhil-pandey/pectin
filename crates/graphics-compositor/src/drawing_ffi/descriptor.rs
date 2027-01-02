@@ -11,6 +11,7 @@ use core::mem::offset_of;
 pub(super) type Draw = *const core::ffi::c_void;
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default, Clone))]
 pub(crate) struct Source {
     pub(crate) reference: SurfaceRef,
     pub(crate) va: u32,

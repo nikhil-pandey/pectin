@@ -46,6 +46,9 @@ mod pool_ffi;
 mod receipt_ffi;
 mod recording;
 mod recording_ffi;
+#[cfg(test)]
+#[path = "draw_plan/records_test.rs"]
+mod records_test;
 mod rings;
 mod runtime;
 mod runtime_ffi;

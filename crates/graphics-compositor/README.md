@@ -223,8 +223,14 @@ sync history](src/batch/tests.rs), [buffer reuse and snapshots](src/storage/test
 The [stage workload](src/stage/tests.rs) checks explicit inputs and fragment shorthands, texture slots,
 blend factors, write masks and clipping. The [bounds workload](src/validation/tests.rs) checks which decline
 reason the client sees first. The [presentation workload](src/validation/presentation/tests.rs) compares
-every float bit in clear colors and vertex arrays. The drawing, display and scanout comparisons still call
-the raster, clear and presentation operations through the comparison archive.
+every float bit in clear colors and vertex arrays. The [display workload](src/display/tests.rs) drives
+native surface descriptors through pairing, replacement, eviction and removal, checks copy and conversion
+decisions, and counts the distinct stream buffers needed to fit each job.
+
+The [draw planner workload](src/draw_plan/tests.rs) checks staging limits, cache misses, queue decisions
+and blur reach. The [record workload](src/draw_plan/records_test.rs) checks every byte of the 1,360-byte
+V3D draw, including the unused 3D tail, then checks picture hashes and stream accounting across 26,112 draws.
+The drawing and scanout comparisons still use the native raster, clear and presentation interfaces.
 
 The [key workload](src/drawing_ffi/keys_test.rs) projects real [draw descriptors](src/drawing_ffi/descriptor.rs)
 and checks the bit fields, program IDs and block counts against the original key layout. The
@@ -263,7 +269,6 @@ are feature gated.
 | Former path | Current path |
 | --- | --- |
 | `src/batch_ffi.rs` | [`comparison/batch_ffi.rs`](comparison/batch_ffi.rs) |
-| `src/rings_ffi.rs` | [`comparison/rings_ffi.rs`](comparison/rings_ffi.rs) |
 | `src/schedule_ffi.rs` | [`comparison/schedule_ffi.rs`](comparison/schedule_ffi.rs) |
 | `src/stage_ffi.rs` | [`comparison/stage_ffi.rs`](comparison/stage_ffi.rs) |
 | `src/submission_ffi.rs` | [`comparison/submission_ffi.rs`](comparison/submission_ffi.rs) |

@@ -95,7 +95,6 @@ _Static_assert(sizeof(struct pectin_key_texture) == 12 && _Alignof(struct pectin
                offsetof(struct pectin_key_texture, clamp) == 8 && offsetof(struct pectin_key_texture, texels) == 9,
                "pipeline texture");
 
-uint64_t pectin_pipeline_key(struct pectin_pipeline settings);
 bool pectin_copy_trim(int op, uint32_t edge, int format, bool (*off)(const char *));
 bool pectin_video_texels(uint32_t width, uint32_t height, uint32_t chroma_width, uint32_t chroma_height,
                           uint32_t pitch, const float matrix[12], bool (*off)(const char *));

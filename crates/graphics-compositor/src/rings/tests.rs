@@ -25,6 +25,12 @@ const NEEDS: [u32; 11] = [
     LARGE,
 ];
 
+impl Reservation {
+    pub(crate) fn amounts(self) -> (u32, u32, u32) {
+        (self.small, self.large, self.total)
+    }
+}
+
 fn reservations(used: Usage) {
     for first in NEEDS {
         for pack_small in [false, true] {

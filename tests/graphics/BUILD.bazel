@@ -190,9 +190,8 @@ cc_test(
         ] if component != "geometry" else []) + ([
             "//graphics/compositor:params.h",
             "//graphics/compositor:pipeline.h",
-        ] if component in ["draw_plan", "drawing"] else []) + ([
+        ] if component == "drawing" else []) + ([
             "//graphics/compositor:draw_plan.h",
-        ] if component in ["display", "drawing", "order", "pool", "scanout"] else []) + ([
             "//graphics/compositor:display.h",
             "//graphics/compositor:flight.h",
             "//graphics/compositor:picture.h",
@@ -219,5 +218,5 @@ cc_test(
             ["//graphics/v3d:offline_headers"] if component != "geometry" else []
         ),
     )
-    for component in ["display", "draw_plan", "drawing", "geometry", "order", "pool", "scanout"]
+    for component in ["drawing", "geometry", "order", "pool", "scanout"]
 ]

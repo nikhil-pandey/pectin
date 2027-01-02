@@ -2,10 +2,32 @@
 //! has selected the corresponding storage. Retain no reference to the record.
 
 use super::Source;
-use crate::display::{Scanout, Target};
+use crate::display::{Displays, Pair, Scanout, Target};
 use crate::pool;
 use crate::storage::Client;
 use crate::validation::Surface;
+
+#[cfg(test)]
+#[path = "../display/tests.rs"]
+mod tests;
+
+/// # Safety
+/// Under g_lock, lend the table exclusively and supply live display
+/// descriptors with active storage fields. Only an accepted pair needs
+/// complete layouts. Keep the BO live until removal or replacement.
+pub(crate) unsafe fn attach_scanout(table: &mut Displays, src: *const Source, bgra: *const Source) {
+    // SAFETY: Only the BGRA surface needs storage bounds for validation.
+    let (source, display) = unsafe { (Source::display_fields(src), Source::display_storage(bgra)) };
+    table.attach(source, display, || {
+        // SAFETY: Both complete layouts are available after validation.
+        unsafe {
+            Pair {
+                source: Source::target(src),
+                scanout: Source::scanout(bgra),
+            }
+        }
+    });
+}
 
 impl Source {
     /// # Safety

@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

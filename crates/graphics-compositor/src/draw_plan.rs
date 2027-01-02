@@ -2,6 +2,9 @@
 //! The native caller retains the lock, all mappings and the recording job.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 use crate::compositor::{self, RGBA16F, XR10, XR10_1P, XR10_2P};
 use crate::geometry::Rect;
 use crate::params::STRIDE;

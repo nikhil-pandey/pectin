@@ -1,5 +1,6 @@
 //! Recording ownership and picture history from recording_parity.c at ac4c0415.
 use super::{Drawn, Receipt, Recording, Slots, Snapshot, Target, lost};
+use crate::picture::tests::hash_bytes;
 use crate::receipt_ffi::deliver_checked;
 use core::sync::atomic::{AtomicU64, Ordering::Acquire};
 
@@ -14,19 +15,6 @@ const TARGET: Target = Target {
     alpha_offset: 8192,
     alpha_pitch: 512,
 };
-
-// The original hash_bytes in mfws.c read native words with memcpy. Pad the
-// final four-byte draw count within the shape, before starting the color.
-fn hash_bytes(mut hash: u64, bytes: &[u8]) -> u64 {
-    for chunk in bytes.chunks(8) {
-        let mut word = [0; 8];
-        word[..chunk.len()].copy_from_slice(chunk);
-        let argument = u64::from_ne_bytes(word) ^ hash ^ 0x9e37_79b9_7f4a_7c15;
-        let product = u128::from(argument) * 0xd6e8_feb8_6659_fd93;
-        hash = (product ^ (product >> 64)) as u64 ^ hash.rotate_right(41);
-    }
-    hash.max(1)
-}
 
 #[test]
 fn picture_generations_shape_and_color_bits() {

@@ -30,7 +30,6 @@ struct pectin_binding {
    uint32_t offset, pitch, alpha_offset, alpha_pitch;
 };
 struct pectin_snapshot { struct pectin_source source; struct pectin_binding binding; };
-enum { PECTIN_STAGE_INVALID, PECTIN_STAGE_RING, PECTIN_STAGE_CACHE, PECTIN_STAGE_CONFLICT };
 struct pectin_stage_plan { uint32_t kind, bytes, pitch, alpha_offset, alpha_pitch; };
 struct pectin_large_pool {
    struct mf_bo *buffers[8], *slots[24];
@@ -95,13 +94,7 @@ _Static_assert(MF_MAX_JOB_BOS == 64, "job BO capacity");
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 struct mf_bo pectin_wrap_target(struct pectin_client, bool twin);
-struct pectin_selected pectin_select_streams(struct pectin_stream_buffers, struct pectin_usage,
-                                              uint32_t vertex_bytes, uint32_t param_bytes);
-bool pectin_draw_fits(struct mf_bo *const *bos, uint32_t count, struct pectin_usage,
-                      uint32_t vertex_bytes, uint32_t param_bytes, struct pectin_stream_buffers);
-bool pectin_drain_cache(bool miss, bool active, const bool readers[24]);
 struct pectin_raster_storage pectin_raster_storage(int fmt, uint32_t offset, uint32_t alpha);
-struct pectin_stage_plan pectin_stage_plan(struct pectin_image, bool have_big);
 
 static inline struct pectin_client
 target_storage(const struct mfws_surface *s)

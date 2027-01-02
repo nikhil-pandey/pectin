@@ -4,11 +4,12 @@
     reason = "Export display plans and borrow the native pairing table"
 )]
 
+#[cfg(feature = "comparison")]
 use crate::display::{Displays, Pair};
 #[cfg(feature = "comparison")]
 use crate::validation::Surface;
 #[cfg(not(feature = "comparison"))]
-use crate::{display::Scanout, drawing_ffi::Source, storage};
+use crate::{display::Scanout, storage};
 #[cfg(feature = "comparison")]
 use crate::{
     display::{self, Conversion, Output, Presentation, Scanout, Target},
@@ -37,25 +38,6 @@ impl Scanout {
 #[unsafe(no_mangle)]
 extern "C" fn pectin_same_target(a: Target, b: Target) -> bool {
     a == b
-}
-
-#[cfg(not(feature = "comparison"))]
-/// # Safety
-/// Under g_lock, lend the table exclusively and supply live display
-/// descriptors with active storage fields. Only an accepted pair needs
-/// complete layouts. Keep the BO live until removal or replacement.
-pub(crate) unsafe fn attach_scanout(table: &mut Displays, src: *const Source, bgra: *const Source) {
-    // SAFETY: Only the BGRA surface needs storage bounds for validation.
-    let (source, display) = unsafe { (Source::display_fields(src), Source::display_storage(bgra)) };
-    table.attach(source, display, || {
-        // SAFETY: Both complete layouts are available after validation.
-        unsafe {
-            Pair {
-                source: Source::target(src),
-                scanout: Source::scanout(bgra),
-            }
-        }
-    });
 }
 
 #[cfg(feature = "comparison")]

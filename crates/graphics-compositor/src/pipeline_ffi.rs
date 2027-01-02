@@ -5,19 +5,10 @@
 )]
 
 use crate::color_nir::Builder;
-#[cfg(feature = "comparison")]
-use crate::pipeline::Pipeline;
 use crate::pipeline::{self, CACHE_SIZE, CacheSlot, CompilePlan};
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique by-value entry point matching pipeline.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_pipeline_key(settings: Pipeline) -> u64 {
-    settings.key()
-}
 
 #[cfg(feature = "comparison")]
 // SAFETY: Unique by-value validator for the compositor and color fixtures.

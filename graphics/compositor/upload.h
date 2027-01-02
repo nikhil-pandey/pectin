@@ -17,10 +17,6 @@ _Static_assert(offsetof(struct pectin_image, c_width) == 8, "pectin_image.c_widt
 _Static_assert(offsetof(struct pectin_image, c_height) == 12, "pectin_image.c_height");
 _Static_assert(offsetof(struct pectin_image, fmt) == 16, "pectin_image.fmt");
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-unsigned pectin_fmt_bpp(int fmt);
-#endif
-
 static inline struct pectin_image
 upload_image(const struct mfws_surface *s, int fmt)
 {

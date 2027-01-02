@@ -12,12 +12,6 @@ extern "C" fn pectin_plan_clear(dst: Surface, input: Color) -> Clear {
 
 // SAFETY: Unique validation.h export with checked by-value records.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_display_pair(src: Surface, display: Surface) -> bool {
-    src.can_pair(&display)
-}
-
-// SAFETY: Unique validation.h export with checked by-value records.
-#[unsafe(no_mangle)]
 extern "C" fn pectin_tile_copy(src: Surface, display: Surface, count: i32) -> bool {
     src.can_copy_tiles(&display, count)
 }
