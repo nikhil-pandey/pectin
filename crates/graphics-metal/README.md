@@ -115,7 +115,9 @@ memory type. Unmapping a rejected result could revoke a buffer another presenter
 The [display workload](src/fixed_test/display.rs) supplies IOKit substitutes for the
 [original mapping cases](https://github.com/nikhil-pandey/pectin/blob/56068412/tests/graphics/test_display.c).
 It checks publication of mode and mapping changes, including short replies, a mode change during
-acquisition, retained buffers and the second display. Live changes remain open for Pi verification.
+acquisition, retained buffers and the second display. Before running the fixture, the
+[graphics build](../../tests/graphics.sh) also rejects any definition or import of
+`IOConnectUnmapMemory64` in the linked fixed renderer. Live changes remain open for Pi verification.
 
 ### Device capabilities and pipeline creation
 

@@ -225,21 +225,6 @@ pub(in crate::fixed_draw_ffi::renderer) unsafe fn acquire(
     0
 }
 
-/// # Safety
-/// Use only while the runner's simulated display client is active.
-// SAFETY: Only this host executable supplies the SDK unmap symbol.
-// Catch any unmap of a reused buffer, including a rejected mapping.
-#[unsafe(export_name = "IOConnectUnmapMemory64")]
-unsafe extern "C" fn release(_: u32, kind: u32, _: u32, _: u64) -> i32 {
-    // SAFETY: A mapping belongs to the current memory type, even when a
-    // second request returned the same address to another display owner.
-    let client = unsafe { client() };
-    let mut mapped = client.mapped.get();
-    mapped[client.current.get()[(kind % 2) as usize]] = false;
-    client.mapped.set(mapped);
-    0
-}
-
 pub(super) fn run() {
     let mut buffers = [[0u8; 4096]; 4];
     let client = Client {

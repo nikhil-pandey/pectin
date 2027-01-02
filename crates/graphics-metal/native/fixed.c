@@ -40,9 +40,6 @@ ENCODER(pvrtc_texel, pvrtc_texel);
 #undef ENCODER
 
 #include "display.h"
-_Static_assert(_Generic(&IOConnectUnmapMemory64,
-               kern_return_t (*)(mach_port_t, uint32_t, mach_port_t, mach_vm_address_t): 1,
-               default: 0), "Host unmap substitute ABI");
 _Static_assert(sizeof(CC_LONG) == 4 && CC_SHA256_DIGEST_LENGTH == 32, "CommonCrypto SHA-256");
 #else
 #include "fixed_geometry.h"

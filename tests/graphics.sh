@@ -49,6 +49,13 @@ bazel-bin/crates/graphics-compositor/unit
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_FIXED_TEST "${metal_headers[@]}" "$root/crates/graphics-metal/native/fixed.c" \
     bazel-bin/crates/graphics-metal/libpectin_graphics_metal_fixed_test.a -o fixed_renderer
+# Mapping the same display memory type can return an existing buffer. The
+# fixed renderer must never release one, even after the mode changes.
+xcrun nm -j fixed_renderer > fixed_renderer.symbols
+if grep -Fxq _IOConnectUnmapMemory64 fixed_renderer.symbols; then
+    echo "Unexpected display unmap in fixed_renderer" >&2
+    exit 1
+fi
 ./fixed_renderer
 bazel-bin/crates/graphics-compiler/compiler_test
 ROOT="$root/graphics"
