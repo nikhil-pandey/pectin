@@ -1,8 +1,8 @@
 # BCM2712 display driver
 
 This crate supplies monitor discovery, timing selection, HDMI link programming and scanout decisions to the
-[display driver](../../drivers/display/). The native owners retain the outer display lock, mappings, barriers,
-framebuffer storage and IOKit lifetimes. Display and audio share a Rust guard for the HDMI lock.
+[display driver](../../drivers/display/). The native owners retain the outer display lock, framebuffer storage,
+mapping caches and IOKit lifetimes. Display and audio share a Rust guard for the HDMI lock.
 
 ## Monitor and color workloads
 
@@ -11,6 +11,14 @@ rejected transfers and independent poll and time limits from `tests/drivers/moni
 `064a5345`. The [EDID fixture](src/tests/edid.rs) carries over `edid_extension_test.cpp`, including both
 DisplayID versions, all 2,048 malformed length, tag and version combinations, and the HDMI Forum count override.
 It also checks the CTA metadata and the scan setting in IOAV word 19 from the HDR and scanout workloads.
+
+[DDC access](src/edid_ffi.rs) follows `native/edid.hpp`, `drivers/display/bus_contract.hpp` and
+`platform/bcm2712/vc_mailbox.cpp` at `89c628d3`. Rust selects each port and computes the covering pages.
+The mailbox returns an independent mapping snapshot for discovery, presence checks, additional blocks and
+each SCDC attempt. [Discovery](src/ddc/discovery.rs) selects the requested controllers in order before
+starting its timer. The [parser](src/modes/edid/blocks.rs) reads the first extension before deciding
+whether to fetch more. A failed mapping or cache allocation still permits completing the initial blocks.
+The mailbox keeps both the first two blocks and any partial extension reads in the per-port cache.
 
 The [hot-plug cases](src/tests/hotplug.rs) cover delayed detection, interrupted probes, monitor and port changes,
 failed first EDID reads, add-on displays, unplugging and framebuffer retries. They use the monitor's own poll
@@ -149,8 +157,8 @@ attempts. As at `6799de16`, a monitor probe may precede display change admission
 overlap a live transaction on the same DDC controller remains unverified.
 
 The [locked transaction](src/link/drive.rs) follows `drivers/display/output_engine.hpp`,
-`display_session.hpp` and `paired_start.hpp` at `67c66f0e`. After acceptance, the optional single-display
-callback lends the mode owner's [notification records](src/link_ffi.rs). Following
+`display_session.hpp` and `paired_start.hpp` at `67c66f0e`. After acceptance, a single-display
+transaction uses the mode owner's optional [notification records](src/link_ffi.rs). Following
 `drivers/display/display_bcm2712.cpp` at `8f19ba29`, Rust [invalidates primary audio](../driver-audio/src/generation.rs)
 before reading the byte count. Both ports can [clear reused storage](../kernel-iokit/src/storage_ffi.rs)
 before shutdown. Boot and paired starts skip the notification. Both displays stop before a paired clock change,
@@ -169,7 +177,7 @@ The [admission cases](src/tests/kms/admission.rs) preserve the ten failed mappin
 unsupported revision, disabled mode setter, invalid port, notification order and caller and result reuse
 from `tests/drivers/hdmi_kms_notify_test.cpp` at `2160ada4`. Each former process starts with a fresh board.
 The model uses the shared IOKit lock publication and guard, [mailbox transport](../platform-mailbox-channel/src/transport.rs)
-and SCDC writer. The native adapter checks the bank order and DDC addresses at compile time. The optional
+and SCDC writer. The native adapter checks the bank order and Rust checks both DDC addresses at compile time. The optional
 C++ lock guard check now runs in the [storage harness](../../tests/drivers/nvstore_host_test.cpp).
 The [forced rejections](src/tests/kms/rejection.rs) preserve the missing AVI, empty plan and invalid profile
 cases from `hdmi_kms_notify_test.cpp` at `521ceb41` on both chips and ports. The

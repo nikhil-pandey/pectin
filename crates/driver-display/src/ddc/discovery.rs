@@ -2,11 +2,10 @@
 //! drivers/display/record_pair.hpp at 44f1d536.
 #![forbid(unsafe_code)]
 
-use super::{Bus, COMMAND, CONTROL, read, transfer_clock};
+use super::{Bus, COMMAND, CONTROL, FORMAT, read, transfer_clock};
 use crate::modes::edid::{EdidMode, valid};
 use core::mem::MaybeUninit;
 
-const FORMAT: u32 = 0x50;
 const MAX_ATTEMPTS: u32 = 3;
 const BUDGET_US: u64 = 500_000;
 

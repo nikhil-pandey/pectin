@@ -13,7 +13,6 @@ use crate::link::selection::Setup;
 use crate::link::sink::State;
 use crate::link::{self, AviImage, Channel, Plan, Plane, Raster, Rates};
 use crate::modes::Timing;
-use pectin_kernel_io_pages::IoPages;
 use pectin_kernel_iokit::{LifetimeMutex, Mapping, Operations, ScanoutStorage};
 use pectin_platform_mailbox_channel::Channel as Mailbox;
 
@@ -28,11 +27,7 @@ pub struct Device {
     apertures: &'static Apertures,
     mutex: &'static LifetimeMutex,
     mailbox: extern "C" fn() -> &'static Mailbox,
-    delay_us: extern "C" fn(u32),
-    sleep_ms: extern "C" fn(u32),
-    now_usec: extern "C" fn() -> u64,
-    ddc_bases: [u64; 2],
-    map_ddc: unsafe extern "C" fn(u32, &IoPages, &mut Mapping) -> bool,
+    ddc: &'static crate::edid_ffi::Ddc,
     unconfirmed_hdr: extern "C" fn(u32),
     report: unsafe extern "C" fn(u32, &Timing, u8, &ModeSetResult, bool, bool),
 }
@@ -152,13 +147,11 @@ const _: () = {
     assert!(size_of::<Apertures>() == 424 && align_of::<Apertures>() == 8);
     assert!(offset_of!(Apertures, shared) == 0 && offset_of!(Apertures, ports) == 72);
     assert!(offset_of!(Apertures, map_pages) == 408 && offset_of!(Apertures, parse) == 416);
-    assert!(size_of::<Device>() == 96 && align_of::<Device>() == 8);
+    assert!(size_of::<Device>() == 56 && align_of::<Device>() == 8);
     assert!(offset_of!(Device, engine) == 0 && offset_of!(Device, apertures) == 8);
     assert!(offset_of!(Device, mutex) == 16 && offset_of!(Device, mailbox) == 24);
-    assert!(offset_of!(Device, delay_us) == 32 && offset_of!(Device, sleep_ms) == 40);
-    assert!(offset_of!(Device, now_usec) == 48 && offset_of!(Device, ddc_bases) == 56);
-    assert!(offset_of!(Device, map_ddc) == 72 && offset_of!(Device, unconfirmed_hdr) == 80);
-    assert!(offset_of!(Device, report) == 88);
+    assert!(offset_of!(Device, ddc) == 32 && offset_of!(Device, unconfirmed_hdr) == 40);
+    assert!(offset_of!(Device, report) == 48);
     assert!(offset_of!(Engine, ready) == 18);
     assert!(size_of::<Setup>() == 1 && align_of::<Setup>() == 1);
     assert!(size_of::<ModeSetResult>() == 52 && align_of::<ModeSetResult>() == 4);

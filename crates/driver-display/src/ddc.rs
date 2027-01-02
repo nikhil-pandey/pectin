@@ -1,4 +1,5 @@
-//! BCM2712 EDID reads and SCDC writes. The native adapter supplies MMIO and the timer.
+//! BCM2712 EDID reads and SCDC writes. Controller addresses and status
+//! policy from drivers/display/bus_contract.hpp at 89c628d3.
 
 #![forbid(unsafe_code)]
 
@@ -6,6 +7,7 @@ pub mod discovery;
 
 use crate::edid;
 use core::mem::MaybeUninit;
+use pectin_kernel_io_pages::IoPages;
 
 pub trait Bus {
     fn write(&self, register: u32, value: u32);
@@ -23,14 +25,36 @@ const HOLD: u32 = 1 << 4;
 const DONE: u32 = 2;
 const REJECTED: u32 = 4;
 
+const QUALIFIER: u32 = 0x80;
+const SELECTOR: u32 = 0x30;
+const FORMAT: u32 = 0x50;
+const WINDOW: usize = 0x58;
+
+// BCM2712 brcm,brcmstb-i2c controller windows. The disabled nodes name
+// 97,500 Hz but do not guarantee a live clock.
+const BASES: [u64; 2] = [0x107d508200, 0x107d508280];
+
+const _: () = {
+    assert!(QUALIFIER.is_power_of_two() && SELECTOR != 0 && QUALIFIER & SELECTOR == 0);
+    assert!(DONE.is_power_of_two() && REJECTED.is_power_of_two() && DONE != REJECTED);
+    assert!(complete(0x43) && complete(0x03) && !complete(0x47));
+    assert!(FORMAT as usize + size_of::<u32>() <= WINDOW);
+    assert!(BASES[0] == 0x107d508200 && BASES[1] == 0x107d508280 && WINDOW == 0x58);
+};
+
+const fn complete(status: u32) -> bool {
+    status & (DONE | REJECTED) == DONE
+}
+
 // BSC occupies the low control bit with transfer direction. Preserve the
 // controller's selector bits only if the clock qualifier is already set.
 fn transfer_clock(control: u32) -> u32 {
-    0x80 | if control & 0x80 != 0 {
-        control & 0x30
-    } else {
-        0
-    }
+    QUALIFIER
+        | if control & QUALIFIER != 0 {
+            control & SELECTOR
+        } else {
+            0
+        }
 }
 
 struct Controller<'a, B> {
@@ -57,7 +81,7 @@ impl<B: Bus> Controller<'_, B> {
             }
             self.status = bus.read(COMMAND);
             if self.status & DONE != 0 {
-                return self.status & REJECTED == 0;
+                return complete(self.status);
             }
             bus.delay(20);
         }
@@ -82,7 +106,7 @@ fn read(
         status: 0,
     };
     bus.write(COMMAND, 0);
-    bus.write(0x50, 0x40);
+    bus.write(FORMAT, 0x40);
     let segment = offset / 256;
     let mut hold = RESTART;
     if segment != 0 {
@@ -170,21 +194,27 @@ pub fn write(bus: &impl Bus, reg: u8, value: u8, selected: Option<u32>) -> bool 
         status: 0,
     };
     bus.write(COMMAND, 0);
-    bus.write(0x50, 0x40);
+    bus.write(FORMAT, 0x40);
     let payload = u32::from(reg) | (u32::from(value) << 8);
     let ok = controller.phase(0xa8, payload, 2, 0);
     bus.write(COMMAND, 0);
     ok
 }
 
-// Use the same 16 KiB page plan and 0x58-byte controller aperture for
-// the live transmitter and its scripted SCDC transfers.
+// EDID discovery and SCDC programming use the same controller on a port.
+pub fn pages(port: u32) -> Option<IoPages> {
+    let base = *BASES.get(port as usize)?;
+    Some(IoPages::covering(base, WINDOW, 16383))
+}
+
 pub fn scdc<B: Bus>(
-    base: u64,
+    port: u32,
     offset: u8,
     value: u8,
-    map: impl FnOnce(&pectin_kernel_io_pages::IoPages) -> Option<B>,
+    map: impl FnOnce(&IoPages) -> Option<B>,
 ) -> bool {
-    let pages = pectin_kernel_io_pages::IoPages::covering(base, 0x58, 16383);
+    let Some(pages) = pages(port) else {
+        return false;
+    };
     map(&pages).is_some_and(|bus| write(&bus, offset, value, None))
 }

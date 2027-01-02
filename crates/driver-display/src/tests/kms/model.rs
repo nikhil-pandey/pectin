@@ -679,7 +679,7 @@ impl completion::Bus for Guard<'_> {
 
     fn scdc_write(&self, port: u32, offset: u8, value: u8) -> bool {
         let controllers = [0x107d508200, 0x107d508280];
-        ddc::scdc(controllers[port as usize], offset, value, |pages| {
+        ddc::scdc(port, offset, value, |pages| {
             self.programming();
             assert_eq!(port, self.board.port);
             assert_eq!(

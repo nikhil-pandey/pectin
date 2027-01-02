@@ -6,7 +6,6 @@
 //! Borrow a record only for the current access, after preflight maps the bank.
 
 use super::{Apertures, Device, ModeSetResult, Timing, Window};
-use crate::ddc;
 use crate::link::apertures::Mapper;
 use crate::link::pipeline::Region;
 use crate::link::{completion, phy};
@@ -55,7 +54,6 @@ impl Mapper for Apertures {
 pub(super) struct Phy<'a> {
     device: &'a Device,
     local: &'a [Window; 7],
-    ddc_base: u64,
 }
 
 impl<'a> Phy<'a> {
@@ -64,7 +62,6 @@ impl<'a> Phy<'a> {
         Some(Self {
             device,
             local: device.apertures.ports.get(port as usize)?,
-            ddc_base: *device.ddc_bases.get(port as usize)?,
         })
     }
 }
@@ -117,55 +114,17 @@ impl phy::Bus for Phy<'_> {
     }
 
     fn delay_us(&self, us: u32) {
-        (self.device.delay_us)(us)
+        (self.device.ddc.delay)(us)
     }
 
     fn sleep_ms(&self, ms: u32) {
-        (self.device.sleep_ms)(ms)
-    }
-}
-
-// An EDID probe may independently use this controller (P133). Keep its
-// native cache private and take a separate snapshot for every SCDC attempt.
-struct Ddc<'a> {
-    device: &'a Device,
-    mapping: Mapping,
-}
-
-impl ddc::Bus for Ddc<'_> {
-    fn read(&self, offset: u32) -> u32 {
-        // SAFETY: The DDC program reads only aligned control and status
-        // words inside the current, live 0x58-byte controller window.
-        unsafe { self.mapping.read32(offset as usize) }
-    }
-
-    fn write(&self, offset: u32, value: u32) {
-        // SAFETY: SCDC writes aligned registers from 0 through 0x50 inside
-        // this controller. They are device registers outside Rust memory.
-        unsafe { self.mapping.write_shared_device32(offset as usize, value) }
-    }
-
-    fn now(&self) -> u64 {
-        (self.device.now_usec)()
-    }
-
-    fn delay(&self, us: u32) {
-        (self.device.delay_us)(us)
+        (self.device.ddc.sleep)(ms)
     }
 }
 
 impl completion::Bus for Phy<'_> {
     fn scdc_write(&self, port: u32, offset: u8, value: u8) -> bool {
-        ddc::scdc(self.ddc_base, offset, value, |pages| {
-            let mut mapping = Mapping::default();
-            // SAFETY: The page plan covers this port's DDC window. The
-            // callback copies a live mapping on success and retains nothing.
-            let ok = unsafe { (self.device.map_ddc)(port, pages, &mut mapping) };
-            ok.then_some(Ddc {
-                device: self.device,
-                mapping,
-            })
-        })
+        self.device.ddc.scdc_write(port, offset, value)
     }
 
     fn hdmi(&self) -> impl Region {

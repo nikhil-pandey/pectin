@@ -70,7 +70,7 @@ static_assert(mbox::kEdidFlagHPos == 4 && mbox::kEdidFlagVPos == 8);
 
 namespace pectin {
 struct IoMapping;
-struct IoPages;
+namespace mbox { struct Ddc; }
 namespace hdmi_access { struct Mutex; }
 namespace mbox::property { struct Channel; }
 
@@ -120,11 +120,7 @@ struct Device {
     const Apertures *apertures;
     const hdmi_access::Mutex *mutex;
     const mbox::property::Channel *(*mailbox)() noexcept;
-    void (*delay_us)(uint32_t);
-    void (*sleep_ms)(uint32_t);
-    uint64_t (*now_usec)();
-    uint64_t ddc_bases[2];
-    bool (*map_ddc)(uint32_t port, const IoPages *, IoMapping *) noexcept;
+    const mbox::Ddc *ddc;
     void (*unconfirmed_hdr)(uint32_t port) noexcept;
     void (*report)(uint32_t port, const mbox::EdidTiming*, uint8_t chip,
                    const hdmi_kms::ModeSetResult*, bool high, bool acknowledged) noexcept;
@@ -134,13 +130,11 @@ struct Request {
     hdmi_kms::BootTarget *target;
     hdmi_kms::ModeSetResult *result;
 };
-static_assert(sizeof(Device) == 96 && alignof(Device) == 8);
+static_assert(sizeof(Device) == 56 && alignof(Device) == 8);
 static_assert(offsetof(Device, engine) == 0 && offsetof(Device, apertures) == 8);
 static_assert(offsetof(Device, mutex) == 16 && offsetof(Device, mailbox) == 24);
-static_assert(offsetof(Device, delay_us) == 32 && offsetof(Device, sleep_ms) == 40);
-static_assert(offsetof(Device, now_usec) == 48 && offsetof(Device, ddc_bases) == 56);
-static_assert(offsetof(Device, map_ddc) == 72 && offsetof(Device, unconfirmed_hdr) == 80);
-static_assert(offsetof(Device, report) == 88);
+static_assert(offsetof(Device, ddc) == 32 && offsetof(Device, unconfirmed_hdr) == 40);
+static_assert(offsetof(Device, report) == 48);
 static_assert(sizeof(Request) == 24 && alignof(Request) == 8);
 static_assert(offsetof(Request, timing) == 0 && offsetof(Request, target) == 8);
 static_assert(offsetof(Request, result) == 16);

@@ -2,7 +2,6 @@
 
 #include "vc_mailbox.hpp"
 #include "../../crates/driver-display/native/edid_modes.hpp"
-#include "bus_contract.hpp"
 #include "../../crates/platform-mailbox/native/mailbox.hpp"
 #include "../../crates/platform-mailbox/native/clock_policy.hpp"
 #include "platform.hpp"
@@ -431,61 +430,55 @@ bool get_edid_block(uint32_t block_num, uint8_t out_block[128]) noexcept {
 
 namespace {
 
-/* BCM2712 HDMI DDC Broadcom STB I2C controllers (bcm2712.dtsi: brcm,brcmstb-i2c). */
-constexpr uint32_t kBscRegCtlHi = monitor_controller::format;
-using MonitorBus = bus_contract::Policy<0x80, 0x30, monitor_controller::done, monitor_controller::rejected>;
-
-static_assert(MonitorBus::complete(0x43) && MonitorBus::complete(0x03) &&
-              !MonitorBus::complete(0x47));
-static_assert([] {
-    for (unsigned port = 0; port < 2; ++port) {
-        bus_contract::Resource r{};
-        if (!bus_contract::lookup(port, r) || r.size != 0x58 || r.size < kBscRegCtlHi + sizeof(uint32_t))
-            return false;
-    }
-    return true;
-}());
-
-
-/* One ml_io_map per DDC controller for the life of the kernel (read_ddc_edid used to map on
- * every call; the hot-plug monitor reads EDID and probes repeatedly). Only the display driver
- * touches these controllers: register_display() at boot, then its monitor thread. */
+// Keep one boot-lifetime mapping per HDMI DDC controller. A probe and a
+// mode change each take their own snapshot of the selected window (P133).
 MmioRegion g_ddc[2]{};
-
-bool ddc_region(uint32_t port, MmioRegion &out, auto map) noexcept {
-    bus_contract::Resource range{};
-    if (!bus_contract::lookup(port, range)) return false;
-    if (!g_ddc[port].valid() && !map(g_ddc[port], range)) return false;
-    out = g_ddc[port];
-    return true;
-}
-
-bool ddc_region(uint32_t port, MmioRegion &out) noexcept {
-    return ddc_region(port, out, [](MmioRegion &region, bus_contract::Resource range) noexcept {
-        return region.map(range.base, range.size);
-    });
-}
-
 uint8_t *g_full_edid[2];
 
-/* edid holds the first two blocks. */
-[[gnu::cold, clang::minsize]] void edid_read_more(const uint8_t *edid, uint32_t port, unsigned count, EdidMode &out) noexcept {
-    MmioRegion bsc{};
-    if (count <= 2u || port >= 2u || !ddc_region(port, bsc)) return;
-    uint8_t *&full = g_full_edid[port];
-    if (!full) full = static_cast<uint8_t *>(kpi_IOMallocData(::edid::max_blocks * ::edid::block_size));
-    if (!full) return;
-    mem_copy(full, edid, 2u * ::edid::block_size);
-    static_assert(::edid::max_blocks == 4 && ::edid::block_size == 128);
-    monitor_controller::Controller controller{bsc, now_usec, udelay};
-    const auto bus = controller.callbacks();
-    pectin_display_edid_more(&bus, port, count, full + 2u * ::edid::block_size, &out,
-        [](uint32_t port, uint32_t n, uint8_t type, uint32_t st) noexcept {
-            klog("[pectin:disp] DDC%u EDID block %u: %s type 0x%x st=0x%x\n",
-                 port, n, type ? "ok" : "unreadable", type, st);
-        });
-}
+} // namespace
 
+constinit const Ddc ddc{
+    [](uint32_t port, const IoPages *pages, IoMapping *out) noexcept {
+        if (port >= 2u) return false;
+        auto &cached = g_ddc[port];
+        if (!cached.valid() && !cached.map_pages(*pages, 0x58)) return false;
+        *out = cached.mapping();
+        return true;
+    },
+    now_usec, udelay, kpi_IOSleep,
+    [](uint32_t port, uint32_t attempt, bool changed) noexcept {
+        klog(changed ? "[pectin:disp] DDC%u EDID changed during attempt %u\n"
+                     : "[pectin:disp] DDC%u EDID confirmation failed on attempt %u\n",
+             port, attempt);
+    },
+    [](uint32_t port, uint32_t attempt, uint32_t limit, uint32_t len, uint64_t ms) noexcept {
+        klog("[pectin:disp] DDC%u EDID probe succeeded on attempt %u/%u (%uB, %llu ms)\n",
+             port, attempt, limit, len, static_cast<unsigned long long>(ms));
+    },
+    [](uint32_t port, uint32_t attempts, uint32_t limit, uint64_t ms, const DdcFailure *f) noexcept {
+        const auto *h = f->header;
+        klog("[pectin:disp] DDC%u probe failed after %u/%u attempts (%llu ms): init_ctl=0x%x ctlhi=0x%x en=0x%x "
+             "rd_ok=%u st=0x%x hdr=%02x%02x%02x%02x %02x%02x%02x%02x\n",
+             port, attempts, limit, static_cast<unsigned long long>(ms), f->control, f->format,
+             f->enable, f->read ? 1u : 0u, f->status, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+    },
+    [](uint32_t port, const uint8_t *base, const uint8_t *extension) noexcept -> uint8_t * {
+        // Retain the original first two blocks even if later reads fail.
+        constexpr auto bytes = 128u;
+        uint8_t *&full = g_full_edid[port];
+        if (!full) full = static_cast<uint8_t *>(kpi_IOMallocData(4u * bytes));
+        if (!full) return nullptr;
+        mem_copy(full, base, bytes);
+        mem_copy(full + bytes, extension, bytes);
+        return full + 2u * bytes;
+    },
+    [](uint32_t port, uint32_t n, uint8_t type, uint32_t st) noexcept {
+        klog("[pectin:disp] DDC%u EDID block %u: %s type 0x%x st=0x%x\n",
+             port, n, type ? "ok" : "unreadable", type, st);
+    },
+};
+
+namespace {
 
 [[gnu::cold, clang::minsize]] bool read_ddc_edid_mask(uint32_t port_mask, uint8_t out_edid[256], uint32_t *out_len,
                         uint32_t *out_port, uint32_t *out_attempts) noexcept {
@@ -494,35 +487,7 @@ uint8_t *g_full_edid[2];
     if (out_attempts) *out_attempts = 0u;
     mem_zero(out_edid, 256u);
 
-    // Keep mapping outside the Rust call. MmioRegion::map itself uses the I/O page adapter.
-    MmioRegion bsc[2]{};
-    monitor_controller::Controller first{bsc[0], now_usec, udelay};
-    monitor_controller::Controller second{bsc[1], now_usec, udelay};
-    const auto a = first.callbacks(), b = second.callbacks();
-    const DdcDiscovery io{
-        {
-            (port_mask & 1u) && ddc_region(0, bsc[0]) ? &a : nullptr,
-            (port_mask & 2u) && ddc_region(1, bsc[1]) ? &b : nullptr,
-        },
-        [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
-        [](uint32_t port, uint32_t attempt, bool changed) noexcept {
-            klog(changed ? "[pectin:disp] DDC%u EDID changed during attempt %u\n"
-                         : "[pectin:disp] DDC%u EDID confirmation failed on attempt %u\n",
-                 port, attempt);
-        },
-        [](uint32_t port, uint32_t attempt, uint32_t limit, uint32_t len, uint64_t ms) noexcept {
-            klog("[pectin:disp] DDC%u EDID probe succeeded on attempt %u/%u (%uB, %llu ms)\n",
-                 port, attempt, limit, len, static_cast<unsigned long long>(ms));
-        },
-        [](uint32_t port, uint32_t attempts, uint32_t limit, uint64_t ms, const DdcFailure *f) noexcept {
-            const auto *h = f->header;
-            klog("[pectin:disp] DDC%u probe failed after %u/%u attempts (%llu ms): init_ctl=0x%x ctlhi=0x%x en=0x%x "
-                 "rd_ok=%u st=0x%x hdr=%02x%02x%02x%02x %02x%02x%02x%02x\n",
-                 port, attempts, limit, static_cast<unsigned long long>(ms), f->control, f->format,
-                 f->enable, f->read ? 1u : 0u, f->status, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
-        },
-    };
-    return pectin_display_discover(&io, out_edid, out_len, out_port, out_attempts);
+    return pectin_display_discover(&ddc, port_mask, out_edid, out_len, out_port, out_attempts);
 }
 
 } // namespace
@@ -538,50 +503,19 @@ bool read_ddc_edid_on_port(uint32_t port, uint8_t out_edid[256], uint32_t *out_l
     return read_ddc_edid_mask(1u << port, out_edid, out_len, nullptr, out_attempts);
 }
 
-bool scdc_region(uint32_t port, const IoPages *pages, IoMapping *region) noexcept {
-    // Borrow only a snapshot. A monitor probe may independently use g_ddc.
-    // Rust supplied the page plan, so no call back into Rust is needed.
-    MmioRegion snapshot{};
-    if (!ddc_region(port, snapshot,
-        [pages](MmioRegion &cached, bus_contract::Resource range) noexcept {
-            return cached.map_pages(*pages, range.size);
-        })) return false;
-    *region = snapshot.mapping();
-    return true;
-}
-
 DdcProbe probe_ddc(uint32_t port, uint8_t out_head[32], uint32_t *out_st) noexcept {
     if (out_st) *out_st = 0u;
     if (!out_head) return DdcProbe::kUnavailable;
     mem_zero(out_head, 32u);
-    MmioRegion bsc{};
-    if (!ddc_region(port, bsc)) return DdcProbe::kUnavailable;
-    using monitor_controller::Reply;
-    static_assert(static_cast<DdcProbe>(Reply::no_answer) == DdcProbe::kNoAnswer);
-    static_assert(static_cast<DdcProbe>(Reply::edid) == DdcProbe::kEdid);
-    static_assert(static_cast<DdcProbe>(Reply::not_edid) == DdcProbe::kNotEdid);
-    static_assert(static_cast<DdcProbe>(Reply::unavailable) == DdcProbe::kUnavailable);
-    monitor_controller::Controller controller{bsc, now_usec, udelay};
-    const auto bus = controller.callbacks();
-    return static_cast<DdcProbe>(monitor_controller::pectin_display_read_ddc(&bus, 0, nullptr, out_head, out_st));
+    return pectin_display_read_ddc(&ddc, port, out_head, out_st);
 }
 
 const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
 
 [[gnu::cold, clang::minsize]] bool parse_edid_full(const uint8_t *edid, uint32_t edid_len, EdidMode &out, uint32_t ddc_port) noexcept {
     mem_zero(&out, sizeof(out));
-    EdidPreference preference{};
-    if (!edid || edid_len < 128u || !pectin_display_edid_base(edid, &out, &preference)) return false;
-    if (edid_len >= 256u) {
-        pectin_display_edid_extension(edid + 128u, &out, true);
-        const auto blocks = ::edid::pectin_display_block_count(edid[126], edid + 128u);
-        edid_read_more(edid, ddc_port, blocks, out);
-    }
-    return pectin_display_edid_finish(edid, &out, &preference);
-}
-
-bool parse_edid_preferred_mode(const uint8_t edid[128], EdidMode &out) noexcept {
-    return parse_edid_full(edid, 128u, out);
+    if (!edid || edid_len < 128u) return false;
+    return pectin_display_parse_edid(&ddc, ddc_port, edid, edid_len >= 256u ? edid + 128u : nullptr, &out);
 }
 
 bool get_board_mac(uint8_t out_mac[6]) noexcept {

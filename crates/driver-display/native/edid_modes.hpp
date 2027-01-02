@@ -2,7 +2,12 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-#include "edid.hpp"
+#include "vc_mailbox.hpp"
+
+namespace pectin { struct IoPages; }
+namespace pectin::display::hdr {
+extern "C" uint32_t pectin_display_hdr_nits(uint8_t) noexcept;
+}
 
 namespace pectin::mbox {
 static_assert(kEdidMaxTimings == 32 && kEdidFlagPreferred == 1 && kEdidFlagHasDtd == 2);
@@ -30,15 +35,9 @@ static_assert(offsetof(EdidMode, scan) == 84 && offsetof(EdidMode, hdr) == 87);
 static_assert(offsetof(EdidMode, red_x) == 96 && offsetof(EdidMode, white_y) == 124);
 static_assert(offsetof(EdidMode, timing_count) == 128 && offsetof(EdidMode, timings) == 132);
 
-struct EdidPreference {
-    uint32_t width, height, refresh_mhz;
-    uint32_t width_mm, height_mm;
-    uint32_t width_cm, height_cm;
-};
-
-static_assert(sizeof(EdidPreference) == 28 && alignof(EdidPreference) == 4);
-static_assert(offsetof(EdidPreference, refresh_mhz) == 8 && offsetof(EdidPreference, width_mm) == 12);
-static_assert(offsetof(EdidPreference, width_cm) == 20 && offsetof(EdidPreference, height_cm) == 24);
+static_assert(sizeof(DdcProbe) == 1 && alignof(DdcProbe) == 1);
+static_assert(uint8_t(DdcProbe::kNoAnswer) == 0 && uint8_t(DdcProbe::kEdid) == 1);
+static_assert(uint8_t(DdcProbe::kNotEdid) == 2 && uint8_t(DdcProbe::kUnavailable) == 3);
 
 struct DdcFailure {
     uint32_t control, format, enable, status;
@@ -46,30 +45,35 @@ struct DdcFailure {
     bool read, changed;
 };
 
-struct DdcDiscovery {
-    const monitor_controller::Callbacks *ports[2];
-    void (*sleep)(uint32_t ms) noexcept;
+struct Ddc {
+    bool (*snapshot)(uint32_t port, const IoPages *, IoMapping *) noexcept;
+    uint64_t (*now)();
+    void (*delay)(uint32_t us);
+    void (*sleep)(uint32_t ms);
     void (*unstable)(uint32_t port, uint32_t attempt, bool changed) noexcept;
     void (*recovered)(uint32_t port, uint32_t attempt, uint32_t limit, uint32_t bytes, uint64_t ms) noexcept;
     void (*failed)(uint32_t port, uint32_t attempts, uint32_t limit, uint64_t ms, const DdcFailure *) noexcept;
+    uint8_t *(*cache)(uint32_t port, const uint8_t *base, const uint8_t *extension) noexcept;
+    void (*report)(uint32_t port, uint32_t index, uint8_t kind, uint32_t status) noexcept;
 };
+extern const Ddc ddc;
 
 static_assert(sizeof(DdcFailure) == 28 && alignof(DdcFailure) == 4);
 static_assert(offsetof(DdcFailure, control) == 0 && offsetof(DdcFailure, format) == 4);
 static_assert(offsetof(DdcFailure, enable) == 8 && offsetof(DdcFailure, status) == 12);
 static_assert(offsetof(DdcFailure, header) == 16 && offsetof(DdcFailure, read) == 24);
 static_assert(offsetof(DdcFailure, changed) == 25);
-static_assert(sizeof(DdcDiscovery) == 48 && alignof(DdcDiscovery) == 8);
-static_assert(offsetof(DdcDiscovery, ports) == 0 && offsetof(DdcDiscovery, sleep) == 16);
-static_assert(offsetof(DdcDiscovery, unstable) == 24 && offsetof(DdcDiscovery, recovered) == 32);
-static_assert(offsetof(DdcDiscovery, failed) == 40);
+static_assert(sizeof(Ddc) == 72 && alignof(Ddc) == 8);
+static_assert(offsetof(Ddc, snapshot) == 0 && offsetof(Ddc, now) == 8);
+static_assert(offsetof(Ddc, delay) == 16 && offsetof(Ddc, sleep) == 24);
+static_assert(offsetof(Ddc, unstable) == 32 && offsetof(Ddc, recovered) == 40);
+static_assert(offsetof(Ddc, failed) == 48 && offsetof(Ddc, cache) == 56);
+static_assert(offsetof(Ddc, report) == 64);
 
 extern "C" {
-bool pectin_display_discover(const DdcDiscovery *, uint8_t *, uint32_t *, uint32_t *, uint32_t *) noexcept;
-void pectin_display_edid_more(const monitor_controller::Callbacks *, uint32_t port, uint32_t count,
-                              uint8_t *cache, EdidMode *, void (*report)(uint32_t, uint32_t, uint8_t, uint32_t) noexcept) noexcept;
-bool pectin_display_edid_base(const uint8_t *block, EdidMode *, EdidPreference *) noexcept;
-void pectin_display_edid_extension(const uint8_t *block, EdidMode *, bool first) noexcept;
-bool pectin_display_edid_finish(const uint8_t *base, EdidMode *, EdidPreference *) noexcept;
+DdcProbe pectin_display_read_ddc(const Ddc *, uint32_t port, uint8_t *, uint32_t *) noexcept;
+bool pectin_display_discover(const Ddc *, uint32_t mask, uint8_t *, uint32_t *, uint32_t *, uint32_t *) noexcept;
+bool pectin_display_parse_edid(const Ddc *, uint32_t port, const uint8_t *base,
+                               const uint8_t *extension, EdidMode *) noexcept;
 }
 } // namespace pectin::mbox

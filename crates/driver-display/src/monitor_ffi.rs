@@ -6,7 +6,7 @@
 
 use crate::hotplug::watch::{Connector, Observation, Schedule};
 use crate::hotplug::{self, Event, Identity, Monitor, State, notify};
-use crate::modes::edid::{self, EdidMode, Preference, Timings};
+use crate::modes::edid::{EdidMode, Preference, Timings};
 use crate::modes::reconnect::{Plan, Publication, Record, Scanout, Search, Stage};
 use crate::modes::selection::{Admission, Boot, Hdr, Request, Selection, Status};
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
@@ -498,43 +498,6 @@ pub extern "C" fn pectin_display_runtime_timing(
     out: &mut Timing,
 ) -> Status {
     selection.timing(entry, sink, hdr, out)
-}
-
-// SAFETY: parse_edid_full lends separate, cleared mode and preference records
-// and keeps all 128 base bytes live throughout the call.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_edid_base(
-    block: &[u8; 128],
-    mode: &mut EdidMode,
-    preference: &mut Preference,
-) -> bool {
-    if !edid::valid(block, true) {
-        return false;
-    }
-    mode.base(block, preference);
-    true
-}
-
-// SAFETY: Each complete extension is borrowed separately from the initialized
-// mode. The borrow ends before the mailbox reads another block.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_edid_extension(
-    block: &[u8; 128],
-    mode: &mut EdidMode,
-    first: bool,
-) {
-    mode.extension(block, first)
-}
-
-// SAFETY: The original base block remains live and disjoint from both exclusive
-// output records until the caller finishes parsing.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_edid_finish(
-    base: &[u8; 128],
-    mode: &mut EdidMode,
-    preference: &mut Preference,
-) -> bool {
-    mode.finish(base, preference)
 }
 
 #[cfg(target_os = "none")]

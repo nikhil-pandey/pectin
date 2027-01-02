@@ -11,6 +11,7 @@ pub(super) const H_POS: u8 = 4;
 pub(super) const V_POS: u8 = 8;
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Preference {
     pub width: u32,
     pub height: u32,

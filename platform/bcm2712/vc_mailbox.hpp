@@ -6,7 +6,7 @@
 #include "hdr.hpp"
 #include "overscan.hpp"
 
-namespace pectin { struct IoMapping; struct IoPages; }
+namespace pectin { struct IoMapping; }
 
 namespace pectin::mbox {
 
@@ -133,8 +133,6 @@ bool read_ddc_edid(uint8_t out_edid[256], uint32_t *out_len, uint32_t *out_port 
                    uint32_t *out_attempts = nullptr) noexcept;
 bool read_ddc_edid_on_port(uint32_t port, uint8_t out_edid[256], uint32_t *out_len,
                            uint32_t *out_attempts = nullptr) noexcept;
-// Copy the cached DDC window to the locked transmitter's local IoMapping.
-bool scdc_region(uint32_t port, const IoPages *pages, IoMapping *region) noexcept;
 
 /* One 32-byte DDC read of EDID offset 0 on HDMI port 0/1 (monitor presence probe, no retries).
  * kEdid: the EDID block-0 header answered; kNoAnswer: NAK/timeout (out_st = BSC IIC_EN status). */
@@ -149,7 +147,6 @@ struct FbAllocDiag {
     uint32_t alloc_rc, alloc_base, alloc_size, pitch;
 };
 const FbAllocDiag &last_fb_alloc_diag() noexcept;
-bool parse_edid_preferred_mode(const uint8_t edid[128], EdidMode &out) noexcept;
 /* With a DDC port, blocks after the first two are read from the display as well. */
 inline constexpr uint32_t kNoDdcPort = ~0u;
 bool parse_edid_full(const uint8_t *edid, uint32_t edid_len, EdidMode &out,

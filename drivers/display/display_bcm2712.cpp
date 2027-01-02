@@ -13,10 +13,9 @@
 #include "cursor.hpp"
 #include "hvs_plane.hpp"
 #include "board_planes.hpp"
-#include "../../crates/driver-display/native/edid.hpp"
+#include "../../crates/driver-display/native/edid_modes.hpp"
 #include "../../crates/kernel-iokit/native/storage.hpp"
 #include "scanout.hpp"
-#include "bus_contract.hpp"
 #include "core_positions.hpp"
 #include "hdmi_clock_bcm2712.hpp"
 #include "receiver_gate.hpp"
@@ -76,10 +75,7 @@ static_assert([] {
         const auto& valve = port ? device::pixelvalve1 : device::pixelvalve0;
         const auto& views = apertures.ports[port];
         const auto& local = ports[port];
-        bus_contract::Resource ddc{};
-        if (!bus_contract::lookup(port, ddc) || ddc.size != 0x58 ||
-            ddc.base != (port ? 0x107d508280 : 0x107d508200) ||
-            !matches(views[0], local.pixelvalve, valve) ||
+        if (!matches(views[0], local.pixelvalve, valve) ||
             !matches(views[1], local.hdmi, h.hdmi) ||
             !matches(views[2], local.dvp, h.dvp) ||
             !matches(views[3], local.phy, h.phy) ||
@@ -125,15 +121,9 @@ static void report(uint32_t port, const mbox::EdidTiming *timing, uint8_t chip,
          unsigned(t.hdr_peak));
 }
 
-static constexpr uint64_t ddc_base(uint32_t port) noexcept {
-    bus_contract::Resource bus{};
-    (void)bus_contract::lookup(port, bus);
-    return bus.base;
-}
-
 static constexpr display_link::Device session{
     &engine, &apertures, &hdmi_access::mutex, mbox::board_channel,
-    udelay, kpi_IOSleep, now_usec, {ddc_base(0), ddc_base(1)}, mbox::scdc_region,
+    &mbox::ddc,
     [](uint32_t port) noexcept {
         klog("[pectin:kms] port %u: no confirmation for the HDR metadata\n", port);
     },

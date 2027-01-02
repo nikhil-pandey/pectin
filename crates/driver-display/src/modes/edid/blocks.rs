@@ -72,7 +72,32 @@ fn descriptor_text(text: &mut [u8; 14], bytes: &[u8]) {
 }
 
 impl EdidMode {
-    pub fn base(&mut self, block: &[u8; 128], preference: &mut Preference) {
+    // parse_edid_full in platform/bcm2712/vc_mailbox.cpp at 89c628d3.
+    // The native caller clears the entire mode before checking its inputs.
+    pub fn parse(
+        &mut self,
+        base: &[u8; 128],
+        extension: Option<&[u8; 128]>,
+        more: impl FnOnce(&mut Self, &[u8; 128], u32),
+    ) -> bool {
+        if !valid(base, true) {
+            return false;
+        }
+        let mut preference = Preference::default();
+        self.base(base, &mut preference);
+        if let Some(extension) = extension {
+            self.extension(extension, true);
+            // Count extensions from the raw header even when the first
+            // extension itself was rejected by the mode parser.
+            let count = edid::block_count(base[126], extension.first_chunk());
+            if count > 2 {
+                more(self, extension, count);
+            }
+        }
+        self.finish(base, &mut preference)
+    }
+
+    fn base(&mut self, block: &[u8; 128], preference: &mut Preference) {
         let manufacturer = u16::from_be_bytes([block[8], block[9]]);
         let letter = |shift: u32| b'@' + ((manufacturer >> shift) & 31) as u8;
         self.manufacturer = [letter(10), letter(5), letter(0), 0];
@@ -222,7 +247,7 @@ impl EdidMode {
         self.timings.add(&timing);
     }
 
-    pub fn finish(&mut self, base: &[u8; 128], preference: &mut Preference) -> bool {
+    fn finish(&mut self, base: &[u8; 128], preference: &mut Preference) -> bool {
         self.timings.high_rates(Range {
             max_hfreq_khz: self.max_hfreq_khz,
             max_pclk_mhz: self.max_pclk_mhz,
