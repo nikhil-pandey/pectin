@@ -1,8 +1,0 @@
-exports_files(
-    [
-        "arguments.h",
-        "encoder/geometry.h",
-        "transfer.h",
-    ],
-    visibility = ["//tests/graphics:__pkg__"],
-)

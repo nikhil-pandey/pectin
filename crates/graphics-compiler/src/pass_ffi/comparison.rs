@@ -23,12 +23,6 @@ extern "C" fn mfrp_s8_pitch(width: u32, height: u32) -> u32 {
     V3d.stencil_pitch(width, height, false)
 }
 
-// SAFETY: Unique scalar query from mfcs.h for the retained Metal encoder.
-#[unsafe(no_mangle)]
-extern "C" fn mfrp_format_resolves(metal: u32) -> core::ffi::c_int {
-    pectin_graphics_layout::image::metal_resolves(metal).into()
-}
-
 /// # Safety
 /// The caller lends one aligned, initialized mfcs_texture exclusively for
 /// the call. No reference to the descriptor or its backing memory is retained.

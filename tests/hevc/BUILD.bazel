@@ -8,24 +8,6 @@ exports_files(
     visibility = ["//crates/hevc-videotoolbox:__pkg__"],
 )
 
-cc_test(
-    name = "commands_parity",
-    size = "small",
-    srcs = [
-        "commands_layout.c",
-        "commands_parity.c",
-    ],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/hevc-commands:__pkg__"],
-    deps = [
-        "//crates/hevc-commands",
-        "//drivers/video:commands_headers",
-        "//drivers/video:commands_reference",
-        "//media/hevc/lib:commands_reference",
-        "//media/hevc/lib:frontend_header",
-    ],
-)
-
 # No CoreFoundation objects should escape the session archive in kernel or SAND tests.
 cc_library(
     name = "kept_image_release",
@@ -135,6 +117,7 @@ cc_test(
     name = "decoder_parity",
     size = "small",
     srcs = [
+        "commands_layout.c",
         "decoder_layout.c",
         "decoder_parity.c",
         "decoder_samples.h",
@@ -143,6 +126,7 @@ cc_test(
     visibility = ["//crates/hevc-decoder:__pkg__"],
     deps = [
         "//crates/hevc-decoder",
+        "//drivers/video:commands_headers",
         "//media/hevc/lib:decoder_reference",
         "//media/hevc/lib:frontend_header",
     ],

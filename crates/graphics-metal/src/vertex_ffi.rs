@@ -36,6 +36,18 @@ unsafe extern "C" fn pectin_metal_vertex_inputs(
     buffers: &[u8; 8],
     config: Buffer,
 ) -> Inputs {
+    // SAFETY: The native renderer supplies initialized pipeline and configuration fields.
+    unsafe { prepare_inputs(request, formats, buffers, config) }
+}
+
+/// # Safety
+/// If present, the first three configuration bytes within the buffer must be initialized.
+unsafe fn prepare_inputs(
+    request: Request,
+    formats: &[u8; 8],
+    buffers: &[u8; 8],
+    config: Buffer,
+) -> Inputs {
     let length = if config.base.is_null() {
         0
     } else {
@@ -361,5 +373,5 @@ unsafe extern "C" fn pectin_metal_expand(
     )
 }
 
-#[cfg(feature = "comparison")]
-mod comparison;
+#[cfg(test)]
+mod tests;

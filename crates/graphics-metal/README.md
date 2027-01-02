@@ -15,7 +15,7 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | `choose_texture`, `_pectinComposite2D:count:` and `pectin_desktop_input` | [Sample counts and binding ranking](src/texture/choice.rs), [layer geometry and color](src/layer.rs), [desktop action and quad uniforms](src/desktop.rs) | Walk retained bindings, resolve texture handles, collect argument pointers and submit the selected draw |
 | `pectin_tex_level`, `rv_tex_from`, `rv_tex_filter`, `rv_bind_texture` and [`rv_gpu_levels`](../../graphics/compositor/mfws_glue.inc) | [Level lookup, AIR texture bindings, draw scale, sampler filtering and GPU mip offsets](src/sampling.rs) | Retain textures and samplers, map GPU storage, lend immutable level tables and publish surface fields |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
-| `transfer_texture`, `rv_tex_mem`, blit encoders and scanout | [Copy regions, strides, TFU requests and GPU copy and fill batches](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
+| `transfer_texture`, `rv_tex_mem`, blit encoders and scanout | [CPU row copies, strides, TFU requests and GPU copy and fill batches](src/transfer.rs) | Own the mappings, manage mirrors, issue GPU jobs and record errors |
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
 | `pectin_rv_classify`, `rv_qc_frag_grammar`, `_rvDraw:` and `rv_ws_air_allows` | [Shader classification and draw routing](src/draw.rs), [generic fragment configuration](src/fragment.rs) | Lend names and image records, compile AIR, check pass readiness and keep barriers in order |
 | `_rvDraw:` raster setup | [Target bounds, viewport and scissor clipping, unbounded output, glass blending, uniform fields and texture slots](src/window.rs) | Hold color and alpha storage, supply pipeline fields and look up the selected bindings |
@@ -74,7 +74,7 @@ The [device unit target](BUILD.bazel) exercises the original workloads directly 
 all 257 × 257 bilinear weight pairs. The [blit tests](src/bitmap_ffi/tests.rs) check clipped and
 truncated rows, scaled diagnostic output and all 256³ opacity and channel combinations. The
 [triangle test](src/raster/tests.rs) checks padded rows, depth, culling, projection and lighting.
-The two transfer planners share the [pixel format interface](native/pixels.h).
+The [transfer tests](src/transfer/tests.rs) use the same [pixel formats](src/pixels.rs) for compressed blocks.
 
 ### Desktop layers
 
@@ -157,13 +157,12 @@ The [native mapper](../../graphics/metal/device.m) leaves read-only mappings in 
 Deferred pipeline workers can still hold their bitcode after lookup returns. The [Rust adapter](src/metallib_ffi.rs)
 replaces the unsynchronized native cache fields with one atomic claim per library. The claim precedes opening the
 file, so an overlapping lookup can still miss immediately. Failed opens remain final. Publishing the pointer with
-release ordering after the length lets acquiring readers observe a complete archive. The original cache and parser
-remain under `PECTIN_METAL_RENDER_REFERENCE`.
+release ordering after the length lets acquiring readers observe a complete archive.
 
 ### Texture allocation
 
 The [graphics build](../../graphics/build.sh) builds `//crates/graphics-metal:device` separately for arm64 and
-optional x86_64. The [plug-in build](../../graphics/metal/build.py) uses Rust texture planning by default and links the
+optional x86_64. The [plug-in build](../../graphics/metal/build.py) uses Rust texture planning and links the
 matching archive before deriving arm64e from arm64. The [device crate root](src/device.rs) keeps the hosted
 compiler and its thread-local storage out of the plug-in.
 
@@ -227,7 +226,7 @@ slice rounds the products separately.
 A temporary replay under AddressSanitizer and UndefinedBehaviorSanitizer matched 524,288 calls per
 profile, including 44,289 non-base selections and 21,368 fractional blends. It compared every byte
 of the CPU texture, surface and both AIR bindings, including the untouched tails of the mip arrays.
-The retained `PECTIN_METAL_RENDER_REFERENCE` device objects matched `326e738` on ARM64 and Intel with
+The original native device objects matched `326e738` on ARM64 and Intel with
 diagnostics on and off. Live sampling and the signed Metal suite remain open.
 
 ### Descriptor checks and texture views
@@ -254,7 +253,7 @@ and all returned mip offsets and pitches. The overflowing ranges were identified
 
 ### Texture transfers
 
-The [transfer planner](src/transfer.rs) translates [CPU geometry](../../graphics/metal/transfer.h) and
+The [transfer planner](src/transfer.rs) translates [CPU geometry](https://github.com/nikhil-pandey/pectin/blob/a97cc211fcafb07570b26b72aa0352469f038e51/graphics/metal/transfer.h) and
 [blit decisions](../../graphics/metal/device.m) from `a97cc21` and `3b4a9627`. Compressed copies must cover whole
 blocks except at the edge of a mip. Each image of an array or cube starts on a new block row. A volume's plane
 count shrinks with the mip level.
@@ -266,25 +265,30 @@ uses the same level lookup to locate GPU rows. A [buffer blit](native/transfer.h
 buffer bounds and requires an explicit image stride for multiple planes. Whole-texture copies advance the
 wider texture to a matching width, then compare heights.
 
+For linear CPU transfers, Objective-C lends the root allocation and the caller's mapping after synchronization.
+Rust walks planes and rows in order and coalesces adjacent rows only when both strides equal the copy width.
+The [adapter](src/transfer_ffi.rs) keeps raw pointers because one row's destination may overlap another row's
+source. Each individual copy requires disjoint byte ranges, as in the original `memcpy`. Stencil8 transfers
+that use UIF storage keep their separate tiled path.
+
 Rust builds raster-to-raster TFU jobs for buffer copies, eligible texture copies and scanout. Texture jobs
 require a 64-byte aligned GPU address and a copy from the origin of each base image. Buffer jobs retain the
 original word alignment and 32-bit address sums. A declined or unsuccessful blit still uses the existing
 [copy kernel](../../graphics/compiler/mfcs_copy_bytes.metal). Rust splits row copies and
 [fills](../../graphics/compiler/mfcs_fill_buffer.metal) at the dispatch limits, including partial first and
 last words. Objective-C checks object classes, flushes work before reading GPU mappings, retains the buffers,
-issues each dispatch and stops on a new command error. It owns byte copies, mirrors, completion and presentation.
+issues each dispatch and stops on a new command error. It owns mirrors, completion and presentation.
 
-Only the [transfer fixture](../../tests/graphics/test_transfer.c) calls the single-axis block check, block
-conversion and row planner directly. Its [comparison target](BUILD.bazel) adds those
-[standalone exports](src/transfer_ffi/comparison.rs) to the same Rust device sources.
-The [offline suite](../../tests/graphics.sh) links the comparison archive only for that fixture.
-The same workload uses `PECTIN_METAL_TEXTURE_REFERENCE` for the retained C implementation.
+The [transfer fixture](src/transfer/tests.rs) calls the block checks, planner and row traversal directly in
+`device_unit`. It copies between bounded arrays and computes expected bytes independently for every nonempty
+box in a three-plane view with a nine-byte offset. It checks packed and padded strides in both directions,
+untouched padding, partial compressed blocks, overflow and contiguous copies.
 
 The original change making Rust the default for textures preserved all 16 cross-compiled `device.m` objects byte for byte.
 The comparison covered ARM64 and Intel, diagnostics on and off, and all four combinations of native
 and Rust render and texture code. Both production objects then imported 36 Metal operations.
 
-Both planners passed the [3,360 texture boxes and stride checks](../../tests/graphics/test_transfer.c) and all
+Both planners passed the [original 3,360 texture boxes and stride checks](https://github.com/nikhil-pandey/pectin/blob/3ed2fff8845dfe1c33e7e51049ca1557d75c09bb/tests/graphics/test_transfer.c) and all
 34 [Metal host checks](../../tests/metal.sh). Across seven workloads, 259 ordered trace records matched, including
 190 CPU plans, six CPU refusals, 28 blit regions, 22 memory spans, five buffer layouts, six range checks and two
 matched mip runs. [P081](../../docs/issues/fixed/081-metal-blit-ranges.md) covers checked mip, slice and
@@ -293,7 +297,7 @@ and synchronization still need verification on the 8 GB Pi 5.
 
 ### Application render-pass attachments
 
-The [plug-in build](../../graphics/metal/build.py) uses Rust for render commands by default. The
+The [plug-in build](../../graphics/metal/build.py) uses Rust for render commands. The
 [attachment planner](src/attachment.rs) takes [copied values](native/attachment.h) from the application
 render encoder in [device.m](../../graphics/metal/device.m) at `1c256e0`. Array slices and cube faces retain
 their numbering across mips. The [depth calculation](src/texture.rs) shared with blits shrinks 3D volumes
@@ -307,7 +311,7 @@ to identify formats requiring a shader resolve. It returns separate bits for eli
 slots. Objective-C retains the resolve texture before publishing either bit and querying its level and slice.
 Depth and stencil textures must match the color sample count. Their sizes constrain the render area only
 after both pass validation. Objective-C manages buffer mirrors, checks matching formats and sizes, and applies
-the planner's decisions. The retained encoder still calls `mfrp_format_resolves` in the compiler comparison archive.
+the planner's decisions.
 
 Both branches passed all 34 [Metal host checks](../../tests/metal.sh). Temporary traces matched 366 records
 across ten workloads, including [layered passes](../../tests/metal/lay_host_test.m) and
@@ -506,8 +510,7 @@ prefix of up to 16 bytes. Objective-C copies that prefix into zeroed uniform sto
 
 The [completion actions](native/dispatch.h) distinguish GPU writes, host mirror writes, read-only seed checks and
 stale outputs after a failed WindowServer launch. The encoder checks each IOSurface seed as it applies that slot's
-action. An earlier slot may already have written through another view of the same root. The original implementations
-remain in [device.m](../../graphics/metal/device.m) under `PECTIN_METAL_RENDER_REFERENCE`.
+action. An earlier slot may already have written through another view of the same root.
 
 ### WindowServer compute kernels
 
@@ -562,25 +565,25 @@ then each member with its immutable ID. Rust selects the last member with the gr
 requests its offset and children together. Counting IDs in nested types requires no byte offsets.
 Only an in-range array element needs the stride, which defaults to eight bytes for resources without one.
 ID counts and byte offsets preserve wrapping `NSUInteger` arithmetic. Rust checks the field against the
-buffer length before Objective-C writes the unaligned word with `memcpy`.
+buffer length. Objective-C checks the mapping and lends the chosen field to Rust for one unaligned write.
 
 When a shader reads a resource, Objective-C finishes any wait for mapped writes before lending the buffer.
 Inline bytes require no wait and start at offset zero. Rust adds the field offset, checks the resulting
 eight-byte range and reads only that initialized word. The same call decodes an argument sampler into a
-separate slot or returns the ID for native texture lookup and retain. The standalone range entry now belongs
-to the [comparison archive](src/vertex_ffi/comparison.rs).
+separate slot or returns the ID. Rust checks the table under the device lock, and Objective-C retains the
+returned object before releasing that lock.
 
 Direct and argument-buffer samplers share one [AIR binding](src/encoder.rs). Objective-C checks the class
 and snapshots the direct sampler, whose floating-point LOD clamps can both be replaced by an encoder setter.
 Sampler IDs store two 12-bit LOD clamps in units of 1/256. An invalid tag clears the entire binding.
-The existing [sampler assertions](../../tests/graphics/test_arguments.c) run in the native reference and in
-`device_unit` via `encoder::samplers` in both the Bazel suite and the standalone graphics script. They check
+The [sampler assertions](src/encoder.rs) run through `encoder::samplers` in `device_unit`. They check
 the descriptor fields, both LOD clamps and rejection of zero, one and a texture ID.
 
 Texture IDs retain the existing 20-bit generation and 12-bit slot layout, with zero mapped to one in either
-field. Objective-C publishes, looks up and retires entries under the texture lock. The
+field. Rust publishes, looks up and retires non-owning pointers while the native device holds its lock.
+Retirement compares the original pointer because two sequential IDs can alias one slot. The
 [texture bindings](../../graphics/metal/encoder/textures.h) use the clipped range before touching the caller's
-array. The [vertex reader](../../graphics/metal/encoder/geometry.h) uses the same range check as argument
+array. The [vertex reader](src/vertex.rs) uses the same range check as argument
 slots and reads only complete records.
 
 The [byte setters](src/recording_ffi/bytes.rs) follow the three encoder paths at `12d33d03`.
@@ -595,9 +598,9 @@ or native teardown. Render and compute keep the full byte count until constructi
   both copies alone. A zero length or failed allocation keeps the previous AIR copy and bound buffer.
   Only after a successful AIR copy can Objective-C release the bound buffer, and WindowServer keeps it.
 
-The [Bazel targets](../../tests/graphics/BUILD.bazel) and [offline suite](../../tests/graphics.sh) run the existing
-[argument](../../tests/graphics/test_arguments.c) and [geometry](../../tests/graphics/test_geometry.c) workloads
-against both implementations. They cover 65,152 unaligned and aligned word writes, 65,536 texture publications
+The [device unit target](BUILD.bazel) and [offline suite](../../tests/graphics.sh) run
+the [argument](src/encoder_ffi/tests.rs) and [geometry](src/vertex_ffi/tests.rs) workloads directly in Rust.
+They cover 65,152 unaligned and aligned word writes, 65,536 texture publications
 including counter wrap, and 364 line vertices plus point and surface layouts. Temporary host traces matched
 77,824 sampler IDs and decoded states, including all half-precision bit patterns and the values on either side
 of each LOD rounding threshold.
@@ -640,8 +643,8 @@ matrix product first, then fuses the other three. Each rejected slot receives on
 Points and lines emit two triangles per accepted primitive. Lines shift by 1/1024 pixel against the
 dominant direction so the first pixel is included and the last excluded.
 
-The existing [geometry assertions](../../tests/graphics/test_geometry.c) call the production layout,
-record and diameter helpers through [comparison-only exports](src/vertex_ffi/comparison.rs).
+The [geometry assertions](src/vertex_ffi/tests.rs) exercise configuration selection, unaligned record
+reads and point diameters through the production helpers. The four single-record exports are gone.
 An AddressSanitizer and UndefinedBehaviorSanitizer replay of input selection matched 1,048,576 draws
 per profile, including 797,914 skips and 12,525 accepted empty draws. Both branches agreed on binding
 lookups and trace order. The ARM64 and Intel reference objects stayed byte-identical in both diagnostic modes.
@@ -774,8 +777,10 @@ one use count, in that order. Completion and abandonment release the use count f
 [ahead](../../tests/metal/ahead_host_test.m) and [deferred](../../tests/metal/deferred_test.m) workloads cover
 timing and resource lifetimes on a signed bundle.
 
-The [native fixtures](../../tests/graphics/BUILD.bazel) select `PECTIN_METAL_RENDER_REFERENCE` to exercise
-the retained C versions. On ARM64 Linux the default, release and native sanitizer profiles each passed
+The [offline suite](../../tests/graphics.sh) still selects `PECTIN_METAL_RENDER_REFERENCE` for standalone
+header fixtures. Removing the render and texture switches from `device.m` preserved the four ARM64 and Intel
+production objects byte for byte with diagnostics on and off, before moving CPU row copies and texture
+table operations to Rust. On ARM64 Linux the default, release and native sanitizer profiles each passed
 all nine compatible Metal checks. Temporary comparisons against the original code matched 988,672 attribute
 reads, 397,232 vertex records, 589,824 source selections and 1,751 selector strings. ARM64 and Intel
 Mach-O device objects each imported 36 Metal operations, all defined by the matching Rust archive, with
@@ -853,7 +858,7 @@ These tools translate Pectin's [fixed compiler](../../graphics/metal/shaders/com
 [shader recipes](../../graphics/metal/shaders/recipes.hpp), [slice command](../../graphics/metal/packaging/slice.cpp)
 and [chain conversion](../../graphics/metal/packaging/slice.hpp) at `fa7c578`. The fixed pipelines retain
 [Cam396's Project Malum](../../ACKNOWLEDGMENTS.md) layouts and shading model under the
-[MIT license](../../third_party/licenses/cam396.txt). The C++ sources remain available for comparison.
+[MIT license](../../third_party/licenses/cam396.txt). The last C++ versions are in Git at `8b9bac3b`.
 
 The linker ports `link.py` at `d265c71`. Each pipeline supplies coordinate, vertex and fragment programs in order.
 Each kernel supplies one compute program. The compiler passes these typed groups directly to the linker. The
@@ -863,12 +868,11 @@ word. The upload adds two more zero words and skips alignment gaps. Each program
 inside the 64 KiB resident image. The [shader comparisons](../../tests/graphics/test_shaders.py) check the
 generated header against the Python layout.
 
-Run `bazelisk test //crates/graphics-metal:tests` to check the Rust targets and run both transfer planners against
-the [texture boxes](../../tests/graphics/test_transfer.c). The [portable slice fixture](src/slice/tests.rs)
-calls the converter directly and compares the full converted words with [shared values](../../tests/metal/slice_words.inc).
-On macOS the [C++ reference](../../tests/metal/test_slice.cpp) verifies those values against the SDK's bitfields
-and runs the same cases. Run `make test-slice` on the build Mac to exercise just
-these two checks. With the [runtime inputs](../../docs/runtime.md) available, run `make graphics`, `make test-graphics`
+Run `bazelisk test //crates/graphics-metal:tests` for the [transfer](src/transfer/tests.rs) and device workloads.
+The [portable slice fixture](src/slice/tests.rs) compares full words against SDK bitfields recorded at
+`8b9bac3b` and checks the field encodings separately. Refresh those values against the SDK when changing
+targets. The fixture no longer compiles the SDK bitfields itself. Run `make test-slice` for the converter.
+With the [runtime inputs](../../docs/runtime.md) available, run `make graphics`, `make test-graphics`
 and `make test-metal` for the generated programs and signed bundle.
 
 ### Bundle resources

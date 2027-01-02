@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 typedef signed char BOOL;
 #define YES ((BOOL)1)
@@ -121,12 +122,10 @@ extern uint32_t IOSurfaceGetPixelFormat(void *buffer);
 #include "../../kernel/runtime/addon_slot.h"
 #include "encoder/mesh.h"
 #include "../../crates/graphics-metal/native/raster.h"
-#include "arguments.h"
-#include "transfer.h"
+#include "../../crates/graphics-metal/native/encoder.h"
+#include "../../crates/graphics-metal/native/sampler.h"
+#include "../../crates/graphics-metal/native/transfer.h"
 #include "bc67.h"
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-#include "integral.h"
-#endif
 
 @class NSString, NSArray, NSError, Protocol, NSMethodSignature, NSInvocation;
 extern const char *protocol_getName(Protocol *p);
@@ -167,11 +166,7 @@ extern int dladdr(const void *addr, PectinDlInfo *info);
 
 static int gIsWindowServer = 0;
 #include "diagnostics.h"
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/heap.h"
-#else
-#include "heap_cache.h"
-#endif
 
 static void pectin_public_log(const char *msg) {
     struct __attribute__((packed)) {
@@ -524,7 +519,6 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 @end
 
 #define RV_MAX_LEVELS 15 /* = MFCS_MAX_LEVELS */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/attachment.h"
 #include "../../crates/graphics-metal/native/blur.h"
 #include "../../crates/graphics-metal/native/capabilities.h"
@@ -535,14 +529,11 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 #include "../../crates/graphics-metal/native/recording.h"
 #include "../../crates/graphics-metal/native/sampling.h"
 #include "../../crates/graphics-metal/native/uniform.h"
-#endif
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
 #include "../../crates/graphics-metal/native/blit.h"
 #include "../../crates/graphics-metal/native/texture.h"
 _Static_assert(RV_MAX_LEVELS == MFCS_MAX_LEVELS &&
                sizeof(((PectinMetalMipChain *)0)->pitches) == RV_MAX_LEVELS * sizeof(NSUInteger),
                "Metal texture level count");
-#endif
 @interface PectinV3DTexture : NSObject {
 @public
     PectinV3DDevice *_device;
@@ -678,13 +669,7 @@ typedef struct { uint8_t red, green, blue, alpha; } RvSwizzleChannels;
 #define RV_SWIZZLE_IDENTITY 0x05040302u
 /* packed (red | green << 8 | ...) -> 0 for the identity, 0xffffffff for a value above 5 */
 static uint32_t rv_swz_norm(uint32_t sw) {
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     return pectin_metal_swizzle(sw);
-#else
-    if (sw == RV_SWIZZLE_IDENTITY || !sw) return 0;
-    for (int c = 0; c < 4; ++c) if (((sw >> (8 * c)) & 0xffu) > 5u) return 0xffffffffu;
-    return sw;
-#endif
 }
 extern void objc_msgSend(void);
 /* the descriptor's swizzle, packed (the identity when it has none) */
@@ -705,7 +690,6 @@ static void rv_ycc_describe(id texObj) {
     PectinV3DTexture *t = (PectinV3DTexture *)texObj;
     if (!t) return;
     const NSUInteger pf = t->_pixelFormat;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     /* Only the two candidate x420 views need a surface query to identify their storage. */
     const uint32_t storage = (pf == 505u || pf == 543u) && t->_iosurface ? IOSurfaceGetPixelFormat(t->_iosurface) : 0;
     const PectinMetalYcc format = pectin_metal_ycc_format(pf, storage);
@@ -715,39 +699,14 @@ static void rv_ycc_describe(id texObj) {
     t->_rvYccKr = format.kr;
     t->_rvYccKb = format.kb;
     if (!format.order || format.raw || !t->_iosurface) return;
-#else
-    t->_rvYccOrder = 0; t->_rvYccRaw = 0; t->_rvYccFull = 0;
-    t->_rvYccKr = 0.299f; t->_rvYccKb = 0.114f;
-    if (pf == 240u || pf == 501u) t->_rvYccOrder = 2;
-    else if (pf == 241u || pf == 562u) t->_rvYccOrder = 1;
-    else if ((pf == 505u || pf == 543u) && t->_iosurface && IOSurfaceGetPixelFormat(t->_iosurface) == 0x78343230u) /* x420 */
-        t->_rvYccOrder = 3;
-    else if (pf == 500u || pf == 502u || pf == 503u) t->_rvYccOrder = 3;
-    else return;
-    if (pf == 240u || pf == 241u || pf == 543u) { t->_rvYccRaw = 1; return; }
-    if (!t->_iosurface) return;  /* no surface: BT.601 video range */
-#endif
     const uint32_t fcc = IOSurfaceGetPixelFormat(t->_iosurface);
-#ifdef PECTIN_METAL_TEXTURE_REFERENCE
-    /* full range: 'yuvf' and the 2-plane '420f' / '422f' / '444f' (QuartzCore makes 500 from both
-     * '420v' and '420f': the range is the surface's) */
-    t->_rvYccFull = (fcc == 0x79757666u /* 'yuvf' */ || fcc == 0x34323066u /* '420f' */ ||
-                     fcc == 0x34323266u /* '422f' */ || fcc == 0x34343466u /* '444f' */) ? 1 : 0;
-#endif
     id v = (id)IOSurfaceCopyValue(t->_iosurface, (void *)@"IOSurfaceYCbCrMatrix");
     const char *m = (v && [v isKindOfClass:[NSString class]]) ? [(NSString *)v UTF8String] : NULL;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     const PectinMetalYcc matrix = pectin_metal_ycc_matrix(format, fcc, m);
     t->_rvYccFull = matrix.full;
     t->_rvYccKr = matrix.kr;
     t->_rvYccKb = matrix.kb;
     if (matrix.unknown_matrix) {
-#else
-    if (m && !strcmp(m, "ITU_R_709_2")) { t->_rvYccKr = 0.2126f; t->_rvYccKb = 0.0722f; }
-    else if (m && !strcmp(m, "SMPTE_240M_1995")) { t->_rvYccKr = 0.212f; t->_rvYccKb = 0.087f; }
-    else if (m && !strcmp(m, "ITU_R_2020")) { t->_rvYccKr = 0.2627f; t->_rvYccKb = 0.0593f; }
-    else if (m && strcmp(m, "ITU_R_601_4") != 0) {
-#endif
         /* a matrix this driver does not know: draw with BT.601 (Apple's default) and say so */
         static int sLogs = 0;
         if (sLogs < 8) {
@@ -1089,13 +1048,6 @@ static inline uint64_t rv_event_value(PectinV3DEvent *e) {
 /* =========================================================================
  * Encoders, CommandBuffer, CommandQueue
  * ========================================================================= */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-struct rv_cb_op {
-    int kind;       /* RV_OP_ENCODER (obj: PectinV3DRecEncoder), RV_OP_WAIT, RV_OP_SIGNAL (obj: event) */
-    id obj;         /* retained */
-    uint64_t value;
-};
-#endif
 enum { RV_OP_ENCODER = 1, RV_OP_WAIT = 2, RV_OP_SIGNAL = 3 };
 /* Handlers of a command buffer, in the order they were added. None may be lost: QuartzCore releases
  * the surfaces of a frame in completed handlers, one for each. */
@@ -1151,11 +1103,7 @@ static void rv_handlers_run(struct rv_handlers h, id cb) {
      * reached on, the command buffer records its work (rv_cb_op) and runs it after -commit, in
      * queue order, once the waits are satisfied (rv_q_run) */
     BOOL _rvDefer, _rvDeferCounted;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    BOOL _rvQueued, _rvReady;   /* it has its place in the queue; it is committed */
-#else
     PectinMetalQueueEntry _rvEntry;
-#endif
     void *_rvScheduledGroup, *_rvCompletedGroup;
     int _rvOverlap;   /* 1: committed, its last GPU job still runs (rv_overlap_finish) */
     /* WindowServer's encoders that another thread runs (PectinV3DAheadEncoder). What that thread keeps in this object
@@ -1163,18 +1111,8 @@ static void rv_handlers_run(struct rv_handlers h, id cb) {
     BOOL _aheadUsed, _aheadLeft;   /* it has such encoders; and work that ran at once */
     uint32_t _aheadSurface;        /* the display surface they draw to */
     BOOL _aheadGoesOn;             /* its picture is not shown: WindowServer draws on before it swaps */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    void **_rvHeld;                /* IOSurfaces its recorded work uses, in use until it completes */
-    int _rvHeldCount, _rvHeldCap;
-    struct rv_cb_op *_rvOps;
-    int _rvNops, _rvCapOps, _rvPc;
-#else
     PectinMetalList _rvHeld;
     PectinMetalCommands _rvCommands;
-#endif
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    PectinV3DCommandBuffer *_rvNext;
-#endif
     NSUInteger _rvProtection, _rvErrorOptions;   /* what the application set */
 }
 - (id)blitCommandEncoder;
@@ -1217,12 +1155,10 @@ struct rv_used_set {
     PectinV3DBuffer **b;   /* retained */
     uint32_t n, cap;
 };
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 _Static_assert(sizeof(struct rv_used_set) == 24 && _Alignof(struct rv_used_set) == 8 &&
                offsetof(struct rv_used_set, gpu) == 0 && offsetof(struct rv_used_set, b) == 8 &&
                offsetof(struct rv_used_set, n) == 16 && offsetof(struct rv_used_set, cap) == 20,
                "Metal resource set");
-#endif
 
 @interface PectinV3DComputeCommandEncoder : NSObject {
 @public
@@ -1262,10 +1198,7 @@ _Static_assert(sizeof(struct rv_used_set) == 24 && _Alignof(struct rv_used_set) 
 
 #include "encoder/textures.h"
 #include "encoder/inline_data.h"
-#include "encoder/geometry.h"
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/projection.h"
-#endif
 
 struct rv_mirror_set;
 @interface PectinV3DRenderCommandEncoder : NSObject {
@@ -1326,16 +1259,9 @@ struct rv_mirror_set;
     mach_port_t _conn;
     NSString *_label;
     /* the enqueued command buffers that have not run yet, in the order they run */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    PectinV3DCommandBuffer *_rvHead, *_rvTail;
-#else
     PectinMetalQueue _rvPending;
-#endif
     int _rvDeferring;          /* command buffers of this queue that defer and have not run yet */
     pectin_unfair_lock _rvLock;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    int _rvRunning, _rvKick, _rvPosted;
-#endif
     void *_rvSlots;
     NSUInteger _rvLimit;
 }
@@ -1637,7 +1563,6 @@ static inline uint32_t pectin_tex_ensure_gpu_va(PectinV3DTexture *tex) {
     return 0u;
 }
 
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 _Static_assert(RV_MAX_LEVELS == 15 && MFCS_MAX_LEVELS == RV_MAX_LEVELS, "Metal mip arrays");
 _Static_assert(sizeof(struct mfcs_sampler) == 20 && _Alignof(struct mfcs_sampler) == 4 &&
                offsetof(struct mfcs_sampler, valid) == 0 && offsetof(struct mfcs_sampler, min_linear) == 1 &&
@@ -1659,19 +1584,15 @@ _Static_assert(sizeof(struct mfcs_texture) == 184 && _Alignof(struct mfcs_textur
                offsetof(struct mfcs_texture, gpu_clean) == 176 && offsetof(struct mfcs_texture, no_post_sync) == 177 &&
                offsetof(struct mfcs_texture, owned_bo) == 178 && offsetof(struct mfcs_texture, surface_id) == 180,
                "Metal compiler texture");
-#endif
-#if !defined(PECTIN_METAL_RENDER_REFERENCE) || !defined(PECTIN_METAL_TEXTURE_REFERENCE)
 static PectinMipStorage rv_mip_storage(PectinV3DTexture *t) {
     return (PectinMipStorage){ t->_contents, t->_pitch, t->_width, t->_height, t->_rvLevels,
                                &t->_rvLvlOff, &t->_rvLvlPitch };
 }
-#endif
 
 /* Raster storage of mip level 'level' of a texture (level 0: _contents/_pitch). NO for a
  * level the texture does not have. */
 static BOOL pectin_tex_level(PectinV3DTexture *t, NSUInteger level, uint8_t **p, NSUInteger *pitch,
                             NSUInteger *w, NSUInteger *h) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     PectinMipLevel image;
     if (!t || !pectin_metal_level(rv_mip_storage(t), level, &image)) return NO;
     *p = (uint8_t *)t->_contents + image.offset;
@@ -1679,16 +1600,6 @@ static BOOL pectin_tex_level(PectinV3DTexture *t, NSUInteger level, uint8_t **p,
     *w = image.width;
     *h = image.height;
     return YES;
-#else
-    if (!t || !t->_contents) return NO;
-    if (level == 0) { *p = (uint8_t *)t->_contents; *pitch = t->_pitch; *w = t->_width; *h = t->_height; return YES; }
-    if (level >= t->_rvLevels || level >= RV_MAX_LEVELS) return NO;
-    *p = (uint8_t *)t->_contents + t->_rvLvlOff[level];
-    *pitch = t->_rvLvlPitch[level];
-    *w = t->_width >> level ? t->_width >> level : 1;
-    *h = t->_height >> level ? t->_height >> level : 1;
-    return YES;
-#endif
 }
 /* Keep texture type values in sync with MFCS_TEX_*. */
 enum { RV_TEX_2D = 0, RV_TEX_1D = 1, RV_TEX_1D_ARRAY = 2, RV_TEX_2D_ARRAY = 3, RV_TEX_3D = 4, RV_TEX_CUBE = 5,
@@ -1706,16 +1617,6 @@ static BOOL rv_tex_s8_uif(PectinV3DTexture *t) {
     PectinV3DTexture *root = rv_tex_root(t);
     return root && root->_pixelFormat == 253 && !root->_parentBuf && !root->_iosurface;
 }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-/* What a shader reads of a depth and stencil texture: the depth, or the stencil through a view as X32_Stencil8 (261) */
-static void rv_bind_zs_plane(struct mfcs_texture *mt, PectinV3DTexture *t) {
-    const BOOL combined = rv_tex_root(t)->_pixelFormat == 260;
-    if (mt->pixel_format == 260 && combined) mfcs_bind_depth_plane(mt);
-    else if (mt->pixel_format == 261 && combined) mfcs_bind_stencil_plane(mt, 1);
-    else if (rv_tex_s8_uif(t)) mfcs_bind_stencil_plane(mt, 0);
-    else if (mt->pixel_format == 253) mt->pixel_format = 13;   /* stencil in rows */
-}
-#endif
 /* Copy samples of such a texture to (load) or from linear rows. 'y' counts through the level's
  * images, as in rv_tex_mem. */
 static void rv_tex_s8_move(PectinV3DTexture *t, NSUInteger level, NSUInteger x, NSUInteger y, NSUInteger w, NSUInteger h,
@@ -1727,12 +1628,6 @@ static void rv_tex_s8_move(PectinV3DTexture *t, NSUInteger level, NSUInteger x, 
     mfrp_s8_move(p + y / lh * lh * lp, (uint32_t)lw, (uint32_t)lh, (uint32_t)x, (uint32_t)(y % lh), (uint32_t)w, (uint32_t)h,
                  rows, (uint32_t)pitch, load);
 }
-#ifdef PECTIN_METAL_TEXTURE_REFERENCE
-/* whether PVRTC, ETC, EAC and ASTC textures can be of this kind */
-static BOOL rv_blocks_kind(NSUInteger pf, int kind) {
-    return kind == RV_TEX_2D || kind == RV_TEX_CUBE || (!pectin_pvrtc(pf) && (kind == RV_TEX_2D_ARRAY || kind == RV_TEX_CUBE_ARRAY));
-}
-#endif
 /* RV_TEX_* of a MTLTextureType; -1: multisample array, texture buffer or unknown */
 static int rv_mtl_kind(NSUInteger tt) {
     switch (tt) {
@@ -1756,20 +1651,9 @@ static NSUInteger rv_tex_imgs(PectinV3DTexture *t, NSUInteger level) {
     }
     return t->_rvImgs ? t->_rvImgs : 1;
 }
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
 static PectinMetalTexture rv_blit_texture(PectinV3DTexture *t, NSUInteger levels) {
     return (PectinMetalTexture){ t->_width, t->_height, rv_tex_imgs(t, 0), levels, t->_rvKind == RV_TEX_3D };
 }
-#else
-/* image k of a copy region: the 3D texture's depth plane o.z + k, else the array slice / face */
-static NSUInteger rv_img_of(PectinV3DTexture *t, NSUInteger slice, MTLOrigin o, NSUInteger k) {
-    return t->_rvKind == RV_TEX_3D ? o.z + k : slice;
-}
-/* a copy region in the first image only (the 2D fast paths address image 0) */
-static BOOL rv_img0(PectinV3DTexture *t, NSUInteger slice, MTLOrigin o, MTLSize sz) {
-    return slice == 0 && o.z == 0 && sz.depth <= 1 && (void *)t != NULL;
-}
-#endif
 static NSUInteger rv_lvl_h(PectinV3DTexture *t, NSUInteger level) {
     return t->_height >> level ? t->_height >> level : 1;
 }
@@ -2146,7 +2030,6 @@ typedef struct RvTex {
     int alphaOnly;         /* use only .a, broadcast */
 } RvTex;
 
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 _Static_assert(sizeof(RvVert) == 40 && _Alignof(RvVert) == 4 &&
                offsetof(RvVert, x) == 0 && offsetof(RvVert, y) == 4 &&
                offsetof(RvVert, u0) == 8 && offsetof(RvVert, v0) == 12 &&
@@ -2160,7 +2043,6 @@ _Static_assert(sizeof(RvTex) == 88 && _Alignof(RvTex) == 8 &&
                offsetof(RvTex, normalized) == 64 && offsetof(RvTex, linear) == 68 &&
                offsetof(RvTex, level) == 72 && offsetof(RvTex, nextLevel) == 76 &&
                offsetof(RvTex, alphaOnly) == 80, "WindowServer texture");
-#endif
 
 typedef struct {
     uint8_t *dst;
@@ -2234,54 +2116,6 @@ static inline float rv_half_to_float(uint16_t h) {
     return r.f;
 }
 
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-/* Fetch one vertex attribute as float4 (missing components default to 0,0,0,1). */
-static int rv_fetch_attr(const uint8_t *p, const uint8_t *end, NSUInteger fmt, float out[4]) {
-    out[0] = 0.0f; out[1] = 0.0f; out[2] = 0.0f; out[3] = 1.0f;
-    if (!p) return 0;
-    switch (fmt) {
-        case 28: case 29: case 30: case 31: { /* Float, Float2, Float3, Float4 */
-            int n = (int)(fmt - 27);
-            if (p + 4 * n > end) return 0;
-            for (int i = 0; i < n; ++i) { float f; memcpy(&f, p + 4 * i, 4); out[i] = f; }
-            return 1;
-        }
-        case 25: case 26: case 27: case 53: { /* Half2, Half3, Half4, Half */
-            int n = (fmt == 53) ? 1 : (int)(fmt - 23);
-            if (p + 2 * n > end) return 0;
-            for (int i = 0; i < n; ++i) { uint16_t h; memcpy(&h, p + 2 * i, 2); out[i] = rv_half_to_float(h); }
-            return 1;
-        }
-        case 9: case 42: { /* UChar4Normalized, UChar4Normalized_BGRA */
-            if (p + 4 > end) return 0;
-            for (int i = 0; i < 4; ++i) out[i] = (float)p[i] * (1.0f / 255.0f);
-            if (fmt == 42) { float t = out[0]; out[0] = out[2]; out[2] = t; }
-            return 1;
-        }
-        case 3: { /* UChar4 */
-            if (p + 4 > end) return 0;
-            for (int i = 0; i < 4; ++i) out[i] = (float)p[i];
-            return 1;
-        }
-        case 16: case 22: { /* Short2, Short2Normalized */
-            if (p + 4 > end) return 0;
-            int16_t s[2]; memcpy(s, p, 4);
-            out[0] = (fmt == 22) ? (float)s[0] / 32767.0f : (float)s[0];
-            out[1] = (fmt == 22) ? (float)s[1] / 32767.0f : (float)s[1];
-            return 1;
-        }
-        case 13: case 19: { /* UShort2, UShort2Normalized */
-            if (p + 4 > end) return 0;
-            uint16_t s[2]; memcpy(s, p, 4);
-            out[0] = (fmt == 19) ? (float)s[0] / 65535.0f : (float)s[0];
-            out[1] = (fmt == 19) ? (float)s[1] / 65535.0f : (float)s[1];
-            return 1;
-        }
-        default:
-            return 0;
-    }
-}
-#endif
 
 /* Read one texel as BGRA8 (premultiplied as stored), clamp-to-edge. */
 static inline uint32_t rv_texel(const RvTex *t, int x, int y) {
@@ -3679,12 +3513,6 @@ static int rv_contains(const char *s, const char *sub) {
     }
     return 0;
 }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static int rv_ends_with(const char *s, const char *suf) {
-    size_t a = strlen(s), b = strlen(suf);
-    return a >= b && strcmp(s + a - b, suf) == 0;
-}
-#endif
 
 static const char *rv_vs_name(int vs) {
     switch (vs) {
@@ -3703,46 +3531,6 @@ static const char *rv_fs_name(int fs) {
     }
 }
 
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-/* QuartzCore fragment names are a sequence of capitalised tokens before the first '_' (the inputs):
- *   T<op>   texture stage (must be first), A<n> / S<n> modifiers, X<flags> terminal output stage
- *   ("Xhfc", "Xhfcn", "Xhfcx", "Xghfc" = generic uber shader).
- *   B<mode> selects one framebuffer operation.
- * Returns 0 for an unknown stage, 1 for specialized and 2 for generic. */
-static int rv_qc_frag_grammar(const char *fn, int *hasT, int *blend) {
-    *hasT = 0;
-    *blend = RV_BF_NONE;
-    if (!fn || fn[0] < 'A' || fn[0] > 'Z') return 0;
-    const char *q = fn;
-    int first = 1, sawX = 0, generic = 0;
-    while (*q && *q != '_') {
-        if (*q < 'A' || *q > 'Z') return 0;
-        const char *t = q + 1;
-        while (*t && *t != '_' && !(*t >= 'A' && *t <= 'Z')) ++t;
-        size_t len = (size_t)(t - q);
-        if (sawX) return 0; /* nothing may follow the output stage */
-        if (q[0] == 'T' && first && len == 4) {
-            *hasT = 1;
-        } else if ((q[0] == 'A' || q[0] == 'S') && len == 2 && q[1] >= '0' && q[1] <= '9') {
-            /* modifiers */
-        } else if (q[0] == 'L' && len == 3 && q[1] >= 'a' && q[1] <= 'z' && q[2] >= 'a' && q[2] <= 'z') {
-            /* vertex-layout modifier (e.g. "Lln" in "TcmaLlnXhfc") */
-        } else if (q[0] == 'B' && len == 4 && !*blend) {
-            *blend = fragment_blend_token(q);
-            if (!*blend || (first && *blend == RV_BF_SDFU)) return 0;
-        } else if (q[0] == 'X' && len >= 2) {
-            sawX = 1;
-            if (q[1] == 'g') generic = 1;
-        } else {
-            return 0;
-        }
-        first = 0;
-        q = t;
-    }
-    if (!sawX) return 0;
-    return generic ? 2 : 1;
-}
-#endif
 
 /* Classify a pipeline from its (specialised) shader names. QuartzCore fragment names encode the
  * uber-shader configuration: "T<op>" texture stage (img = image, cim = colour*image, mua = image *
@@ -3759,7 +3547,6 @@ static void pectin_rv_classify(PectinV3DRenderPipelineState *pso) {
         sNoBvcm = getenv("PECTIN_NO_BVCM") ? 1 : 0;
         sVcmAsImg = getenv("PECTIN_VCM_AS_IMG") ? 1 : 0;
     }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinMetalClassification c = pectin_metal_classify(vn, fn, pso->_rvVdValid, !sNoGlass, !sNoBvcm, sVcmAsImg);
     pso->_rvVs = c.vertex;
     pso->_rvFs = c.fragment;
@@ -3776,165 +3563,6 @@ static void pectin_rv_classify(PectinV3DRenderPipelineState *pso) {
     pso->_rvIgnoreColor = c.ignore_color;
     pso->_rvBlurTaps = c.blur_taps;
     pso->_rvBlurKind = c.blur;
-#else
-    int vs = RV_VS_UNKNOWN, fs = RV_FS_SKIP;
-    int qc = 0, qcHasT = 0, qcBlend = RV_BF_NONE;
-    int fragment = rv_qc_frag_grammar(fn, &qcHasT, &qcBlend);
-    if (pectin_has_prefix(vn, "Vfx") || pectin_has_prefix(vn, "fixed_vert_")) {
-        vs = pso->_rvVdValid ? RV_VS_QC_SPC : RV_VS_QC_GEN;
-        qc = 1;
-        pso->_rvTexMatrix = (vn[0] == 'V' && vn[3] == 'U') ? 1 : 0;
-    } else if (strcmp(vn, "SimpleColorVertex") == 0) {
-        vs = pso->_rvVdValid ? RV_VS_SL_COLOR : RV_VS_UNKNOWN;
-    } else if ((pectin_has_prefix(vn, "Simple") || pectin_has_prefix(vn, "Uber") || pectin_has_prefix(vn, "Blur") ||
-                pectin_has_prefix(vn, "StyledDebug")) && rv_ends_with(vn, "Vertex")) {
-        vs = pso->_rvVdValid ? RV_VS_SL_TEX : RV_VS_UNKNOWN;
-    } else if (strcmp(vn, "variable_blur_vert_lph") == 0 && strcmp(fn, "variable_blur_frag_lph") == 0 && pso->_rvVdValid) {
-        /* material blur: tc0 = source (mip texture, slot 3), tc1 = blur-radius mask (slot 4);
-         * variable_blur_vert_lph transforms BOTH tc0 and tc1 by float4 texmat[2] at buffer(3). */
-        vs = RV_VS_QC_SPC;
-        qc = 1;
-        pso->_rvTexMatrix = 1;
-    } else if ((strcmp(vn, "downsample_blur_vert_lph") == 0 || strcmp(vn, "downsample_blur_vert_lpf") == 0) && pso->_rvVdValid &&
-               (strcmp(fn, "downsample_4_frag_lph") == 0 || strcmp(fn, "downsample_6_frag_lph") == 0 ||
-                strcmp(fn, "downsample_8_frag_lph") == 0 || strcmp(fn, "single_pass_blur_3_lph") == 0 ||
-                strcmp(fn, "downsample_blur_2_frag_lph") == 0 || strcmp(fn, "downsample_blur_4_frag_lph") == 0)) {
-        /* multi-tap blur / downsample fragment pass: MVP @2, texmat0 @3, DownsampleBlurUniforms/NarrowBlurUniforms @1 */
-        vs = RV_VS_QC_SPC;
-        qc = 1;
-        pso->_rvTexMatrix = 1;
-        /* tap layouts of the real shaders (QuartzCore AIR): see RV_BLUR_* */
-        pso->_rvBlurTaps = 1;
-        if (strcmp(fn, "single_pass_blur_3_lph") == 0) pso->_rvBlurKind = RV_BLUR_NARROW3;
-        else if (strcmp(fn, "downsample_6_frag_lph") == 0) pso->_rvBlurKind = RV_BLUR_DS6;
-        else if (strcmp(fn, "downsample_8_frag_lph") == 0) pso->_rvBlurKind = RV_BLUR_DS8;
-        else if (strcmp(fn, "downsample_blur_2_frag_lph") == 0) pso->_rvBlurKind = RV_BLUR_DSB2;
-        else if (strcmp(fn, "downsample_blur_4_frag_lph") == 0) pso->_rvBlurKind = RV_BLUR_DSB4;
-        else pso->_rvBlurKind = RV_BLUR_DS4;
-    } else if ((strcmp(vn, "sdf_filter_vert_lph") == 0 || strcmp(vn, "variable_blur_vert_lph") == 0) &&
-               pectin_has_prefix(fn, "glass_background") && pso->_rvVdValid && !sNoGlass) {
-        /* Liquid Glass platter (Dock, tooltips, menu bar, popovers):
-         * - sdf_filter_vert_lph + glass_background_sdf_*: analytic rounded-rect SDF (tc0 = shape coords, tm=0).
-         * - variable_blur_vert_lph + glass_background_*: texture-backed SDF in t1 + backdrop in t0 (tm=1). */
-        int isSdfVert = (strcmp(vn, "sdf_filter_vert_lph") == 0);
-        vs = RV_VS_QC_SPC;
-        qc = 1;
-        pso->_rvTexMatrix = isSdfVert ? 0 : 1;
-        pso->_rvGlassTint = isSdfVert ? 2 : 3;
-    } else if (rv_contains(vn, "_vert") || pectin_has_prefix(vn, "read_surf")) {
-        /* No built-in renderer. WindowServer runs the installed functions via AIR. */
-        vs = RV_VS_SKIP;
-        qc = 1;
-    } else if (pso->_rvVdValid) {
-        vs = RV_VS_VD_GENERIC;
-    }
-    if (vs == RV_VS_UNKNOWN || vs == RV_VS_SKIP) {
-        fs = RV_FS_SKIP;
-    } else if (qc) {
-        if (pso->_rvBlurTaps != 0) {
-            fs = RV_FS_BLUR;
-        } else if (strcmp(fn, "variable_blur_frag_lph") == 0) {
-            fs = RV_FS_VBLUR;
-        } else if (pectin_has_prefix(fn, "glass_") && rv_contains(fn, "background") && !sNoGlass) {
-            /* Analytic SDF glass -> RV_FS_GLASS; texture-backed SDF glass -> RV_FS_GLASS_TEX. */
-            fs = (pso->_rvGlassTint == 3) ? RV_FS_GLASS_TEX : (pso->_rvGlassTint == 2) ? RV_FS_GLASS : RV_FS_COLOR;
-            if (!pso->_rvGlassTint) pso->_rvGlassTint = 1;
-        } else if (pectin_has_prefix(fn, "glass_") || fn[0] == 'K') {
-            fs = RV_FS_SKIP;
-        } else if (!pectin_has_prefix(fn, "fixed_frag_") && !fragment) {
-            fs = RV_FS_SKIP;
-        } else if (fn[0] == 'T' && fn[1] && fn[2] && fn[3]) {
-            char op[4] = { fn[1], fn[2], fn[3], 0 };
-            int nIn = 0, bad = 0, ins[2] = { RV_IN_NONE, RV_IN_NONE };
-            for (const char *q = fn; *q; ++q) {
-                if (q[0] == '_' && q[1] == 'I') {
-                    const char *r = q + 2;
-                    size_t k = 0;
-                    while (r[k] && r[k] != '_') ++k;
-                    int code = RV_IN_NONE;
-                    /* "<in>" or "<in><modifiers>" (e.g. "srcM1", "srcCcl" = clamp to the source rect):
-                     * modifiers start upper-case; most only refine sampling and are ignored. "N3O..." is the
-                     * image's colour program: _rvDraw takes it from the function constants (videocolor) */
-                    int modOk = (k >= 3) && (k == 3 || (r[3] >= 'A' && r[3] <= 'Z'));
-                    if (modOk) code = rv_input_for_name(r);
-                    if (code == RV_IN_NONE) bad = 1;
-                    if (nIn < 2) ins[nIn] = code;
-                    ++nIn;
-                }
-            }
-            int qop = 0;
-            if (!strcmp(op, "img")) { qop = RV_OP_IMG; pso->_rvIgnoreColor = 1; }
-            else if (!strcmp(op, "cim")) qop = RV_OP_IMG;
-            /* "vcm" = vibrant colour matrix of the source: approximated by the source itself */
-            else if (!strcmp(op, "vcm")) qop = sVcmAsImg ? RV_OP_IMG : RV_OP_VCM;
-            else if (!strcmp(op, "mua")) qop = RV_OP_MUA;
-            else if (!strcmp(op, "m1a")) qop = RV_OP_M1A;
-            else if (!strcmp(op, "lrp")) qop = RV_OP_LRP;
-            else if (!strcmp(op, "add")) qop = RV_OP_ADD;
-            else if (!strcmp(op, "mpc")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_MIX; }  /* per-component mix */
-            else if (!strcmp(op, "crv")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_LUMC; } /* luminance curve */
-            else if (!strcmp(op, "c4p")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_CM4; pso->_rvIgnoreColor = 1; }
-            else if (!strcmp(op, "c3s")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_CM3; }  /* 3x3 colour matrix + bias */
-            else if (!strcmp(op, "c33")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_CM3NB; pso->_rvIgnoreColor = 1; } /* 3x3 colour matrix, no bias */
-            else if (!strcmp(op, "sdr")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_GAIN; } /* rgb gain (IR 103) */
-            else if (!strcmp(op, "pnc")) qop = RV_OP_PNC;
-            else if (!strcmp(op, "bds")) qop = RV_OP_BDS;
-            else if (!strcmp(op, "bvc")) qop = RV_OP_BVC;
-            else if (!strcmp(op, "dkf")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_DKF; } /* glass rim highlight */
-            else if (!strcmp(op, "dff")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_DFF; } /* sdf_fill solid fill */
-            else if (!strcmp(op, "rim")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_RIM; } /* sdf_rim band */
-            else if (!strcmp(op, "cma")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_CMA; } /* premultiplied colour */
-            else if (!strcmp(op, "spl")) { qop = RV_OP_IMG; pso->_rvTexFn = RV_TF_SPL; } /* colour * in0.a */
-            if (pso->_rvTexFn == RV_TF_CMA && nIn == 0 && !bad) { nIn = 1; ins[0] = RV_IN_WHT; }
-            if (nIn == 0 || bad || !qop || nIn > 2 || (qop != RV_OP_IMG && qop != RV_OP_VCM && nIn != 2)) {
-                fs = RV_FS_SKIP; /* procedural/effect stage we do not reproduce */
-            } else {
-                pso->_rvQcOp = qop; pso->_rvQcIn0 = ins[0]; pso->_rvQcIn1 = ins[1];
-                pso->_rvPlusD = qcBlend == RV_BF_PLUSD;
-                pso->_rvBlendFn = pso->_rvPlusD ? RV_BF_NONE : qcBlend;
-                /* "...Xhfcu": unclamped float output (SDF textures) */
-                pso->_rvFloatOut = rv_contains(fn, "Xhfcu") ? 1 : 0;
-                if (qcBlend) fs = RV_FS_QC;
-                else if (qop == RV_OP_VCM) fs = RV_FS_QC;
-                else if (pso->_rvTexFn) fs = RV_FS_QC;
-                else if (qop == RV_OP_IMG && nIn == 1 && ins[0] == RV_IN_SRC) fs = RV_FS_TEX;
-                else if (qop == RV_OP_IMG && nIn == 1 && ins[0] == RV_IN_ALP) fs = RV_FS_TEX_ALPHA;
-                else fs = RV_FS_QC;
-            }
-        } else if (pectin_has_prefix(fn, "fixed_frag_") || fragment == 2) {
-            fs = RV_FS_GENERIC;
-        } else if (!qcHasT && !(qcBlend == RV_BF_VCM && sNoBvcm)) {
-            pso->_rvPlusD = qcBlend == RV_BF_PLUSD;
-            pso->_rvBlendFn = pso->_rvPlusD ? RV_BF_NONE : qcBlend;
-            fs = RV_FS_COLOR;
-            if (qcBlend && qcBlend != RV_BF_VCM) {
-                fs = RV_FS_QC;
-                pso->_rvQcOp = RV_OP_IMG;
-                pso->_rvQcIn0 = RV_IN_WHT;
-            }
-        } else {
-            fs = RV_FS_SKIP;
-        }
-    } else {
-        if (strcmp(fn, "SimpleColorFragment") == 0) fs = RV_FS_COLOR;
-        else if (strcmp(fn, "AlphaTextureFragment") == 0) fs = RV_FS_SHADOW_ALPHA;
-        else if (rv_contains(fn, "Shadow") || rv_contains(fn, "Blur") || rv_contains(fn, "Ripple") ||
-                 pectin_has_prefix(fn, "InPlace") || rv_contains(fn, "YCbCr") || rv_contains(fn, "Debug") ||
-                 rv_contains(fn, "Lanczos") || rv_contains(fn, "Lighting")) fs = RV_FS_SKIP;
-        else if (rv_contains(fn, "Texture") || rv_contains(fn, "Composite") || rv_contains(fn, "Grayscale")) fs = RV_FS_TEX;
-        else fs = (vs == RV_VS_SL_COLOR) ? RV_FS_COLOR : RV_FS_SKIP;
-    }
-    pso->_rvVs = vs;
-    pso->_rvFs = fs;
-    /* QuartzCore specialised fragment names: the output-stage token "X<flags>" carries 'u' when the
-     * pipeline was built with unbounded_range (function constant 39; every RGBA16Float WindowServer target) */
-    pso->_rvUnbounded = 0;
-    for (const char *q = fn; *q && *q != '_'; ++q) {
-        if (q[0] != 'X' || !(q[1] >= 'a' && q[1] <= 'z')) continue;
-        for (const char *t = q + 1; *t >= 'a' && *t <= 'z'; ++t) if (*t == 'u') pso->_rvUnbounded = 1;
-        break;
-    }
-#endif
 }
 
 static void pectin_rv_read_pipeline(PectinV3DRenderPipelineState *pso, id desc) {
@@ -3967,14 +3595,9 @@ static void pectin_rv_read_pipeline(PectinV3DRenderPipelineState *pso, id desc) 
                 if (!a || ![a respondsToSelector:@selector(format)]) continue;
                 NSUInteger f = [a format];
                 NSUInteger b = [a bufferIndex];
-#ifndef PECTIN_METAL_RENDER_REFERENCE
                 const uint8_t format = pectin_metal_vertex_format(f, true, b);
                 if (!format) continue;
                 pso->_rvAttrFmt[i] = format;
-#else
-                if (!f || f > 255u || b >= 16u) continue;
-                pso->_rvAttrFmt[i] = (uint8_t)f;
-#endif
                 pso->_rvAttrBuf[i] = (uint8_t)b;
                 pso->_rvAttrOff[i] = (uint16_t)([a offset] & 0xffffu);
                 any = 1;
@@ -4072,7 +3695,6 @@ static int pectin_rv_async_pso(id dev, id desc, id handler, int kind) {
     return 1;
 }
 
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 static PectinTextureFilter rv_texture_filter(PectinV3DSamplerState *samp) {
     if (!samp) return (PectinTextureFilter){ .linear = 1 };
     return (PectinTextureFilter){ samp->_rvNormalized, samp->_rvLinear, samp->_rvMinLinear, samp->_rvMagLinear,
@@ -4086,76 +3708,6 @@ static PectinTextureSource rv_texture_source(PectinV3DTexture *tex, PectinV3DSam
         .alpha_pitch = tex->_alphaPitch, .alpha_len = tex->_alphaLen, .filter = rv_texture_filter(samp),
     };
 }
-#else
-static int rv_tex_from(RvTex *t, PectinV3DTexture *tex, PectinV3DSamplerState *samp) {
-    memset(t, 0, sizeof(*t));
-    if (!tex || !tex->_contents || !tex->_width || !tex->_height || !tex->_pitch || !tex->_bytesLen) return 0;
-    NSUInteger bpp = pectin_bpp(tex->_pixelFormat);
-    if (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8) return 0;
-    t->base = (const uint8_t *)tex->_contents;
-    t->pitch = tex->_pitch;
-    t->len = tex->_bytesLen;
-    t->w = (int)tex->_width;
-    t->h = (int)tex->_height;
-    t->pf = tex->_pixelFormat;
-    t->alpha = (const uint8_t *)tex->_alphaContents;
-    t->alphaPitch = tex->_alphaPitch;
-    t->alphaLen = tex->_alphaLen;
-    t->normalized = (samp && samp->_rvValid) ? samp->_rvNormalized : -1; /* -1: decide from texcoord range */
-    t->linear = samp ? samp->_rvLinear : 1;
-    return 1;
-}
-
-/* log2 of the texels per pixel along the denser axis of the screen, from the largest triangle: QuartzCore's and
- * SkyLight's images have one scale. */
-static float rv_draw_lod(const RvTex *t, const RvVert *verts, const uint8_t *vok, NSUInteger cnt, NSUInteger pt, int second) {
-    const float tw = t->normalized ? (float)t->w : 1.0f, th = t->normalized ? (float)t->h : 1.0f;
-    float most = 0.0f, rho2 = 1.0f;
-    for (NSUInteger k = 0; k + 2 < cnt; k += pt == 3u ? 3 : 1) {
-        if (!vok[k] || !vok[k + 1] || !vok[k + 2]) continue;
-        const RvVert *a = &verts[k], *b = a + 1, *c = a + 2;
-        const float x1 = b->x - a->x, y1 = b->y - a->y, x2 = c->x - a->x, y2 = c->y - a->y;
-        const float area = x1 * y2 - x2 * y1, size = area < 0.0f ? -area : area;
-        if (!(size > most)) continue;
-        const float u1 = tw * (second ? b->u1 - a->u1 : b->u0 - a->u0), v1 = th * (second ? b->v1 - a->v1 : b->v0 - a->v0);
-        const float u2 = tw * (second ? c->u1 - a->u1 : c->u0 - a->u0), v2 = th * (second ? c->v1 - a->v1 : c->v0 - a->v0);
-        const float ux = (u1 * y2 - u2 * y1) / area, vx = (v1 * y2 - v2 * y1) / area;
-        const float uy = (u2 * x1 - u1 * x2) / area, vy = (v2 * x1 - v1 * x2) / area;
-        const float dx = ux * ux + vx * vx, dy = uy * uy + vy * vy;
-        most = size;
-        rho2 = dx > dy ? dx : dy;
-    }
-    return rho2 > 0.0f && rv_isfinite(rho2) ? 0.5f * __builtin_log2f(rho2) : 0.0f;
-}
-
-/* The sampler's filter for the scale of this draw: minification or magnification, and the mip levels. */
-static void rv_tex_filter(RvTex *t, PectinV3DTexture *tex, PectinV3DSamplerState *samp, const RvVert *verts,
-                          const uint8_t *vok, NSUInteger cnt, NSUInteger pt, int second) {
-    if (!samp || !samp->_rvValid) return;
-    const BOOL mips = samp->_rvMip && tex->_rvLevels > 1 && t->normalized && !tex->_alphaContents;
-    if (!mips && samp->_rvMinLinear == samp->_rvMagLinear) return;
-    float lod = rv_draw_lod(t, verts, vok, cnt, pt, second);
-    if (lod < samp->_rvLodMin) lod = samp->_rvLodMin;
-    if (lod > samp->_rvLodMax) lod = samp->_rvLodMax;
-    t->linear = lod > 0.0f ? samp->_rvMinLinear : samp->_rvMagLinear;
-    if (!mips || !(lod > 0.0f)) return;
-    const float last = (float)(tex->_rvLevels - 1);
-    if (lod > last) lod = last;
-    int level = samp->_rvMip == 1 ? (int)(lod + 0.5f) : (int)lod;
-    float next = samp->_rvMip == 1 ? 0.0f : lod - (float)level;
-    if (next < 1.0f / 256.0f || !t->linear) next = 0.0f;
-    uint8_t *p = NULL;
-    NSUInteger pitch = 0, w = 0, h = 0;
-    if (!pectin_tex_level(tex, (NSUInteger)level, &p, &pitch, &w, &h)) return;
-    t->base = p;
-    t->pitch = pitch;
-    t->len = pitch * h;
-    t->w = (int)w;
-    t->h = (int)h;
-    t->level = level;
-    t->nextLevel = next;
-}
-#endif
 
 /* =========================================================================
  * Objective-C Implementations
@@ -4412,21 +3964,9 @@ static BOOL rv_gpu_clear(PectinV3DTexture *dstTex, float r, float g, float b, fl
 static BOOL rv_gpu_take_clear(PectinV3DTexture *t);
 static BOOL rv_gpu_blit_tex(PectinV3DTexture *src, NSUInteger sx, NSUInteger sy, NSUInteger w, NSUInteger h,
                             PectinV3DTexture *dst, NSUInteger dx, NSUInteger dy);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 static int rv_gpu_kernel(PectinKernel kernel, PectinV3DTexture *src, PectinV3DTexture *dst,
                          const uint8_t *u, NSUInteger ul, const uint8_t *u9, NSUInteger ul9,
                          MTLSize grid, MTLSize group);
-#else
-static int rv_gpu_cs_copy_base_mip(PectinV3DTexture *src, PectinV3DTexture *dst, const uint8_t *u, NSUInteger ul);
-static int rv_gpu_cs_capture_ex(PectinV3DTexture *src, PectinV3DTexture *dst, const uint8_t *u, NSUInteger ul, int blendOver);
-static int rv_gpu_cs_capture_ds(PectinV3DTexture *src, PectinV3DTexture *dst,
-                                const uint8_t *u, NSUInteger ul, const uint8_t *u9, NSUInteger ul9);
-static int rv_gpu_hdr_backdrop_quarter(PectinV3DTexture *src, PectinV3DTexture *dst,
-                                      const uint8_t *u, NSUInteger ul, const uint8_t *u9, NSUInteger ul9,
-                                      MTLSize grid, MTLSize group);
-static int rv_gpu_cs_run_blur(const char *fn, PectinV3DTexture *src, PectinV3DTexture *dst,
-                              const uint8_t *u, NSUInteger ul);
-#endif
 
 /* GPU memory of a buffer. A buffer normally is a BO. One without (newBufferWithBytesNoCopy:
  * wraps memory the application owns, e.g. a constant table in a framework's binary; or a
@@ -4438,11 +3978,6 @@ static inline void rv_mir_lock(void) { os_unfair_lock_lock(&gMirLock); }
 static inline void rv_mir_unlock(void) { os_unfair_lock_unlock(&gMirLock); }
 // Shared GPU reads need one stable allocation identity. Imported
 // surfaces can have multiple handles and a mirror upload is a CPU write.
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static BOOL rv_owned_buffer(PectinV3DBuffer *b) {
-    return b && b->_boHandle && b->_gpuVa && !b->_isNoCopy && !b->_iosurface && !b->_rvHeap;
-}
-#else
 static id rv_rec_retain(id object);
 static PectinMetalBacking rv_buffer_backing(PectinV3DBuffer *b) {
     return (PectinMetalBacking){ b->_boHandle, b->_gpuVa, b->_isNoCopy != NO, b->_iosurface != NULL, b->_rvHeap != nil };
@@ -4450,14 +3985,6 @@ static PectinMetalBacking rv_buffer_backing(PectinV3DBuffer *b) {
 static BOOL rv_owned_buffer(PectinV3DBuffer *b) {
     return b && pectin_metal_owned_buffer(rv_buffer_backing(b));
 }
-#endif
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static BOOL rv_owned_texture(PectinV3DTexture *t) {
-    PectinV3DTexture *root = rv_tex_root(t);
-    return root && root->_ownedBoMap && root->_boHandle && root->_boHandle == t->_boHandle &&
-           !root->_iosurface && !root->_parentBuf;
-}
-#endif
 static BOOL rv_buf_gpu(PectinV3DBuffer *b, uint32_t *handle, uint32_t *va) {
     *handle = 0; *va = 0;
     if (!b) return NO;
@@ -4498,21 +4025,6 @@ static void rv_buf_upload(PectinV3DBuffer *b) {
     rv_mir_unlock();
     uint64_t sh = b->_mirHandle; IOConnectCallScalarMethod(gDev.conn, 7, &sh, 1, NULL, NULL);
 }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static void rv_buf_writeback(PectinV3DBuffer *b) {
-    if (!b || !b->_mirHandle || (b->_boHandle && b->_gpuVa)) return;
-    /* only what differs: the application's memory may be read-only (a constant table) */
-    rv_mir_lock();
-    const uint8_t *g = (const uint8_t *)b->_mirMap;
-    uint8_t *c = (uint8_t *)b->_contents;
-    const NSUInteger n = b->_length, chunk = 4096;
-    for (NSUInteger o = 0; o < n; o += chunk) {
-        const NSUInteger l = n - o < chunk ? n - o : chunk;
-        if (memcmp(c + o, g + o, l)) memcpy(c + o, g + o, l);
-    }
-    rv_mir_unlock();
-}
-#else
 static bool rv_begin_writeback(id resource, bool attachment, PectinMetalWriteback *view) {
     PectinV3DBuffer *b;
     if (attachment) {
@@ -4526,23 +4038,8 @@ static bool rv_begin_writeback(id resource, bool attachment, PectinMetalWritebac
     *view = (PectinMetalWriteback){b->_contents, b->_mirMap, b->_length};
     return true;
 }
-#endif
 /* a set of mirrored buffers a GPU job uses */
 struct rv_mirror_set { PectinV3DBuffer **b; NSUInteger n, cap, uploaded; };
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static void rv_mirror_note(struct rv_mirror_set *ms, PectinV3DBuffer *b) {
-    /* WindowServer also keeps buffers that need no mirror: rv_ws_air_uploaded reads their vertices. */
-    if (!b || !(b->_boHandle && b->_gpuVa ? gIsWindowServer && rv_owned_buffer(b) : b->_mirHandle != 0)) return;
-    for (NSUInteger i = 0; i < ms->n; ++i) if (ms->b[i] == b) return;
-    if (ms->n == ms->cap) {
-        NSUInteger cap = ms->cap ? ms->cap * 2 : 8;
-        PectinV3DBuffer **nb = realloc(ms->b, cap * sizeof(*nb));
-        if (!nb) return;
-        ms->b = nb; ms->cap = cap;
-    }
-    ms->b[ms->n++] = [b retain];
-}
-#else
 _Static_assert(sizeof(struct rv_mirror_set) == 32 && _Alignof(struct rv_mirror_set) == 8 &&
                offsetof(struct rv_mirror_set, b) == 0 && offsetof(struct rv_mirror_set, n) == 8 &&
                offsetof(struct rv_mirror_set, cap) == 16 && offsetof(struct rv_mirror_set, uploaded) == 24,
@@ -4572,13 +4069,8 @@ static struct mfrp_draw rv_direct_draw(PectinMetalDirect draw, struct rv_mirror_
                                        draw.window ? PectinBufferWindowIndex : PectinBufferStandard);
     return pectin_metal_direct_draw(draw, mirrors, b, b ? &mapping : NULL, rv_rec_retain, IOSurfaceGetID);
 }
-#endif
 static void rv_mirror_upload(struct rv_mirror_set *ms) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (NSUInteger i = 0; i < ms->n; ++i) rv_buf_upload(ms->b[i]);
-#else
     pectin_metal_upload_mirrors(ms, PectinUploadCompute, rv_buf_upload);
-#endif
 }
 /* Render passes can submit during a draw as well as at barriers. Prepare only
  * newly retained mirrors: uploading again could overwrite a prior GPU store.
@@ -4589,11 +4081,7 @@ static void rv_mirror_prepare_render(void *ctx) {
     for (; ms->uploaded < ms->n; ++ms->uploaded) rv_buf_upload(ms->b[ms->uploaded]);
 }
 static void rv_mirror_writeback(struct rv_mirror_set *ms) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (NSUInteger i = 0; i < ms->n; ++i) rv_buf_writeback(ms->b[i]);
-#else
     pectin_metal_writeback(ms, NULL, rv_begin_writeback, rv_mir_unlock);
-#endif
 }
 /* Where a texture starts in its GPU memory: a view, or a plane of an IOSurface, starts past the base. */
 static NSUInteger rv_tex_gpu_offset(PectinV3DTexture *t) {
@@ -4601,7 +4089,6 @@ static NSUInteger rv_tex_gpu_offset(PectinV3DTexture *t) {
         return (NSUInteger)((uint8_t *)t->_contents - (uint8_t *)IOSurfaceGetBaseAddress(t->_iosurface));
     return t->_rvViewBaseOff;
 }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 _Static_assert(RV_TEX_3D == 4 && MFCS_TEX_3D == 4, "Metal volume texture");
 
 // The encoder owns a zeroed slot. Mapping may enter the renderer, as can
@@ -4654,42 +4141,12 @@ static bool rv_bind_texture(struct mfcs_texture *mt, PectinV3DTexture *t, bool c
     }
     return pectin_metal_bind_texture(&view, mt);
 }
-#endif
 /* An attachment made from a buffer lives in that buffer's mirror. */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static void rv_attachment_writeback(PectinV3DTexture *t) {
-    PectinV3DTexture *root = rv_tex_root(t);
-    if (root && root->_parentBuf) rv_buf_writeback(root->_parentBuf);
-}
-#endif
 static void rv_mirror_free(struct rv_mirror_set *ms) {
     for (NSUInteger i = 0; i < ms->n; ++i) [ms->b[i] release];
     free(ms->b);
     memset(ms, 0, sizeof(*ms));
 }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-/* Adds a resource's buffer to the set; returns it when it was not in it yet. */
-static PectinV3DBuffer *rv_used_note(struct rv_used_set *us, id res) {
-    PectinV3DBuffer *b = nil;
-    if (pectin_is_cls(res, "PectinV3DBuffer")) b = (PectinV3DBuffer *)res;
-    else if (pectin_is_cls(res, "PectinV3DHeap")) b = ((PectinV3DHeap *)res)->_back;
-    uint32_t bh = 0, bva = 0;
-    if (!rv_buf_gpu(b, &bh, &bva)) return nil;
-    for (uint32_t i = 0; i < us->n; ++i) if (us->gpu[i].handle == bh) return nil;   /* a heap's buffers share one */
-    if (us->n == us->cap) {
-        const uint32_t cap = us->cap ? us->cap * 2 : 16;
-        struct mfcs_buffer *gpu = realloc(us->gpu, cap * sizeof(*gpu));
-        if (gpu) us->gpu = gpu;
-        PectinV3DBuffer **nb = gpu ? realloc(us->b, cap * sizeof(*nb)) : NULL;
-        if (!nb) return nil;
-        us->b = nb;
-        us->cap = cap;
-    }
-    us->gpu[us->n] = (struct mfcs_buffer){ .handle = bh, .va = bva, .owned_bo = rv_owned_buffer(b) };
-    us->b[us->n++] = [b retain];
-    return b;
-}
-#else
 static void rv_used_note(struct rv_used_set *us, id res, struct rv_mirror_set *mirrors) {
     PectinV3DBuffer *b = nil;
     if (pectin_is_cls(res, "PectinV3DBuffer")) b = (PectinV3DBuffer *)res;
@@ -4698,7 +4155,6 @@ static void rv_used_note(struct rv_used_set *us, id res, struct rv_mirror_set *m
     if (rv_buf_gpu(b, &bh, &bva))
         pectin_metal_use_resource(us, mirrors, b, rv_buffer_backing(b), bh, bva, gIsWindowServer, rv_rec_retain);
 }
-#endif
 static void rv_used_free(struct rv_used_set *us) {
     for (uint32_t i = 0; i < us->n; ++i) [us->b[i] release];
     free(us->b);
@@ -4706,21 +4162,6 @@ static void rv_used_free(struct rv_used_set *us) {
     memset(us, 0, sizeof(*us));
 }
 /* The word at a place in an argument buffer: the ID the application, or its argument encoder, put there. */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static uint64_t rv_arg_word(const struct mfcs_arg_resource *r, PectinV3DBuffer *buf, NSUInteger off, const uint8_t *bytes,
-                            NSUInteger len) {
-    if (!bytes) {
-        bytes = buf ? (const uint8_t *)rv_buf_cpu(buf) : NULL;
-        len = bytes ? buf->_length : 0;
-        off += r->offset;
-    } else {
-        off = r->offset;
-    }
-    uint64_t word = 0;
-    if (bytes && len >= sizeof(word) && off <= len - sizeof(word)) memcpy(&word, bytes + off, sizeof(word));
-    return word;
-}
-#else
 static uint64_t rv_arg_resource(const struct mfcs_arg_resource *r, PectinV3DBuffer *buf, NSUInteger off,
                                 const struct mfcs_buffer *binding, struct mfcs_sampler *sampler) {
     // Mapped reads may enter the renderer to wait for GPU writes. Inline
@@ -4737,19 +4178,6 @@ static PectinSampler rv_sampler_snapshot(PectinV3DSamplerState *ss, uint8_t norm
         .compare = ss->_rvCompare, .aniso = ss->_rvAniso, .lod_min = ss->_rvLodMin, .lod_max = ss->_rvLodMax,
     };
 }
-#endif
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static void rv_arg_sampler(struct mfcs_sampler *ms, uint64_t id) {
-    PectinSampler s;
-    memset(ms, 0, sizeof(*ms));
-    if (!pectin_find_sampler(id, &s)) return;
-    *ms = (struct mfcs_sampler){
-        .valid = 1, .min_linear = s.min_linear, .mag_linear = s.mag_linear, .addr_s = s.addr_s, .addr_t = s.addr_t,
-        .addr_r = s.addr_r, .normalized = s.normalized, .border = s.border, .mip = s.mip, .compare = s.compare,
-        .lod_clamp = 1, .lod_min = s.lod_min, .lod_max = s.lod_max, .max_aniso = s.aniso,
-    };
-}
-#endif
 
 #include "stream.h"
 #include "reflection.h"
@@ -4846,7 +4274,6 @@ PECTIN_RESOLVE_FALLBACK
  * log line and nil instead of handing back the texture itself. */
 - (id)rvViewWithPixelFormat:(NSUInteger)pf textureType:(NSUInteger)tt levels:(NSRange)lv slices:(NSRange)sl swizzle:(uint32_t)sw {
     PectinV3DTexture *root = _viewOf ? _viewOf : self;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     const PectinMetalParent parent = { rv_kind_mtl(_rvKind), _pixelFormat, _rvLevels, _rvImgs,
                                        _rvBaseLevel, _rvBaseSlice, _rvSwizzle };
     PectinMetalRoot storage = { root->_pixelFormat, root->_width, root->_height, root->_rvDepth, root->_rvLevels };
@@ -4862,33 +4289,6 @@ PECTIN_RESOLVE_FALLBACK
     };
     const PectinMetalViewResult result = pectin_metal_view(parent, storage, request);
     const char *why = result.refusal;
-#else
-    const NSUInteger selfLevels = _rvLevels > 1 ? _rvLevels : 1;
-    const NSUInteger rootLevels = root->_rvLevels > 1 ? root->_rvLevels : 1;
-    const NSUInteger absBase = _rvBaseLevel + lv.location;
-    const int vk = rv_mtl_kind(tt);
-    const NSUInteger selfSlices = _rvKind == RV_TEX_3D ? 1 : rv_tex_imgs(self, 0);
-    const char *why = NULL;
-    if (vk < 0) why = "texture type not supported (multisample array or texture buffer)";
-    else if (!(vk == _rvKind ||
-               (_rvKind == RV_TEX_2D && vk == RV_TEX_2D_ARRAY) ||
-               ((_rvKind == RV_TEX_2D_ARRAY || _rvKind == RV_TEX_CUBE || _rvKind == RV_TEX_CUBE_ARRAY) &&
-                (vk == RV_TEX_2D || vk == RV_TEX_2D_ARRAY || vk == RV_TEX_CUBE || vk == RV_TEX_CUBE_ARRAY)) ||
-               (_rvKind == RV_TEX_1D && vk == RV_TEX_1D_ARRAY) || (_rvKind == RV_TEX_1D_ARRAY && vk == RV_TEX_1D)))
-        why = "texture type the texture's type has no views of";
-    else if (lv.length == 0 || lv.location + lv.length > selfLevels || absBase + lv.length > rootLevels)
-        why = "mipmap level range out of bounds";
-    else if (sl.length == 0 || sl.location + sl.length > selfSlices) why = "slice range out of bounds";
-    else if ((vk == RV_TEX_2D || vk == RV_TEX_1D || vk == RV_TEX_3D) && sl.length != 1)
-        why = "more than one slice for a texture type without slices";
-    else if (vk == RV_TEX_CUBE && sl.length != 6) why = "a cube view of other than 6 slices";
-    else if (vk == RV_TEX_CUBE_ARRAY && sl.length % 6u) why = "a cube array view of slices not a multiple of 6";
-    else if (rv_swz_norm(sw) == 0xffffffffu) why = "swizzle channel value above 5 (not a MTLTextureSwizzle)";
-    else if (!pectin_same_block(pf, root->_pixelFormat) ||
-             (pectin_texel_format(pf) && !rv_blocks_kind(pf, vk))) why = "incompatible compressed texture view";
-    else if (pectin_bpp(pf) != pectin_bpp(root->_pixelFormat) && !(pf == 261 && root->_pixelFormat == 260))
-        why = "pixel format of another size";
-#endif
     if (why) {
         static int sLogs = 0;
         if (sLogs < 40) {
@@ -4902,40 +4302,20 @@ PECTIN_RESOLVE_FALLBACK
         }
         return nil;
     }
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     const PectinMetalView *view = &result.view;
     if (view->reuse) return [self retain];
     if (!root->_contents) return nil;
     const NSUInteger absBase = view->base_level, absSlice = view->base_slice;
     uint8_t *basePtr = (uint8_t *)root->_contents + view->base_offset;
-#else
-    if (pf == _pixelFormat && lv.location == 0 && lv.length == selfLevels && rv_swz_norm(sw) == _rvSwizzle &&
-        vk == _rvKind && sl.location == 0 && sl.length == selfSlices)
-        return [self retain];
-    uint8_t *basePtr = NULL; NSUInteger basePitch = 0, baseW = 0, baseH = 0;
-    if (!pectin_tex_level(root, absBase, &basePtr, &basePitch, &baseW, &baseH)) return nil;
-#endif
     if (gIsWindowServer) mf_stream_lock();
     (void)pectin_tex_ensure_gpu_va(root); /* an IOSurface root is imported once, by the root */
     if (gIsWindowServer) mf_stream_unlock();
-#ifdef PECTIN_METAL_TEXTURE_REFERENCE
-    /* the view's first slice in the root; its images follow on every level as in the root */
-    const NSUInteger absSlice = _rvKind == RV_TEX_3D ? 0 : _rvBaseSlice + sl.location;
-    const NSUInteger side = pectin_block(pf).height, baseRows = pectin_blocks(baseH, side);
-    basePtr += absSlice * basePitch * baseRows;
-    const NSUInteger baseOff = (absBase == 0 ? 0 : root->_rvLvlOff[absBase]) + absSlice * basePitch * baseRows;
-#endif
     PectinV3DTexture *v = [[PectinV3DTexture alloc] init];
     v->_viewOf = [root retain];
     v->_device = root->_device; v->_conn = root->_conn;
     v->_boHandle = root->_boHandle; v->_gpuVa = root->_gpuVa;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     v->_width = view->width; v->_height = view->height; v->_pitch = view->mips.pitches[0];
     v->_bytesLen = view->mips.bytes; v->_contents = basePtr;
-#else
-    v->_width = baseW; v->_height = baseH; v->_pitch = basePitch;
-    v->_bytesLen = basePitch * baseRows; v->_contents = basePtr;
-#endif
     v->_iosurface = root->_iosurface; v->_ioLockOpts = root->_ioLockOpts;
     v->_rvSurfKind = root->_rvSurfKind; v->_rvSurfTries = root->_rvSurfTries;
     memcpy(v->_rvSurfName, root->_rvSurfName, sizeof(v->_rvSurfName));
@@ -4943,7 +4323,6 @@ PECTIN_RESOLVE_FALLBACK
     v->_srcKind = root->_srcKind;
     v->_offX = root->_offX; v->_offY = root->_offY; v->_hasOffOrigin = root->_hasOffOrigin;
     v->_pixelFormat = pf;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     v->_rvSwizzle = view->swizzle;
     rv_ycc_describe(v);
     v->_rvBaseLevel = absBase;
@@ -4954,23 +4333,6 @@ PECTIN_RESOLVE_FALLBACK
     v->_rvKind = (uint8_t)rv_mtl_kind(tt);
     v->_rvImgs = view->images;
     v->_rvDepth = view->depth;
-#else
-    v->_rvSwizzle = rv_swz_norm(sw);
-    rv_ycc_describe(v);
-    v->_rvBaseLevel = absBase;
-    v->_rvViewBaseOff = baseOff;
-    v->_rvLevels = lv.length > 1 ? lv.length : 1;
-    v->_rvLvlOff[0] = 0;
-    v->_rvLvlPitch[0] = basePitch;
-    for (NSUInteger l = 1; l < lv.length && l < RV_MAX_LEVELS; ++l) {
-        const NSUInteger rl = absBase + l, rh = root->_height >> rl ? root->_height >> rl : 1;
-        v->_rvLvlOff[l] = root->_rvLvlOff[rl] + absSlice * root->_rvLvlPitch[rl] * pectin_blocks(rh, side) - baseOff;
-        v->_rvLvlPitch[l] = root->_rvLvlPitch[rl];
-    }
-    v->_rvKind = (uint8_t)vk;
-    v->_rvImgs = vk == RV_TEX_CUBE ? 6 : vk == RV_TEX_3D ? 1 : sl.length;   /* cube array: 6 per cube */
-    v->_rvDepth = vk == RV_TEX_3D ? ((root->_rvDepth ? root->_rvDepth : 1) >> absBase ? (root->_rvDepth ? root->_rvDepth : 1) >> absBase : 1) : 1;
-#endif
     v->_rvBaseSlice = absSlice;
     if (root->_rvDecoded)
         v->_rvDecoded = [root->_rvDecoded rvViewWithPixelFormat:pectin_decoded_format(pf) textureType:tt
@@ -5063,7 +4425,6 @@ static void transfer_texture(PectinV3DTexture *t, MTLRegion region, NSUInteger l
     }
     PectinV3DTexture *root = rv_tex_root(t);
     if (!root->_contents || (!input && !output)) return;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     PectinMetalHostTexture layout = {
         .storage = rv_mip_storage(t),
         .capacity = root->_allocationBytes ? root->_allocationBytes : root->_bytesLen,
@@ -5081,45 +4442,18 @@ static void transfer_texture(PectinV3DTexture *t, MTLRegion region, NSUInteger l
         rv_tex_io_refused(t, operation, region, level, slice);
         return;
     }
-#else
-    const BOOL volume = t->_rvKind == RV_TEX_3D;
-    if (level >= RV_MAX_LEVELS || (level && level >= t->_rvLevels) ||
-        (volume ? slice != 0 : (region.origin.z || region.size.depth > 1))) {
-        rv_tex_io_refused(t, operation, region, level, slice);
-        return;
-    }
-
-    PectinLevel layout = {
-        .capacity = root->_allocationBytes ? root->_allocationBytes : root->_bytesLen,
-        .pitch = level ? t->_rvLvlPitch[level] : t->_pitch,
-        .pixelBytes = pectin_bpp(t->_pixelFormat),
-        .width = (t->_width >> level) ?: 1,
-        .height = (t->_height >> level) ?: 1,
-        .planes = rv_tex_imgs(t, level),
-    };
-    PectinBox box = {region.origin.x, region.origin.y, volume ? region.origin.z : slice,
-                     region.size.width, region.size.height, volume ? region.size.depth : 1};
-    PectinTransfer plan;
-    if ((pectin_compressed(t->_pixelFormat) &&
-         !pectin_block_region(&layout, &box, pectin_block(t->_pixelFormat))) ||
-        __builtin_add_overflow(t->_rvViewBaseOff, level ? t->_rvLvlOff[level] : 0, &layout.offset) ||
-        !pectin_transfer_plan(layout, box, stride, &plan)) {
-        rv_tex_io_refused(t, operation, region, level, slice);
-        return;
-    }
-#endif
 
     if (gIsWindowServer) {
         mf_stream_drain();   /* recorded draws come first */
         mfrp_desktop_barrier();
     }
     mfws_flush();
-    uint8_t *pixels = (uint8_t *)root->_contents + plan.offset;
+    void *const allocation = root->_contents;
     const BOOL uif = rv_tex_s8_uif(t);
     if (input) {
         rv_tex_sync_for_cpu(t);
         if (uif) rv_tex_s8_transfer(t, level, box, plan.host, (void *)input, NO);
-        else pectin_copy_rows(plan, pixels, plan.texture, input, plan.host);
+        else pectin_metal_copy_rows(&plan, allocation, input, true);
         if (!level && !box.z && box.depth == 1) t->_srcKind |= 1;
         rv_tex_mark_cpu_wrote(t);
     }
@@ -5133,7 +4467,7 @@ static void transfer_texture(PectinV3DTexture *t, MTLRegion region, NSUInteger l
     if (input && t->_rvDecoded) rv_tex_decode(t, region, level, slice, stride, input);
     if (input) rv_tex_blocks_wrote(t, level, slice);
     if (output && uif) rv_tex_s8_transfer(t, level, box, plan.host, output, YES);
-    else if (output) pectin_copy_rows(plan, output, plan.host, pixels, plan.texture);
+    else if (output) pectin_metal_copy_rows(&plan, output, allocation, false);
 }
 
 - (void)replaceRegion:(MTLRegion)region mipmapLevel:(NSUInteger)level slice:(NSUInteger)slice
@@ -5189,30 +4523,9 @@ PECTIN_RESOLVE_FALLBACK
 }
 @end
 
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-/* bytes of a function constant value of MTLDataType 'type' (vectors packed); 0: not a type a
- * function constant can have */
-static unsigned pectin_fc_size(NSUInteger type) {
-    static const struct { unsigned dt, esz; } k[] = { {3, 4}, {16, 2}, {29, 4}, {33, 4}, {37, 2}, {41, 2},
-                                                       {45, 1}, {49, 1}, {53, 1}, {81, 8}, {85, 8}, {121, 2} };
-    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); ++i)
-        if (type >= k[i].dt && type < k[i].dt + 4u) return k[i].esz * (unsigned)(type - k[i].dt + 1u);
-    return 0;
-}
-static uint32_t pectin_fc_raw(const void *data, NSUInteger type) {
-    uint32_t v = 0;
-    if (!data) return 0;
-    unsigned n = pectin_fc_size(type);
-    memcpy(&v, data, n && n < 4u ? n : 4u);   /* the first 4 bytes, never past the value */
-    return v;
-}
-static void pectin_fn_keep_value(PectinV3DFunction *fn, const char *name, int idx, NSUInteger type, const void *data) {
-    const unsigned n = pectin_fc_size(type);
-#else
 static void rv_store_constant(PectinV3DFunction *fn, const char *name, int idx, NSUInteger type, const void *data,
                               PectinMetalConstant plan) {
     const unsigned n = plan.size;
-#endif
     if (!data || (!name && idx < 0)) return;
     if (!(fn->_fcValCount & 15)) {
         struct RvFcVal *nv = (struct RvFcVal *)realloc(fn->_fcVals, sizeof(struct RvFcVal) * (size_t)(fn->_fcValCount + 16));
@@ -5225,14 +4538,9 @@ static void rv_store_constant(PectinV3DFunction *fn, const char *name, int idx, 
     v->index = idx;
     v->dt = (unsigned)type;
     v->size = n;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     _Static_assert(sizeof(v->bytes) == 16, "Metal stored function constant");
     if (plan.copy_bytes) memcpy(v->bytes, data, plan.copy_bytes);
-#else
-    if (n && n <= sizeof(v->bytes)) memcpy(v->bytes, data, n);
-#endif
 }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 static void pectin_fn_keep_value(PectinV3DFunction *fn, const char *name, int idx, NSUInteger type, const void *data) {
     const PectinMetalConstant plan = pectin_metal_constant(type, idx);
     rv_store_constant(fn, name, idx, type, data, plan);
@@ -5246,7 +4554,6 @@ static void pectin_fn_keep_value(PectinV3DFunction *fn, const char *name, int id
     fn->_fcSet[plan.word] |= plan.mask;
     ++fn->_fcCount;
 }
-#endif
 static void pectin_fn_capture_constants(PectinV3DFunction *fn, id vals) {
     if (!fn || !vals) return;
     for (int pass = 0; pass < 2; ++pass) {
@@ -5271,12 +4578,6 @@ static void pectin_fn_capture_constants(PectinV3DFunction *fn, id vals) {
                 /* its index is the AIR's declaration of that name: resolved when a pipeline is
                  * made from the function (mf_air_resolve_constants) */
             }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-            if (idx < 0 || idx >= 128) continue;
-            fn->_fc[idx] = pectin_fc_raw(data, type);
-            fn->_fcSet[idx >> 6] |= 1ull << (idx & 63);
-            ++fn->_fcCount;
-#endif
         }
         [arr release];
     }
@@ -5423,12 +4724,7 @@ PECTIN_RESOLVE_FALLBACK
 
 /* the built-in library's self-test kernels: their own QPU code, dispatched by name */
 static int rv_cs_selftest(const char *fn) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     return pectin_metal_compute_name(fn).builtin;
-#else
-    return fn && (!strcmp(fn, "cs_saxpy_f32") || !strcmp(fn, "pectin_cs_saxpy") || !strcmp(fn, "saxpy") ||
-                  !strcmp(fn, "cs_fill_u32") || !strcmp(fn, "pectin_cs_fill") || !strcmp(fn, "fill_u32"));
-#endif
 }
 @implementation PectinV3DComputePipelineState
 PECTIN_RESOLVE_FALLBACK
@@ -5443,25 +4739,6 @@ PECTIN_RESOLVE_FALLBACK
  * only uses thread_position_in_grid takes any threadgroup up to 1024 (re-tiled by mfcs). */
 /* a descriptor's maxTotalThreadsPerThreadgroup lowers it (Apple reports that value, e.g. 64 or 1000;
  * requiredThreadsPerThreadgroup leaves it alone - measured) */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-- (NSUInteger)maxTotalThreadsPerThreadgroup {
-    /* an app that names its limit gets it whenever such a group can run at all (MPSGraph: 512) */
-    const NSUInteger own = _mfcs ? mfcs_pipeline_max_threads((struct mfcs_pipeline *)_mfcs) : 1024;
-    const NSUInteger most = _mfcs ? mfcs_pipeline_most_threads((struct mfcs_pipeline *)_mfcs) : 1024;
-    return !_rvMaxThreads ? own : _rvMaxThreads < most ? _rvMaxThreads : most;
-}
-- (NSUInteger)threadExecutionWidth { return _mfcs ? 16 : 32; }
-- (NSUInteger)staticThreadgroupMemoryLength {
-    return _mfcs ? mfcs_pipeline_static_shared((struct mfcs_pipeline *)_mfcs) : 0;
-}
-- (NSUInteger)imageblockMemoryLengthForDimensions:(MTLSize)dims {
-    if (_mfcs) {
-        uint32_t pb = mfcs_pipeline_imageblock_pixel_bytes((struct mfcs_pipeline *)_mfcs);
-        return pb ? ((dims.width * dims.height * (NSUInteger)pb + 15u) & ~15u) : 0;
-    }
-    return dims.width * dims.height * 8u;
-}
-#else
 - (NSUInteger)maxTotalThreadsPerThreadgroup {
     return mfcs_pipeline_properties(_mfcs, _rvMaxThreads, 0, 0).reported;
 }
@@ -5474,7 +4751,6 @@ PECTIN_RESOLVE_FALLBACK
 - (NSUInteger)imageblockMemoryLengthForDimensions:(MTLSize)dims {
     return mfcs_pipeline_properties(_mfcs, 0, dims.width, dims.height).imageblock;
 }
-#endif
 - (NSString *)label { return _rvLabel ? _rvLabel : _fnName; }
 - (BOOL)supportIndirectCommandBuffers { return NO; }
 - (BOOL)conformsToProtocol:(Protocol *)aProtocol {
@@ -5496,58 +4772,6 @@ PECTIN_RESOLVE_FALLBACK
 - (NSUInteger)bufferAlignment;
 @end
 
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-/* How many argument ids a struct or an array takes. */
-static NSUInteger argument_array_ids(id array);
-static NSUInteger argument_struct_ids(id type) {
-    NSUInteger ids = 1;
-    id members = [type members];
-    for (NSUInteger i = 0; i < [members count]; ++i) {
-        id m = [members objectAtIndexedSubscript:i];
-        const NSUInteger n = [m structType] ? argument_struct_ids([m structType]) : [m arrayType] ? argument_array_ids([m arrayType]) : 1;
-        if ([m argumentIndex] + n > ids) ids = [m argumentIndex] + n;
-    }
-    return ids;
-}
-static NSUInteger argument_element_ids(id array) {
-    return [array elementStructType] ? argument_struct_ids([array elementStructType])
-         : [array elementArrayType] ? argument_array_ids([array elementArrayType]) : 1;
-}
-static NSUInteger argument_array_ids(id array) { return [array arrayLength] * argument_element_ids(array); }
-
-/* The byte offset of an [[id(n)]] in a struct, or SIZE_MAX. */
-static NSUInteger argument_type_offset(id type, NSUInteger index) {
-    NSUInteger offset = 0;
-    while (type) {
-        id members = [type members], member = nil;
-        for (NSUInteger i = 0; i < [members count]; ++i) {
-            id m = [members objectAtIndexedSubscript:i];
-            if ([m argumentIndex] <= index && (!member || [m argumentIndex] >= [member argumentIndex])) member = m;
-        }
-        if (!member) break;
-        index -= [member argumentIndex];
-        offset += [member offset];
-        type = [member structType];
-        for (id array = [member arrayType]; array; array = [array elementArrayType]) {
-            const NSUInteger ids = argument_element_ids(array), element = ids ? index / ids : SIZE_MAX;
-            if (element >= [array arrayLength]) return SIZE_MAX;
-            index %= ids;
-            offset += element * ([array stride] ? [array stride] : sizeof(uint64_t));   /* Metal gives resources no stride */
-            type = [array elementStructType];
-        }
-        if (!type) return index ? SIZE_MAX : offset;
-    }
-    return SIZE_MAX;
-}
-
-static uint8_t *argument_field(PectinV3DArgumentEncoder *encoder, NSUInteger index, size_t size) {
-    PectinV3DBuffer *buffer = encoder->_argBuf;
-    if (buffer && encoder->_type)
-        return pectin_argument_at(buffer->_contents, buffer->_length, encoder->_argOff,
-                                  argument_type_offset(encoder->_type, index), size);
-    return buffer ? pectin_argument_slot(buffer->_contents, buffer->_length, encoder->_argOff, index) : NULL;
-}
-#else
 static PectinMetalMembers argument_members(id type) {
     id list = [type members];
     return (PectinMetalMembers){list, [list count]};
@@ -5589,7 +4813,6 @@ static uint8_t *argument_field(PectinV3DArgumentEncoder *encoder, NSUInteger ind
                                                                 encoder->_argOff, index, size);
     return buffer->_contents && field.valid ? (uint8_t *)buffer->_contents + field.offset : NULL;
 }
-#endif
 
 @implementation PectinV3DArgumentEncoder
 PECTIN_RESOLVE_FALLBACK
@@ -5608,12 +4831,8 @@ PECTIN_RESOLVE_FALLBACK
     _argOff = off;
 }
 - (void)setArgumentBuffer:(id)buf startOffset:(NSUInteger)off arrayElement:(NSUInteger)el {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const NSUInteger stride = _type ? _size : PECTIN_ARGUMENT_BYTES;
     [self setArgumentBuffer:buf offset:pectin_metal_argument_offset(off, el, stride, _type != nil)];
-#else
-    [self setArgumentBuffer:buf offset:_type ? off + el * _size : pectin_argument_offset(off, el)];
-#endif
 }
 - (void)setBuffer:(id)buf offset:(NSUInteger)off atIndex:(NSUInteger)idx {
     uint8_t *field = argument_field(self, idx, sizeof(uint64_t));
@@ -5681,16 +4900,8 @@ PECTIN_RESOLVE_FALLBACK
 PECTIN_RESOLVE_FALLBACK
 - (id)device { return _device; }
 - (uint64_t)gpuResourceID {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    const PectinSampler s = {
-        .normalized = _rvNormalized != 0, .min_linear = _rvMinLinear, .mag_linear = _rvMagLinear, .mip = _rvMip,
-        .addr_s = _rvAddrS, .addr_t = _rvAddrT, .addr_r = _rvAddrR, .border = _rvBorder, .compare = _rvCompare,
-        .aniso = _rvAniso, .lod_min = _rvLodMin, .lod_max = _rvLodMax,
-    };
-#else
     const PectinSampler s = rv_sampler_snapshot(self, _rvNormalized != 0);
-#endif
-    return pectin_sampler_id(&s);
+    return pectin_metal_sampler_id(s);
 }
 @end
 
@@ -5709,7 +4920,6 @@ static PectinV3DBuffer *rv_heap_back(PectinV3DHeap *h) {   /* locked */
     }
     return h->_back;
 }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 _Static_assert(sizeof(struct rv_span) == 16 && _Alignof(struct rv_span) == 8 &&
                offsetof(struct rv_span, off) == 0 && offsetof(struct rv_span, len) == 8, "heap span");
 
@@ -5731,33 +4941,6 @@ static void rv_heap_release_range(PectinV3DHeap *h, NSUInteger off) {
     rv_heap_set_ranges(h, ranges);
     rv_heap_unlock(&h->_lock);
 }
-#else
-static void rv_heap_release_range(PectinV3DHeap *h, NSUInteger off) {
-    if (h->_type) return;
-    rv_heap_lock(&h->_lock);
-    for (NSUInteger i = 0; i < h->_nUsed; ++i)
-        if (h->_used[i].off == off) {
-            h->_usedSize -= h->_used[i].len;
-            memmove(&h->_used[i], &h->_used[i + 1], (h->_nUsed - i - 1) * sizeof(h->_used[0]));
-            --h->_nUsed;
-            break;
-        }
-    rv_heap_unlock(&h->_lock);
-}
-/* the first gap of 'len' bytes (locked); *largest: the largest gap */
-static BOOL rv_heap_gap(PectinV3DHeap *h, NSUInteger len, NSUInteger align, NSUInteger *off, NSUInteger *at, NSUInteger *largest) {
-    NSUInteger pos = 0, big = 0;
-    BOOL found = NO;
-    for (NSUInteger i = 0; i <= h->_nUsed; ++i) {
-        const NSUInteger a = (pos + align - 1) / align * align, end = i < h->_nUsed ? h->_used[i].off : h->_size;
-        if (end > a && end - a > big) big = end - a;
-        if (!found && end >= a && end - a >= len) { found = YES; *off = a; *at = i; }
-        if (i < h->_nUsed) pos = h->_used[i].off + h->_used[i].len;
-    }
-    if (largest) *largest = big;
-    return found;
-}
-#endif
 /* QuartzCore takes every blur and shadow surface from a heap and releases it after use. The heap
  * keeps that memory (rv_heap_cache_limit) because a new BO is zeroed and mapped by the kernel.
  * The contents of a new heap texture are undefined in Metal, so nothing has to be cleared.
@@ -5770,28 +4953,15 @@ static void rv_heap_free_mem(const struct rv_heap_mem *m) {
     rv_release_bo(gDev.conn, m->handle);
 }
 static void rv_heap_drop_kept(PectinV3DHeap *h) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     struct rv_heap_mem old[rv_heap_cache_max];
     rv_heap_lock(&h->_lock);
     const size_t count = pectin_metal_heap_drain(&h->_kept, old);
     rv_heap_unlock(&h->_lock);
     for (size_t i = 0; i < count; ++i) rv_heap_free_mem(&old[i]);
-#else
-    struct rv_heap_cache old;
-    rv_heap_lock(&h->_lock);
-    old = h->_kept;
-    h->_kept.count = 0; h->_kept.bytes = 0; h->_kept.peak = h->_kept.used;
-    rv_heap_unlock(&h->_lock);
-    for (uint32_t i = 0; i < old.count; ++i) rv_heap_free_mem(&old.entry[i]);
-#endif
 }
 static BOOL rv_heap_keep_texture(PectinV3DHeap *h, PectinV3DTexture *t) {
     rv_heap_lock(&h->_lock);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     pectin_metal_heap_account(&h->_kept, t->_rvHeapBytes, 0, false);
-#else
-    h->_kept.used -= t->_rvHeapBytes;
-#endif
     rv_heap_unlock(&h->_lock);
     if (!t->_boHandle || !t->_ownedBoMap || t->_uifBoHandle || t->_csMirH) return NO;
     const struct rv_heap_mem m = { .bytes = t->_rvHeapBytes, .map = t->_ownedBoMap,
@@ -5802,65 +4972,34 @@ static BOOL rv_heap_keep_texture(PectinV3DHeap *h, PectinV3DTexture *t) {
     struct rv_heap_mem old;
     for (;;) {
         rv_heap_lock(&h->_lock);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const PectinHeapAction action = pectin_metal_heap_keep(&h->_kept, h->_size, m, &old);
         rv_heap_unlock(&h->_lock);
         if (action != PectinHeapEvict) return action == PectinHeapKeep;
-#else
-        const uint64_t limit = rv_heap_cache_limit(&h->_kept, h->_size);
-        const BOOL full = rv_heap_cache_evict(&h->_kept, &m, limit, &old);
-        const BOOL kept = !full && rv_heap_cache_keep(&h->_kept, &m, limit);
-        rv_heap_unlock(&h->_lock);
-        if (!full) return kept;
-#endif
         rv_heap_free_mem(&old);
     }
 }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 static BOOL rv_heap_reuse(PectinV3DHeap *h, PectinV3DTexture *t, uint32_t *kept, uint64_t *allocation) {
-#else
-static BOOL rv_heap_reuse(PectinV3DHeap *h, PectinV3DTexture *t) {
-#endif
     struct rv_heap_mem m;
     rv_heap_lock(&h->_lock);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinHeapTexture request = { t->_allocationBytes, t->_width, t->_height, t->_pixelFormat, t->_rvLevels };
     const BOOL found = pectin_metal_heap_reuse(&h->_kept, request, &m);
     if (found) t->_rvHeapBefore = m.before;
     else *allocation = m.bytes;
     /* Another allocator can mutate the cache as soon as the lock is released. */
     *kept = h->_kept.count;
-#else
-    const BOOL found = rv_heap_cache_take(&h->_kept, t->_allocationBytes, (uint32_t)t->_width, (uint32_t)t->_height,
-                                          (uint32_t)t->_pixelFormat, &m);
-    if (found) {
-        rv_heap_cache_use(&h->_kept, m.bytes);
-        t->_rvHeapBefore = h->_kept.last;
-        h->_kept.last = m.handle;
-    }
-#endif
     rv_heap_unlock(&h->_lock);
     if (!found) return NO;
     t->_boHandle = m.handle; t->_gpuVa = m.va; t->_rvHeapBytes = m.bytes;
     t->_ownedBoMap = m.map; t->_contents = (void *)(uintptr_t)m.map;
     t->_cpuDirty = m.cpu_dirty; t->_gpuNeedsCpuSync = m.needs_cpu_sync;
     /* the old picture is still there */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (m.gen) t->_contentGen = m.gen;
-#else
-    if (m.width == t->_width && m.height == t->_height && m.format == t->_pixelFormat && t->_rvLevels == 1 && m.gen)
-        t->_contentGen = m.gen;
-#endif
     return YES;
 }
 static id rv_heap_buffer(PectinV3DHeap *h, NSUInteger length, BOOL placed, NSUInteger off) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    const NSUInteger len = ((length ? length : 4) + RV_HEAP_ALIGN - 1) & ~(NSUInteger)(RV_HEAP_ALIGN - 1);
-#endif
     PectinV3DBuffer *b = nil;
     rv_heap_lock(&h->_lock);
     PectinV3DBuffer *back = rv_heap_back(h);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (back) {
         PectinHeapRanges ranges = rv_heap_ranges(h);
         const PectinHeapBuffer binding = pectin_metal_heap_reserve(&ranges, h->_size, back->_gpuVa, length, placed, off);
@@ -5872,33 +5011,6 @@ static id rv_heap_buffer(PectinV3DHeap *h, NSUInteger length, BOOL placed, NSUIn
             b->_rvHeap = [h retain]; b->_rvHeapOff = binding.offset;
         }
     }
-#else
-    BOOL ok = NO;
-    if (back && placed) {
-        ok = off <= h->_size && length <= h->_size - off;
-    } else if (back) {
-        NSUInteger at = 0;
-        ok = rv_heap_gap(h, len, RV_HEAP_ALIGN, &off, &at, NULL);
-        if (ok && h->_nUsed == h->_capUsed) {
-            const NSUInteger nc = h->_capUsed ? 2 * h->_capUsed : 16;
-            struct rv_span *ns = realloc(h->_used, nc * sizeof(*ns));
-            if (ns) { h->_used = ns; h->_capUsed = nc; } else ok = NO;
-        }
-        if (ok) {
-            memmove(&h->_used[at + 1], &h->_used[at], (h->_nUsed - at) * sizeof(h->_used[0]));
-            h->_used[at].off = off; h->_used[at].len = len;
-            ++h->_nUsed;
-            h->_usedSize += len;
-        }
-    }
-    if (ok) {
-        b = [[PectinV3DBuffer alloc] init];
-        b->_device = h->_device; b->_conn = back->_conn; b->_length = length ? length : 4;
-        b->_boHandle = back->_boHandle; b->_gpuVa = back->_gpuVa + (uint32_t)off;
-        b->_rvHeap = [h retain]; b->_rvHeapOff = off;
-        /* a new BO is zero; memory of a heap holds whatever was there, as Metal says */
-    }
-#endif
     rv_heap_unlock(&h->_lock);
     return b;
 }
@@ -5913,18 +5025,10 @@ PECTIN_RESOLVE_FALLBACK
 - (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment {
     if (_type) return 0;
     if (gIsWindowServer || !_size) return (_size > _usedSize) ? (_size - _usedSize) : (16UL * 1024UL * 1024UL);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     rv_heap_lock(&_lock);
     const NSUInteger big = pectin_metal_heap_available(rv_heap_ranges(self), _size, alignment);
     rv_heap_unlock(&_lock);
     return big;
-#else
-    NSUInteger off = 0, at = 0, big = 0;
-    rv_heap_lock(&_lock);
-    rv_heap_gap(self, 1, alignment > RV_HEAP_ALIGN ? alignment : RV_HEAP_ALIGN, &off, &at, &big);
-    rv_heap_unlock(&_lock);
-    return big & ~(NSUInteger)(RV_HEAP_ALIGN - 1);
-#endif
 }
 - (NSUInteger)storageMode { return _storageMode; }
 - (NSUInteger)cpuCacheMode { return _cpuCacheMode; }
@@ -6022,53 +5126,6 @@ static void rv_ev_post(struct rv_ev_listen *l, uint64_t value) {
     dispatch_async_f(l->queue ? (PectinDispatchQueue)l->queue : dispatch_get_global_queue(0, 0), n, rv_ev_note_work);
     free(l);
 }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-/* Posts the listeners whose value has been reached; ev NULL: those of every shared event (poller).
- * Returns the number of shared-event listeners still waiting. */
-static int rv_ev_fire(PectinV3DEvent *ev) {
-    struct rv_ev_listen *due = NULL;
-    int sharedLeft = 0;
-    rv_ev_lock();
-    for (struct rv_ev_listen **pp = &gEvListen; *pp;) {
-        struct rv_ev_listen *l = *pp;
-        if ((ev ? l->ev == ev : l->ev->_shared) && rv_event_value(l->ev) >= l->at) {
-            *pp = l->next;
-            l->next = due;
-            due = l;
-            continue;
-        }
-        if (l->ev->_shared) ++sharedLeft;
-        pp = &l->next;
-    }
-    rv_ev_unlock();
-    while (due) {
-        struct rv_ev_listen *n = due->next;
-        rv_ev_post(due, rv_event_value(due->ev));
-        due = n;
-    }
-    return sharedLeft;
-}
-static void rv_ev_watch_shared(void *ctx) {
-    PectinV3DEvent *e = (PectinV3DEvent *)ctx;
-    for (;;) {
-        rv_ev_fire(e);
-        uint64_t cur = rv_event_value(e);
-        rv_ev_lock();
-        int left = 0, due = 0;
-        for (struct rv_ev_listen *l = gEvListen; l; l = l->next) {
-            if (l->ev == e) {
-                left = 1;
-                if (cur >= l->at) { due = 1; break; }
-            }
-        }
-        if (!left) e->_watching = NO;
-        rv_ev_unlock();
-        if (!left) { [e release]; return; }
-        if (due) continue;
-        os_sync_wait_on_address((void *)e->_val, cur, sizeof(uint64_t), PECTIN_SYNC_WAIT_SHARED);
-    }
-}
-#else
 _Static_assert(sizeof(struct rv_ev_listen) == 56 && _Alignof(struct rv_ev_listen) == 8 &&
                offsetof(struct rv_ev_listen, ev) == 0 && offsetof(struct rv_ev_listen, at) == 8 &&
                offsetof(struct rv_ev_listen, queue) == 16 && offsetof(struct rv_ev_listen, block) == 24 &&
@@ -6114,7 +5171,6 @@ static void rv_ev_register(struct rv_ev_listen *l) {
     rv_ev_fire(e); // A signal may have arrived between the first read and publication.
     [e release];
 }
-#endif
 static void rv_event_signal(PectinV3DEvent *e, uint64_t v, BOOL onlyRaise) {
     if (!e) return;
     volatile uint64_t *p = e->_val ? e->_val : &e->_signaledValue;
@@ -6125,12 +5181,8 @@ static void rv_event_signal(PectinV3DEvent *e, uint64_t v, BOOL onlyRaise) {
         __atomic_store_n(p, v, __ATOMIC_RELEASE);
     }
     os_sync_wake_by_address_all((void *)p, sizeof(uint64_t), e->_shared ? PECTIN_SYNC_WAKE_SHARED : PECTIN_SYNC_WAKE_NONE);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (gEvListen) rv_ev_fire(e);
-#else
     // The list can change on another queue. Even the empty check needs gEvLock.
     rv_ev_fire(e);
-#endif
 }
 /* A shared event over a page: a new one (port 0) or the page of another process's event */
 static BOOL rv_event_make_shared(PectinV3DEvent *e, mach_port_t port) {
@@ -6166,19 +5218,7 @@ static void rv_event_when(PectinV3DEvent *e, uint64_t at, void (*fn)(void *, uin
     l->at = at;
     l->fn = fn;
     l->ctx = ctx;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (rv_event_value(e) >= at) { rv_ev_post(l, rv_event_value(e)); return; }
-    BOOL watch = NO;
-    rv_ev_lock();
-    l->next = gEvListen;
-    gEvListen = l;
-    if (e->_shared && !e->_watching) { e->_watching = YES; [e retain]; watch = YES; }
-    rv_ev_unlock();
-    if (watch) dispatch_async_f(dispatch_get_global_queue(0, 0), e, rv_ev_watch_shared);
-    rv_ev_fire(e); /* signalled between the check and the insert */
-#else
     rv_ev_register(l);
-#endif
 }
 
 @implementation PectinV3DEvent
@@ -6215,19 +5255,7 @@ PECTIN_RESOLVE_FALLBACK
     id q = listener && [listener respondsToSelector:@selector(dispatchQueue)] ? [listener dispatchQueue] : nil;
     l->queue = q ? [q retain] : nil;
     l->block = [block copy];
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (rv_event_value(self) >= value) { rv_ev_post(l, rv_event_value(self)); return; }
-    BOOL watch = NO;
-    rv_ev_lock();
-    l->next = gEvListen;
-    gEvListen = l;
-    if (_shared && !_watching) { _watching = YES; [self retain]; watch = YES; }
-    rv_ev_unlock();
-    if (watch) dispatch_async_f(dispatch_get_global_queue(0, 0), self, rv_ev_watch_shared);
-    rv_ev_fire(self); /* signalled between the check and the insert */
-#else
     rv_ev_register(l);
-#endif
 }
 - (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)ms {
     volatile uint64_t *p = _val ? _val : &_signaledValue;
@@ -6267,19 +5295,6 @@ static BOOL rv_blit_decode(PectinV3DCommandBuffer *cb, PectinV3DTexture *t, NSUI
 static BOOL rv_blit_copy_rows(PectinV3DCommandBuffer *cb, PectinV3DBuffer *dst, NSUInteger dOff, NSUInteger dPitch,
                               PectinV3DBuffer *src, NSUInteger sOff, NSUInteger sPitch, NSUInteger rowBytes,
                               NSUInteger rows, char *why, size_t whyLen);
-#ifdef PECTIN_METAL_TEXTURE_REFERENCE
-static PectinMetalBufferPlan rv_blit_buffer_plan(PectinMetalBlit plan, NSUInteger depth, PectinStrides stride,
-                                                  NSUInteger offset, NSUInteger length) {
-    const NSUInteger rowBytes = plan.row_bytes, rows = plan.rows;
-    const NSUInteger pitch = stride.row ? stride.row : rowBytes;
-    PectinBufferError error = PectinBufferOK;
-    if (pitch < rowBytes) error = PectinBufferRow;
-    else if (depth > 1 && stride.plane < (rows - 1) * pitch + rowBytes) error = PectinBufferPlane;
-    else if (offset > length || (depth - 1) * stride.plane + (rows - 1) * pitch + rowBytes > length - offset)
-        error = PectinBufferBounds;
-    return (PectinMetalBufferPlan){ pitch, error };
-}
-#endif
 static BOOL rv_submit_tfu_v2(uint32_t conn, const PectinTfuJob *tfu,
                              uint32_t srcBo, uint32_t dstBo, uint64_t *outUs) {
     if (!conn || !tfu) return NO;
@@ -6346,23 +5361,14 @@ PECTIN_APP_FALLBACK("blit command encoder")
     why[0] = 0;
     if (!pectin_is_cls(src, "PectinV3DBuffer") || !pectin_is_cls(dst, "PectinV3DBuffer")) {
         snprintf(why, sizeof(why), "the %s is not a V3D buffer", pectin_is_cls(src, "PectinV3DBuffer") ? "destination" : "source");
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     } else if (!pectin_metal_buffer_range((PectinMetalByteRange){srcOff, size}, src->_length)) {
-#else
-    } else if (srcOff > src->_length || size > src->_length - srcOff) {
-#endif
         snprintf(why, sizeof(why), "source range %lu+%lu is outside the %lu-byte buffer", (unsigned long)srcOff,
                  (unsigned long)size, (unsigned long)src->_length);
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     } else if (!pectin_metal_buffer_range((PectinMetalByteRange){dstOff, size}, dst->_length)) {
-#else
-    } else if (dstOff > dst->_length || size > dst->_length - dstOff) {
-#endif
         snprintf(why, sizeof(why), "destination range %lu+%lu is outside the %lu-byte buffer", (unsigned long)dstOff,
                  (unsigned long)size, (unsigned long)dst->_length);
     } else {
         mfws_flush();
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
         const PectinMetalGpuMemory from = {src->_boHandle, src->_gpuVa, srcOff, 0};
         const PectinMetalGpuMemory to = {dst->_boHandle, dst->_gpuVa, dstOff, 0};
         const PectinTfuJob tfu = pectin_metal_buffer_tfu(from, to, size);
@@ -6371,31 +5377,6 @@ PECTIN_APP_FALLBACK("blit command encoder")
             _cb->_gpuDurationSec += (double)dtUs / 1e6;
             return;
         }
-#else
-        if (src->_boHandle && dst->_boHandle && src->_gpuVa && dst->_gpuVa) {
-            if ((srcOff & 3u) == 0 && (dstOff & 3u) == 0 && (size & 3u) == 0 && size >= 1024) {
-                uint32_t pixels = (uint32_t)(size >> 2);
-                uint32_t w = (pixels >= 1024 && (pixels % 1024) == 0) ? 1024u :
-                             (pixels >= 256  && (pixels % 256)  == 0) ? 256u : 64u;
-                uint32_t h = pixels / w;
-                if (h > 0 && h <= 16384 && (uint64_t)w * h == pixels) {
-                    PectinTfuJob tfu;
-                    memset(&tfu, 0, sizeof(tfu));
-                    tfu.iia  = src->_gpuVa + (uint32_t)srcOff;
-                    tfu.iis  = w;
-                    tfu.ioa  = dst->_gpuVa + (uint32_t)dstOff;
-                    tfu.ios  = (h << 16) | w;
-                    tfu.ioc  = (w << 16);
-                    tfu.icfg = (101u << 16);
-                    uint64_t dtUs = 0;
-                    if (rv_submit_tfu_v2(_cb->_conn, &tfu, src->_boHandle, dst->_boHandle, &dtUs)) {
-                        _cb->_gpuDurationSec += (double)dtUs / 1e6;
-                        return;
-                    }
-                }
-            }
-        }
-#endif
         (void)rv_blit_copy_rows(_cb, dst, dstOff, 0, src, srcOff, 0, size, 1, why, sizeof(why));
     }
     if (why[0]) rv_blit_fail(_cb, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", why);
@@ -6451,11 +5432,7 @@ PECTIN_APP_FALLBACK("blit command encoder")
         }
         [sm release];
         [dm release];
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     } else if (source.base_image && destination.base_image && gIsWindowServer &&
-#else
-    } else if (sl == 0 && dl == 0 && rv_img0(src, ss, so, sz) && rv_img0(dst, ds, do_, sz) && gIsWindowServer &&
-#endif
                rv_gpu_blit_tex(src, so.x, so.y, sz.width, sz.height, dst, do_.x, do_.y)) {
         dst->_srcKind |= 4;
         rv_cs_mark(dst->_contents, 0);
@@ -6470,13 +5447,9 @@ PECTIN_APP_FALLBACK("blit command encoder")
         return;
     } else {
         const NSUInteger w = destination.columns, h = destination.rows, rowBytes = destination.row_bytes;
-#ifdef PECTIN_METAL_TEXTURE_REFERENCE
-        const NSUInteger bpp = pectin_bpp(dst->_pixelFormat);
-#endif
         BOOL done = NO;
         mfws_flush();
         // The TFU takes 64-byte aligned addresses. Other starts take the copy below.
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
         const NSUInteger sOffset = rv_tex_gpu_offset(src);
         const NSUInteger dOffset = rv_tex_gpu_offset(dst);
         if (source.tfu && destination.tfu) {
@@ -6490,26 +5463,6 @@ PECTIN_APP_FALLBACK("blit command encoder")
                 return;
             }
         }
-#else
-        const uint64_t sVa = (uint64_t)src->_gpuVa + rv_tex_gpu_offset(src);
-        const uint64_t dVa = (uint64_t)dst->_gpuVa + rv_tex_gpu_offset(dst);
-        if (sl == 0 && dl == 0 && rv_img0(src, ss, so, sz) && rv_img0(dst, ds, do_, sz) && src->_boHandle && dst->_boHandle &&
-            src->_gpuVa && dst->_gpuVa && so.x == 0 && so.y == 0 && do_.x == 0 && do_.y == 0 && bpp == 4 &&
-            !((sVa | dVa) & 63u) && sVa <= UINT32_MAX && dVa <= UINT32_MAX) {
-            PectinTfuJob tfu;
-            memset(&tfu, 0, sizeof(tfu));
-            tfu.iia = (uint32_t)sVa; tfu.iis = (uint32_t)(src->_pitch >> 2);
-            tfu.ioa = (uint32_t)dVa; tfu.ios = ((uint32_t)h << 16) | (uint32_t)w;
-            tfu.ioc = ((uint32_t)(dst->_pitch >> 2)) << 16;
-            tfu.icfg = (101u << 16);
-            uint64_t dtUs = 0;
-            if (rv_submit_tfu_v2(_cb->_conn, &tfu, src->_boHandle, dst->_boHandle, &dtUs)) {
-                _cb->_gpuDurationSec += (double)dtUs / 1e6;
-                rv_tex_mark_gpu_wrote(dst, 0);
-                return;
-            }
-        }
-#endif
         /* image by image (array slice / cube face, or depth planes of 3D textures): the rows of
          * image k of a level are rows k * height.. of that level */
         done = YES;
@@ -6576,12 +5529,7 @@ PECTIN_APP_FALLBACK("blit command encoder")
     } else if (!rv_tex_region_why(dst, ds, dl, do_, sz, &(PectinMetalBufferRegion){{sbpr, sbpi}, srcOff, src->_length},
                                   &destination, "destination", why, sizeof(why))) {
         const NSUInteger rowBytes = destination.row_bytes, rows = destination.rows;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
         const PectinMetalBufferPlan buffer = destination.buffer;
-#else
-        const PectinMetalBufferPlan buffer = rv_blit_buffer_plan(destination, sz.depth, (PectinStrides){sbpr, sbpi},
-                                                               srcOff, src->_length);
-#endif
         const NSUInteger pitch = buffer.pitch;
         if (buffer.error == PectinBufferRow) {
             snprintf(why, sizeof(why), "source bytes per row %lu is less than a row of %lu pixels (%lu bytes)",
@@ -6642,12 +5590,7 @@ PECTIN_APP_FALLBACK("blit command encoder")
     } else if (!rv_tex_region_why(src, ss, sl, so, sz, &(PectinMetalBufferRegion){{dbpr, dbpi}, dstOff, dst->_length},
                                   &source, "source", why, sizeof(why))) {
         const NSUInteger rowBytes = source.row_bytes, rows = source.rows;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
         const PectinMetalBufferPlan buffer = source.buffer;
-#else
-        const PectinMetalBufferPlan buffer = rv_blit_buffer_plan(source, sz.depth, (PectinStrides){dbpr, dbpi},
-                                                               dstOff, dst->_length);
-#endif
         const NSUInteger pitch = buffer.pitch;
         if (buffer.error == PectinBufferRow) {
             snprintf(why, sizeof(why), "destination bytes per row %lu is less than a row of %lu pixels (%lu bytes)",
@@ -6701,19 +5644,9 @@ static NSUInteger rv_lvl_w(PectinV3DTexture *t, NSUInteger level) {
     /* the whole run is checked before anything is copied: Metal does all of it or none */
     char why[200];
     why[0] = 0;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     const PectinMetalRun run = { sl, dl, nlv, nsl };
     const PectinRunError error = pectin_metal_check_run(run, rv_blit_texture(src, src.mipmapLevelCount),
                                                        rv_blit_texture(dst, dst.mipmapLevelCount), ss, ds);
-#else
-    PectinRunError error = PectinRunOK;
-    if (nlv && (sl + nlv > src.mipmapLevelCount || dl + nlv > dst.mipmapLevelCount))
-        error = PectinRunLevels;
-    else if (nsl && !is3d && (ss + nsl > rv_tex_imgs(src, 0) || ds + nsl > rv_tex_imgs(dst, 0)))
-        error = PectinRunSlices;
-    else if (nsl && is3d && (ss || ds || nsl != 1))
-        error = PectinRunVolume;
-#endif
     if (error == PectinRunLevels)
         snprintf(why, sizeof(why), "levels %lu-%lu of the source (%lu levels) or %lu-%lu of the destination (%lu levels) do not exist",
                  (unsigned long)sl, (unsigned long)(sl + nlv - 1), (unsigned long)src.mipmapLevelCount, (unsigned long)dl,
@@ -6752,28 +5685,16 @@ static NSUInteger rv_lvl_w(PectinV3DTexture *t, NSUInteger level) {
     }
     PectinV3DTexture *s = (PectinV3DTexture *)src, *d = (PectinV3DTexture *)dst;
     /* the levels of equal size: the larger texture's level that has the other's level-0 size */
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     const PectinMetalRun run = pectin_metal_matching_levels(rv_blit_texture(s, s.mipmapLevelCount),
                                                            rv_blit_texture(d, d.mipmapLevelCount));
     const NSUInteger sl = run.source_level, dl = run.destination_level, nlv = run.levels, nsl = run.slices;
     if (!nlv) {
-#else
-    NSUInteger sl = 0, dl = 0;
-    while (sl + 1 < s.mipmapLevelCount && rv_lvl_w(s, sl) > d->_width) ++sl;
-    while (dl + 1 < d.mipmapLevelCount && rv_lvl_w(d, dl) > s->_width) ++dl;
-    if (rv_lvl_w(s, sl) != rv_lvl_w(d, dl) || rv_lvl_h(s, sl) != rv_lvl_h(d, dl)) {
-#endif
         char why[160];
         snprintf(why, sizeof(why), "%lux%lu and %lux%lu textures have no level of the same size", (unsigned long)s->_width,
                  (unsigned long)s->_height, (unsigned long)d->_width, (unsigned long)d->_height);
         rv_blit_fail(_cb, what, why);
         return;
     }
-#ifdef PECTIN_METAL_TEXTURE_REFERENCE
-    const NSUInteger sn = s.mipmapLevelCount - sl, dn = d.mipmapLevelCount - dl;
-    const NSUInteger si = rv_tex_imgs(s, 0), di = rv_tex_imgs(d, 0);
-    const NSUInteger nlv = sn < dn ? sn : dn, nsl = s->_rvKind == RV_TEX_3D ? 1 : si < di ? si : di;
-#endif
     [self rvCopyTexture:s slice:0 level:sl toTexture:d slice:0 level:dl slices:nsl levels:nlv what:what];
 }
 - (void)synchronizeResource:(id)res {
@@ -6806,7 +5727,6 @@ static NSUInteger rv_lvl_w(PectinV3DTexture *t, NSUInteger level) {
  * These kernels run from QuartzCore's AIR (rv_ws_air_cs_make, the function's library name and
  * constants); a compute kernel is never executed on the CPU. */
 
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 static PectinMirrorPlan rv_cs_mirror_plan(PectinV3DTexture *t, bool upload) {
     PectinMirrorSource source = {
         .contents = t->_contents != NULL, .imported = t->_iosurface != NULL,
@@ -6828,26 +5748,17 @@ static PectinMirrorPlan rv_cs_mirror_plan(PectinV3DTexture *t, bool upload) {
 static PectinTextureMirror rv_cs_uploaded_mirror(PectinV3DTexture *t) {
     return (PectinTextureMirror){t->_csMirH, t->_csMirVa, t->_csMirGen};
 }
-#endif
 
 /* A texture an AIR compute kernel binds that lives in host memory only (no BO, IOSurface or
  * buffer behind it - WindowServer keeps textures under 64x64 there, which includes CoreImage's
  * small blur intermediates): a GPU mirror BO kept on the texture, refreshed from the contents
  * before the dispatch and copied back after it (the kernel may write it). */
 static BOOL rv_cs_tex_mirror(struct mfcs_texture *mt, PectinV3DTexture *t) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (!t || !t->_contents || t->_iosurface || t->_parentBuf || t->_boHandle || !gDev.conn) return NO;
-    if (rv_tex_imgs(t, 0) > 1) return NO;   /* textures of several images always have a BO */
-    const NSUInteger len = t->_pitch * pectin_blocks(t->_height, pectin_block(t->_pixelFormat).height);
-    if (!len || len > t->_bytesLen) return NO;
-    if (!t->_csMirH) {
-#else
     if (!t) return NO;
     const PectinMirrorPlan plan = rv_cs_mirror_plan(t, true);
     const NSUInteger len = plan.bytes;
     if (!len) return NO;
     if (plan.allocate) {
-#endif
         uint64_t in1 = len, out3[3] = {0, 0, 0};
         uint32_t oc = 3;
         if (IOConnectCallScalarMethod(gDev.conn, 2 /* CREATE_BO */, &in1, 1, out3, &oc) != KERN_SUCCESS || !out3[0]) return NO;
@@ -6867,39 +5778,21 @@ static BOOL rv_cs_tex_mirror(struct mfcs_texture *mt, PectinV3DTexture *t) {
     memcpy(t->_csMirMap, t->_contents, len);
     uint64_t sh = t->_csMirH; IOConnectCallScalarMethod(gDev.conn, 7 /* sync for the GPU */, &sh, 1, NULL, NULL);
     t->_csMirGen = rv_tex_gen(t);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    mt->handle = t->_csMirH;
-    mt->va = t->_csMirVa;
-    mt->offset = 0;
-    return YES;
-#else
     return pectin_metal_bind_mirror(mt, rv_cs_uploaded_mirror(t), NULL);
-#endif
 }
 /* For a pass that only reads the texture: the mirror as it is, if the texture has not changed since.
  * Only an upload or a compute dispatch writes it, and both wait for the passes that read it. */
 static BOOL rv_cs_tex_mirrored(struct mfcs_texture *mt, PectinV3DTexture *t) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (!t->_csMirH || t->_csMirGen != rv_tex_gen(t)) return NO;
-    mt->handle = t->_csMirH;
-    mt->va = t->_csMirVa;
-    mt->offset = 0;
-    mt->gen = t->_csMirGen;
-    mt->gpu_clean = mt->owned_bo = mt->no_post_sync = 1;
-    return YES;
-#else
     const PectinTextureMirror mirror = rv_cs_uploaded_mirror(t);
     // Only an existing mirror needs a generation read, which can update the texture.
     const uint64_t current = mirror.handle ? rv_tex_gen(t) : 0;
     return pectin_metal_bind_mirror(mt, mirror, &current);
-#endif
 }
 static void rv_cs_tex_writeback(PectinV3DTexture *t) {
     if (!t || !t->_csMirMap || !t->_contents) return;
     memcpy(t->_contents, t->_csMirMap, t->_csMirLen);
 }
 
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/dispatch.h"
 
 static PectinDispatchTexture rv_dispatch_texture(PectinV3DTexture *t) {
@@ -6938,7 +5831,6 @@ static void rv_dispatch_complete(PectinV3DTexture *const texs[16], uint32_t writ
         if (plan.clean_writes && t->_viewOf && t->_viewOf->_contents) rv_cs_mark(t->_viewOf->_contents, 0);
     }
 }
-#endif
 
 @implementation PectinV3DComputeCommandEncoder
 PECTIN_APP_FALLBACK("compute command encoder")
@@ -6956,11 +5848,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
 - (void)waitForFence:(id)f { (void)f; }
 - (void)barrierAfterQueueStages:(NSUInteger)a beforeStages:(NSUInteger)b { (void)a; (void)b; }
 /* residency: every buffer, texture and heap of this device is in GPU memory while it exists */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-- (void)rvUse:(id)r { _usesIndirect = YES; (void)rv_used_note(&_used, r); }
-#else
 - (void)rvUse:(id)r { _usesIndirect = YES; rv_used_note(&_used, r, NULL); }
-#endif
 - (void)useHeaps:(const id *)h count:(NSUInteger)c { for (NSUInteger i = 0; h && i < c; ++i) [self rvUse:h[i]]; }
 /* the stage-in region feeds a pipeline's stage_in inputs; pipelines with a stageInputDescriptor are
  * refused when they are made, and for any other pipeline Metal ignores the region */
@@ -7009,25 +5897,6 @@ PECTIN_APP_FALLBACK("compute command encoder")
     (void)st; [self setBytes:p length:n atIndex:idx];
 }
 - (void)setBytes:(const void *)bytes length:(NSUInteger)len atIndex:(NSUInteger)idx {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (idx < 12 && bytes && len <= 256) { memcpy(_inlineBytes[idx], bytes, len); _inlineLens[idx] = len; }
-    if (idx < 31 && bytes && len) {
-        /* any size, any slot: what an AIR kernel's constant buffer reads (in WindowServer too:
-         * CoreImage's kernels run there for a layer's CIFilter) */
-        if (_csBytesCap[idx] < len) {
-            void *nb = malloc(len);
-            if (!nb) return;
-            if (_csBytes[idx]) free(_csBytes[idx]);
-            _csBytes[idx] = nb;
-            _csBytesCap[idx] = len;
-        }
-        memcpy(_csBytes[idx], bytes, len);
-        _csBytesLen[idx] = len;
-        /* the latest binding wins (rvDispatchAir reads _csBytes first); WindowServer's built-in
-         * kernels keep the buffer they had */
-        if (_boundBufs[idx] && !gIsWindowServer) { [_boundBufs[idx] release]; _boundBufs[idx] = nil; }
-    }
-#else
     if (idx >= 31) return;
     _Static_assert(sizeof(_inlineBytes[0]) == 256, "Metal built-in compute storage");
     const PectinMetalStorage storage = {&_csBytes[idx], &_csBytesCap[idx]};
@@ -7035,7 +5904,6 @@ PECTIN_APP_FALLBACK("compute command encoder")
                                                   idx < 12 ? _inlineBytes[idx] : NULL,
                                                   idx < 12 ? &_inlineLens[idx] : NULL, bytes, len, gIsWindowServer);
     if (unbind && _boundBufs[idx]) { [_boundBufs[idx] release]; _boundBufs[idx] = nil; }
-#endif
 }
 - (void)setTexture:(PectinV3DTexture *)tex atIndex:(NSUInteger)idx {
     if (idx < 16) pectin_assign_retained((id *)&_boundTexs[idx], tex, "PectinV3DTexture");
@@ -7082,31 +5950,10 @@ PECTIN_APP_FALLBACK("compute command encoder")
  * IOSurface can be imported under a second handle, and memory without a handle is read on the CPU. */
 - (void)rvFlushForDispatch {
     if (gIsWindowServer) mfrp_desktop_barrier();
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinDispatchFlush flush = pectin_metal_dispatch_flush(_usesIndirect, &_boundTexs, &_boundBufs,
                                                                   &_csBytesLen, rv_dispatch_texture, rv_buffer_backing);
     if (flush.known) mfws_flush_for(flush.handles, flush.count);
     else mfws_flush();
-#else
-    uint32_t h[47];
-    unsigned n = 0;
-    BOOL known = !_usesIndirect;
-    for (int i = 0; i < 16 && known; ++i) {
-        PectinV3DTexture *t = _boundTexs[i];
-        if (!t) continue;
-        PectinV3DTexture *r = rv_tex_root(t);
-        if (r->_iosurface || r->_parentBuf || !r->_boHandle) known = NO;
-        else h[n++] = r->_boHandle;
-    }
-    for (int i = 0; i < 31 && known; ++i) {
-        PectinV3DBuffer *b = _csBytesLen[i] ? nil : _boundBufs[i];
-        if (!b) continue;
-        if (b->_isNoCopy) known = NO;
-        else if (b->_boHandle) h[n++] = b->_boHandle;
-    }
-    if (known) mfws_flush_for(h, n);
-    else mfws_flush();
-#endif
 }
 /* Run an AIR kernel (mfcs): resolve the bound resources to GPU memory and dispatch on the
  * CSD; the job has finished and the caches are synchronised when this returns. */
@@ -7119,13 +5966,9 @@ PECTIN_APP_FALLBACK("compute command encoder")
     char emsg[320];
     emsg[0] = 0;
     if (!b) { snprintf(emsg, sizeof(emsg), "out of memory"); goto fail; }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const NSUInteger limit = _pso->_rvMaxThreads ? [_pso maxTotalThreadsPerThreadgroup] : SIZE_MAX;
     const PectinAirLaunch launch = pectin_metal_air_launch(grid, tg, threads, limit, &_tgLen, _ibWidth, _ibHeight);
     if (launch.over_limit) {
-#else
-    if (_pso->_rvMaxThreads && tg.width * tg.height * tg.depth > [_pso maxTotalThreadsPerThreadgroup]) {
-#endif
         snprintf(emsg, sizeof(emsg), "threadgroup %lux%lux%lu: more than the %lu threads of the pipeline's "
                  "maxTotalThreadsPerThreadgroup", (unsigned long)tg.width, (unsigned long)tg.height, (unsigned long)tg.depth,
                  (unsigned long)[_pso maxTotalThreadsPerThreadgroup]);
@@ -7136,12 +5979,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
     if (gIsWindowServer) [self rvFlushForDispatch];
     for (int i = 0; i < 31; ++i) {
         if (_csBytesLen[i]) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-            b->buffers[i].bytes = _csBytes[i];
-            b->buffers[i].bytes_len = (uint32_t)_csBytesLen[i];
-#else
             b->buffers[i] = pectin_metal_inline_buffer(_csBytes[i], _csBytesLen[i], NULL);
-#endif
         } else if (_boundBufs[i]) {
             PectinV3DBuffer *bb = _boundBufs[i];
             uint32_t bh = 0, bva = 0;
@@ -7149,28 +5987,14 @@ PECTIN_APP_FALLBACK("compute command encoder")
                 snprintf(emsg, sizeof(emsg), "buffer %d (%lu bytes) has no GPU memory", i, (unsigned long)bb->_length);
                 goto fail;
             }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-            rv_mirror_note(&mir, bb);
-            b->buffers[i].handle = bh;
-            b->buffers[i].owned_bo = rv_owned_buffer(bb);
-            b->buffers[i].va = bva;
-            b->buffers[i].offset = (uint32_t)_boundOffs[i];
-            b->buffers[i].size = _boundOffs[i] < bb->_length ? (uint32_t)(bb->_length - _boundOffs[i]) : 0;
-#else
             b->buffers[i] = rv_bind_buffer(&mir, bb, bh, bva, _boundOffs[i], PectinBufferStandard);
-#endif
         }
     }
     struct mfcs_arg_resource r;
     for (uint32_t i = 0; mfcs_pipeline_arg_resource((struct mfcs_pipeline *)_pso->_mfcs, i, &r); ++i)
         if (!r.sampler)
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-            texs[r.slot] = argTexs[r.slot] = retain_texture(rv_arg_word(&r, _boundBufs[r.buffer], _boundOffs[r.buffer],
-                                                                      b->buffers[r.buffer].bytes, b->buffers[r.buffer].bytes_len));
-#else
             texs[r.slot] = argTexs[r.slot] = retain_texture(rv_arg_resource(&r, _boundBufs[r.buffer], _boundOffs[r.buffer],
                                                                            &b->buffers[r.buffer], NULL));
-#endif
     for (int i = 0; i < 16; ++i) {
         PectinV3DTexture *t = texs[i];
         if (!t) continue;
@@ -7181,113 +6005,35 @@ PECTIN_APP_FALLBACK("compute command encoder")
             if (!t) goto fail;
         }
         struct mfcs_texture *mt = &b->textures[i];
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        if (t->_parentBuf) {
-            uint32_t bh = 0, bva = 0;
-            if (rv_buf_gpu(t->_parentBuf, &bh, &bva)) rv_mirror_note(&mir, t->_parentBuf);
-            mt->handle = bh;
-            mt->va = bva;
-            mt->offset = (uint32_t)(t->_parentBufOff + t->_rvViewBaseOff);
-        } else {
-            (void)pectin_tex_ensure_gpu_va(t); /* IOSurface: imported into the GPU address space */
-            mt->handle = t->_boHandle;
-            mt->va = t->_gpuVa;
-            mt->offset = (uint32_t)rv_tex_gpu_offset(t);
-        }
-        if (!mt->va) mt->handle = 0;
-#else
         rv_map_texture(mt, t, &mir);
-#endif
         if (!mt->va && rv_cs_tex_mirror(mt, t)) texMir |= 1u << i;
         if (!mt->va) {
             snprintf(emsg, sizeof(emsg), "texture %d (%lux%lu pf %lu) has no GPU memory", i, (unsigned long)t->_width,
                      (unsigned long)t->_height, (unsigned long)t->_pixelFormat);
             goto fail;
         }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        mt->width = (uint32_t)t->_width;
-        mt->height = (uint32_t)t->_height;
-        mt->pitch = (uint32_t)t->_pitch;
-        mt->pixel_format = (uint32_t)t->_pixelFormat;
-        mt->surface_id = rv_ws_surface_id(t);  /* compute and render share the tiled texture cache */
-        mt->swizzle = t->_rvSwizzle;   /* what the kernel's reads and samples return */
-        mt->kind = t->_rvKind;         /* RV_TEX_* = MFCS_TEX_* */
-        mt->layers = (uint32_t)rv_tex_imgs(t, 0);
-        if (!(texMir & (1u << i)) && !t->_parentBuf) {
-            mt->gen = rv_tex_gen(t);
-            mt->owned_bo = rv_owned_texture(t);
-            mt->gpu_clean = (uint8_t)rv_tex_is_gpu_clean(t);
-            mt->no_post_sync = gIsWindowServer ? 1 : 0;
-        }
-        if (t->_rvLevels > 1 && !(texMir & (1u << i))) {
-            mt->levels = (uint32_t)t->_rvLevels;
-            mt->level_offset[0] = mt->offset;
-            mt->level_pitch[0] = mt->pitch;
-            for (NSUInteger l = 1; l < t->_rvLevels && l < RV_MAX_LEVELS; ++l) {
-                mt->level_offset[l] = mt->offset + (uint32_t)t->_rvLvlOff[l];
-                mt->level_pitch[l] = (uint32_t)t->_rvLvlPitch[l];
-            }
-        }
-        if (t->_pixelFormat == 543u) {
-            if (!t->_alphaContents) {
-                snprintf(emsg, sizeof(emsg), "texture %d (pf 543) is not over an x420 surface", i);
-                goto fail;
-            }
-            mt->levels = 2;
-            mt->level_offset[1] = mt->offset + (uint32_t)((const uint8_t *)t->_alphaContents - (const uint8_t *)t->_contents);
-            mt->level_pitch[1] = (uint32_t)t->_alphaPitch;
-        }
-        rv_bind_zs_plane(mt, t);
-#else
         if (!rv_bind_texture(mt, t, true, (texMir & (1u << i)) != 0, t, NULL)) {
             snprintf(emsg, sizeof(emsg), "texture %d (pf 543) is not over an x420 surface", i);
             goto fail;
         }
-#endif
     }
     if (mfcs_pipeline_reads_addresses((struct mfcs_pipeline *)_pso->_mfcs)) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        for (uint32_t i = 0; i < _used.n; ++i) rv_mirror_note(&mir, _used.b[i]);
-#else
         rv_mirror_add(&mir, _used.b, _used.n);
-#endif
         b->used = _used.gpu;
         b->used_count = _used.n;
     }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     b->imageblock_width = launch.image_width;
     b->imageblock_height = launch.image_height;
     memcpy(b->threadgroup_length, launch.lengths, sizeof(launch.lengths));
-#else
-    b->imageblock_width = (uint32_t)_ibWidth;
-    b->imageblock_height = (uint32_t)_ibHeight;
-    for (int i = 0; i < MFCS_MAX_TG_BUFFERS; ++i)
-        b->threadgroup_length[i] = _tgLen[i] > 0xffffffffu ? 0xffffffffu : (uint32_t)_tgLen[i];
-#endif
     for (int i = 0; i < 16; ++i) {
         if (_sampLodSet[i]) rv_app_sampler_lod(&b->samplers[i], _boundSamps[i], _sampLodMin[i], _sampLodMax[i]);
         else rv_app_sampler(&b->samplers[i], _boundSamps[i]);
     }
     for (uint32_t i = 0; mfcs_pipeline_arg_resource((struct mfcs_pipeline *)_pso->_mfcs, i, &r); ++i)
         if (r.sampler)
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-            rv_arg_sampler(&b->samplers[r.slot], rv_arg_word(&r, _boundBufs[r.buffer], _boundOffs[r.buffer],
-                                                             b->buffers[r.buffer].bytes, b->buffers[r.buffer].bytes_len));
-#else
             (void)rv_arg_resource(&r, _boundBufs[r.buffer], _boundOffs[r.buffer], &b->buffers[r.buffer], &b->samplers[r.slot]);
-#endif
     {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const uint32_t *tgs = launch.groups, *tpg = launch.group_size, *gthreads = launch.threads;
-#else
-        const uint32_t tgs[3] = { (uint32_t)grid.width, (uint32_t)grid.height, (uint32_t)grid.depth };
-        const uint32_t tpg[3] = { (uint32_t)(tg.width ? tg.width : 1), (uint32_t)(tg.height ? tg.height : 1),
-                                  (uint32_t)(tg.depth ? tg.depth : 1) };
-        uint32_t gthreads[3] = { 0, 0, 0 };
-        if (threads) {
-            gthreads[0] = (uint32_t)threads->width; gthreads[1] = (uint32_t)threads->height; gthreads[2] = (uint32_t)threads->depth;
-        }
-#endif
         rv_mirror_upload(&mir);
         const double t0 = rv_host_seconds();
         int ok = mfcs_dispatch((struct mfcs_pipeline *)_pso->_mfcs, b, tgs, tpg, threads ? gthreads : NULL,
@@ -7295,39 +6041,13 @@ PECTIN_APP_FALLBACK("compute command encoder")
         const double t1 = rv_host_seconds();
         if (ok) {
             static int firstCompute;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             if (!gIsWindowServer && launch.nonempty &&
-#else
-            if (!gIsWindowServer && tgs[0] && tgs[1] && tgs[2] &&
-#endif
                 !__atomic_exchange_n(&firstCompute, 1, __ATOMIC_RELAXED))
                 pectin_public_log("V3D app compute dispatch completed");
             rv_mirror_writeback(&mir);
             rv_mirror_free(&mir);
             const uint32_t wmask = mfcs_pipeline_tex_write_mask((struct mfcs_pipeline *)_pso->_mfcs);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             rv_dispatch_complete(texs, wmask, texMir, true);
-#else
-            for (int i = 0; i < 16; ++i) {
-                PectinV3DTexture *t = texs[i];
-                if (!t) continue;
-                if (wmask & (1u << i)) {
-                    if (texMir & (1u << i)) {
-                        rv_cs_tex_writeback(t);
-                        rv_tex_mark_cpu_wrote(t);
-                    } else {
-                        rv_tex_mark_gpu_wrote(t, gIsWindowServer ? 1 : 0);
-                    }
-                    if (gIsWindowServer && t->_contents) rv_cs_mark(t->_contents, 0);
-                    if (gIsWindowServer && t->_viewOf && t->_viewOf->_contents) rv_cs_mark(t->_viewOf->_contents, 0);
-                } else if (gIsWindowServer && !(texMir & (1u << i)) && !t->_parentBuf) {
-                    /* Synchronous dispatch pre-synced this read-only texture; mark CPU-clean if seed unchanged. */
-                    PectinV3DTexture *r = rv_tex_root(t);
-                    if (r && (!r->_iosurface || IOSurfaceGetSeed(r->_iosurface) == r->_lastIosurfSeed))
-                        r->_cpuDirty = 0;
-                }
-            }
-#endif
             if (_cb->_gpuStart == 0.0) _cb->_gpuStart = t0;
             _cb->_gpuEnd = t1;
             _cb->_gpuDurationSec += t1 - t0;
@@ -7345,14 +6065,7 @@ fail:
         /* the kernel did not run: its outputs hold stale data, so mark them as a kernel we
          * cannot run does (draws that sample them are skipped instead of showing stale data) */
         const uint32_t wmask = mfcs_pipeline_tex_write_mask((struct mfcs_pipeline *)_pso->_mfcs);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         rv_dispatch_complete(texs, wmask, texMir, false);
-#else
-        for (int i = 0; i < 16; ++i) {
-            PectinV3DTexture *t = texs[i];
-            if (t && (wmask & (1u << i)) && t->_contents) rv_cs_mark(t->_contents, 1);
-        }
-#endif
     }
     for (int i = 0; i < 16; ++i) [argTexs[i] release];
     {
@@ -7426,7 +6139,6 @@ fail:
     /* Real V3D 7.1.7 16-QPU Hardware Compute Dispatch (CSD Selector 6) for Mesa-compiled CS kernels! */
     if (gDev.hwCtx.initialized && _pso->_fnName) {
         const char *fn = [_pso->_fnName UTF8String];
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const PectinBuiltinLaunch plan = pectin_metal_builtin_launch(fn, grid.width, &_boundBufs, rv_buffer_backing,
                                                                     &_inlineLens, _inlineBytes);
         if (plan.run) {
@@ -7439,35 +6151,6 @@ fail:
                 return;
             }
         }
-#else
-        int isSaxpy = fn && (!strcmp(fn, "cs_saxpy_f32") || !strcmp(fn, "pectin_cs_saxpy") || !strcmp(fn, "saxpy"));
-        int isFill  = fn && (!strcmp(fn, "cs_fill_u32") || !strcmp(fn, "pectin_cs_fill") || !strcmp(fn, "fill_u32"));
-        if (isSaxpy || isFill) {
-            PectinV3DBuffer *b0 = _boundBufs[0];
-            PectinV3DBuffer *b1 = _boundBufs[1];
-            PectinV3DBuffer *b2 = _boundBufs[2];
-            if (b0 && b0->_gpuVa && (!isSaxpy || (b1 && b1->_gpuVa && b2 && b2->_gpuVa))) {
-                uint32_t ubo[4] = {0, 0, 0, 0};
-                if (_inlineLens[3] >= 8) memcpy(ubo, _inlineBytes[3], _inlineLens[3] < 16 ? _inlineLens[3] : 16);
-                else if (_inlineLens[1] >= 8 && !isSaxpy) memcpy(ubo, _inlineBytes[1], _inlineLens[1] < 16 ? _inlineLens[1] : 16);
-                else if (_inlineLens[0] >= 8) memcpy(ubo, _inlineBytes[0], _inlineLens[0] < 16 ? _inlineLens[0] : 16);
-                uint32_t numWgs = (uint32_t)(grid.width ? grid.width : 1);
-                if (ubo[0] > 0) {
-                    uint32_t needWgs = (ubo[0] + 63u) / 64u;
-                    if (needWgs > numWgs) numWgs = needWgs;
-                }
-                uint32_t pre[3] = { b0->_boHandle, isSaxpy ? b1->_boHandle : 0u, isSaxpy ? b2->_boHandle : 0u };
-                uint64_t dtUs = 0;
-                const PectinBindings bindings = {
-                    ubo, { b0->_gpuVa, isSaxpy ? b1->_gpuVa : 0u, isSaxpy ? b2->_gpuVa : 0u },
-                };
-                if (pectin_compute(&gDev.hwCtx, isSaxpy, bindings, numWgs, pre, &dtUs)) {
-                    _cb->_gpuDurationSec += (double)dtUs / 1e6;
-                    return;
-                }
-            }
-        }
-#endif
     }
     /* WindowServer: QuartzCore's compute kernels without an AIR pipeline (backdrop capture,
      * downsample, blur) are not executed. Their outputs are marked so draws that sample them are
@@ -7485,12 +6168,8 @@ fail:
             }
             PectinV3DTexture *t0 = _boundTexs[0], *t1 = _boundTexs[1];
             int done = 0;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             const PectinKernel kernel = pectin_metal_kernel(cfn);
             if (kernel.kind == PectinKernelClear && t0 && t0->_contents) {
-#else
-            if (!strcmp(cfn, "compute_clear") && t0 && t0->_contents) {
-#endif
                 /* no GPU clear: t0 holds stale data, marked like the output of any kernel not run */
                 rv_cs_mark(t0->_contents, rv_gpu_clear(t0, 0.0f, 0.0f, 0.0f, 0.0f) ? 0 : 1);
                 return;
@@ -7502,7 +6181,6 @@ fail:
                 if (sSwzCs++ < 4) pectin_public_log("WindowServer compute kernel on a swizzled or not 2D texture without its "
                                                    "AIR pipeline: not run (the hand kernels read 2D stored channels)");
             } else if (t0 && !rv_cs_dirty(t0->_contents)) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
                 /* The variable-blur pyramid still requires AIR. Unsupported names reach the same
                  * availability check and dirty-output path as an unrecognized blur kernel. */
                 if (kernel.kind != PectinKernelNativeOnly) {
@@ -7516,31 +6194,6 @@ fail:
                     }
                     done = rv_gpu_kernel(kernel, t0, t1, u, ul, u9, ul9, grid, tg);
                 }
-#else
-                if (pectin_has_prefix(cfn, "variable_blur_downsample_compute") ||
-                    !strcmp(cfn, "variable_blur_copy_base_mip_compute")) {
-                    /* Variable-blur pyramid kernels run natively on V3D via _pso->_mfcs above;
-                     * never silently no-op or fall back to CPU blur if AIR compute is disabled. */
-                    done = 0;
-                } else if (!strcmp(cfn, "Kbds_TimgXh_Isrc") || !strcmp(cfn, "Kbds_TimgXhu_Isrc")) {
-                    done = rv_gpu_cs_capture_ex(t0, t1, u, ul, 0);
-                } else if (!strcmp(cfn, "Kbds_TimgBsovXh_Isrc")) {
-                    done = rv_gpu_cs_capture_ex(t0, t1, u, ul, 1);
-                } else if (!strcmp(cfn, "Kbdsd_TimgXhu_Isrc") || pectin_has_prefix(cfn, "Kbdsd_TimgXh_Isrc")) {
-                    const uint8_t *u9 = NULL; NSUInteger ul9 = 0;
-                    if (_inlineLens[9]) { u9 = _inlineBytes[9]; ul9 = _inlineLens[9]; }
-                    else if (_boundBufs[9] && _boundBufs[9]->_contents && _boundOffs[9] < _boundBufs[9]->_length) {
-                        u9 = (const uint8_t *)_boundBufs[9]->_contents + _boundOffs[9]; ul9 = _boundBufs[9]->_length - _boundOffs[9];
-                    }
-                    if (!strcmp(cfn, "Kbdsd_TimgXhu_Isrc")) {
-                        done = rv_gpu_hdr_backdrop_quarter(t0, t1, u, ul, u9, ul9, grid, tg);
-                    } else {
-                        done = rv_gpu_cs_capture_ds(t0, t1, u, ul, u9, ul9);
-                    }
-                } else {
-                    done = rv_gpu_cs_run_blur(cfn, t0, t1, u, ul);
-                }
-#endif
             }
             if (done) { rv_cs_mark(t1->_contents, 0); return; }
         }
@@ -7568,20 +6221,11 @@ fail:
     }
 }
 - (void)dispatchThreads:(MTLSize)threads threadsPerThreadgroup:(MTLSize)tg {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     MTLSize grid = pectin_metal_dispatch_grid(threads, tg);
-#else
-    MTLSize grid = {
-        (threads.width  + (tg.width  ? tg.width  : 1) - 1) / (tg.width  ? tg.width  : 1),
-        (threads.height + (tg.height ? tg.height : 1) - 1) / (tg.height ? tg.height : 1),
-        (threads.depth  + (tg.depth  ? tg.depth  : 1) - 1) / (tg.depth  ? tg.depth  : 1)
-    };
-#endif
     /* non-uniform threadgroups: the threads past the grid do not run */
     if (_cb && _pso && _pso->_mfcs) { [self rvDispatchAir:grid threadsPerThreadgroup:tg threads:&threads]; return; }
     [self dispatchThreadgroups:grid threadsPerThreadgroup:tg];
 }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 // Validate before waiting. rv_buf_cpu can enter the render compiler to wait for writes.
 // Keep that call outside the Rust decoder and copy only the checked words of the mapping.
 static bool rv_read_indirect(PectinV3DBuffer *buf, NSUInteger offset, PectinMetalIndirect kind,
@@ -7592,7 +6236,6 @@ static bool rv_read_indirect(PectinV3DBuffer *buf, NSUInteger offset, PectinMeta
     memcpy(arguments->words, (const uint8_t *)buf->_contents + offset, bytes);
     return true;
 }
-#endif
 /* MTLDispatchThreadgroupsIndirectArguments (3 x uint32): V3D's CSD takes the threadgroup counts
  * from its registers, so they are read when the dispatch runs (after the work before it), as
  * Mesa's v3dv does for vkCmdDispatchIndirect */
@@ -7600,27 +6243,17 @@ static bool rv_read_indirect(PectinV3DBuffer *buf, NSUInteger offset, PectinMeta
                          threadsPerThreadgroup:(MTLSize)tg {
     if (!_cb) return;
     PectinV3DBuffer *buf = (b && pectin_is_cls(b, "PectinV3DBuffer")) ? (PectinV3DBuffer *)b : nil;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (!buf || (o & 3u) || o + 12u > buf->_length || !rv_buf_cpu(buf)) {
-#else
     PectinMetalArguments arguments;
     if (!buf || !rv_read_indirect(buf, o, PectinIndirectDispatch, &arguments)) {
-#endif
         char m[160];
         snprintf(m, sizeof(m), "indirect dispatch: no 12-byte arguments at offset %lu of the buffer", (unsigned long)o);
         if (!_cb->_rvErr[0]) snprintf(_cb->_rvErr, sizeof(_cb->_rvErr), "%s", m);
         pectin_public_log(m);
         return;
     }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    const uint32_t *a = (const uint32_t *)((const uint8_t *)buf->_contents + o);
-    MTLSize grid = { a[0], a[1], a[2] };
-    if (!grid.width || !grid.height || !grid.depth) return; /* an empty grid does nothing */
-#else
     const PectinMetalGrid dispatch = pectin_metal_indirect_dispatch(arguments);
     if (!dispatch.active) return;
     MTLSize grid = { dispatch.width, dispatch.height, dispatch.depth };
-#endif
     [self dispatchThreadgroups:grid threadsPerThreadgroup:tg];
 }
 - (void)endEncoding { mfws_submit_async(); }
@@ -7720,40 +6353,10 @@ static int rv_tex_region_why(PectinV3DTexture *t, NSUInteger slice, NSUInteger l
                              const PectinMetalBufferRegion *buffer, PectinMetalBlit *plan,
                              const char *side, char *why, size_t whyLen) {
     const PectinBlock block = pectin_block(t->_pixelFormat);
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     /* pectin_tex_level requires storage, but level zero needs no mip table. */
     const PectinMetalTexture texture = rv_blit_texture(t, t->_contents ? (t->_rvLevels ?: 1) : 0);
     const PectinBox box = { o.x, o.y, o.z, sz.width, sz.height, sz.depth };
     *plan = pectin_metal_blit(texture, slice, level, box, block, pectin_bpp(t->_pixelFormat), t->_rvYccOrder == 3, buffer);
-#else
-    (void)buffer;
-    uint8_t *p = NULL;
-    NSUInteger pitch = 0, width = 0, height = 0;
-    const NSUInteger images = rv_tex_imgs(t, level);
-    *plan = (PectinMetalBlit){ .images = images };
-    if (t->_rvKind == RV_TEX_3D ? slice != 0 : slice >= images)
-        plan->error = PectinBlitSlice;
-    else if (t->_rvKind == RV_TEX_3D ? (o.z >= images || sz.depth > images - o.z) : (o.z || sz.depth != 1))
-        plan->error = PectinBlitDepth;
-    else if (t->_rvYccOrder == 3)
-        plan->error = PectinBlitTwoPlane;
-    else if (!pectin_tex_level(t, level, &p, &pitch, &width, &height))
-        plan->error = PectinBlitLevel;
-    else if (pectin_compressed(t->_pixelFormat) &&
-             (!pectin_block_range(o.x, sz.width, width, block.width) ||
-              !pectin_block_range(o.y, sz.height, height, block.height)))
-        plan->error = PectinBlitBlocks;
-    else if (o.x > width || sz.width > width - o.x || o.y > height || sz.height > height - o.y)
-        plan->error = PectinBlitBounds;
-    else {
-        plan->first_image = rv_img_of(t, slice, o, 0);
-        plan->columns = pectin_blocks(sz.width, block.width);
-        plan->rows = pectin_blocks(sz.height, block.height);
-        plan->row_bytes = plan->columns * pectin_bpp(t->_pixelFormat);
-    }
-    plan->width = width;
-    plan->height = height;
-#endif
     const NSUInteger imgs = plan->images, w = plan->width, h = plan->height;
     if (plan->error == PectinBlitSlice) {
         snprintf(why, whyLen, "%s slice %lu: the %s texture has %lu slice(s)", side, (unsigned long)slice,
@@ -7790,7 +6393,6 @@ static int rv_tex_region_why(PectinV3DTexture *t, NSUInteger slice, NSUInteger l
 static PectinV3DBuffer *rv_tex_mem(PectinV3DTexture *t, NSUInteger level, NSUInteger x, NSUInteger y, NSUInteger rowBytes,
                                      NSUInteger rows, BOOL writes, NSUInteger *off, NSUInteger *pitch, int *host,
                                      char *why, size_t whyLen) {
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     *host = 0;
     const PectinMetalBlitRows region = {x, y, rowBytes, rows, pectin_bpp(t->_pixelFormat)};
     const PectinMetalBlitMemory span = pectin_metal_blit_memory(rv_mip_storage(t), level, region,
@@ -7801,20 +6403,6 @@ static PectinV3DBuffer *rv_tex_mem(PectinV3DTexture *t, NSUInteger level, NSUInt
         return nil;
     }
     const NSUInteger lp = span.pitch, at = span.offset, extent = span.length;
-#else
-    uint8_t *p = NULL;
-    NSUInteger lp = 0, lw = 0, lh = 0;
-    *host = 0;
-    if (!t->_contents || !pectin_tex_level(t, level, &p, &lp, &lw, &lh)) {
-        snprintf(why, whyLen, "the %lux%lu texture has no memory for level %lu", (unsigned long)t->_width,
-                 (unsigned long)t->_height, (unsigned long)level);
-        return nil;
-    }
-    const PectinBlock block = pectin_block(t->_pixelFormat);
-    const NSUInteger at = (NSUInteger)(p - (uint8_t *)t->_contents) +
-                          (y / lh * pectin_blocks(lh, block.height) + y % lh / block.height) * lp + (x / block.width) * pectin_bpp(t->_pixelFormat);
-    const NSUInteger extent = (rows - 1) * lp + rowBytes;
-#endif
     if (rv_tex_s8_uif(t)) {
         *host = 1;
         *off = 0;
@@ -7899,7 +6487,6 @@ static BOOL rv_blit_copy_rows(PectinV3DCommandBuffer *cb, PectinV3DBuffer *dst, 
     ce->_cb = cb;
     [ce setComputePipelineState:pso];
     const int hadErr = cb->_rvErr[0] != 0;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     const PectinMetalCopyRows copy = {dOff, dPitch, sOff, sPitch, rowBytes, rows};
     BOOL ok = YES;
     NSUInteger row = 0, column = 0;
@@ -7918,30 +6505,6 @@ static BOOL rv_blit_copy_rows(PectinV3DCommandBuffer *cb, PectinV3DBuffer *dst, 
         row = run.next_row;
         column = run.next_column;
     }
-#else
-    const NSUInteger maxBytes = (16u << 20) - 1024u;   /* (3 + maxBytes + 3) / 4 words <= 65535 groups of 64 */
-    const NSUInteger maxPitch = dPitch > sPitch ? dPitch : sPitch;
-    NSUInteger maxRows = 65535u;
-    if (maxPitch && maxRows > ((NSUInteger)1u << 31) / maxPitch) maxRows = ((NSUInteger)1u << 31) / maxPitch;
-    if (!maxRows) maxRows = 1;
-    BOOL ok = YES;
-    for (NSUInteger r0 = 0; r0 < rows && ok; r0 += maxRows) {
-        for (NSUInteger c0 = 0; c0 < rowBytes && ok; c0 += maxBytes) {
-            const NSUInteger nr = rows - r0 < maxRows ? rows - r0 : maxRows;
-            const NSUInteger nb = rowBytes - c0 < maxBytes ? rowBytes - c0 : maxBytes;
-            const NSUInteger d = dOff + r0 * dPitch + c0, s = sOff + r0 * sPitch + c0;
-            const NSUInteger words = (3u + nb + 3u) / 4u;
-            const uint32_t prm[8] = { (uint32_t)(d & 3u), (uint32_t)(s & 3u), (uint32_t)nb, (uint32_t)nr,
-                                      (uint32_t)dPitch, (uint32_t)sPitch, (uint32_t)words, 0 };
-            [ce setBuffer:dst offset:d & ~(NSUInteger)3u atIndex:0];
-            [ce setBuffer:src offset:s & ~(NSUInteger)3u atIndex:1];
-            [ce setBytes:prm length:sizeof(prm) atIndex:2];
-            const MTLSize threads = { words, nr, 1 }, tg = { 64, 1, 1 };
-            [ce dispatchThreads:threads threadsPerThreadgroup:tg];
-            if (cb->_rvErr[0] && !hadErr) ok = NO;   /* the dispatch failed: its reason is recorded */
-        }
-    }
-#endif
     [ce setBuffer:nil offset:0 atIndex:0];
     [ce setBuffer:nil offset:0 atIndex:1];
     [ce release];
@@ -8155,12 +6718,8 @@ static PectinV3DTexture *rv_tex_texels(PectinV3DCommandBuffer *cb, PectinV3DText
         snprintf(why, sizeof(why), "the buffer is not a V3D buffer");
     } else {
         PectinV3DBuffer *buf = (PectinV3DBuffer *)buffer;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
         PectinMetalByteRange remaining = {range.location, range.length};
         if (!pectin_metal_buffer_range(remaining, buf->_length)) {
-#else
-        if (range.location > buf->_length || range.length > buf->_length - range.location) {
-#endif
             snprintf(why, sizeof(why), "range %lu+%lu is outside the %lu-byte buffer", (unsigned long)range.location,
                      (unsigned long)range.length, (unsigned long)buf->_length);
         } else {
@@ -8170,7 +6729,6 @@ static PectinV3DTexture *rv_tex_texels(PectinV3DCommandBuffer *cb, PectinV3DText
                 ce->_cb = _cb;
                 [ce setComputePipelineState:pso];
                 const int hadErr = _cb->_rvErr[0] != 0;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
                 while (remaining.length) {
                     const PectinMetalFill run = pectin_metal_fill_chunk(remaining, value);
                     [ce setBuffer:buf offset:run.offset atIndex:0];
@@ -8180,26 +6738,6 @@ static PectinV3DTexture *rv_tex_texels(PectinV3DCommandBuffer *cb, PectinV3DText
                     if (!hadErr && _cb->_rvErr[0]) break;
                     remaining = run.next;
                 }
-#else
-                /* at most 65535 threadgroups of 64 words per dispatch (the CSD's limit) */
-                const NSUInteger chunkWords = 65535u * 64u;
-                NSUInteger word = range.location & ~(NSUInteger)3u;      /* byte offset of the bound word */
-                NSUInteger head = range.location & 3u, left = range.length;
-                while (left) {
-                    const NSUInteger words = (head + left + 3u) / 4u;
-                    const NSUInteger runWords = words < chunkWords ? words : chunkWords;
-                    const NSUInteger runBytes = runWords * 4u - head < left ? runWords * 4u - head : left;
-                    const uint32_t prm[4] = { (uint32_t)head, (uint32_t)runBytes, value * 0x01010101u, 0 };
-                    [ce setBuffer:buf offset:word atIndex:0];
-                    [ce setBytes:prm length:sizeof(prm) atIndex:1];
-                    const MTLSize threads = { runWords, 1, 1 }, tg = { 64, 1, 1 };
-                    [ce dispatchThreads:threads threadsPerThreadgroup:tg];
-                    if (!hadErr && _cb->_rvErr[0]) break;   /* the dispatch failed: its reason is recorded */
-                    word += runWords * 4u;
-                    left -= runBytes;
-                    head = 0;
-                }
-#endif
                 [ce setBuffer:nil offset:0 atIndex:0];
                 [ce release];
             }
@@ -8226,7 +6764,6 @@ static PectinV3DComputeCommandEncoder *rv_tile_ce(PectinV3DComputeCommandEncoder
     }
     return *slot;
 }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-compiler/native/tile_pass.h"
 
 struct rv_tile_targets {
@@ -8247,7 +6784,6 @@ static struct pectin_tile_attachment rv_tile_target(const void *context, uint32_
         .format = texture->_pixelFormat, .expected = targets->pipeline->_rvTilePf[index], .present = true,
     };
 }
-#endif
 
 /* -dispatchThreadsPerTile: once the pass's draws so far are in the attachments' memory: one
  * threadgroup of 'tpt' threads per tw x th tile of the w x h render area, the attachments of the
@@ -8261,71 +6797,6 @@ static BOOL rv_tile_dispatch(PectinV3DComputeCommandEncoder *ce, PectinV3DRender
     struct mfcs_pipeline *mp = cs ? (struct mfcs_pipeline *)cs->_mfcs : NULL;
     if (!mp) { snprintf(why, whyLen, "dispatchThreadsPerTile: the pipeline state is not a tile render pipeline"); return NO; }
     const char *fn = cs->_fnName ? [cs->_fnName UTF8String] : "?";
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    const uint32_t mask = mfcs_pipeline_tile_rt_mask(mp);
-    const NSUInteger maxT = mfcs_pipeline_max_threads(mp);
-    if (!w || !h) { snprintf(why, whyLen, "dispatchThreadsPerTile %s: the pass has no render area", fn); return NO; }
-    if (!tpt.width || !tpt.height || tpt.depth != 1 || tpt.width > tw || tpt.height > th || tpt.width * tpt.height > maxT) {
-        snprintf(why, whyLen, "dispatchThreadsPerTile %s: %lux%lux%lu threads for a %ux%u tile (at most %lu threads)", fn,
-                 (unsigned long)tpt.width, (unsigned long)tpt.height, (unsigned long)tpt.depth, tw, th, (unsigned long)maxT);
-        return NO;
-    }
-    if ((tpt.width & 1u) || (tpt.height & 1u) || tpt.width > 32u || tpt.height > 32u) {
-        /* the kernel runs its threads in the order Apple's GPUs do (air2nir tile_thread), which
-         * they define for even sizes up to 32 */
-        snprintf(why, whyLen, "dispatchThreadsPerTile %s: %lux%lu threads per tile (V3D runs tile functions with an even "
-                 "number of threads up to 32 in each direction, in Apple's 2x2-quad order)", fn,
-                 (unsigned long)tpt.width, (unsigned long)tpt.height);
-        return NO;
-    }
-    if (pso->_rvTileTgMatch && (tpt.width != tw || tpt.height != th)) {
-        snprintf(why, whyLen, "dispatchThreadsPerTile %s: threadgroupSizeMatchesTileSize, but %lux%lu threads for a %ux%u tile",
-                 fn, (unsigned long)tpt.width, (unsigned long)tpt.height, tw, th);
-        return NO;
-    }
-    for (unsigned i = 0; i < MFRP_MAX_RTS; ++i) {
-        if (!(mask >> i & 1u)) continue;
-        PectinV3DTexture *t = i < nrts ? rts[i] : nil;
-        if (!t) {
-            snprintf(why, whyLen, "dispatchThreadsPerTile %s: render target %u of its tile memory is not a colour attachment of "
-                     "the pass%s", fn, i, nrts == 1 ? " (this render encoder keeps colour attachment 0 only)" : "");
-            return NO;
-        }
-        if (lvls && lvls[i]) {
-            snprintf(why, whyLen, "dispatchThreadsPerTile %s: colour attachment %u is mipmap level %lu (tile memory of level 0 only)",
-                     fn, i, (unsigned long)lvls[i]);
-            return NO;
-        }
-        if (imgs && imgs[i]) {
-            snprintf(why, whyLen, "dispatchThreadsPerTile %s: colour attachment %u is slice / depth plane %lu (tile memory of "
-                     "the first image only)", fn, i, (unsigned long)imgs[i]);
-            return NO;
-        }
-        if (t->_pixelFormat != pso->_rvTilePf[i]) {
-            snprintf(why, whyLen, "dispatchThreadsPerTile %s: colour attachment %u has pixel format %lu, the tile pipeline %lu",
-                     fn, i, (unsigned long)t->_pixelFormat, (unsigned long)pso->_rvTilePf[i]);
-            return NO;
-        }
-    }
-    PectinV3DTexture *saved[MFRP_MAX_RTS] = { nil };
-    for (unsigned i = 0; i < MFRP_MAX_RTS; ++i) {
-        if (!(mask >> i & 1u)) continue;
-        saved[i] = ce->_boundTexs[MFCS_TILE_RT_SLOT(i)];
-        if (saved[i]) [saved[i] retain];
-        [ce setTexture:rts[i] atIndex:MFCS_TILE_RT_SLOT(i)];
-    }
-    [ce setComputePipelineState:cs];
-    [ce setImageblockWidth:tw height:th];
-    PectinV3DCommandBuffer *cb = ce->_cb;
-    const int hadErr = cb && cb->_rvErr[0];
-    const MTLSize groups = { (w + tw - 1u) / tw, (h + th - 1u) / th, 1 };
-    [ce dispatchThreadgroups:groups threadsPerThreadgroup:tpt];
-    for (unsigned i = 0; i < MFRP_MAX_RTS; ++i) {
-        if (!(mask >> i & 1u)) continue;
-        [ce setTexture:saved[i] atIndex:MFCS_TILE_RT_SLOT(i)];
-        if (saved[i]) [saved[i] release];
-    }
-#else
     const struct rv_tile_targets targets = {pso, rts, lvls, imgs};
     const struct pectin_tile_dispatch request = {
         .threads = {tpt.width, tpt.height, tpt.depth}, .width = w, .height = h,
@@ -8354,7 +6825,6 @@ static BOOL rv_tile_dispatch(PectinV3DComputeCommandEncoder *ce, PectinV3DRender
         [ce setTexture:saved[i] atIndex:plan.bindings[i].slot];
         if (saved[i]) [saved[i] release];
     }
-#endif
     return !(cb && cb->_rvErr[0] && !hadErr);
 }
 #define RV_TILE_SETTERS \
@@ -8380,20 +6850,13 @@ static BOOL rv_tile_dispatch(PectinV3DComputeCommandEncoder *ce, PectinV3DRender
 - (void)setThreadgroupMemoryLength:(NSUInteger)len offset:(NSUInteger)off atIndex:(NSUInteger)i { \
     (void)off; [[self rvTileCE] setThreadgroupMemoryLength:len atIndex:i]; \
 }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-#define RV_TILE_DIMENSIONS \
-- (NSUInteger)tileWidth { return _tileW ? _tileW : 32u; } \
-- (NSUInteger)tileHeight { return _tileH ? _tileH : 32u; }
-#else
 #define RV_TILE_DIMENSIONS \
 - (NSUInteger)tileWidth { return pectin_cs_tile_start(_tileW, _tileH, NULL).width; } \
 - (NSUInteger)tileHeight { return pectin_cs_tile_start(_tileW, _tileH, NULL).height; }
-#endif
 static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipelineState *pso, NSUInteger pt,
                            NSUInteger vstart, NSUInteger cnt, BOOL indexed, id ibObj, NSUInteger ibo,
                            NSUInteger it, NSInteger bv, BOOL dynamicShader, const uint8_t *config, NSUInteger configLength);
 static int rv_ws_air_allows(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipelineState *pso, BOOL dynamicShader);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 static PectinBytes pectin_bound_bytes(PectinV3DBuffer *buffer, NSUInteger offset);
 
 static PectinBytes rv_fragment_bytes(PectinV3DRenderCommandEncoder *e, NSUInteger slot, NSUInteger inlineMin) {
@@ -8413,7 +6876,6 @@ static PectinMetalShader rv_draw_shader(PectinV3DRenderPipelineState *pso) {
     if (!pso) return (PectinMetalShader){0};
     return (PectinMetalShader){pso->_rvVs, pso->_rvFs, pso->_rvTexFn, pso->_rvQcIn0};
 }
-#endif
 static void rv_ws_air_pass_end(PectinV3DRenderCommandEncoder *e);
 @implementation PectinV3DRenderCommandEncoder
 static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUInteger idx, NSUInteger *len) {
@@ -8445,7 +6907,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             fcl = _fbufs[0]->_length - _foffs[0];
         }
     }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinMetalRoute route = pectin_metal_draw_route(rv_draw_shader(pso), pt, gRvForceLegacy == 1,
                                                           pso && pso->_rvAirState > 0, pso ? pso->_rvWriteMask : 0,
                                                           fc, fcl);
@@ -8453,12 +6914,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     const BOOL air = route.try_air && rv_ws_air_allows(self, pso, dynamicShader);
     if (!air) rv_ws_air_pass_end(self);
     if (route.legacy && !air) {
-#else
-    const BOOL dynamicShader = fragment_requires_air(fc, fcl);
-    const BOOL air = pso && pso->_rvAirState > 0 && gRvForceLegacy != 1 && pt <= 4u && rv_ws_air_allows(self, pso, dynamicShader);
-    if (!air) rv_ws_air_pass_end(self);
-    if (!pso || (pso->_rvVs == RV_VS_UNKNOWN && !air) || gRvForceLegacy == 1) {
-#endif
         mfrp_desktop_barrier();
         ++gRvStatLegacy;
         if (pso && !pso->_rvLogged) pectin_rv_log_pso(pso);
@@ -8487,11 +6942,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         if (rv_ws_air_draw(self, pso, pt, vstart, cnt, indexed, ibObj, ibo, it, bv, dynamicShader, fc, fcl)) { ++gRvStatDraws; return YES; }
         /* declined (logged) or still compiling: the hand path draws it, after the pass's draws */
         rv_ws_air_pass_end(self);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         if (route.legacy) {
-#else
-        if (pso->_rvVs == RV_VS_UNKNOWN) {
-#endif
             mfrp_desktop_barrier();
             ++gRvStatLegacy;
             rv_tex_damage_all(_colorTex);
@@ -8500,20 +6951,13 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             return NO;
         }
     }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (route.skip) {
-#else
-    if (pso->_rvVs == RV_VS_SKIP || pso->_rvFs == RV_FS_SKIP || (pso->_rvWriteMask & 15u) == 0u || pt > 4u) {
-#endif
         ++gRvStatSkips;
         rv_note_skip(pso, pso->_fragName ? [pso->_fragName UTF8String] : "-", _colorTex->_width, _colorTex->_height);
         return YES;
     }
     NSUInteger dbpp = pectin_bpp(_colorTex->_pixelFormat);
     if (dbpp != 1 && dbpp != 2 && dbpp != 4 && dbpp != 8) { ++gRvStatSkips; return YES; }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (cnt > 65536u) cnt = 65536u;
-#endif
     uint64_t t0Ticks = mach_absolute_time();
 
     /* Keep ordering with any open hardware pass of the legacy path. */
@@ -8532,15 +6976,10 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         if (!ib->_contents || ibo >= ib->_length) { ++gRvStatSkips; return YES; }
         ip = (const uint8_t *)ib->_contents + ibo;
         ipLen = ib->_length - ibo;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        NSUInteger isz = (it == 1u) ? 4u : 2u;
-        if (cnt * isz > ipLen) cnt = ipLen / isz;
-#endif
     }
 
     /* ---- vertex attribute sources ---- */
     int vs = pso->_rvVs;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     NSUInteger cfgLen = 0;
     const uint8_t *cfg = vs == RV_VS_QC_GEN ? rv_enc_vbuf(self, 0, &cfgLen) : NULL;
     const PectinVertexRequest request = {
@@ -8552,78 +6991,30 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     cnt = inputs.count;
     const PectinMetalSources sources = inputs.sources;
     const int aPos = sources.position, aTc0 = sources.texture0, aTc1 = sources.texture1, aCol = sources.color;
-#else
-    int aPos = -1, aTc0 = -1, aTc1 = -1, aCol = -1;
-    if (vs == RV_VS_QC_SPC) { aPos = 0; aTc0 = 1; aTc1 = 2; aCol = 3; }
-    else if (vs == RV_VS_SL_TEX) { aPos = 0; aTc0 = 1; }
-    else if (vs == RV_VS_SL_COLOR) { aCol = 0; aPos = 1; }
-    else if (vs == RV_VS_VD_GENERIC) {
-        aPos = 0;
-        for (int i = 1; i < 8; ++i) {
-            NSUInteger f = pso->_rvAttrFmt[i];
-            if (!f) continue;
-            if (aTc0 < 0 && (f == 29u || f == 25u)) aTc0 = i;
-            else if (aCol < 0 && (f == 31u || f == 27u || f == 9u || f == 42u)) aCol = i;
-        }
-    }
-#endif
     NSUInteger genLen = 0;
     const uint8_t *genBuf = NULL;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinGeometry geometry = inputs.geometry;
     const int genTm0 = inputs.texture_matrix[0], genTm1 = inputs.texture_matrix[1];
     if (vs == RV_VS_QC_GEN) {
-#else
-    PectinGeometry geometry = {0};
-    int genTm0 = 0, genTm1 = 0;
-    if (vs == RV_VS_QC_GEN) {
-        NSUInteger cfgLen = 0;
-        const uint8_t *cfg = rv_enc_vbuf(self, 0, &cfgLen);
-#endif
         if (rv_trace_on() && cfg && cfgLen >= 16)
             RV_LOG("  vcfg n=%lu %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x", (unsigned long)cnt,
                    cfg[0], cfg[1], cfg[2], cfg[3], cfg[4], cfg[5], cfg[6], cfg[7], cfg[8], cfg[9], cfg[10], cfg[11], cfg[12], cfg[13], cfg[14], cfg[15]);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         if (!inputs.valid) { ++gRvStatSkips; return YES; }
         genBuf = rv_enc_vbuf(self, 1, &genLen);
-#else
-        /* VertexShaderConfig: byte0/byte1 = texture unit 0/1 uses a texture matrix (vertex buffer 3),
-         * like the VfxU10/VfxU11 specialised vertex shaders. */
-        if (cfg && cfgLen >= 2 && (cfg[0] > 1u || cfg[1] > 1u)) { ++gRvStatSkips; return YES; }
-        genTm0 = (cfg && cfgLen >= 1) ? cfg[0] : 0;
-        genTm1 = (cfg && cfgLen >= 2) ? cfg[1] : 0;
-        genBuf = rv_enc_vbuf(self, 1, &genLen);
-        geometry = pectin_geometry(cfg, cfgLen, pso->_packedVertexColor);
-#endif
         if (traceShapes && pt <= 2u)
             RV_LOG("shape layout kind=%u stride=%u packed=%d", geometry.kind, geometry.stride, geometry.packed);
         if (!genBuf || !geometry.stride || genLen < geometry.stride) { ++gRvStatSkips; return YES; }
     } else {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         if (!inputs.valid) { ++gRvStatSkips; return YES; }
-#else
-        if (aPos < 0 || !pso->_rvAttrFmt[aPos]) { ++gRvStatSkips; return YES; }
-#endif
     }
 
     /* ---- transforms: MVP, viewport, texture matrix ---- */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     PectinVertexTransform transform = {0};
     const float *M = transform.matrix;
     const int mvpSlot = sources.transform;
-#else
-    float M[16];
-    int mvpSlot = (vs == RV_VS_QC_SPC || vs == RV_VS_QC_GEN) ? 2 : 1;
-    if (vs == RV_VS_VD_GENERIC) {
-        int used1 = 0;
-        for (int i = 0; i < 8; ++i) if (pso->_rvAttrFmt[i] && pso->_rvAttrBuf[i] == 1u) used1 = 1;
-        mvpSlot = used1 ? 2 : 1;
-    }
-#endif
     {
         NSUInteger ml = 0;
         const uint8_t *mp = rv_enc_vbuf(self, (NSUInteger)mvpSlot, &ml);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         /* Both bindings are retained for this draw. Only a usable MVP
          * permits the transform to read the texture matrix. */
         PectinVertexBuffer textureMatrix = {0};
@@ -8639,16 +7030,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         const int ok = pectin_metal_vertex_transform((PectinVertexBuffer){mp, ml}, textureMatrix,
                                                      genTm0 != 0, genTm1 != 0, _colorTex->_width,
                                                      _colorTex->_height, &transform);
-#else
-        int ok = 0;
-        if (mp && ml >= 64) {
-            memcpy(M, mp, 64);
-            ok = 1;
-            int nz = 0;
-            for (int i = 0; i < 16; ++i) { if (!rv_isfinite(M[i])) ok = 0; if (M[i] != 0.0f) ++nz; }
-            if (nz < 2) ok = 0;
-        }
-#endif
         if (!ok) {
             static int sNoMvpLogs = 0;
             if (sNoMvpLogs < 16) {
@@ -8660,40 +7041,9 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             return YES;
         }
     }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const float *tm = transform.texture;
     const double vpX = transform.viewport[0], vpY = transform.viewport[1];
     const double vpW = transform.viewport[2], vpH = transform.viewport[3];
-#else
-    float tm[8] = { 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f };
-    if (vs == RV_VS_QC_GEN && (genTm0 || genTm1)) {
-        NSUInteger tl = 0;
-        const uint8_t *tp = rv_enc_vbuf(self, 3, &tl);
-        float t8[8];
-        int need = (genTm0 && genTm1) ? 32 : 16;
-        if (tp && tl >= (NSUInteger)need) {
-            memcpy(t8, tp, (size_t)need);
-            int ok = 1;
-            for (int i = 0; i < need / 4; ++i) if (!rv_isfinite(t8[i])) ok = 0;
-            if (ok) {
-                if (genTm0) { for (int i = 0; i < 4; ++i) tm[i] = t8[i]; }
-                if (genTm1) { for (int i = 0; i < 4; ++i) tm[4 + i] = t8[genTm0 ? 4 + i : i]; }
-            }
-        }
-    } else if (pso->_rvTexMatrix) {
-        NSUInteger tl = 0;
-        const uint8_t *tp = rv_enc_vbuf(self, 3, &tl);
-        if (tp && tl >= 16) {
-            float t8[8];
-            memcpy(t8, tp, tl >= 32 ? 32 : 16);
-            int ok = 1;
-            for (int i = 0; i < (tl >= 32 ? 8 : 4); ++i) if (!rv_isfinite(t8[i])) ok = 0;
-            if (ok) { for (int i = 0; i < (tl >= 32 ? 8 : 4); ++i) tm[i] = t8[i]; }
-        }
-    }
-    double vpX = 0.0, vpY = 0.0, vpW = (double)_colorTex->_width, vpH = (double)_colorTex->_height;
-    if (_hasVp && _vp.width > 0.5 && _vp.height > 0.5) { vpX = _vp.originX; vpY = _vp.originY; vpW = _vp.width; vpH = _vp.height; }
-#endif
 
     /* ---- fetch + transform vertices (in draw order) ---- */
     RvVert stackVerts[96];
@@ -8708,7 +7058,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         vok = (uint8_t *)malloc(cnt);
         if (!vok) { free(verts); ++gRvStatSkips; return YES; }
     }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     PectinVertexDraw vertexDraw = {
         .indices = ip, .start = vstart, .count = cnt, .primitive = pt, .base = bv,
         .records = { genBuf, genLen }, .geometry = geometry, .wide = inputs.wide, .tint = pso->_rvGlassTint == 1,
@@ -8729,63 +7078,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     }
     const PectinVertexBatch batch = pectin_metal_project(&vertexDraw, &transform, verts, vok);
     const float tcMax = batch.maximum;
-#else
-    float tcMax = 0.0f;
-    for (NSUInteger k = 0; k < cnt; ++k) {
-        int64_t vid;
-        if (indexed) vid = (int64_t)((it == 1u) ? ((const uint32_t *)ip)[k] : (uint32_t)((const uint16_t *)ip)[k]) + bv;
-        else vid = (int64_t)(vstart + k);
-        vok[k] = 0;
-        /* The compositor bounds reads across every UV pair, even for rejected vertices. */
-        verts[k].u0 = verts[k].v0 = 0.0f;
-        if (vid < 0) continue;
-        float pos[4], tc0[4], tc1[4], col[4];
-        tc0[0] = tc0[1] = tc1[0] = tc1[1] = 0.0f;
-        col[0] = col[1] = col[2] = col[3] = 1.0f;
-        if (vs == RV_VS_QC_GEN) {
-            if (!pectin_vertex(geometry, genBuf, genLen, (size_t)vid, pos, tc0, tc1, col)) continue;
-        } else {
-            int okPos = 0;
-            int attrs[4] = { aPos, aTc0, aTc1, aCol };
-            float *outs[4] = { pos, tc0, tc1, col };
-            for (int q = 0; q < 4; ++q) {
-                int ai = attrs[q];
-                if (ai < 0 || !pso->_rvAttrFmt[ai]) continue;
-                NSUInteger b = pso->_rvAttrBuf[ai];
-                NSUInteger bl = 0;
-                const uint8_t *bp = rv_enc_vbuf(self, b, &bl);
-                if (!bp) continue;
-                uint32_t stride = (b < 8) ? pso->_rvStride[b] : 0u;
-                uint8_t step = (b < 8) ? pso->_rvStep[b] : 1u;
-                int64_t elem = (step == 1u) ? vid : 0;
-                const uint8_t *ap = bp + (size_t)elem * stride + pso->_rvAttrOff[ai];
-                if (ap < bp) continue;
-                int got = rv_fetch_attr(ap, bp + bl, pso->_rvAttrFmt[ai], outs[q]);
-                if (q == 0) okPos = got;
-            }
-            if (!okPos) continue;
-        }
-        float cx = M[0] * pos[0] + M[4] * pos[1] + M[8] * pos[2] + M[12] * pos[3];
-        float cy = M[1] * pos[0] + M[5] * pos[1] + M[9] * pos[2] + M[13] * pos[3];
-        float cw = M[3] * pos[0] + M[7] * pos[1] + M[11] * pos[2] + M[15] * pos[3];
-        if (!(cw > 1e-6f) || !rv_isfinite(cx) || !rv_isfinite(cy)) continue;
-        RvVert *v = &verts[k];
-        v->x = (float)(vpX + ((double)(cx / cw) + 1.0) * 0.5 * vpW);
-        v->y = (float)(vpY + (1.0 - (double)(cy / cw)) * 0.5 * vpH);
-        v->u0 = tc0[0] * tm[0] + tm[2];
-        v->v0 = tc0[1] * tm[1] + tm[3];
-        v->u1 = tc1[0] * tm[4] + tm[6];
-        v->v1 = tc1[1] * tm[5] + tm[7];
-        v->r = col[0]; v->g = col[1]; v->b = col[2]; v->a = col[3];
-        if (pso->_rvGlassTint == 1) { v->r = v->g = v->b = v->a = 0.22f; }
-        if (!rv_isfinite(v->u0) || !rv_isfinite(v->v0)) { v->u0 = 0.0f; v->v0 = 0.0f; }
-        if (!rv_isfinite(v->u1) || !rv_isfinite(v->v1)) { v->u1 = 0.0f; v->v1 = 0.0f; }
-        float au = v->u0 < 0 ? -v->u0 : v->u0, av = v->v0 < 0 ? -v->v0 : v->v0;
-        if (au > tcMax) tcMax = au;
-        if (av > tcMax) tcMax = av;
-        vok[k] = 1;
-    }
-#endif
 
     /* ---- point / line primitives -> exact triangle coverage ----
      * QuartzCore's CPU shape filler (CA::OGL::Shape::Lines::flush, used by render_shape for CAShapeLayer
@@ -8795,59 +7087,12 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
      * vertex; both are reproduced as quads under the triangle top-left rule. */
     NSUInteger ptIn = pt;
     if (pt <= 2u) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const NSUInteger nPrim = batch.primitives;
-#else
-        NSUInteger nPrim = (pt == 0u) ? cnt : (pt == 1u) ? cnt / 2u : (cnt >= 2u ? cnt - 1u : 0u);
-#endif
         RvVert *tv = nPrim ? (RvVert *)malloc(nPrim * 6u * sizeof(RvVert)) : NULL;
         uint8_t *tok = nPrim ? (uint8_t *)malloc(nPrim * 6u) : NULL;
         NSUInteger o = 0;
         if (tv && tok) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             o = pectin_metal_expand(&vertexDraw, verts, vok, tv);
-#else
-            for (NSUInteger p = 0; p < nPrim; ++p) {
-                RvVert q[4];
-                if (pt == 0u) {
-                    if (!vok[p]) continue;
-                    for (int i = 0; i < 4; ++i) q[i] = verts[p];
-                    float cx = verts[p].x, cy = verts[p].y;
-                    float radius = 0.5f;
-                    if (geometry.kind == PECTIN_POINT_VERTEX) {
-                        const size_t index = indexed ? (size_t)(bv + (int64_t)(it == 1u ?
-                            ((const uint32_t *)ip)[p] : ((const uint16_t *)ip)[p])) : vstart + p;
-                        radius *= pectin_point_size(geometry, genBuf, genLen, index);
-                        if (!rv_isfinite(radius) || radius <= 0) continue;
-                    }
-                    q[0].x = cx - radius; q[0].y = cy - radius; q[1].x = cx + radius; q[1].y = cy - radius;
-                    q[2].x = cx + radius; q[2].y = cy + radius; q[3].x = cx - radius; q[3].y = cy + radius;
-                } else {
-                    NSUInteger ia = (pt == 1u) ? 2u * p : p, ib = ia + 1u;
-                    if (!vok[ia] || !vok[ib]) continue;
-                    const RvVert *a = &verts[ia], *b = &verts[ib];
-                    float dx = b->x - a->x, dy = b->y - a->y;
-                    float adx = dx < 0.0f ? -dx : dx, ady = dy < 0.0f ? -dy : dy;
-                    if (adx == 0.0f && ady == 0.0f) continue;
-                    q[0] = *a; q[1] = *b; q[2] = *b; q[3] = *a;
-                    /* diamond exit: the start pixel is in, the end pixel is out. Shifting the quad by 1/1024
-                     * against the line direction keeps both ends off pixel centres (no tie-breaking rule needed,
-                     * so the CPU raster and the V3D rasteriser agree). */
-                    if (adx >= ady) {
-                        float e = dx < 0.0f ? 1.0f / 1024.0f : -1.0f / 1024.0f;
-                        q[0].x += e; q[1].x += e; q[2].x += e; q[3].x += e;
-                        q[0].y -= 0.5f; q[1].y -= 0.5f; q[2].y += 0.5f; q[3].y += 0.5f;
-                    } else {
-                        float e = dy < 0.0f ? 1.0f / 1024.0f : -1.0f / 1024.0f;
-                        q[0].y += e; q[1].y += e; q[2].y += e; q[3].y += e;
-                        q[0].x -= 0.5f; q[1].x -= 0.5f; q[2].x += 0.5f; q[3].x += 0.5f;
-                    }
-                }
-                tv[o + 0] = q[0]; tv[o + 1] = q[1]; tv[o + 2] = q[2];
-                tv[o + 3] = q[0]; tv[o + 4] = q[2]; tv[o + 5] = q[3];
-                o += 6u;
-            }
-#endif
         }
         if (verts != stackVerts) free(verts);
         if (vok != stackOk) free(vok);
@@ -8859,7 +7104,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         verts = tv; vok = tok; cnt = o; pt = 3u;
     }
 
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     /* The projection traces and the draw use the same texture slots. */
     PectinWindowTarget target = {
         .size = { (int)_colorTex->_width, (int)_colorTex->_height },
@@ -8878,7 +7122,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     }
     const PectinWindowInitialRaster initial = pectin_metal_window_begin(target);
     const int t0Slot = initial.texture_slots[0], t1Slot = initial.texture_slots[1];
-#endif
     int sRvDbgAll = rv_trace_on();
     if (sRvDbgAll) {
         /* Projection leaves rejected slots untouched except for the first UV pair. */
@@ -8888,11 +7131,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                    !cnt ? "absent" : vok[0] ? "ok" : "rejected",
                    cnt <= 2 ? "absent" : vok[2] ? "ok" : "rejected");
         } else {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             PectinV3DTexture *lt = _textures.fragment[t0Slot];
-#else
-            PectinV3DTexture *lt = _textures.fragment[(vs == RV_VS_QC_SPC || vs == RV_VS_QC_GEN) ? 3 : 0];
-#endif
             RV_LOG("D ff=%.24s pt=%lu b=%d(%u,%u|%u,%u)wm%u fc[tf%u bf%u df%u if%u/%u ci%u/%u pm%u] n=%lu dst=%lux%lu tex=%lux%lu M=(%g,%g,%g,%g) v0=(%.1f,%.1f|%.3f,%.3f|a%.2f ok%d) v2=(%.1f,%.1f|%.3f,%.3f)",
                    pso->_fragName ? [pso->_fragName UTF8String] : "-", (unsigned long)ptIn,
                    pso->_rvBlend, pso->_rvSrcRGB, pso->_rvDstRGB, pso->_rvSrcA, pso->_rvDstA, pso->_rvWriteMask,
@@ -8910,11 +7149,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         if (pso->_rvGlassTint)
             RV_LOG("  glass geometry mode=%d target=%lux%lu", pso->_rvGlassTint,
                    (unsigned long)_colorTex->_width, (unsigned long)_colorTex->_height);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         PectinV3DTexture *lt = _textures.fragment[t0Slot];
-#else
-        PectinV3DTexture *lt = _textures.fragment[(vs == RV_VS_QC_SPC || vs == RV_VS_QC_GEN) ? 3 : 0];
-#endif
         if (vs == RV_VS_QC_GEN) {
             NSUInteger cl = 0; const uint8_t *cf = rv_enc_vbuf(self, 0, &cl);
             RV_LOG("  gen cfg=%02x %02x vbuf1 off=%lu M=[%g %g %g %g | w %g %g %g %g]",
@@ -8942,83 +7177,29 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     RvRaster R;
     memset(&R, 0, sizeof(R));
     R.dst = (uint8_t *)_colorTex->_contents;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     R.dstPitch = target.pitch;
     R.dstLen = target.length;
     R.dstPf = target.format;
-#else
-    R.dstPitch = _colorTex->_pitch;
-    R.dstLen = _colorTex->_bytesLen;
-    R.dstW = (int)_colorTex->_width;
-    R.dstH = (int)_colorTex->_height;
-    R.dstPf = _colorTex->_pixelFormat;
-    R.unbounded = pso->_rvUnbounded && R.dstPf == 115u;
-#endif
     R.dstAlpha = (uint8_t *)_colorTex->_alphaContents;
     R.dstAlphaPitch = _colorTex->_alphaPitch;
     R.dstAlphaLen = _colorTex->_alphaLen;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     R.dstW = initial.size[0]; R.dstH = initial.size[1];
     R.unbounded = initial.unbounded;
     R.clipX0 = initial.clip[0]; R.clipY0 = initial.clip[1];
     R.clipX1 = initial.clip[2]; R.clipY1 = initial.clip[3];
-#else
-    {
-        NSUInteger rows = R.dstPitch ? (R.dstLen / R.dstPitch) : 0;
-        if ((NSUInteger)R.dstH > rows) R.dstH = (int)rows;
-        NSUInteger cols = R.dstPitch / dbpp;
-        if ((NSUInteger)R.dstW > cols) R.dstW = (int)cols;
-    }
-    double cx0 = vpX, cy0 = vpY, cx1 = vpX + vpW, cy1 = vpY + vpH;
-    if (cx0 < 0.0) cx0 = 0.0;
-    if (cy0 < 0.0) cy0 = 0.0;
-    R.clipX0 = (int)cx0; R.clipY0 = (int)cy0;
-    R.clipX1 = (cx1 > (double)R.dstW) ? R.dstW : (int)(cx1 + 0.5);
-    R.clipY1 = (cy1 > (double)R.dstH) ? R.dstH : (int)(cy1 + 0.5);
-    if (_hasScissor) {
-        int sx0 = (int)_scissor.x, sy0 = (int)_scissor.y;
-        int sx1 = (int)(_scissor.x + _scissor.width), sy1 = (int)(_scissor.y + _scissor.height);
-        if (sx0 > R.clipX0) R.clipX0 = sx0;
-        if (sy0 > R.clipY0) R.clipY0 = sy0;
-        if (sx1 < R.clipX1) R.clipX1 = sx1;
-        if (sy1 < R.clipY1) R.clipY1 = sy1;
-    }
-#endif
     if (sRvDbgAll && _hasScissor)
         RV_LOG("  clip=[%d,%d..%d,%d)", R.clipX0, R.clipY0, R.clipX1, R.clipY1);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     R.blendOn = initial.blending;
     R.sRGB = initial.state[0]; R.dRGB = initial.state[1]; R.opRGB = initial.state[2];
     R.sA = initial.state[3]; R.dA = initial.state[4]; R.opA = initial.state[5];
-#else
-    R.blendOn = pso->_rvBlend;
-    R.sRGB = pso->_rvSrcRGB; R.dRGB = pso->_rvDstRGB; R.opRGB = pso->_rvOpRGB;
-    R.sA = pso->_rvSrcA; R.dA = pso->_rvDstA; R.opA = pso->_rvOpA;
-    if (pso->_rvGlassTint) {
-        R.blendOn = 1; R.sRGB = 1; R.dRGB = 5; R.opRGB = 0; R.sA = 1; R.dA = 5; R.opA = 0;
-    }
-#endif
     R.wmask = pso->_rvWriteMask;
     R.plusD = (uint8_t)(pso->_rvPlusD ? 1 : 0);
     int matrixAvailable = 0;
     {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         _Static_assert(RV_IN_DFR == 15 && RV_IN_DFA == 16 && RV_IN_RRG == 22 && RV_IN_RSD == 24,
                        "WindowServer stage arguments");
         const PectinUniformFields fields = initial.uniforms;
         const bool needUniform = fields.active;
-#else
-        /* Only unpack Uniform fields needed by this pipeline (saves ~44 half->float unpacks per draw on plain Timg/Tcim). */
-        int isGen = (pso->_rvFs == RV_FS_GENERIC);
-        int needStArg = isGen ||
-            (pso->_rvFs == RV_FS_QC && (RV_IN_HAS_ARG(pso->_rvQcIn0) || RV_IN_HAS_ARG(pso->_rvQcIn1)));
-        int needVcm = isGen || (pso->_rvQcOp == RV_OP_VCM || pso->_rvQcOp == RV_OP_BVC);
-        int needBvcm = isGen || (pso->_rvBlendFn == RV_BF_VCM);
-        int needTf = isGen || (pso->_rvTexFn != RV_TF_NONE);
-        int needSdfK = isGen || (pso->_rvBlendFn == RV_BF_SDFU);
-        int needGlassSdf = (pso->_rvGlassTint == 2);
-        const bool needUniform = needStArg || needVcm || needBvcm || needTf || needSdfK || needGlassSdf;
-#endif
         const uint8_t *fu = NULL; NSUInteger fl = 0;
         if (needUniform) {
             if (_fragmentData[1].length) { fu = pectin_inline_bytes(&_fragmentData[1]); fl = _fragmentData[1].length; }
@@ -9026,7 +7207,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                 fu = (const uint8_t *)_fbufs[1]->_contents + _foffs[1]; fl = _fbufs[1]->_length - _foffs[1];
             }
         }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const PectinUniformGlass glass = pectin_metal_uniform_stages(fields, fu, fl, &R.stArg);
         R.glassOk = glass.valid;
         if (glass.valid) {
@@ -9054,111 +7234,10 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         R.tfArgOk = colors.texture_valid;
         R.sdfK = colors.sdf;
         matrixAvailable = colors.matrix_available;
-#else
-        /* image_arg float4[6]: stage s owns image_arg[3*s .. 3*s+2] (UberShader IR: stage 1 reads [3]) */
-        if (needStArg && fu) {
-            for (int st = 0; st < 2; ++st) {
-                float pa[12];
-                for (int c = 0; c < 12; ++c) pa[c] = 0.0f;
-                if (fl > (NSUInteger)(st * 48)) {
-                    NSUInteger avail = fl - (NSUInteger)(st * 48);
-                    memcpy(pa, fu + st * 48, avail >= 48 ? 48 : (avail & ~(NSUInteger)3));
-                }
-                for (int c = 0; c < 12; ++c) R.stArg[st][c] = rv_isfinite(pa[c]) ? pa[c] : 0.0f;
-            }
-        }
-        R.glassOk = 0;
-        if (needGlassSdf && fu && fl >= 48) {
-            /* glass_background_sdf uniforms: [0],[1] = half extents, [10] = corner radius */
-            const float *g = (const float *)fu;
-            float hx = g[0], hy = g[1], rr = g[10];
-            if (rv_isfinite(hx) && rv_isfinite(hy) && rv_isfinite(rr) && hx > 0.5f && hy > 0.5f && hx < 16384.0f && hy < 16384.0f) {
-                float mn = hx < hy ? hx : hy;
-                if (!(rr >= 0.0f)) rr = 0.0f;
-                if (rr > mn) rr = mn;
-                R.glassHx = hx; R.glassHy = hy; R.glassR = rr; R.glassOk = 1;
-            }
-            if (sRvDbgAll) RV_LOG("  glass u=[%g %g %g %g | %g %g %g %g | %g %g %g %g] ok=%d", g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[10], g[11], R.glassOk);
-        }
-        /* Uniform layout: the "_lph" pipelines (all of WindowServer's) use the 272-byte half Uniform:
-         * image_arg float4[6] @0, blend_arg half4[6] @96, ..., union @208 (half4 colour matrix x5 @208,
-         * params @248/@250). The all-float (lpf) Uniform is >= 384 bytes: blend_arg @96, union @272. */
-        int uFloat = (_fragmentData[1].length && fl >= 384);
-        R.texFn = pso->_rvTexFn; R.blendFn = pso->_rvBlendFn;
-        float t[22], bt[22];
-        int tOk = 0, bOk = 0;
-        if (needVcm) {
-            for (int k = 0; k < 20; ++k) R.vcm[k] = (k < 16 && (k % 5) == 0) ? 1.0f : 0.0f;
-            if (fu && !uFloat && fl >= 252) {
-                for (int k = 0; k < 20; ++k) { uint16_t h; memcpy(&h, fu + 208 + 2 * k, 2); t[k] = rv_half_to_float(h); }
-                uint16_t h0, h1; memcpy(&h0, fu + 248, 2); memcpy(&h1, fu + 250, 2);
-                t[20] = rv_half_to_float(h0); t[21] = rv_half_to_float(h1);
-                tOk = 1;
-            } else if (fu && uFloat) {
-                memcpy(t, fu + 272, sizeof(t));
-                tOk = 1;
-            }
-            for (int k = 0; k < 22 && tOk; ++k) if (!rv_isfinite(t[k]) || t[k] > 8.0f || t[k] < -8.0f) tOk = 0;
-            R.vcmValid = tOk;
-            if (tOk) { for (int k = 0; k < 20; ++k) R.vcm[k] = t[k]; R.vcmP0 = t[20]; R.vcmP1 = t[21]; }
-        }
-        if (needBvcm) {
-            if (fu && !uFloat && fl >= 140) {
-                for (int k = 0; k < 20; ++k) { uint16_t h; memcpy(&h, fu + 96 + 2 * k, 2); bt[k] = rv_half_to_float(h); }
-                uint16_t h0, h1; memcpy(&h0, fu + 136, 2); memcpy(&h1, fu + 138, 2);
-                bt[20] = rv_half_to_float(h0); bt[21] = rv_half_to_float(h1);
-                bOk = 1;
-            } else if (fu && uFloat) {
-                memcpy(bt, fu + 96, 80); memcpy(bt + 20, fu + 176, 8);
-                bOk = 1;
-            }
-            for (int k = 0; k < 22 && bOk; ++k) if (!rv_isfinite(bt[k]) || bt[k] > 8.0f || bt[k] < -8.0f) bOk = 0;
-            R.bvcmValid = bOk;
-            if (bOk) { for (int k = 0; k < 20; ++k) R.bvcm[k] = bt[k]; R.bvcmP0 = bt[20]; R.bvcmP1 = bt[21]; }
-        }
-        if (needTf) {
-            int aOk = 0;
-            float ta[12];
-            if (fu && !uFloat && fl >= 232) {
-                aOk = 1;
-                for (int k = 0; k < 12; ++k) { uint16_t h; memcpy(&h, fu + 208 + 2 * k, 2); ta[k] = rv_half_to_float(h); }
-            } else if (fu && uFloat && fl >= 320) {
-                aOk = 1; memcpy(ta, fu + 272, sizeof(ta));
-            }
-            for (int k = 0; k < 12 && aOk; ++k) if (!rv_isfinite(ta[k]) || ta[k] > 64.0f || ta[k] < -64.0f) aOk = 0;
-            if (aOk) for (int k = 0; k < 12; ++k) R.tfArg[k] = ta[k];
-            else if (pso->_rvTexFn == RV_TF_CM3 || pso->_rvTexFn == RV_TF_CM3NB) {
-                for (int k = 0; k < 12; ++k) R.tfArg[k] = 0.0f;
-                R.tfArg[0] = R.tfArg[4] = R.tfArg[8] = 1.0f;
-            } else { R.tfArg[0] = 0; R.tfArg[1] = 0; R.tfArg[2] = 1; R.tfArg[3] = 0; }
-            R.tfArgOk = aOk;
-            if (fu && !uFloat && fl >= 248) {
-                matrixAvailable = 1;
-                int count = fl >= 264 ? 28 : 20;
-                for (int k = 0; k < count; ++k) {
-                    uint16_t h;
-                    memcpy(&h, fu + 208 + 2 * k, 2);
-                    float value = rv_half_to_float(h);
-                    if (k < 20 && !rv_isfinite(value)) matrixAvailable = 0;
-                    R.hk[k] = rv_isfinite(value) ? value : 0;
-                }
-            }
-        }
-        if (needSdfK && fu && fl >= 98) {
-            uint16_t h; memcpy(&h, fu + 96, 2);
-            float f = uFloat ? 0.0f : rv_half_to_float(h);
-            if (uFloat) memcpy(&f, fu + 96, 4);
-            R.sdfK = (rv_isfinite(f) && f > 0.0f && f < 1e4f) ? f : 0.0f;
-        }
-#endif
         if (sRvDbgAll && (pso->_rvQcOp == RV_OP_VCM || R.texFn || R.blendFn))
             RV_LOG("  ufn tf=%d bf=%d op=%d ul=%lu%s tOk=%d bOk=%d",
                    R.texFn, R.blendFn, pso->_rvQcOp, (unsigned long)fl, _fragmentData[1].length ? "x" : "b", tOk, bOk);
     }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    int qcFs = (vs == RV_VS_QC_SPC || vs == RV_VS_QC_GEN);
-    int t0Slot = qcFs ? 3 : 0, t1Slot = qcFs ? 4 : 1;
-#endif
     int s0Slot = 0, s1Slot = 1;
     PectinV3DTexture *tex0 = _textures.fragment[t0Slot], *tex1 = _textures.fragment[t1Slot];
     if (tex0 == _colorTex) tex0 = NULL;
@@ -9192,7 +7271,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         cops[k][4] = (uint8_t)hi; cops[k][5] = (uint8_t)(hi >> 8);
     }
     R.cclamp = (pso->_fc[37] & 1u) != 0;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     PectinWindowConfiguration config = {
         .pipeline_blend = pso->_rvBlend, .ignore_color = ignoreColor,
         .half_source = tex0 && tex0->_pixelFormat == 115u, .half_target = R.dstPf == 115u,
@@ -9214,37 +7292,16 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     }
     const PectinWindowFragment fragment = pectin_metal_window_fragment(rv_window_raster(&R), config);
     const PectinWindowReads reads = fragment.reads;
-#endif
     if (R.fs == RV_FS_GENERIC) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const PectinWindowRaster *stage = &fragment.raster;
         const int gfs = stage->fragment;
         if (config.configured) {
             int tfn = config.texture, bfn = config.blend, nimg = config.count;
-#else
-        int gfs = -1;
-        if (fc && fcl >= 40) {
-            int tfn = fc[33], bfn = fc[34], nimg = fc[36];
-            int blend = fragment_blend_code(bfn);
-            int okBlend = bfn <= 11 || bfn == 0x3f || blend != RV_BF_NONE;
-#endif
             for (int k = 0; k < 2; ++k) memcpy(cops[k], fc + 16 * k + 4, 6);
             if (fcl > 41) R.cclamp = fc[41] & 1u;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             R.plusD = stage->plus_darker;
             R.blendFn = stage->blend;
-#else
-            if (fcl > 43 && R.dstPf == 115u) R.unbounded = fc[43] & 1u;
-            R.plusD = blend == RV_BF_PLUSD;
-            R.blendFn = R.plusD ? RV_BF_NONE : blend;
-            int in0 = -1, in1 = -1;
-            for (int k = 0; k < 2; ++k) {
-                const int input = rv_input_for_function(fc[k * 16]), m = input == RV_IN_NONE ? -1 : input;
-                if (k == 0) in0 = m; else in1 = m;
-            }
-#endif
             if (sRvDbgAll) RV_LOG("  gcfg tfn=%d bfn=%d n=%d i0=%d i1=%d pbl=%d", tfn, bfn, nimg, fc[0], fc[16], pso->_rvBlend);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             R.qcOp = stage->operation;
             R.qcIn0 = stage->input[0];
             R.qcIn1 = stage->input[1];
@@ -9253,57 +7310,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             R.sRGB = stage->state[0]; R.dRGB = stage->state[1]; R.opRGB = stage->state[2];
             R.sA = stage->state[3]; R.dA = stage->state[4]; R.opA = stage->state[5];
             ignoreColor = fragment.ignore_color;
-#else
-            if (bfn >= 1 && bfn <= 11 && !pso->_rvBlend) {
-                /* uber shader Porter-Duff blend via framebuffer fetch -> fixed-function factors */
-                static const uint8_t kPdS[12] = { 0, 1, 0, 1, 8, 9, 8, 9, 0, 0, 9, 9 };
-                static const uint8_t kPdD[12] = { 0, 0, 1, 5, 0, 0, 5, 1, 4, 5, 4, 5 };
-                if (bfn == 1) { R.blendOn = 0; }
-                else {
-                    R.blendOn = 1; R.sRGB = kPdS[bfn]; R.dRGB = kPdD[bfn]; R.opRGB = 0;
-                    R.sA = kPdS[bfn]; R.dA = kPdD[bfn]; R.opA = 0;
-                }
-            }
-            if (!okBlend) gfs = RV_FS_SKIP;
-            else if (tfn == 0 || nimg == 0) gfs = (tfn == 13) ? RV_FS_QC : RV_FS_COLOR;
-            else if ((tfn == 1 || tfn == 3) && nimg == 1 && in0 >= 0) {
-                gfs = RV_FS_QC; R.qcOp = RV_OP_IMG; R.qcIn0 = in0;
-                if (tfn == 1) ignoreColor = 1;
-            }
-            else if (tfn == 22 && nimg == 1 && in0 >= 0) {
-                gfs = RV_FS_QC; R.qcOp = RV_OP_IMG; R.qcIn0 = in0;
-                R.texFn = RV_TF_CM4; ignoreColor = 1;
-            }
-            else if ((tfn == 18 || tfn == 19) && nimg == 1 && in0 >= 0) {
-                gfs = RV_FS_QC; R.qcOp = RV_OP_IMG; R.qcIn0 = in0;
-                R.texFn = (tfn == 18) ? RV_TF_CM3NB : RV_TF_CM3;
-                ignoreColor = 1;
-            }
-            else if ((tfn == 11 || tfn == 12) && nimg == 1 && in0 >= 0) {
-                gfs = RV_FS_QC; R.qcOp = RV_OP_IMG; R.qcIn0 = in0;
-                R.texFn = (tfn == 11) ? RV_TF_SPL : RV_TF_S1A;
-            }
-            else if ((tfn == 7 || tfn == 10) && nimg == 2 && in0 >= 0 && in1 >= 0) {
-                gfs = RV_FS_QC; R.qcOp = (tfn == 7) ? RV_OP_LRP : RV_OP_ADD; R.qcIn0 = in0; R.qcIn1 = in1;
-            }
-            else if ((tfn == 57 || tfn == 20 || tfn == 104 || tfn == 56) && (nimg == 1 || (nimg == 2 && tfn == 56 && in1 >= 0)) && in0 >= 0) {
-                gfs = RV_FS_QC; R.qcOp = RV_OP_IMG; R.qcIn0 = in0; R.qcIn1 = (nimg == 2) ? in1 : RV_IN_NONE;
-                R.texFn = (tfn == 57) ? RV_TF_LUMC : (tfn == 20) ? RV_TF_CM3 : (tfn == 56) ? RV_TF_MIX : RV_TF_SDRN;
-            }
-            else if (tfn == 91 && nimg == 1 && in0 >= 0) { gfs = RV_FS_QC; R.qcOp = RV_OP_IMG; R.qcIn0 = in0; R.texFn = RV_TF_RIM; }
-            else if (tfn == 103 && nimg == 1 && in0 >= 0) { gfs = RV_FS_QC; R.qcOp = RV_OP_IMG; R.qcIn0 = in0; R.texFn = RV_TF_GAIN; }
-            else if (tfn == 68 && nimg == 1 && in0 >= 0) { gfs = RV_FS_QC; R.qcOp = RV_OP_IMG; R.qcIn0 = in0; R.texFn = RV_TF_DKF; }
-            else if (tfn == 60 && nimg == 1 && in0 >= 0) { gfs = RV_FS_QC; R.qcOp = RV_OP_IMG; R.qcIn0 = in0; R.texFn = RV_TF_DFF; }
-            else if (tfn == 53 && nimg == 1 && in0 >= 0) { gfs = RV_FS_QC; R.qcOp = RV_OP_VCM; R.qcIn0 = in0; }
-            else if ((tfn == 14 || tfn == 15 || tfn == 52) && nimg == 2 && in0 >= 0 && in1 >= 0) {
-                gfs = RV_FS_QC; R.qcIn0 = in0; R.qcIn1 = in1;
-                R.qcOp = (tfn == 14) ? RV_OP_PNC : (tfn == 15) ? RV_OP_BDS : RV_OP_BVC;
-            }
-            else if ((tfn == 5 || tfn == 6) && nimg == 2 && in0 >= 0 && in1 >= 0) {
-                gfs = RV_FS_QC; R.qcOp = (tfn == 5) ? RV_OP_MUA : RV_OP_M1A; R.qcIn0 = in0; R.qcIn1 = in1;
-            } else gfs = RV_FS_SKIP;
-            if (gfs == RV_FS_QC && tfn == 13 && nimg == 0) { R.qcOp = RV_OP_IMG; R.qcIn0 = RV_IN_WHT; R.texFn = RV_TF_CMA; }
-#endif
             if (gfs == RV_FS_SKIP) {
                 static int sCfgLogs = 0;
                 if (sCfgLogs < 48) {
@@ -9324,18 +7330,9 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             rv_note_skip(pso, "(generic-cfg)", _colorTex->_width, _colorTex->_height);
             return YES;
         }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         R.fs = gfs;
     }
     if (fragment.missing_matrix) {
-#else
-        if (gfs < 0) gfs = (tex0 && tex0->_contents && (tex0->_width > 1 || tex0->_height > 1)) ? RV_FS_TEX : RV_FS_COLOR;
-        R.fs = gfs;
-    } else if (R.fs == RV_FS_QC) {
-        R.qcOp = pso->_rvQcOp; R.qcIn0 = pso->_rvQcIn0; R.qcIn1 = pso->_rvQcIn1;
-    }
-    if (R.texFn == RV_TF_CM4 && !matrixAvailable) {
-#endif
         if (verts != stackVerts) free(verts);
         if (vok != stackOk) free(vok);
         ++gRvStatSkips;
@@ -9346,11 +7343,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
      * such programs too; for an SDR display they are drawn without, for an HDR one the colours need them.
      * "videocolor" in pectin_off: off. */
     R.hdr = R.unbounded && rv_hdr_desktop();
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (initial.quartz) {
-#else
-    if (pso->_rvVs == RV_VS_QC_SPC || pso->_rvVs == RV_VS_QC_GEN) {
-#endif
         const uint8_t *cp = NULL; NSUInteger cl = 0;
         for (int k = 0; k < 2; ++k) {
             PectinV3DTexture *ct = k ? tex1 : tex0;
@@ -9363,34 +7356,11 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                 R.cparams[k] = (const float *)(cp + 672 * k);
         }
     }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     PectinWindowSamples samples = {0};
     R.needDst = reads.destination;
     R.sdfPath = reads.sdf;
     R.floatOut = reads.float_out;
     R.blendFn = reads.blend;
-#else
-    R.needDst = (R.blendFn != RV_BF_NONE) ||
-                (R.fs == RV_FS_QC && (R.qcOp == RV_OP_VCM || R.qcOp == RV_OP_BDS || R.qcIn0 == RV_IN_DST ||
-                                      ((R.qcOp != RV_OP_IMG || R.texFn == RV_TF_MIX) && R.qcIn1 == RV_IN_DST)));
-    /* Float SDF path: stage 0 yields an SDF sample (analytic rsd, or a sampled RGBA16Float SDF
-     * texture) that is either written raw into an RGBA16Float target (SDF build passes, optionally
-     * merged with sdf_union) or turned into glass rim highlights (dkf). */
-    if (R.fs == RV_FS_QC && R.qcOp == RV_OP_IMG) {
-        int sdfIn = (R.qcIn0 == RV_IN_RSD || R.qcIn0 == RV_IN_DFR || R.qcIn0 == RV_IN_DFA);
-        int srcF = (R.qcIn0 == RV_IN_SRC && tex0 && tex0->_pixelFormat == 115u);
-        if ((R.texFn == RV_TF_DKF || R.texFn == RV_TF_DFF) && (sdfIn || srcF)) {
-            R.sdfPath = 1;
-        } else if (R.texFn == RV_TF_RIM && (R.qcIn0 == RV_IN_REF || sdfIn || srcF)) {
-            R.sdfPath = 1;
-        } else if (R.texFn == RV_TF_NONE && R.dstPf == 115u && (sdfIn || (srcF && pso->_rvFloatOut)) &&
-                   !R.plusD && fragment_sdf_output(R.blendFn, R.blendOn, rv_source_over(&R),
-                                                   R.unbounded, sdfIn && ignoreColor)) {
-            R.sdfPath = 1; R.floatOut = 1;
-        }
-    }
-    if (R.blendFn == RV_BF_SDFU && !R.floatOut) R.blendFn = RV_BF_NONE; /* union only defined on SDF targets */
-#endif
     if (R.sdfPath && rv_trace_on())
         RV_LOG("  sdf in=%d tf=%d bf=%d fo=%d k=%g A=[%g %g %g %g|%g %g %g %g|%g %g %g %g] U=[%g %g %g %g|%g %g %g %g|%g %g %g %g|%g %g %g %g|%g %g %g %g|%g %g %g %g|%g %g %g %g]",
                R.qcIn0, R.texFn, R.blendFn, R.floatOut, R.sdfK,
@@ -9401,15 +7371,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
     {
         /* skip draws that sample storage last written by a compute kernel we did not run */
         int d0 = tex0 && rv_cs_dirty(tex0->_contents), d1 = tex1 && rv_cs_dirty(tex1->_contents);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         int uses0 = reads.texture[0], uses1 = reads.texture[1];
-#else
-        int uses0 = (R.fs == RV_FS_TEX || R.fs == RV_FS_TEX_ALPHA || R.fs == RV_FS_TEX_MASK || R.fs == RV_FS_SHADOW_ALPHA ||
-                     R.fs == RV_FS_VBLUR || R.fs == RV_FS_BLUR ||
-                     (R.fs == RV_FS_QC && RV_IN_TEXTURED(R.qcIn0)));
-        int uses1 = (R.fs == RV_FS_TEX_MASK || R.fs == RV_FS_GLASS_TEX ||
-                     (R.fs == RV_FS_QC && (R.qcOp != RV_OP_IMG || R.texFn == RV_TF_MIX) && RV_IN_TEXTURED(R.qcIn1)));
-#endif
         /* a draw that reads the destination must not post-process storage we never filled (e.g. a
          * colour matrix over an un-run blur): it would mark the garbage as valid */
         int dd = R.needDst && rv_cs_dirty(_colorTex->_contents) && !rv_off("dd");
@@ -9429,7 +7391,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             rv_note_skip(pso, "(compute-src)", _colorTex->_width, _colorTex->_height);
             return YES;
         }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         if (reads.sampling.bind[0] || reads.sampling.bind[1]) {
             PectinTextureSource first, second;
             const bool bind0 = reads.sampling.bind[0] && tex0 && !d0;
@@ -9441,24 +7402,9 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             R.hasT0 = samples.has[0];
             R.hasT1 = samples.has[1];
         }
-#endif
     }
     if (R.fs == RV_FS_QC) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         if (samples.missing) {
-#else
-        int need0 = RV_IN_TEXTURED(R.qcIn0);
-        int need1 = (R.qcOp != RV_OP_IMG || R.texFn == RV_TF_MIX) && RV_IN_TEXTURED(R.qcIn1);
-        if (need0) {
-            R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
-            if (R.hasT0 && R.t0.normalized < 0) R.t0.normalized = (tcMax <= 1.5f) ? 1 : 0;
-        }
-        if (need1) {
-            R.hasT1 = rv_tex_from(&R.t1, tex1, _fragSamp[s1Slot]);
-            if (R.hasT1 && R.t1.normalized < 0) R.t1.normalized = 1;
-        }
-        if ((need0 && !R.hasT0) || (need1 && !R.hasT1)) {
-#endif
             static int sNoQcTexLogs = 0;
             if (sNoQcTexLogs < 16) {
                 ++sNoQcTexLogs;
@@ -9470,12 +7416,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             return YES;
         }
     } else if (R.fs == RV_FS_TEX || R.fs == RV_FS_TEX_ALPHA || R.fs == RV_FS_TEX_MASK || R.fs == RV_FS_SHADOW_ALPHA) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         if (samples.missing) {
-#else
-        R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
-        if (!R.hasT0) {
-#endif
             static int sNoTexLogs = 0;
             if (sNoTexLogs < 16) {
                 ++sNoTexLogs;
@@ -9486,43 +7427,11 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             ++gRvStatSkips;
             return YES;
         }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        if (R.t0.normalized < 0) R.t0.normalized = (tcMax <= 1.5f) ? 1 : 0;
-        R.t0.alphaOnly = (R.fs == RV_FS_TEX_ALPHA);
-        if (R.fs == RV_FS_TEX_MASK) {
-            R.hasT1 = rv_tex_from(&R.t1, tex1, _fragSamp[s1Slot]);
-            if (R.hasT1 && R.t1.normalized < 0) R.t1.normalized = 1;
-        }
-#endif
     } else if (R.fs == RV_FS_VBLUR) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const PectinBytes variable = rv_fragment_bytes(self, 1, 1);
         int vbOk = R.hasT0 && variable.base && variable.bytes >= pectin_metal_blur_bytes(0, true) &&
                    !rv_off("vblur") && pectin_metal_variable_blur(variable.base, &R.vb);
         R.vbEdr = rv_blur_edr(self);
-#else
-        R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
-        R.hasT1 = rv_tex_from(&R.t1, tex1, _fragSamp[s1Slot]);
-        if (R.hasT0) R.t0.normalized = 1;
-        if (R.hasT1) R.t1.normalized = 1;
-        const uint8_t *vu = NULL; NSUInteger vl = 0;
-        if (_fragmentData[1].length) { vu = pectin_inline_bytes(&_fragmentData[1]); vl = _fragmentData[1].length; }
-        else if (_fbufs[1] && _fbufs[1]->_contents && _foffs[1] < _fbufs[1]->_length) {
-            vu = (const uint8_t *)_fbufs[1]->_contents + _foffs[1]; vl = _fbufs[1]->_length - _foffs[1];
-        }
-        int vbOk = R.hasT0 && vu && vl >= 52 && !rv_off("vblur");
-        if (vbOk) {
-            memcpy(R.vb, vu, 52);
-            for (int k = 0; k < 13; ++k) if (!rv_isfinite(R.vb[k])) vbOk = 0;
-        }
-        R.vbEdr = 1.0f;
-        {
-            const uint8_t *eu = NULL;
-            if (_fragmentData[6].length >= 2) eu = pectin_inline_bytes(&_fragmentData[6]);
-            else if (_fbufs[6] && _fbufs[6]->_contents && _foffs[6] + 2 <= _fbufs[6]->_length) eu = (const uint8_t *)_fbufs[6]->_contents + _foffs[6];
-            if (eu) { uint16_t h; memcpy(&h, eu, 2); float e = rv_half_to_float(h); if (rv_isfinite(e) && e > 0.0f && e < 16.0f) R.vbEdr = e; }
-        }
-#endif
         if (vbOk) {
             mfws_flush();
             // Even the GPU draw uses a table built by the CPU. Synchronize its
@@ -9541,7 +7450,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             rv_tex_sync_for_cpu(tex0);
             /* summed-area table of the source level 0 (premultiplied RGBA as floats) */
             int W = R.t0.w, H = R.t0.h;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             const size_t tableBytes = pectin_metal_integral_bytes(W, H);
             R.sat = tableBytes ? (float *)malloc(tableBytes) : NULL;
             if (R.sat) {
@@ -9550,26 +7458,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                     R.sat, R.t0.base, R.t0.len, R.t0.pitch, W, H, R.t0.pf == 115u, sRvDbgAll || traceBlur);
                 if (sRvDbgAll || traceBlur)
                     RV_LOG("  backdrop alpha columns=[%d,%d)", columns.low, columns.high);
-#else
-            R.sat = (W > 0 && H > 0 && (size_t)W * (size_t)H <= (size_t)4096 * 2048)
-                  ? (float *)malloc((size_t)(W + 1) * (size_t)(H + 1) * 4u * sizeof(float)) : NULL;
-            if (R.sat) {
-                R.satW = W; R.satH = H;
-                size_t pw = (size_t)W + 1;
-                pectin_integral(R.sat, R.t0.base, R.t0.len, R.t0.pitch, W, H, R.t0.pf == 115u);
-                if (sRvDbgAll || traceBlur) {
-                    // Report aggregate coverage without logging pixel values.
-                    const float *last = R.sat + (size_t)H * pw * 4;
-                    int lo = W, hi = 0;
-                    for (int x = 0; x < W; ++x) {
-                        if (last[(x + 1) * 4 + 3] > last[x * 4 + 3]) {
-                            if (x < lo) lo = x;
-                            hi = x + 1;
-                        }
-                    }
-                    RV_LOG("  backdrop alpha columns=[%d,%d)", hi ? lo : 0, hi);
-                }
-#endif
             } else vbOk = 0;
         }
         if (rv_trace_on())
@@ -9584,7 +7472,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             return YES;
         }
     } else if (R.fs == RV_FS_BLUR) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         _Static_assert(RV_BLUR_DS4 == 0 && RV_BLUR_NARROW3 == 1 && RV_BLUR_DS6 == 2 && RV_BLUR_DS8 == 3 &&
                        RV_BLUR_DSB2 == 4 && RV_BLUR_DSB4 == 5, "QuartzCore blur layouts");
         const PectinBytes uniforms = rv_fragment_bytes(self, 1, 1);
@@ -9600,57 +7487,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             bOk = blur.valid;
         }
         R.blurEdr = rv_blur_edr(self);
-#else
-        R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
-        if (R.hasT0) R.t0.normalized = 1;
-        const uint8_t *bu = NULL; NSUInteger bl = 0;
-        if (_fragmentData[1].length) { bu = pectin_inline_bytes(&_fragmentData[1]); bl = _fragmentData[1].length; }
-        else if (_fbufs[1] && _fbufs[1]->_contents && _foffs[1] < _fbufs[1]->_length) {
-            bu = (const uint8_t *)_fbufs[1]->_contents + _foffs[1]; bl = _fbufs[1]->_length - _foffs[1];
-        }
-        const int kind = pso->_rvBlurKind;
-        /* DownsampleBlurUniforms: off @0, w @64 (80 bytes); NarrowBlurUniforms adds divide_alpha @80 (88 bytes) */
-        int bOk = R.hasT0 && bu && bl >= (kind == RV_BLUR_NARROW3 ? 82u : 80u) && !rv_off_word("blur");
-        if (bOk) {
-            /* read only the fields the real shader reads (unused offsets/weights are often uninitialised) */
-            float off[16], w[8];
-            const int nOff = kind == RV_BLUR_DS6 || kind == RV_BLUR_DSB2 ? 3 : kind == RV_BLUR_DSB4 ? 6 : 4;
-            const int wOff = 64;
-            const int nW = kind == RV_BLUR_DS8 ? 0 : kind == RV_BLUR_NARROW3 ? 1 : kind == RV_BLUR_DS6 ? 3 :
-                           kind == RV_BLUR_DSB2 ? 4 : kind == RV_BLUR_DSB4 ? 7 : 4;
-            memcpy(off, bu, (size_t)nOff * 8);
-            for (int k = 0; k < nW; ++k) { uint16_t h; memcpy(&h, bu + wOff + 2 * k, 2); w[k] = rv_half_to_float(h); }
-            for (int k = 0; k < nOff * 2; ++k) if (!rv_isfinite(off[k])) bOk = 0;
-            for (int k = 0; k < nW; ++k) if (!rv_isfinite(w[k])) bOk = 0;
-            R.blurUniformW = 0;
-            R.blurDivA = 0;
-            R.blurSym = 0;
-            memset(R.blurOff, 0, sizeof(R.blurOff));
-            memset(R.blurW, 0, sizeof(R.blurW));
-            if (kind == RV_BLUR_DSB2 || kind == RV_BLUR_DSB4) {
-                /* centre tap as a mirrored pair at offset 0 with half its weight */
-                R.blurSym = 1; R.blurTaps = nOff + 1;
-                R.blurW[0] = 0.5f * w[0];
-                for (int k = 0; k < nOff; ++k) {
-                    R.blurOff[2 * k + 2] = off[2 * k]; R.blurOff[2 * k + 3] = off[2 * k + 1]; R.blurW[k + 1] = w[k + 1];
-                }
-            } else {
-                R.blurTaps = nOff;
-                R.blurSym = kind == RV_BLUR_DS6 ? 1 : kind == RV_BLUR_DS8 ? 2 : 0;
-                memcpy(R.blurOff, off, (size_t)nOff * 8);
-                for (int k = 0; k < nOff; ++k)
-                    R.blurW[k] = kind == RV_BLUR_DS8 ? 0.0625f : kind == RV_BLUR_NARROW3 ? w[0] : w[k];
-                if (kind == RV_BLUR_NARROW3) { uint16_t h; memcpy(&h, bu + 80, 2); R.blurDivA = (rv_half_to_float(h) != 0.0f); }
-            }
-        }
-        R.blurEdr = 1.0f;
-        {
-            const uint8_t *eu = NULL;
-            if (_fragmentData[6].length >= 2) eu = pectin_inline_bytes(&_fragmentData[6]);
-            else if (_fbufs[6] && _fbufs[6]->_contents && _foffs[6] + 2 <= _fbufs[6]->_length) eu = (const uint8_t *)_fbufs[6]->_contents + _foffs[6];
-            if (eu) { uint16_t h; memcpy(&h, eu, 2); float e = rv_half_to_float(h); if (rv_isfinite(e) && e > 0.0f && e < 16.0f) R.blurEdr = e; }
-        }
-#endif
         if (!bOk) {
             if (verts != stackVerts) free(verts);
             if (vok != stackOk) free(vok);
@@ -9659,29 +7495,16 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             return YES;
         }
     } else if (R.fs == RV_FS_GLASS_TEX) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         if (samples.missing) {
-#else
-        R.hasT1 = rv_tex_from(&R.t1, tex1, _fragSamp[s1Slot]);
-        if (!R.hasT1) {
-#endif
             if (verts != stackVerts) free(verts);
             if (vok != stackOk) free(vok);
             ++gRvStatSkips;
             rv_note_skip(pso, "(glass-tex)", _colorTex->_width, _colorTex->_height);
             return YES;
         }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        R.t1.normalized = 1; R.t1.linear = 1;
-        if (tex0 && !rv_cs_dirty(tex0->_contents)) {
-            R.hasT0 = rv_tex_from(&R.t0, tex0, _fragSamp[s0Slot]);
-            if (R.hasT0) { R.t0.normalized = 1; R.t0.linear = 1; }
-        }
-#endif
         /* Decode GlassBackgroundUniforms (fragment buffer 1, 240B):
          * face_cm0..2 = 3 x half4 @80..103, face_opacity = half @182;
          * GlassBackgroundUniformsExt (fragment buffer 9, 28B): max_luma_complement = float @16. */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const PectinBytes face = rv_fragment_bytes(self, 1, 1);
         const PectinBytes extension = rv_fragment_bytes(self, 9, 1);
         const PectinGlassFace glass = pectin_metal_glass(face.base, face.bytes, extension.base, extension.bytes,
@@ -9689,34 +7512,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         R.glassOp = glass.opacity;
         R.glassCmOk = glass.valid;
         R.glassMlc = glass.complement;
-#else
-        const uint8_t *gu = NULL; NSUInteger gl = 0;
-        if (_fragmentData[1].length) { gu = pectin_inline_bytes(&_fragmentData[1]); gl = _fragmentData[1].length; }
-        else if (_fbufs[1] && _fbufs[1]->_contents && _foffs[1] < _fbufs[1]->_length) {
-            gu = (const uint8_t *)_fbufs[1]->_contents + _foffs[1]; gl = _fbufs[1]->_length - _foffs[1];
-        }
-        if (gu && gl >= 184) {
-            int ok = 1;
-            for (int k = 0; k < 12; ++k) {
-                uint16_t h; memcpy(&h, gu + 80 + 2 * k, 2);
-                R.glassCm[k] = rv_half_to_float(h);
-                if (!rv_isfinite(R.glassCm[k]) || R.glassCm[k] > 8.0f || R.glassCm[k] < -8.0f) ok = 0;
-            }
-            uint16_t ho; memcpy(&ho, gu + 182, 2);
-            R.glassOp = rv_half_to_float(ho);
-            if (!rv_isfinite(R.glassOp) || R.glassOp < 0.0f || R.glassOp > 1.0f) ok = 0;
-            R.glassCmOk = ok;
-        }
-        const uint8_t *ge = NULL; NSUInteger gel = 0;
-        if (_fragmentData[9].length) { ge = pectin_inline_bytes(&_fragmentData[9]); gel = _fragmentData[9].length; }
-        else if (_fbufs[9] && _fbufs[9]->_contents && _foffs[9] < _fbufs[9]->_length) {
-            ge = (const uint8_t *)_fbufs[9]->_contents + _foffs[9]; gel = _fbufs[9]->_length - _foffs[9];
-        }
-        if (ge && gel >= 20) {
-            float mlc = 0.0f; memcpy(&mlc, ge + 16, 4);
-            if (rv_isfinite(mlc) && mlc > 0.0f && mlc < 16.0f) R.glassMlc = mlc;
-        }
-#endif
         if (rv_trace_on())
             RV_LOG("  glass-tex cmOk=%d op=%g mlc=%g cm=[%g %g %g %g|%g %g %g %g|%g %g %g %g]",
                    R.glassCmOk, R.glassOp, R.glassMlc,
@@ -9741,12 +7536,6 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
                R.dstW, R.dstH, R.clipX0, R.clipY0, R.clipX1, R.clipY1);
     }
 
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (R.fs == RV_FS_QC || R.fs == RV_FS_TEX || R.fs == RV_FS_TEX_ALPHA || R.fs == RV_FS_TEX_MASK || R.fs == RV_FS_SHADOW_ALPHA) {
-        if (R.hasT0) rv_tex_filter(&R.t0, tex0, _fragSamp[s0Slot], verts, vok, cnt, pt, 0);
-        if (R.hasT1) rv_tex_filter(&R.t1, tex1, _fragSamp[s1Slot], verts, vok, cnt, pt, 1);
-    }
-#endif
 
     /* ---- GPU (mfws), else rasterise on the CPU ---- */
     const int gpuDraw = rv_gpu_try(_colorTex, &R, verts, vok, cnt, pt, tex0, tex1);
@@ -9873,21 +7662,12 @@ RV_TILE_DIMENSIONS
     char why[400];
     why[0] = 0;
     if (!_cb) return;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    const uint32_t tw = _tileW ? _tileW : 32u, th = _tileH ? _tileH : 32u;
-    if (!_tilePso) {
-        snprintf(why, sizeof(why), "dispatchThreadsPerTile: without a tile render pipeline state");
-    } else if (!_colorTex) {
-        snprintf(why, sizeof(why), "dispatchThreadsPerTile: the pass has no colour attachment");
-    } else {
-#else
     const struct pectin_tile_pass pass = { .pipeline = _tilePso != nil, .color = _colorTex != nil };
     const struct pectin_tile_start start = pectin_cs_tile_start(_tileW, _tileH, &pass);
     const uint32_t tw = start.width, th = start.height;
     if (start.error) {
         snprintf(why, sizeof(why), "%s", start.error);
     } else {
-#endif
         rv_ws_air_pass_end(self);   /* the AIR draws so far */
         mfrp_desktop_barrier();
         mfws_flush();               /* and the hand paths' queued draws */
@@ -10249,7 +8029,6 @@ static int gPectinPresentSeq = 0;
     } else if (action == PECTIN_FILL_LAYER) {
         uint32_t fillBgra = 0xFF000000u;
         if (fragment.first.base && fragment.first.bytes >= 16) (void)pectin_layer_color(fragment.first, &fillBgra);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const PectinDesktopSolid fill = pectin_metal_desktop_solid(
             destination, (PectinClip){clipX0, clipY0, clipX1, clipY1}, fillBgra);
         const PectinLayer area = fill.area;
@@ -10263,26 +8042,6 @@ static int gPectinPresentSeq = 0;
                 fill_texture(_colorTex, area.x, area.y, area.width, area.height, fillBgra, NO);
             }
         }
-#else
-        NSUInteger fx0 = dx > clipX0 ? dx : clipX0;
-        NSUInteger fy0 = dy > clipY0 ? dy : clipY0;
-        NSUInteger fx1 = (dx + dw) < clipX1 ? (dx + dw) : clipX1;
-        NSUInteger fy1 = (dy + dh) < clipY1 ? (dy + dh) : clipY1;
-        if (fx0 < fx1 && fy0 < fy1) {
-            if (_wsHwPassActive && gDev.hwCtx.pass.active) {
-                float fr = (float)((fillBgra >> 16) & 0xffu) / 255.0f;
-                float fg = (float)((fillBgra >> 8) & 0xffu) / 255.0f;
-                float fb = (float)(fillBgra & 0xffu) / 255.0f;
-                float fa = (float)((fillBgra >> 24) & 0xffu) / 255.0f;
-                pectin_clip(&gDev.hwCtx, (uint32_t)fx0, (uint32_t)fy0,
-                                     (uint32_t)(fx1 - fx0), (uint32_t)(fy1 - fy0));
-                const PectinQuad quad = {fx0, fy0, fx1 - fx0, fy1 - fy0, 0, 0, 1, 1, fr, fg, fb, fa};
-                pectin_draw_quad(&gDev.hwCtx, PECTIN_QUAD_SOLID, quad, (PectinBindings){0}, 0, 0);
-            } else {
-                fill_texture(_colorTex, fx0, fy0, fx1 - fx0, fy1 - fy0, fillBgra, NO);
-            }
-        }
-#endif
     }
     if (srcRetained && src) [src release];
 }
@@ -10516,60 +8275,6 @@ static int gPectinPresentSeq = 0;
 - (void)rvResetDrawState;
 @end
 
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static void rv_app_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_set *mir) {
-    memset(mt, 0, sizeof(*mt));
-    if (!obj || !pectin_is_cls(obj, "PectinV3DTexture")) return;
-    PectinV3DTexture *t = (PectinV3DTexture *)obj;
-    if (t->_rvDecoded) t = t->_rvDecoded;
-    if (t->_parentBuf) {
-        uint32_t bh = 0, bva = 0;
-        if (rv_buf_gpu(t->_parentBuf, &bh, &bva)) rv_mirror_note(mir, t->_parentBuf);
-        mt->handle = bh;
-        mt->va = bva;
-        mt->offset = (uint32_t)(t->_parentBufOff + t->_rvViewBaseOff);
-    } else {
-        (void)pectin_tex_ensure_gpu_va(t); /* IOSurface: imported into the GPU address space */
-        mt->handle = t->_boHandle;
-        mt->va = t->_gpuVa;
-        if (t->_iosurface && IOSurfaceGetBaseAddress(t->_iosurface))
-            mt->offset = (uint32_t)((uint8_t *)t->_contents - (uint8_t *)IOSurfaceGetBaseAddress(t->_iosurface));
-        else
-            mt->offset = (uint32_t)t->_rvViewBaseOff;
-    }
-    if (!mt->va) mt->handle = 0;
-    mt->width = (uint32_t)t->_width;
-    mt->height = (uint32_t)t->_height;
-    mt->pitch = (uint32_t)t->_pitch;
-    mt->pixel_format = (uint32_t)t->_pixelFormat;
-    mt->surface_id = rv_ws_surface_id(t);
-    mt->swizzle = t->_rvSwizzle;   /* reads and samples only (mfcs); attachments ignore it */
-    mt->kind = t->_rvKind;         /* RV_TEX_* = MFCS_TEX_* */
-    mt->layers = (uint32_t)rv_tex_imgs(t, 0);
-    if (!t->_parentBuf) {
-        mt->gen = rv_tex_gen(t);
-        mt->owned_bo = rv_owned_texture(t);
-        mt->gpu_clean = (uint8_t)rv_tex_is_gpu_clean(t);
-        mt->no_post_sync = gIsWindowServer ? 1 : 0;
-    }
-    /* a mipmapped texture's levels live in its own BO after level 0 */
-    if (t->_rvLevels > 1 && !t->_parentBuf && !t->_iosurface && t->_boHandle) {
-        mt->levels = (uint32_t)t->_rvLevels;
-        mt->level_offset[0] = mt->offset;
-        mt->level_pitch[0] = mt->pitch;
-        for (NSUInteger l = 1; l < t->_rvLevels && l < RV_MAX_LEVELS; ++l) {
-            mt->level_offset[l] = mt->offset + (uint32_t)t->_rvLvlOff[l];
-            mt->level_pitch[l] = (uint32_t)t->_rvLvlPitch[l];
-        }
-    }
-}
-
-/* Attachment setup needs the full image pitch for locating stencil. */
-static void rv_app_shader_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_set *mir) {
-    rv_app_tex(mt, obj, mir);
-    if (mt->handle) rv_bind_zs_plane(mt, (PectinV3DTexture *)obj);
-}
-#else
 static bool rv_app_binding(struct mfcs_texture *mt, id obj, struct rv_mirror_set *mir, bool shader,
                            PectinAttachmentSlice *attachment) {
     memset(mt, 0, sizeof(*mt));
@@ -10585,7 +8290,6 @@ static void rv_app_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_set *mi
 static void rv_app_shader_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_set *mir) {
     (void)rv_app_binding(mt, obj, mir, true, NULL);
 }
-#endif
 
 /* Only an owned 2D allocation has a complete write history. Both Metal
  * encoders snapshot its previous layout before the store and publish the
@@ -10594,47 +8298,13 @@ static void rv_app_shader_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_
 static int rv_end_color_pass(struct mfrp_pass *pass, PectinV3DTexture *root,
                              uint64_t *stored, uint64_t *us, char *err, size_t errSize) {
     struct mfcs_texture chain;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    const BOOL mip = root && root->_rvLevels > 1 && root->_rvKind == RV_TEX_2D &&
-                     !root->_iosurface && !root->_parentBuf && root->_boHandle;
-#else
     const BOOL mip = root && pectin_metal_color_chain(root->_rvLevels, root->_rvKind, root->_parentBuf != nil,
                                                       root->_iosurface != NULL, root->_boHandle);
-#endif
     if (mip) rv_app_tex(&chain, root, NULL);
     *stored = root ? ++gPectinTexGen : 0;
     return mfrp_pass_end_mip(pass, mip ? &chain : NULL, *stored, us, err, errSize);
 }
 
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static void rv_app_sampler(struct mfcs_sampler *ms, id so) {
-    memset(ms, 0, sizeof(*ms));
-    if (!so || !pectin_is_cls(so, "PectinV3DSamplerState")) return;
-    PectinV3DSamplerState *ss = (PectinV3DSamplerState *)so;
-    ms->valid = 1;
-    ms->min_linear = ss->_rvMinLinear;
-    ms->mag_linear = ss->_rvMagLinear;
-    ms->addr_s = ss->_rvAddrS;
-    ms->addr_t = ss->_rvAddrT;
-    ms->normalized = (uint8_t)ss->_rvNormalized;
-    ms->border = ss->_rvBorder;
-    ms->mip = ss->_rvMip;
-    ms->addr_r = ss->_rvAddrR;
-    ms->compare = ss->_rvCompare;
-    ms->lod_clamp = 1;
-    ms->lod_min = ss->_rvLodMin;
-    ms->lod_max = ss->_rvLodMax;
-    ms->max_aniso = ss->_rvAniso;
-}
-/* the encoders' lodMinClamp:lodMaxClamp: setters replace the sampler's clamps (Apple's GPU,
- * r2u/lod.m: a 1.5-2.5 sampler bound with 0.25-1.25 samples LODs 0.25-1.25) */
-static void rv_app_sampler_lod(struct mfcs_sampler *ms, id so, float lo, float hi) {
-    rv_app_sampler(ms, so);
-    if (!ms->valid) return;
-    ms->lod_min = lo;
-    ms->lod_max = hi;
-}
-#else
 static void rv_set_sampler(struct mfcs_sampler *ms, id so, bool replace, float lo, float hi) {
     memset(ms, 0, sizeof(*ms));
     if (!so || !pectin_is_cls(so, "PectinV3DSamplerState")) return;
@@ -10648,7 +8318,6 @@ static void rv_app_sampler(struct mfcs_sampler *ms, id so) {
 static void rv_app_sampler_lod(struct mfcs_sampler *ms, id so, float lo, float hi) {
     rv_set_sampler(ms, so, true, lo, hi);
 }
-#endif
 
 /* the memory of image 'aimg' (array slice / cube face / 3D depth plane) of level 'lvl' of 't' as
  * an attachment: mt (rv_app_tex) with that image's offset, size and pitch. NULL, else why not */
@@ -10656,7 +8325,6 @@ static const char *rv_app_att_image(struct mfcs_texture *mt, PectinV3DTexture *t
                                     NSUInteger aplane, NSUInteger layers, const char *what, struct rv_mirror_set *mir) {
     static char sWhy[120];
     /* an array slice / cube face, or a 3D texture's depth plane: that image of the level */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinAttachmentImage image = pectin_metal_attachment_image(rv_tex_imgs(t, 0), t->_rvKind == RV_TEX_3D,
                                                                      lvl, aslice, aplane, layers);
     const char *reason = NULL;
@@ -10677,32 +8345,6 @@ static const char *rv_app_att_image(struct mfcs_texture *mt, PectinV3DTexture *t
         return sWhy;
     }
     if (image.error == PectinAttachmentLayers)
-#else
-    if (t->_rvKind == RV_TEX_3D ? aslice != 0 : aplane != 0) {
-        snprintf(sWhy, sizeof(sWhy), "%s %s", what, t->_rvKind == RV_TEX_3D ? "slice of a 3D texture"
-                                                                              : "depth plane of a texture that is not 3D");
-        return sWhy;
-    }
-    const NSUInteger aimg = t->_rvKind == RV_TEX_3D ? aplane : aslice;
-    if (aimg >= rv_tex_imgs(t, lvl)) {
-        snprintf(sWhy, sizeof(sWhy), "%s slice/depth plane out of range", what);
-        return sWhy;
-    }
-    rv_app_tex(mt, t, mir);
-    if (lvl > 0) {
-        uint8_t *lp = NULL; NSUInteger lpitch = 0, lw = 0, lh = 0;
-        if (!pectin_tex_level(t, lvl, &lp, &lpitch, &lw, &lh)) {
-            snprintf(sWhy, sizeof(sWhy), "%s mipmap level out of range", what);
-            return sWhy;
-        }
-        mt->offset += (uint32_t)t->_rvLvlOff[lvl];
-        mt->width = (uint32_t)lw;
-        mt->height = (uint32_t)lh;
-        mt->pitch = (uint32_t)lpitch;
-    }
-    mt->offset += (uint32_t)(aimg * mt->pitch * mt->height);
-    if (layers > 1 && aimg + layers > rv_tex_imgs(t, lvl))
-#endif
         return "renderTargetArrayLength runs past the attachment texture's slices";
     return NULL;
 }
@@ -10722,7 +8364,6 @@ static const char *rv_app_attachment(struct mfrp_attachment *ma, id att, BOOL co
     const BOOL ms = t->_rvKind == RV_TEX_2D_MS;
     id rtex = rv_msg_o(att, @selector(resolveTexture));
     const NSUInteger store = rv_msg_u(att, @selector(storeAction), 1);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinAttachmentAction action = pectin_metal_attachment_action(color, ms, rtex != nil, store);
     *samples = action.samples;
     switch (action.error) {
@@ -10731,13 +8372,6 @@ static const char *rv_app_attachment(struct mfrp_attachment *ma, id att, BOOL co
         case PectinAttachmentMissingResolve: return "multisample resolve store action without a resolve texture";
         case PectinAttachmentActionOK: break;
     }
-#else
-    *samples = ms ? 4u : 1u;
-    if (rtex && !color)
-        return "depth/stencil multisample resolve is unsupported";
-    if (rtex && !ms) return "a resolve texture for a single-sampled attachment";
-    if (!rtex && (store == 2 || store == 3)) return "multisample resolve store action without a resolve texture";
-#endif
     if (rtex) {
         /* MTLStoreActionMultisampleResolve / StoreAndMultisampleResolve, or Unknown (set later) */
         if (!pectin_is_cls(rtex, "PectinV3DTexture")) return "resolve texture is not a V3D texture";
@@ -10756,11 +8390,7 @@ static const char *rv_app_attachment(struct mfrp_attachment *ma, id att, BOOL co
         ma->resolve_pitch = rt.pitch;
         ma->resolve_gpu_clean = rt.gpu_clean;
         ma->resolve_no_post_sync = rt.no_post_sync;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         ma->resolve = action.resolve;
-#else
-        ma->resolve = (store == 2 || store == 3 || store == 4) ? 1 : 0;
-#endif
     }
     struct mfcs_texture mt;
     const char *why = rv_app_att_image(&mt, t, lvl, aslice, aplane, layers, "attachment", mir);
@@ -10776,20 +8406,7 @@ static const char *rv_app_attachment(struct mfrp_attachment *ma, id att, BOOL co
     ma->gpu_clean = mt.gpu_clean;
     ma->no_post_sync = mt.no_post_sync;
     ma->load = (uint8_t)rv_msg_u(att, @selector(loadAction), 0);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     ma->store = action.store;
-#else
-    if (color) {
-        /* storing is a valid "don't care"; only memoryless targets have nowhere to go. 4x: the
-         * samples are stored for Store / StoreAndMultisampleResolve / Unknown (until
-         * setColorStoreAction:atIndex: says) - not for a resolve only or don't care, four times
-         * the memory traffic of the pixels */
-        ma->store = ms ? (store == 1 || store == 3 || store == 4 ? 1 : 0) : 1;
-    } else {
-        /* Unknown reserves backing now so the encoder can request Store later. */
-        ma->store = store == 1 || store == 4;
-    }
-#endif
     if (color) {
         MTLClearColor cc = rv_msg_cc(att, @selector(clearColor));
         ma->clear[0] = cc.red; ma->clear[1] = cc.green; ma->clear[2] = cc.blue; ma->clear[3] = cc.alpha;
@@ -10808,7 +8425,6 @@ static const char *rv_app_attachment(struct mfrp_attachment *ma, id att, BOOL co
     return NULL;
 }
 
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 _Static_assert(MFRP_MAX_RTS <= 8, "shader resolve masks");
 static PectinMetalPass rv_plan_attachment(struct mfrp_pass_desc *pd, uint32_t samples,
                                            const struct mfrp_attachment *size, unsigned slot, const char **bad) {
@@ -10825,25 +8441,13 @@ static PectinMetalPass rv_plan_attachment(struct mfrp_pass_desc *pd, uint32_t sa
     pd->height = next.height;
     return next;
 }
-#endif
 
 /* Depth/stencil sizes join the render area only after both sample checks succeed. */
 static void rv_pass_attachment(struct mfrp_pass_desc *pd, uint32_t samples, const struct mfrp_attachment *size,
                                const char **bad) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     (void)rv_plan_attachment(pd, samples, size, 0, bad);
-#else
-    const bool bound = size && size->pixel_format;
-    if (!*bad && samples && pd->samples && samples != pd->samples) *bad = "attachments of different sample counts";
-    if (samples) pd->samples = samples;
-    if (bound) {
-        if (!pd->width || size->width < pd->width) pd->width = size->width;
-        if (!pd->height || size->height < pd->height) pd->height = size->height;
-    }
-#endif
 }
 
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 static void rv_draw_faces(struct mfrp_draw_state *state, const uint8_t faces[2][6]) {
     _Static_assert(sizeof(struct mfrp_stencil_face) == 6 &&
                    offsetof(struct mfrp_stencil_face, compare) == 0 && offsetof(struct mfrp_stencil_face, fail) == 1 &&
@@ -10860,7 +8464,6 @@ static void rv_default_viewport(struct mfrp_draw_state *state, const PectinMetal
     state->viewport[3] = area->viewport[3];
     state->viewport[5] = area->viewport[5];
 }
-#endif
 
 @implementation PectinV3DAppRenderEncoder
 PECTIN_APP_FALLBACK("render command encoder")
@@ -10886,18 +8489,9 @@ PECTIN_APP_FALLBACK("render command encoder")
     if (!(self = [super init])) return nil;
     _cb = cb;
     _device = dev;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    _st.depth_compare = 7;
-    _st.flip_point_coord = rv_msg_u(desc, @selector(pointCoordYFlipEnabled), 0) ? 1 : 0;   /* OpenGL */
-    for (int f = 0; f < 2; ++f) {
-        struct mfrp_stencil_face *sf = f ? &_st.stencil_back : &_st.stencil_front;
-        sf->compare = 7; sf->read_mask = 0xff; sf->write_mask = 0xff;
-    }
-#else
     _st.depth_compare = pectin_metal_draw_defaults.compare;
     _st.flip_point_coord = rv_msg_u(desc, @selector(pointCoordYFlipEnabled), 0) != 0;
     rv_draw_faces(&_st, pectin_metal_draw_defaults.faces);
-#endif
     struct mfrp_pass_desc pd;
     memset(&pd, 0, sizeof(pd));
     const char *bad = NULL;
@@ -10913,24 +8507,14 @@ PECTIN_APP_FALLBACK("render command encoder")
         id a = [atts objectAtIndexedSubscript:i];
         if (!a) continue;
         bad = rv_app_attachment(&pd.color[i], a, YES, &_mir, &asamples, layers);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const PectinMetalPass plan = rv_plan_attachment(&pd, asamples, &pd.color[i], i, &bad);
-#else
-        rv_pass_attachment(&pd, asamples, &pd.color[i], &bad);
-#endif
         if (!bad && pd.color[i].resolve_handle) {
             id rt = rv_msg_o(a, @selector(resolveTexture));
             [self rvKeep:rt];
             _resolveTexs[i] = (PectinV3DTexture *)rt;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             if (plan.shader_bit) {
                 _shaderResolvable |= plan.shader_bit;
                 _shaderResolve |= plan.resolve_bit;
-#else
-            if (!mfrp_format_resolves(pd.color[i].pixel_format)) {
-                _shaderResolvable |= 1u << i;
-                _shaderResolve |= pd.color[i].resolve << i;
-#endif
                 _resolveLvl[i] = rv_msg_u(a, @selector(resolveLevel), 0);
                 _resolveImg[i] = rv_msg_u(a, @selector(resolveSlice), 0);
                 if (_shaderResolve && (layers > 1 || rv_msg_u(a, @selector(resolveDepthPlane), 0)))
@@ -10978,7 +8562,6 @@ PECTIN_APP_FALLBACK("render command encoder")
         bad = "rasterizationRateMap: variable rasterization rate is not supported on V3D";
     if (!bad && [desc respondsToSelector:@selector(getSamplePositions:count:)]) {
         NSUInteger (*get)(id, SEL, void *, NSUInteger) = (NSUInteger (*)(id, SEL, void *, NSUInteger))objc_msgSend;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         float asked[4][2];
         const NSUInteger n = get(desc, @selector(getSamplePositions:count:), NULL, 0);
         if (n && !pectin_metal_profile.programmable_samples) {
@@ -10988,36 +8571,19 @@ PECTIN_APP_FALLBACK("render command encoder")
                 memcmp(asked, fixed.positions, sizeof(asked)))
                 bad = "setSamplePositions:count: custom sample positions are not supported on V3D (programmable sample positions: NO)";
         }
-#else
-        static const float fixed[4][2] = { { .375f, .125f }, { .875f, .375f }, { .125f, .625f }, { .625f, .875f } };
-        float asked[4][2];
-        const NSUInteger n = get(desc, @selector(getSamplePositions:count:), NULL, 0);
-        if (n && (n != 4 || get(desc, @selector(getSamplePositions:count:), asked, 4) != 4 || memcmp(asked, fixed, sizeof(fixed))))
-            bad = "setSamplePositions:count: custom sample positions are not supported on V3D (programmable sample positions: NO)";
-#endif
     }
     {
         id sba = bad ? nil : rv_msg_o(desc, @selector(sampleBufferAttachments));
         for (NSUInteger i = 0; sba && i < 4 && !bad; ++i) {
             id a = [sba objectAtIndexedSubscript:i];
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             if (a && rv_msg_o(a, @selector(sampleBuffer)) && !pectin_metal_profile.counter_sampling)
                 bad = "sampleBufferAttachments: counter sampling is not supported on V3D";
-#else
-            if (a && rv_msg_o(a, @selector(sampleBuffer))) bad = "sampleBufferAttachments: counter sampling is not supported on V3D";
-#endif
         }
     }
     const NSUInteger rw = rv_msg_u(desc, @selector(renderTargetWidth), 0);
     const NSUInteger rh = rv_msg_u(desc, @selector(renderTargetHeight), 0);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    uint32_t w = pd.width, h = pd.height;
-    if (!w && rw) w = (uint32_t)rw;
-    if (!h && rh) h = (uint32_t)rh;
-#else
     const PectinMetalRenderArea area = pectin_metal_render_area(pd.width, pd.height, rw, rh, NULL, NULL, false);
     const uint32_t w = area.width, h = area.height;
-#endif
     pd.width = w;
     pd.height = h;
     _rtW = w; _rtH = h;
@@ -11043,11 +8609,7 @@ PECTIN_APP_FALLBACK("render command encoder")
             [self rvFail:m];
         }
     }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    _st.viewport[2] = w; _st.viewport[3] = h; _st.viewport[5] = 1.0;
-#else
     rv_default_viewport(&_st, &area);
-#endif
     return self;
 }
 /* Each parallel sub-encoder starts with fresh draw state but shares the attachments. */
@@ -11056,21 +8618,11 @@ PECTIN_APP_FALLBACK("render command encoder")
     memset(&_st, 0, sizeof(_st));
     _st.used = _used.gpu;
     _st.used_count = _used.n;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    _st.depth_compare = 7;
-    _st.flip_point_coord = flip;
-    for (int f = 0; f < 2; ++f) {
-        struct mfrp_stencil_face *sf = f ? &_st.stencil_back : &_st.stencil_front;
-        sf->compare = 7; sf->read_mask = 0xff; sf->write_mask = 0xff;
-    }
-    _st.viewport[2] = _rtW; _st.viewport[3] = _rtH; _st.viewport[5] = 1.0;
-#else
     _st.depth_compare = pectin_metal_draw_defaults.compare;
     _st.flip_point_coord = flip;
     rv_draw_faces(&_st, pectin_metal_draw_defaults.faces);
     const PectinMetalRenderArea area = pectin_metal_render_area(_rtW, _rtH, 0, 0, NULL, NULL, false);
     rv_default_viewport(&_st, &area);
-#endif
     _tilePso = nil;   /* (kept by rvKeep:) */
     if (_tileCE) { [_tileCE release]; _tileCE = nil; }
 }
@@ -11112,27 +8664,15 @@ PECTIN_APP_FALLBACK("render command encoder")
     _fragmentConfig = ((PectinV3DRenderPipelineState *)pso)->_fragmentConfig;
 }
 - (void)setDepthStencilState:(id)dss {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    _st.depth_compare = 7; _st.depth_write = 0; _st.stencil_enabled = 0;
-#else
     _st.depth_compare = pectin_metal_draw_defaults.compare;
     _st.depth_write = pectin_metal_draw_defaults.write;
     _st.stencil_enabled = pectin_metal_draw_defaults.stencil;
-#endif
     if (!dss || !pectin_is_cls(dss, "PectinV3DDepthStencilState")) return;
     PectinV3DDepthStencilState *d = (PectinV3DDepthStencilState *)dss;
     _st.depth_compare = d->_depthCompare;
     _st.depth_write = d->_depthWrite ? 1 : 0;
     _st.stencil_enabled = d->_stencilEnabled;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (int f = 0; f < 2; ++f) {
-        struct mfrp_stencil_face *sf = f ? &_st.stencil_back : &_st.stencil_front;
-        sf->compare = d->_st[f][0]; sf->fail = d->_st[f][1]; sf->depth_fail = d->_st[f][2];
-        sf->pass = d->_st[f][3]; sf->read_mask = d->_st[f][4]; sf->write_mask = d->_st[f][5];
-    }
-#else
     rv_draw_faces(&_st, d->_st);
-#endif
 }
 - (void)setViewport:(MTLViewport)vp {
     _st.viewport[0] = vp.originX; _st.viewport[1] = vp.originY; _st.viewport[2] = vp.width;
@@ -11195,63 +8735,28 @@ static struct mfrp_stage_bindings *rv_stage(PectinV3DAppRenderEncoder *e, int s)
         [self rvFail:m];
         return;
     }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    rv_mirror_note(&_mir, b);
-    _bufs[s][idx] = b;
-    mb->handle = bh;
-    mb->owned_bo = rv_owned_buffer(b);
-    mb->va = bva;
-    mb->offset = (uint32_t)off;
-    mb->size = off < b->_length ? (uint32_t)(b->_length - off) : 0;
-#else
     const struct mfcs_buffer binding = rv_bind_buffer(&_mir, b, bh, bva, off, PectinBufferStandard);
     _bufs[s][idx] = b;
     *mb = binding;
-#endif
 }
 /* attributeStride: of a binding; MTLAttributeStrideStatic (RV_NSU_MAX) is none: 0, as the
  * plain setters leave it (Apple's GPU, scratchpad r2w/dyn4.m) */
 - (void)rvSetStride:(NSUInteger)st index:(NSUInteger)idx stage:(int)s {
     if (idx >= MFCS_MAX_BUFFERS) return;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    rv_stage(self, s)->buffers[idx].attr_stride = st == RV_NSU_MAX ? 0u : st > 0xfffffffeu ? 0xfffffffeu : (uint32_t)st;
-#else
     pectin_metal_change_buffer(&rv_stage(self, s)->buffers[idx], PectinBufferStride, st);
-#endif
 }
 - (void)rvSetOffset:(NSUInteger)off index:(NSUInteger)idx stage:(int)s {
     if (idx >= MFCS_MAX_BUFFERS) return;
     struct mfcs_buffer *mb = &rv_stage(self, s)->buffers[idx];
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    mb->attr_stride = 0;
-    if (!mb->handle) return;
-    const uint32_t end = mb->offset + mb->size;
-    mb->offset = (uint32_t)off;
-    mb->size = off < end ? end - (uint32_t)off : 0;
-#else
     pectin_metal_change_buffer(mb, PectinBufferOffset, off);
-#endif
 }
 - (void)rvSetBytes:(const void *)bytes length:(NSUInteger)len index:(NSUInteger)idx stage:(int)s {
     if (idx >= MFCS_MAX_BUFFERS) return;
     struct mfcs_buffer *mb = &rv_stage(self, s)->buffers[idx];
     memset(mb, 0, sizeof(*mb));
     _bufs[s][idx] = nil;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (!bytes || !len) return;
-    if (_bytesCap[s][idx] < len) {
-        uint8_t *p = realloc(_bytes[s][idx], len);
-        if (!p) return;
-        _bytes[s][idx] = p; _bytesCap[s][idx] = len;
-    }
-    /* the encoder owns the copy until the draw has uploaded it */
-    memcpy(_bytes[s][idx], bytes, len);
-    mb->bytes = _bytes[s][idx];
-    mb->bytes_len = (uint32_t)len;
-#else
     PectinMetalStorage storage = {&_bytes[s][idx], &_bytesCap[s][idx]};
     *mb = pectin_metal_inline_buffer(bytes, len, &storage);
-#endif
 }
 - (void)rvSetTexture:(id)t index:(NSUInteger)idx stage:(int)s {
     if (idx >= MFCS_MAX_TEXTURES) return;
@@ -11356,12 +8861,7 @@ static struct mfrp_stage_bindings *rv_stage(PectinV3DAppRenderEncoder *e, int s)
 /* every resource is in the one GPU address space and work runs in encoding order */
 - (void)rvUse:(id)res {
     [self rvKeep:res];
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    PectinV3DBuffer *b = rv_used_note(&_used, res);
-    if (b) rv_mirror_note(&_mir, b);
-#else
     rv_used_note(&_used, res, &_mir);
-#endif
     _st.used = _used.gpu;
     _st.used_count = _used.n;
 }
@@ -11455,18 +8955,11 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
  * V3D has no multiview, and pipelines with maxVertexAmplificationCount > 1 are refused as well. */
 - (void)setVertexAmplificationCount:(NSUInteger)count viewMappings:(const MTLVertexAmplificationViewMapping *)vm {
     if (_failed || _ended) return;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const bool offsets = vm && count == 1 && (vm[0].viewportArrayIndexOffset || vm[0].renderTargetArrayIndexOffset);
     const PectinMetalViews views = pectin_metal_views(count, offsets);
     if (views == PectinViewsEmpty || views == PectinViewsSingle) return;
     char m[200];
     if (views == PectinViewsMultiple)
-#else
-    if (count <= 1 && (!vm || count == 0 || (vm[0].viewportArrayIndexOffset == 0 && vm[0].renderTargetArrayIndexOffset == 0)))
-        return;
-    char m[200];
-    if (count > 1)
-#endif
         snprintf(m, sizeof(m), "setVertexAmplificationCount:%lu: vertex amplification is not supported", (unsigned long)count);
     else
         snprintf(m, sizeof(m), "setVertexAmplificationCount:1 with view mapping offsets (viewport %u, render target %u) is not supported",
@@ -11483,14 +8976,9 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
             if (st != copy) { *copy = _st; st = copy; }
             struct mfrp_stage_bindings *b = s ? &copy->fs : &copy->vs;
             const struct mfcs_buffer *mb = &b->buffers[r.buffer];
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-            const uint64_t word = rv_arg_word(&r, _bufs[s][r.buffer], mb->offset, mb->bytes, mb->bytes_len);
-            if (r.sampler) { rv_arg_sampler(&b->samplers[r.slot], word); continue; }
-#else
             const uint64_t word = rv_arg_resource(&r, _bufs[s][r.buffer], mb->offset, mb,
                                                   r.sampler ? &b->samplers[r.slot] : NULL);
             if (r.sampler) continue;
-#endif
             PectinV3DTexture *t = retain_texture(word);
             if (t) [self rvKeep:t];
             PectinV3DTexture *read = t;
@@ -11515,18 +9003,9 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
     if (_fragmentConfig) {
         const struct mfcs_buffer *mb = &_st.fs.buffers[0];
         const PectinV3DBuffer *b = _bufs[1][0];
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        const uint8_t *config = mb->bytes ? mb->bytes : b && b->_contents ? (const uint8_t *)b->_contents + mb->offset : NULL;
-        const uint32_t length = mb->bytes ? mb->bytes_len : mb->size;
-        if (config) {
-            _st.fs_config_size = (uint8_t)(length < FRAGMENT_CONFIG_SIZE ? length : FRAGMENT_CONFIG_SIZE);
-            memcpy(_st.fs_config, config, _st.fs_config_size);
-        }
-#else
         _Static_assert(FRAGMENT_CONFIG_SIZE == 49, "Metal fragment configuration prefix");
         _st.fs_config_size = pectin_metal_fragment_config(_st.fs_config, mb, b ? b->_contents : NULL,
                                                         b ? b->_length : 0);
-#endif
     }
     char err[360];
     struct mfrp_draw_state args;
@@ -11535,17 +9014,10 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
 }
 - (void)drawPrimitives:(NSUInteger)pt vertexStart:(NSUInteger)vs vertexCount:(NSUInteger)vc
          instanceCount:(NSUInteger)ic baseInstance:(NSUInteger)bi {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    struct mfrp_draw dr;
-    memset(&dr, 0, sizeof(dr));
-    dr.primitive = (uint8_t)pt; dr.vertex_start = (uint32_t)vs; dr.vertex_count = (uint32_t)vc;
-    dr.instance_count = (uint32_t)ic; dr.base_instance = (uint32_t)bi;
-#else
     const PectinMetalDirect draw = {
         .primitive = pt, .start = vs, .count = vc, .instances = ic, .base_instance = bi,
     };
     struct mfrp_draw dr = rv_direct_draw(draw, NULL, nil, 0, 0, 0);
-#endif
     [self rvDraw:&dr];
 }
 - (void)drawPrimitives:(NSUInteger)pt vertexStart:(NSUInteger)vs vertexCount:(NSUInteger)vc instanceCount:(NSUInteger)ic {
@@ -11557,23 +9029,6 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
 - (void)drawIndexedPrimitives:(NSUInteger)pt indexCount:(NSUInteger)ic indexType:(NSUInteger)it indexBuffer:(id)ib
             indexBufferOffset:(NSUInteger)ibo instanceCount:(NSUInteger)inst baseVertex:(NSInteger)bv
                  baseInstance:(NSUInteger)bi {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    struct mfrp_draw dr;
-    memset(&dr, 0, sizeof(dr));
-    dr.primitive = (uint8_t)pt; dr.vertex_count = (uint32_t)ic; dr.instance_count = (uint32_t)inst;
-    dr.base_instance = (uint32_t)bi; dr.base_vertex = (int32_t)bv; dr.indexed = 1; dr.index_type = (uint8_t)it;
-    if (ib && pectin_is_cls(ib, "PectinV3DBuffer")) {
-        PectinV3DBuffer *b = (PectinV3DBuffer *)ib;
-        [self rvKeep:ib];
-        uint32_t bh = 0, bva = 0;
-        if (rv_buf_gpu(b, &bh, &bva)) rv_mirror_note(&_mir, b);
-        dr.index.handle = bh;
-        dr.index.owned_bo = rv_owned_buffer(b);
-        dr.index.va = bva;
-        dr.index.offset = (uint32_t)ibo;
-        dr.index.size = ibo < b->_length ? (uint32_t)(b->_length - ibo) : 0;
-    }
-#else
     const PectinMetalDirect draw = {
         .primitive = pt, .count = ic, .instances = inst, .base_instance = bi,
         .indexed = true, .index_type = it, .base_vertex = bv,
@@ -11588,7 +9043,6 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
     }
     // The application still submits the index range on mapping failure.
     struct mfrp_draw dr = rv_direct_draw(draw, mirrors, b, bh, bva, ibo);
-#endif
     [self rvDraw:&dr];
 }
 - (void)drawIndexedPrimitives:(NSUInteger)pt indexCount:(NSUInteger)ic indexType:(NSUInteger)it indexBuffer:(id)ib
@@ -11607,36 +9061,6 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
  * direct one. V3D's indirect packets cannot carry Metal's baseVertex / baseInstance (base vertex
  * reaches the shaders as a uniform here), so the arguments are read the way Mesa's v3dv reads
  * indirect compute dispatch arguments: by the CPU at execution time. */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static const void *rv_indirect_args(PectinV3DAppRenderEncoder *e, id b, NSUInteger o, NSUInteger len) {
-    if (!b || !pectin_is_cls(b, "PectinV3DBuffer")) { [e rvFail:"indirect draw: the indirect buffer is not a V3D buffer"]; return NULL; }
-    PectinV3DBuffer *buf = (PectinV3DBuffer *)b;
-    if ((o & 3u) || o + len > buf->_length || !rv_buf_cpu(buf)) {
-        char m[160];
-        snprintf(m, sizeof(m), "indirect draw: arguments at offset %lu of a %lu-byte buffer", (unsigned long)o,
-                 (unsigned long)buf->_length);
-        [e rvFail:m];
-        return NULL;
-    }
-    return (const uint8_t *)buf->_contents + o;
-}
-- (void)drawPrimitives:(NSUInteger)pt indirectBuffer:(id)b indirectBufferOffset:(NSUInteger)o {
-    /* MTLDrawPrimitivesIndirectArguments: vertexCount, instanceCount, vertexStart, baseInstance */
-    const uint32_t *a = (const uint32_t *)rv_indirect_args(self, b, o, 16);
-    if (!a) return;
-    [self drawPrimitives:pt vertexStart:a[2] vertexCount:a[0] instanceCount:a[1] baseInstance:a[3]];
-}
-- (void)drawIndexedPrimitives:(NSUInteger)pt indexType:(NSUInteger)it indexBuffer:(id)ib indexBufferOffset:(NSUInteger)ibo
-               indirectBuffer:(id)b indirectBufferOffset:(NSUInteger)o {
-    /* MTLDrawIndexedPrimitivesIndirectArguments: indexCount, instanceCount, indexStart, baseVertex
-     * (int32), baseInstance */
-    const uint32_t *a = (const uint32_t *)rv_indirect_args(self, b, o, 20);
-    if (!a) return;
-    const NSUInteger isz = it == 1 ? 4u : 2u;
-    [self drawIndexedPrimitives:pt indexCount:a[0] indexType:it indexBuffer:ib indexBufferOffset:ibo + (NSUInteger)a[2] * isz
-                  instanceCount:a[1] baseVertex:(NSInteger)(int32_t)a[3] baseInstance:a[4]];
-}
-#else
 static bool rv_indirect_draw(PectinV3DAppRenderEncoder *e, id b, NSUInteger o, PectinMetalIndirect kind,
                              NSUInteger indexType, NSUInteger indexOffset, PectinMetalDraw *draw) {
     if (!b || !pectin_is_cls(b, "PectinV3DBuffer")) {
@@ -11668,14 +9092,12 @@ static bool rv_indirect_draw(PectinV3DAppRenderEncoder *e, id b, NSUInteger o, P
     [self drawIndexedPrimitives:pt indexCount:draw.count indexType:it indexBuffer:ib indexBufferOffset:draw.start
                   instanceCount:draw.instances baseVertex:draw.base_vertex baseInstance:draw.base_instance];
 }
-#endif
 /* Store actions set after the pass began (MTLStoreActionUnknown in the descriptor, or any): colour
  * - the samples of a 4x attachment are stored for Store / StoreAndMultisampleResolve, the resolve
  * texture written for MultisampleResolve / StoreAndMultisampleResolve; single-sampled attachments
  * are stored whatever the action (a valid don't care). */
 - (void)setColorStoreAction:(NSUInteger)sa atIndex:(NSUInteger)i {
     if (_failed || _ended) return;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     _Static_assert(MFRP_MAX_RTS <= 8, "shader resolve mask");
     struct mfrp_attachment *a = i < MFRP_MAX_RTS ? &_pd.color[i] : NULL;
     const uint8_t bit = a ? _shaderResolvable & (1u << i) : 0;
@@ -11693,24 +9115,6 @@ static bool rv_indirect_draw(PectinV3DAppRenderEncoder *e, id b, NSUInteger o, P
     a->store = action.store;
     a->resolve = action.resolve;
     if (bit) _shaderResolve = action.shader_resolve;
-#else
-    if (i >= MFRP_MAX_RTS || !_pd.color[i].pixel_format) {
-        if (sa == 2 || sa == 3) [self rvFail:"setColorStoreAction:atIndex: resolve for a colour attachment the pass does not have"];
-        return;
-    }
-    struct mfrp_attachment *a = &_pd.color[i];
-    if (_pd.samples != 4) {
-        if (sa == 2 || sa == 3) [self rvFail:"setColorStoreAction:atIndex: multisample resolve of a single-sampled attachment"];
-        return;
-    }
-    a->store = (sa == 1 || sa == 3 || sa == 4) ? 1 : 0;
-    a->resolve = (sa == 2 || sa == 3) ? 1 : 0;
-    if (_shaderResolvable & (1u << i)) {
-        _shaderResolve = (_shaderResolve & ~(1u << i)) | (a->resolve << i);
-        a->store |= a->resolve;
-        a->resolve = 0;
-    }
-#endif
     char err[200];
     if (_pass && !mfrp_pass_set_color_store(_pass, (unsigned)i, a->store, a->resolve, err, sizeof(err))) {
         char m[260];
@@ -11721,7 +9125,6 @@ static bool rv_indirect_draw(PectinV3DAppRenderEncoder *e, id b, NSUInteger o, P
 - (void)setColorStoreActionOptions:(NSUInteger)o atIndex:(NSUInteger)i { (void)o; (void)i; /* custom sample positions: none */ }
 - (void)rvZsStoreAction:(NSUInteger)sa stencil:(BOOL)stencil {
     if (_failed || _ended) return;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     struct mfrp_attachment *a = stencil ? &_pd.stencil : &_pd.depth;
     const PectinAspectChange change = pectin_metal_aspect_store(sa, a->pixel_format != 0);
     if (change == PectinAspectIgnore) return;
@@ -11735,19 +9138,6 @@ static bool rv_indirect_draw(PectinV3DAppRenderEncoder *e, id b, NSUInteger o, P
         return;
     }
     a->store = store;
-#else
-    if (sa == 2 || sa == 3) {
-        [self rvFail:"depth/stencil multisample resolve is unsupported"];
-        return;
-    }
-    struct mfrp_attachment *a = stencil ? &_pd.stencil : &_pd.depth;
-    if (!a->pixel_format || sa == 4) return;
-    if (!mfrp_pass_set_zs_store(_pass, stencil, sa == 1)) {
-        [self rvFail:"depth/stencil store requires backing storage"];
-        return;
-    }
-    a->store = sa == 1;
-#endif
 }
 - (void)setDepthStoreAction:(NSUInteger)sa { [self rvZsStoreAction:sa stencil:NO]; }
 - (void)setStencilStoreAction:(NSUInteger)sa { [self rvZsStoreAction:sa stencil:YES]; }
@@ -11766,23 +9156,6 @@ RV_TILE_DIMENSIONS
  * Load). The tile kernel only binds colour attachments. */
 - (void)dispatchThreadsPerTile:(MTLSize)tpt {
     if (_failed || _ended) return;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    const uint32_t tw = _tileW ? _tileW : 32u, th = _tileH ? _tileH : 32u;
-    if (!_tilePso) { [self rvFail:"dispatchThreadsPerTile: without a tile render pipeline state"]; return; }
-    if (_pd.depth.pixel_format || _pd.stencil.pixel_format) {
-        [self rvFail:"dispatchThreadsPerTile: depth/stencil attachments are unsupported"];
-        return;
-    }
-    if (_pd.samples == 4) {
-        [self rvFail:"dispatchThreadsPerTile: in a 4x pass (tile functions see one sample per pixel here)"];
-        return;
-    }
-    if (_pd.layers > 1) {
-        [self rvFail:"dispatchThreadsPerTile: in a layered pass (the tile function runs on one slice of each "
-                     "attachment here)"];
-        return;
-    }
-#else
     struct pectin_tile_pass pass = {
         .samples = _pd.samples, .layers = _pd.layers, .pipeline = _tilePso != nil, .color = true,
         .depth = _pd.depth.pixel_format != 0, .stencil = _pd.stencil.pixel_format != 0,
@@ -11791,7 +9164,6 @@ RV_TILE_DIMENSIONS
     const struct pectin_tile_start start = pectin_cs_tile_start(_tileW, _tileH, &pass);
     if (start.error) { [self rvFail:start.error]; return; }
     const uint32_t tw = start.width, th = start.height;
-#endif
     if (![self rvRunPass]) return;
     char why[400];
     for (unsigned i = 0; i < MFRP_MAX_RTS; ++i) rv_tex_damage_all(_colorTexs[i]);
@@ -11802,12 +9174,7 @@ RV_TILE_DIMENSIONS
         return;
     }
     struct mfrp_pass_desc pd = _pd;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (unsigned i = 0; i < MFRP_MAX_RTS; ++i)
-        if (pd.color[i].pixel_format) pd.color[i].load = 1;   /* MTLLoadActionLoad */
-#else
     for (unsigned i = 0; i < start.count; ++i) pd.color[start.resume[i]].load = 1;   /* MTLLoadActionLoad */
-#endif
     char err[360];
     _pass = mfrp_pass_begin(&pd, err, sizeof(err));
     if (_pass) mfrp_pass_set_prepare_split(_pass, rv_mirror_prepare_render, &_mir);
@@ -11849,12 +9216,7 @@ RV_TILE_DIMENSIONS
     uint64_t us = 0;
     /* the results are written when the pass ends: earlier work that uses the buffer has to be done */
     if (_visBuf) (void)rv_buf_cpu(_visBuf);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    rv_mirror_prepare_render(&_mir);
-    _mir.uploaded = 0;
-#else
     pectin_metal_upload_mirrors(&_mir, PectinUploadApplication, rv_buf_upload);
-#endif
     const double t0 = rv_host_seconds();
     // Mirrors require CPU writeback now. A private target can keep the
     // tile lists, constants and texture copies alive until its last use.
@@ -11874,14 +9236,6 @@ RV_TILE_DIMENSIONS
         if (writes) {
             rv_mirror_writeback(&_mir);
         } else {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-            for (unsigned i = 0; i < MFRP_MAX_RTS; ++i) {
-                if (_pd.color[i].store) rv_attachment_writeback(_colorTexs[i]);
-                if (_pd.color[i].resolve) rv_attachment_writeback(_resolveTexs[i]);
-            }
-            if (_pd.depth.store) rv_attachment_writeback(_zsTexs[0]);
-            if (_pd.stencil.store && _zsTexs[1] != _zsTexs[0]) rv_attachment_writeback(_zsTexs[1]);
-#else
             _Static_assert(sizeof(_zsTexs) == 2 * sizeof(id), "Metal depth and stencil texture slots");
             PectinMetalStores stores = {
                 .colors = _colorTexs, .resolves = _resolveTexs, .aspects = _zsTexs,
@@ -11892,7 +9246,6 @@ RV_TILE_DIMENSIONS
                 stores.resolve[i] = _pd.color[i].resolve;
             }
             pectin_metal_writeback(&_mir, &stores, rv_begin_writeback, rv_mir_unlock);
-#endif
         }
         if (_pd.depth.store)
             rv_tex_mark_gpu_wrote(_zsTexs[0], gIsWindowServer ? 1 : 0);
@@ -11946,25 +9299,10 @@ RV_TILE_DIMENSIONS
     PectinV3DCommandBuffer *_cb; /* not retained: the command buffer's ops hold the recorder */
     int _kind;                     /* 0 blit, 1 compute, 2 render */
     id _desc;                      /* render: a copy of the pass descriptor */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    id *_inv;
-    NSUInteger _ninv, _capInv;
-    void **_mem;                   /* copies of what pointer arguments point to */
-    NSUInteger _nmem, _capMem;
-    id *_ids;                      /* retained objects of id-array arguments */
-    NSUInteger _nids, _capIds;
-#else
     PectinMetalRecording _recording;
-#endif
     NSString *_label;
     char _err[240];
     BOOL _ended;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    /* a parallel render encoder's sub-encoders one after the other: the invocation indices
-     * where the next sub-encoder starts - the draw state goes back to a new encoder's there */
-    NSUInteger *_segs;
-    NSUInteger _nsegs;
-#endif
     NSUInteger _dispType;          /* compute: the MTLDispatchType it was made with */
 }
 @end
@@ -11989,70 +9327,6 @@ static const char *rv_chr(const char *s, char c) {
     for (; s && *s; ++s) if (*s == c) return s;
     return NULL;
 }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static int rv_has_suffix(const char *s, size_t n, const char *suf) {
-    const size_t m = strlen(suf);
-    return n >= m && memcmp(s + n - m, suf, m) == 0;
-}
-/* Element size and count of the array a pointer argument (index idx) of a recorded encoder call
- * points to. Metal names them regularly: "...Bytes:length:", "...Buffers:offsets:(attributeStrides:)
- * withRange:", "...Textures:withRange:", "...SamplerStates:(lodMinClamps:lodMaxClamps:)withRange:",
- * "setViewports:count:", "setScissorRects:count:", "useResources:count:...", "useHeaps:count:...",
- * "memoryBarrierWithResources:count:...". Anything else is not recorded (reported). */
-static BOOL rv_rec_ptr_arg(id inv, SEL sel, NSUInteger idx, NSUInteger nargs, size_t *elem, size_t *count, BOOL *ids) {
-    const char *name = sel ? sel_getName(sel) : "";
-    const char *pc[16];
-    size_t pl[16];
-    NSUInteger np = 0;
-    for (const char *p = name; *p && np < 16;) {
-        const char *c = rv_chr(p, ':');
-        if (!c) break;
-        pc[np] = p; pl[np] = (size_t)(c - p); ++np;
-        p = c + 1;
-    }
-    if (idx < 2 || idx - 2 >= np || np + 2 != nargs) return NO;
-    const char *s = pc[idx - 2];
-    const size_t n = pl[idx - 2];
-    *ids = NO; *elem = 0; *count = 0;
-    if (rv_has_suffix(s, n, "Bytes") || rv_has_suffix(s, n, "bytes")) {
-        if (idx - 1 >= np || pl[idx - 1] != 6 || memcmp(pc[idx - 1], "length", 6) != 0) return NO;
-        NSUInteger len = 0;
-        [inv getArgument:&len atIndex:(NSInteger)idx + 1];
-        *elem = 1; *count = len;
-        return YES;
-    }
-    if (rv_has_suffix(s, n, "Buffers") || rv_has_suffix(s, n, "Textures") || rv_has_suffix(s, n, "SamplerStates") ||
-        rv_has_suffix(s, n, "Resources") || rv_has_suffix(s, n, "resources") || rv_has_suffix(s, n, "Heaps") ||
-        rv_has_suffix(s, n, "heaps")) {
-        *elem = sizeof(id); *ids = YES;
-    } else if (rv_has_suffix(s, n, "offsets") || rv_has_suffix(s, n, "Strides")) {
-        *elem = sizeof(NSUInteger);
-    } else if (rv_has_suffix(s, n, "Clamps")) {
-        *elem = sizeof(float);
-    } else if (rv_has_suffix(s, n, "Viewports")) {
-        *elem = sizeof(MTLViewport);
-    } else if (rv_has_suffix(s, n, "ScissorRects")) {
-        *elem = sizeof(MTLScissorRect);
-    } else {
-        return NO;
-    }
-    for (NSUInteger k = 0; k < np; ++k) {
-        if (pl[k] == 9 && memcmp(pc[k], "withRange", 9) == 0) {
-            NSRange r = {0, 0};
-            [inv getArgument:&r atIndex:(NSInteger)k + 2];
-            *count = r.length;
-            return YES;
-        }
-        if (pl[k] == 5 && memcmp(pc[k], "count", 5) == 0) {
-            NSUInteger c = 0;
-            [inv getArgument:&c atIndex:(NSInteger)k + 2];
-            *count = c;
-            return YES;
-        }
-    }
-    return NO;
-}
-#else
 _Static_assert(sizeof(id) == 8 && sizeof(NSUInteger) == 8 && sizeof(float) == 4 &&
                sizeof(MTLViewport) == 48 && sizeof(MTLScissorRect) == 32, "Metal pointer element widths");
 
@@ -12091,16 +9365,9 @@ static const PectinMetalRecordingOps rv_rec_ops = {
     .retain = rv_rec_retain, .child = rv_rec_child,
 };
 
-#endif
 
 @implementation PectinV3DRecEncoder
 - (void)dealloc {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (NSUInteger i = 0; i < _ninv; ++i) [_inv[i] release];
-    for (NSUInteger i = 0; i < _nids; ++i) [_ids[i] release];
-    for (NSUInteger i = 0; i < _nmem; ++i) free(_mem[i]);
-    free(_inv); free(_ids); free(_mem); free(_segs);
-#else
     // The final release of a sub-encoder can enter its own Rust destructor.
     PectinMetalRecording owned = _recording;
     _recording = (PectinMetalRecording){0};
@@ -12108,7 +9375,6 @@ static const PectinMetalRecordingOps rv_rec_ops = {
     for (size_t i = 0; i < owned.calls.count; ++i) [calls[i] release];
     for (size_t i = 0; i < owned.objects.count; ++i) [objects[i] release];
     pectin_metal_dispose(&owned);
-#endif
     if (_desc) [_desc release];
     if (_label) [_label release];
     [super dealloc];
@@ -12159,51 +9425,6 @@ static const PectinMetalRecordingOps rv_rec_ops = {
         return;
     }
     const NSUInteger n = sig ? [sig numberOfArguments] : 2;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (NSUInteger i = 2; i < n; ++i) {
-        const char *ty = [sig getArgumentTypeAtIndex:i];
-        while (ty && *ty && rv_chr("rnNoORV", *ty)) ++ty;
-        if (!ty || *ty != '^') continue;
-        void *p = NULL;
-        [inv getArgument:&p atIndex:(NSInteger)i];
-        if (!p) continue;
-        size_t cnt = 0;
-        size_t el = 0;
-        BOOL ids = NO;
-        const BOOL known = rv_rec_ptr_arg(inv, sel, i, n, &el, &cnt, &ids);
-        const size_t limit = el ? (size_t)-1 / el : SIZE_MAX;
-        if (!known) {
-            snprintf(m, sizeof(m), "deferred command buffer: -%s (pointer argument %lu) cannot be recorded",
-                     sel_getName(sel), (unsigned long)(i - 2));
-            [self rvRecFail:m];
-            return;
-        }
-        if (cnt > limit) {
-            [self rvRecFail:"deferred command buffer: argument too large"];
-            return;
-        }
-        const size_t bytes = el * cnt;
-        void *cp = malloc(bytes ? bytes : 1);
-        if (!cp || !rv_rec_grow(&_mem, &_nmem, &_capMem)) {
-            free(cp);
-            [self rvRecFail:"deferred command buffer: out of memory"];
-            return;
-        }
-        memcpy(cp, p, bytes);
-        _mem[_nmem++] = cp;
-        for (size_t k = 0; ids && k < cnt; ++k) {
-            id o = ((id *)cp)[k];
-            if (!o) continue;
-            if (!rv_rec_grow((void ***)&_ids, &_nids, &_capIds)) { [self rvRecFail:"deferred command buffer: out of memory"]; return; }
-            _ids[_nids++] = [o retain];
-        }
-        [inv setArgument:&cp atIndex:(NSInteger)i];
-    }
-    [inv setTarget:nil];   /* it would keep this recorder, which keeps the invocation */
-    [inv retainArguments];
-    if (!rv_rec_grow((void ***)&_inv, &_ninv, &_capInv)) { [self rvRecFail:"deferred command buffer: out of memory"]; return; }
-    _inv[_ninv++] = [inv retain];
-#else
     size_t index = 0;
     const char *error = pectin_metal_capture(&_recording, &rv_rec_ops, sig, inv, sel ? sel_getName(sel) : "", n, &index);
     if (error && !error[0]) {
@@ -12212,7 +9433,6 @@ static const PectinMetalRecordingOps rv_rec_ops = {
         error = m;
     }
     if (error) [self rvRecFail:error];
-#endif
 }
 - (void)endEncoding { _ended = YES; }
 @end
@@ -12240,16 +9460,6 @@ static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
         if (!cb->_rvErr[0]) snprintf(cb->_rvErr, sizeof(cb->_rvErr), "deferred command buffer: no encoder to run on");
         return;
     }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    NSUInteger seg = 0;
-    for (NSUInteger i = 0; i < r->_ninv; ++i) {
-        while (seg < r->_nsegs && r->_segs[seg] <= i) {
-            if (r->_segs[seg] > 0 && r->_kind == 2) [(PectinV3DAppRenderEncoder *)real rvResetDrawState];
-            ++seg;
-        }
-        [r->_inv[i] invokeWithTarget:real];
-    }
-#else
     // Encoder messages can call the Rust renderer. Finish the batch lookup
     // first and keep the owning recorder live until all messages return.
     PectinMetalCursor cursor = {0};
@@ -12259,7 +9469,6 @@ static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
         for (size_t i = 0; i < batch.resets; ++i) [(PectinV3DAppRenderEncoder *)real rvResetDrawState];
         for (size_t i = 0; i < batch.count; ++i) [batch.calls[i] invokeWithTarget:real];
     }
-#endif
     [real endEncoding];
     [real release];
 }
@@ -12267,20 +9476,6 @@ static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
 static inline void rv_q_lock(PectinV3DCommandQueue *q) { os_unfair_lock_lock(&q->_rvLock); }
 static inline void rv_q_unlock(PectinV3DCommandQueue *q) { os_unfair_lock_unlock(&q->_rvLock); }
 static int gRvDeferLogs = 0;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-/* From now on cb records its work (it runs after -commit, in queue order) */
-static void rv_cb_set_defer(PectinV3DCommandBuffer *cb) {
-    if (cb->_rvDefer) return;
-    PectinV3DCommandQueue *q = (PectinV3DCommandQueue *)cb->_queue;
-    if (!q) return;
-    cb->_rvDefer = YES;
-    cb->_rvDeferCounted = YES;
-    [q retain];
-    rv_q_lock(q);
-    ++q->_rvDeferring;
-    rv_q_unlock(q);
-}
-#else
 _Static_assert(sizeof(((PectinV3DCommandBuffer *)0)->_sigEv) == 16 * sizeof(id) &&
                sizeof(((PectinV3DCommandBuffer *)0)->_sigVal) == 16 * sizeof(uint64_t), "Metal signal slots");
 static PectinMetalChoice rv_cb_admit(PectinV3DCommandBuffer *cb, PectinMetalCommandRequest request,
@@ -12314,7 +9509,6 @@ static PectinMetalChoice rv_cb_admit(PectinV3DCommandBuffer *cb, PectinMetalComm
 static void rv_cb_set_defer(PectinV3DCommandBuffer *cb) {
     (void)rv_cb_admit(cb, PectinRequestForce, 0, 0);
 }
-#endif
 static void rv_cb_undefer_count(PectinV3DCommandBuffer *cb) {
     if (!cb->_rvDeferCounted) return;
     cb->_rvDeferCounted = NO;
@@ -12330,45 +9524,14 @@ static void rv_cb_undefer_count(PectinV3DCommandBuffer *cb) {
  * Unlike Apple: the work of a command buffer without a place runs before that of one committed earlier
  * if it was encoded earlier. Metal records everything and runs it in the order of enqueue or commit. */
 static BOOL rv_cb_defers(PectinV3DCommandBuffer *cb) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (gIsWindowServer || !cb) return NO;
-    if (cb->_rvDefer) return YES;
-    PectinV3DCommandQueue *q = (PectinV3DCommandQueue *)cb->_queue;
-    if (!q) return NO;
-    rv_q_lock(q);
-    const BOOL first = cb->_rvQueued ? q->_rvHead == cb : !q->_rvHead && q->_rvDeferring <= 0;
-    rv_q_unlock(q);
-    if (first) return NO;
-    rv_cb_set_defer(cb);
-    return cb->_rvDefer;
-#else
     return cb && rv_cb_admit(cb, PectinRequestEncode, 0, 0).disposition == PectinRecord;
-#endif
 }
 static BOOL rv_cb_add_op(PectinV3DCommandBuffer *cb, int kind, id obj, uint64_t value) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (cb->_rvNops == cb->_rvCapOps) {
-        const int c = cb->_rvCapOps ? cb->_rvCapOps * 2 : 16;
-        struct rv_cb_op *o = (struct rv_cb_op *)realloc(cb->_rvOps, (size_t)c * sizeof(*o));
-        if (!o) {
-            if (!cb->_rvErr[0]) snprintf(cb->_rvErr, sizeof(cb->_rvErr), "deferred command buffer: out of memory");
-            return NO;
-        }
-        cb->_rvOps = o;
-        cb->_rvCapOps = c;
-    }
-    struct rv_cb_op *op = &cb->_rvOps[cb->_rvNops++];
-    op->kind = kind;
-    op->obj = obj ? [obj retain] : nil;
-    op->value = value;
-    return YES;
-#else
     _Static_assert(RV_OP_ENCODER == 1 && RV_OP_WAIT == 2 && RV_OP_SIGNAL == 3, "Metal operation kinds");
     const int encoder = kind == RV_OP_ENCODER ? ((PectinV3DRecEncoder *)obj)->_kind : 0;
     if (pectin_metal_enqueue(&cb->_rvCommands, &rv_rec_ops, kind, obj, value, encoder)) return YES;
     if (!cb->_rvErr[0]) snprintf(cb->_rvErr, sizeof(cb->_rvErr), "deferred command buffer: out of memory");
     return NO;
-#endif
 }
 static id rv_rec_make(PectinV3DCommandBuffer *cb, int kind, id desc) {
     PectinV3DRecEncoder *r = [[PectinV3DRecEncoder alloc] init];
@@ -12489,29 +9652,6 @@ static id rv_rec_make(PectinV3DCommandBuffer *cb, int kind, id desc) {
     m->_desc = _desc ? [_desc retain] : nil;
     m->_ended = YES;
     if (_err[0]) [m rvRecFail:_err];
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    m->_segs = (NSUInteger *)calloc(_nsub ? _nsub : 1, sizeof(NSUInteger));
-    if (!m->_segs) [m rvRecFail:"parallel render encoder: out of memory"];
-    for (NSUInteger k = 0; k <= _nsub && !m->_err[0]; ++k) {
-        PectinV3DRecEncoder *r = k < _nsub ? _subs[k] : _tail;
-        if (!r) continue;
-        if (r->_err[0]) { [m rvRecFail:r->_err]; break; }
-        if (k < _nsub && !r->_ended) {
-            char e[120];
-            snprintf(e, sizeof(e), "parallel render encoder: sub-encoder %lu was not ended", (unsigned long)k);
-            [m rvRecFail:e];
-            break;
-        }
-        if (k < _nsub) m->_segs[m->_nsegs++] = m->_ninv;
-        /* the sub-encoder keeps its argument copies: the merged one keeps the sub-encoder */
-        if (!rv_rec_grow((void ***)&m->_ids, &m->_nids, &m->_capIds)) { [m rvRecFail:"parallel render encoder: out of memory"]; break; }
-        m->_ids[m->_nids++] = [r retain];
-        for (NSUInteger i = 0; i < r->_ninv; ++i) {
-            if (!rv_rec_grow((void ***)&m->_inv, &m->_ninv, &m->_capInv)) { [m rvRecFail:"parallel render encoder: out of memory"]; break; }
-            m->_inv[m->_ninv++] = [r->_inv[i] retain];
-        }
-    }
-#else
     size_t index = 0;
     const char *error = pectin_metal_merge(&m->_recording, &rv_rec_ops, (const id *)_subs, _nsub, _tail,
                                            m->_err[0] != 0, &index);
@@ -12521,7 +9661,6 @@ static id rv_rec_make(PectinV3DCommandBuffer *cb, int kind, id desc) {
         error = reason;
     }
     if (error) [m rvRecFail:error];
-#endif
     if (rv_cb_defers(_cb)) rv_cb_add_op(_cb, RV_OP_ENCODER, m, 0);
     else rv_rec_replay(m, _cb);
     [m release];
@@ -12536,22 +9675,10 @@ static void rv_q_worker(void *ctx) {
     @autoreleasepool { rv_q_run(q); }
     [q release];
 }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static void rv_q_request(PectinV3DCommandQueue *q) {
-    if (!q->_rvSlots) { rv_q_run(q); return; }
-    rv_q_lock(q);
-    int post = !q->_rvPosted && !q->_rvRunning;
-    if (post) q->_rvPosted = 1;
-    else q->_rvKick = 1;
-    rv_q_unlock(q);
-    if (post) dispatch_async_f(dispatch_get_global_queue(0, 0), [q retain], rv_q_worker);
-}
-#else
 static void rv_q_drive(PectinV3DCommandQueue *q, PectinMetalQueueEvent event);
 static void rv_q_request(PectinV3DCommandQueue *q) {
     rv_q_drive(q, PectinQueueRequest);
 }
-#endif
 static void rv_q_wake(void *ctx, uint64_t v) {
     (void)v;
     PectinV3DCommandQueue *q = (PectinV3DCommandQueue *)ctx;
@@ -12568,32 +9695,6 @@ static void rv_render_barrier(PectinV3DCommandBuffer *cb) {
     }
 }
 
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static BOOL rv_cb_step(PectinV3DCommandBuffer *cb, PectinV3DCommandQueue *q) {
-    while (cb->_rvPc < cb->_rvNops) {
-        struct rv_cb_op *op = &cb->_rvOps[cb->_rvPc];
-        if (op->kind != RV_OP_ENCODER || ((PectinV3DRecEncoder *)op->obj)->_kind == 0)
-            rv_render_barrier(cb);
-        if (op->kind == RV_OP_WAIT) {
-            PectinV3DEvent *ev = (PectinV3DEvent *)op->obj;
-            if (rv_event_value(ev) < op->value) {
-                rv_event_when(ev, op->value, rv_q_wake, [q retain]);
-                return NO;
-            }
-        } else if (op->kind == RV_OP_SIGNAL) {
-            rv_event_signal((PectinV3DEvent *)op->obj, op->value, YES);
-        } else {
-            const double t0 = rv_host_seconds();
-            rv_rec_replay((PectinV3DRecEncoder *)op->obj, cb);
-            if (cb->_gpuStart == 0.0) cb->_gpuStart = t0;
-        }
-        [op->obj release];
-        op->obj = nil;
-        ++cb->_rvPc;
-    }
-    return YES;
-}
-#else
 static uint64_t rv_cb_value(id event) { return rv_event_value(event); }
 static void rv_cb_park(id event, uint64_t value, id queue) {
     rv_event_when(event, value, rv_q_wake, [queue retain]);
@@ -12631,59 +9732,17 @@ static BOOL rv_cb_step(PectinV3DCommandBuffer *cb, PectinV3DCommandQueue *q) {
         resume = PectinMetalAfterCommand;
     }
 }
-#endif
 @interface PectinV3DCommandBuffer (PectinDefer)
 - (void)rvFinishDeferred;
 @end
 /* Takes cb, the first of its queue, off the list. The list's references to cb and q are the caller's now. */
 static void rv_q_pop(PectinV3DCommandQueue *q, PectinV3DCommandBuffer *cb) {
     rv_q_lock(q);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    q->_rvHead = cb->_rvNext;
-    if (!q->_rvHead) q->_rvTail = nil;
-    cb->_rvNext = nil;
-    cb->_rvQueued = NO;
-#else
     pectin_metal_queue_pop(&q->_rvPending, &cb->_rvEntry);
-#endif
     rv_q_unlock(q);
 }
 /* Runs the queue's recorded command buffers in order until one waits or is not committed yet (or none is
  * left). One runner at a time; a wake-up while it runs makes it look again. */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static void rv_q_run(PectinV3DCommandQueue *q) {
-    rv_q_lock(q);
-    if (q->_rvRunning) { q->_rvKick = 1; rv_q_unlock(q); return; }
-    [q retain];
-    q->_rvPosted = 0;
-    q->_rvRunning = 1;
-    rv_q_unlock(q);
-    for (;;) {
-        rv_q_lock(q);
-        q->_rvKick = 0;
-        PectinV3DCommandBuffer *cb = q->_rvHead;
-        if (cb && !cb->_rvReady) cb = nil;
-        rv_q_unlock(q);
-        /* Bound autorelease lifetime even when producers never let the queue
-         * go idle. Recorded ops themselves retain every live argument. */
-        BOOL finished = NO;
-        if (cb) { @autoreleasepool { finished = rv_cb_step(cb, q); } }
-        if (finished) {
-            rv_q_pop(q, cb);
-            [cb rvFinishDeferred];
-            [cb release];
-            [q release];
-            continue;
-        }
-        rv_q_lock(q);
-        if (q->_rvKick) { rv_q_unlock(q); continue; }
-        q->_rvRunning = 0;
-        rv_q_unlock(q);
-        [q release];
-        return;
-    }
-}
-#else
 static void rv_q_drive(PectinV3DCommandQueue *q, PectinMetalQueueEvent event) {
     for (;;) {
         rv_q_lock(q);
@@ -12725,7 +9784,6 @@ static void rv_q_drive(PectinV3DCommandQueue *q, PectinMetalQueueEvent event) {
 static void rv_q_run(PectinV3DCommandQueue *q) {
     rv_q_drive(q, PectinQueueRun);
 }
-#endif
 
 /* ------------------------------------------------------------------------------------------
  * WindowServer's render encoders run ahead of their work
@@ -12793,28 +9851,6 @@ static void rv_ahead_put(uint32_t kind, struct rv_ahead *h, struct rv_ahead_arg 
 static kern_return_t rv_direct_call(uint64_t op, uint32_t sid, uint64_t a, uint64_t b, uint64_t c, uint64_t *out);
 static int gAheadRefuse;   /* a held swap failed: this many commits let WindowServer see the result itself */
 
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-/* Will the picture of this commit be shown? 1 yes, 0 no, -1 not known yet. */
-static int rv_ahead_shown(const struct mf_stream_op *op, const struct rv_ahead_picture *pic) {
-    static const struct mf_stream_op *asked;
-    static double since;
-    /* Looked up first: WindowServer swaps before it begins the next update. */
-    const struct mf_stream_op *next = op;
-    while ((next = mf_stream_next(next))) {
-        if (next->kind == RV_AHEAD_BEGIN && ((const struct rv_ahead *)next->object)->thread == pic->thread) break;
-        if (next->kind == RV_AHEAD_COMMIT && ((const struct rv_ahead_picture *)next->data)->thread == pic->thread) break;
-    }
-    uint64_t out[4] = {0};
-    if (rv_direct_call(6, pic->surface, pic->ticket, 0, 0, out) != KERN_SUCCESS || out[0]) { asked = NULL; return 1; }
-    if (next) { asked = NULL; return 0; }
-    const double now = rv_host_seconds();
-    if (asked != op) { asked = op; since = now; }
-    /* No swap, no further drawing: show it if the swap still comes. */
-    if (!mf_stream_awaited() && now - since < 0.004) return -1;
-    asked = NULL;
-    return 1;
-}
-#endif
 
 static bool rv_ahead_do(const struct mf_stream_op *op) {
     struct rv_ahead *h = op->object;
@@ -12827,26 +9863,6 @@ static bool rv_ahead_do(const struct mf_stream_op *op) {
         free(h);
         return true;
     }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (op->kind == RV_AHEAD_COMMIT) {
-        PectinV3DCommandBuffer *cb = op->object;
-        const struct rv_ahead_picture pic = *(const struct rv_ahead_picture *)op->data;
-        if (pic.ticket && !rv_off_word("firstcopy")) {
-            const int shown = rv_ahead_shown(op, &pic);
-            if (shown < 0) return false;
-            cb->_aheadGoesOn = !shown;
-        }
-        @autoreleasepool { [cb rvCommit]; [cb release]; }
-        if (pic.ticket) {
-            const kern_return_t kr = rv_direct_call(5, pic.surface, pic.ticket, 0, 0, NULL);
-            if (kr != KERN_SUCCESS) {
-                __atomic_store_n(&gAheadRefuse, 60, __ATOMIC_RELAXED);
-                PECTIN_PRESENT_LOG("held swap of surface %u failed: 0x%x", pic.surface, kr);
-            }
-        }
-        return true;
-    }
-#endif
     PectinV3DRenderCommandEncoder *e = h->real;
     const struct rv_ahead_arg *p = (const void *)op->data;
     const struct rv_ahead_bytes *v = (const void *)op->data;
@@ -12886,19 +9902,6 @@ static bool rv_ahead_do(const struct mf_stream_op *op) {
     return true;
 }
 
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static bool rv_ahead_run(const struct mf_stream_op *op) {
-    const double start = PECTIN_GRAPHICS_DIAGNOSTICS ? rv_host_seconds() : 0;
-    const uint32_t kind = op->kind;
-    const bool done = rv_ahead_do(op);
-    if (PECTIN_GRAPHICS_DIAGNOSTICS && rv_host_seconds() - start > 0.1) {
-        static int logs;
-        if (logs < 60) { ++logs; PECTIN_PRESENT_LOG("recorded call %u took %.0f ms", kind, (rv_host_seconds() - start) * 1e3); }
-    }
-    return done;
-}
-static bool rv_ahead_start(void) { return mf_stream_start(rv_ahead_run); }
-#else
 _Static_assert(RV_AHEAD_BEGIN == 1 && RV_AHEAD_COMMIT == 3 && KERN_SUCCESS == 0, "stream replay tags");
 _Static_assert(sizeof(struct rv_ahead) == 24 && _Alignof(struct rv_ahead) == 8 &&
                offsetof(struct rv_ahead, cb) == 0 && offsetof(struct rv_ahead, real) == 8 &&
@@ -12940,7 +9943,6 @@ static bool rv_ahead_start(void) {
     };
     return pectin_stream_start_replay(rv_ahead_worker, &replay);
 }
-#endif
 
 /* The IOSurfaces that a command buffer's GPU work reads or writes count as in use until the command buffer
  * completes, as IOGPU's fences keep them (IOGPU::createIOFence, IOSurface::createFenceWithTransaction). WindowServer's
@@ -12953,34 +9955,10 @@ static void *rv_object_surface(id o) {
 static void rv_cb_hold(PectinV3DCommandBuffer *cb, id o) {
     void *surface = rv_object_surface(o);
     if (!surface) return;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (int i = 0; i < cb->_rvHeldCount; ++i) if (cb->_rvHeld[i] == surface) return;
-    if (cb->_rvHeldCount == cb->_rvHeldCap) {
-        const int cap = cb->_rvHeldCap ? 2 * cb->_rvHeldCap : 8;
-        void **held = realloc(cb->_rvHeld, (size_t)cap * sizeof(*held));
-        if (!held) __builtin_trap();
-        cb->_rvHeld = held;
-        cb->_rvHeldCap = cap;
-    }
-    CFRetain(surface);
-    IOSurfaceIncrementUseCount(surface);
-    cb->_rvHeld[cb->_rvHeldCount++] = surface;
-#else
     if (!pectin_metal_hold(&cb->_rvHeld, surface, CFRetain, IOSurfaceIncrementUseCount)) __builtin_trap();
-#endif
 }
 static void rv_cb_release_held(PectinV3DCommandBuffer *cb) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (int i = 0; i < cb->_rvHeldCount; ++i) {
-        IOSurfaceDecrementUseCount(cb->_rvHeld[i]);
-        CFRelease(cb->_rvHeld[i]);
-    }
-    free(cb->_rvHeld);
-    cb->_rvHeld = NULL;
-    cb->_rvHeldCount = cb->_rvHeldCap = 0;
-#else
     pectin_metal_release_held(&cb->_rvHeld, IOSurfaceDecrementUseCount, CFRelease);
-#endif
 }
 
 @interface PectinV3DAheadEncoder : NSObject {
@@ -13220,15 +10198,10 @@ PECTIN_APP_FALLBACK("command buffer")
     if (_userDict) { [_userDict release]; _userDict = nil; }
     for (int i = 0; i < _rvDrawableCount; ++i) [_rvDrawables[i].drawable release];
     free(_rvDrawables);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (int i = 0; i < _rvNops; ++i) if (_rvOps[i].obj) [_rvOps[i].obj release];
-    free(_rvOps);
-#else
     PectinMetalCommands owned = _rvCommands;
     _rvCommands = (PectinMetalCommands){0};
     id object;
     while (pectin_metal_discard(&owned, &object)) [object release];
-#endif
     rv_cb_undefer_count(self); /* recorded but never committed */
     rv_cb_release_held(self);
     if (_rvCompletedGroup) {
@@ -13449,13 +10422,7 @@ static int gPectinCommitLog = 0;
         [self retain];
         [q retain];
         rv_q_lock(q);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        _rvQueued = YES;
-        if (q->_rvTail) q->_rvTail->_rvNext = self; else q->_rvHead = self;
-        q->_rvTail = self;
-#else
         pectin_metal_queue_push(&q->_rvPending, &_rvEntry, self);
-#endif
         rv_q_unlock(q);
     }
     _status = 1;
@@ -13488,24 +10455,6 @@ static int gPectinCommitLog = 0;
     }
     rv_render_barrier(self);
     PECTIN_TRACE("cb sigEv ev=%p val=%llu", ev, (unsigned long long)val);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (ev && strcmp(object_getClassName(ev), "PectinV3DEvent") == 0 && _status < 2 && rv_cb_defers(self)) {
-        /* in order with the recorded work (it may be waited for later in this command buffer) */
-        rv_cb_add_op(self, RV_OP_SIGNAL, ev, val);
-        return;
-    }
-    if (ev && strcmp(object_getClassName(ev), "PectinV3DEvent") == 0) {
-        /* Clients (QuartzCore's buffer pools) recycle memory once the event reaches the value; it
-         * must not be signalled before this command buffer has executed (commit). */
-        if (_status >= 2 || _sigCount >= 16) {
-            rv_event_signal((PectinV3DEvent *)ev, val, NO);
-        } else {
-            _sigEv[_sigCount] = [ev retain];
-            _sigVal[_sigCount] = val;
-            ++_sigCount;
-        }
-    }
-#else
     if (!ev || strcmp(object_getClassName(ev), "PectinV3DEvent") != 0) return;
     const PectinMetalChoice choice = rv_cb_admit(self, PectinRequestSignal, 0, val);
     if (choice.disposition == PectinRecord) {
@@ -13517,7 +10466,6 @@ static int gPectinCommitLog = 0;
     } else {
         rv_event_signal((PectinV3DEvent *)ev, val, NO);
     }
-#endif
 }
 /* The work of a command buffer runs while it is encoded (each encoder at -endEncoding), so a wait
  * whose value has been reached costs nothing. An application's wait for a value not reached yet
@@ -13530,23 +10478,6 @@ static int gPectinCommitLog = 0;
     PECTIN_TRACE("cb waitEv ev=%p val=%llu", ev, (unsigned long long)val);
     if (!ev || strcmp(object_getClassName(ev), "PectinV3DEvent") != 0) return;
     const uint64_t cur = rv_event_value((PectinV3DEvent *)ev);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (!gIsWindowServer && _status < 2 && (cur < val || rv_cb_defers(self))) {
-        if (cur < val) rv_cb_set_defer(self);
-        if (_rvDefer) {
-            if (cur < val && gRvDeferLogs < 16) {
-                ++gRvDeferLogs;
-                char b[200];
-                snprintf(b, sizeof(b), "encodeWaitForEvent: value %llu not reached (event at %llu): the work after it "
-                         "runs after -commit, once the event gets there", (unsigned long long)val, (unsigned long long)cur);
-                pectin_public_log(b);
-            }
-            rv_cb_add_op(self, RV_OP_WAIT, ev, val);
-            return;
-        }
-    }
-    if (cur >= val) return;
-#else
     const PectinMetalChoice choice = rv_cb_admit(self, PectinRequestWait, cur, val);
     if (choice.disposition == PectinIgnoreWait) return;
     if (choice.disposition == PectinRecord) {
@@ -13560,7 +10491,6 @@ static int gPectinCommitLog = 0;
         rv_cb_add_op(self, RV_OP_WAIT, ev, val);
         return;
     }
-#endif
     static int sLogs = 0;
     if (sLogs < 16) {
         ++sLogs;
@@ -13687,13 +10617,7 @@ static kern_return_t rv_direct_call(uint64_t op, uint32_t sid, uint64_t a, uint6
 struct rv_tint { uint32_t id; struct mfws_tint colors; };
 static struct rv_tint rv_tint_read(uint64_t id, const uint64_t from[10]) {   /* the matrix and the tone */
     struct rv_tint tint = {.id = (uint32_t)id};
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     tint.colors = pectin_ws_tint(from);
-#else
-    for (int i = 0; i < 9; ++i) tint.colors.matrix[i] = (float)((double)(int64_t)from[i] / 4294967296.0);
-    tint.colors.contrast = (float)(from[9] & 0x7fffffffu) / 65536.0f;
-    tint.colors.inverted = (from[9] >> 31) & 1;
-#endif
     return tint;
 }
 static struct rv_tint rv_tint_of(unsigned which) {
@@ -13909,9 +10833,7 @@ static enum rv_again rv_tint_draw(void *device, unsigned which, uint32_t sid) {
     return result;
 }
 static void *rv_tint_main(void *device) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     device = pectin_tint_device(device);
-#endif
     const kern_return_t kr = pectin_follow_tints(gDev.waitConn, rv_tint_draw, device);
     PECTIN_PRESENT_LOG("a still desktop keeps its colors from now on: 0x%x", (unsigned)kr);
     (void)kr;
@@ -13923,11 +10845,7 @@ static void rv_tint_start(PectinV3DDevice *device) {
     static BOOL started;
     if (started || !gDev.waitConn) return;
     started = YES;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (!mf_thread_start("pectin.graphics.tint", rv_tint_main, [device retain])) [device release];
-#else
     if (!pectin_tint_start(rv_tint_main, [device retain])) [device release];
-#endif
 }
 
 /* shown: no, the surface gets another picture before its swap. What changed stays on record for the next copy. */
@@ -14185,33 +11103,11 @@ static int64_t pectin_scanout_flip(int idx) {
 
 static inline void pectin_present_fit_rect(NSUInteger srcW, NSUInteger srcH, uint32_t fbW, uint32_t fbH,
                                           uint32_t *outX, uint32_t *outY, uint32_t *outW, uint32_t *outH) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     PectinDisplayRect rect = pectin_metal_display_fit(srcW, srcH, fbW, fbH);
     *outX = rect.x;
     *outY = rect.y;
     *outW = rect.width;
     *outH = rect.height;
-#else
-    uint32_t dx = 0u, dy = 0u, dw = fbW, dh = fbH;
-    if (srcW && srcH && fbW && fbH) {
-        uint64_t lhs = (uint64_t)srcW * (uint64_t)fbH;
-        uint64_t rhs = (uint64_t)srcH * (uint64_t)fbW;
-        if (lhs < rhs) {
-            /* Narrower than physical FB (e.g. 4:3, 5:4, 16:10 on 16:9): centered pillarbox */
-            dw = (uint32_t)((lhs + (uint64_t)(srcH >> 1)) / (uint64_t)srcH);
-            if (dw < 1u) dw = 1u;
-            if (dw > fbW) dw = fbW;
-            dx = (fbW - dw) >> 1;
-        } else if (lhs > rhs) {
-            /* Wider than physical FB: centered letterbox */
-            dh = (uint32_t)((rhs + (uint64_t)(srcW >> 1)) / (uint64_t)srcW);
-            if (dh < 1u) dh = 1u;
-            if (dh > fbH) dh = fbH;
-            dy = (fbH - dh) >> 1;
-        }
-    }
-    *outX = dx; *outY = dy; *outW = dw; *outH = dh;
-#endif
 }
 /* Sample the opt-in flag between presents, with an independent budget for each capture. */
 static int pectin_present_timing_fd(void) {
@@ -14407,20 +11303,9 @@ static int pectin_present_timing_fd(void) {
                         uint64_t sh = tfuSrc->_boHandle;
                         IOConnectCallScalarMethod(gDev.conn, 7, &sh, 1, NULL, NULL);
                     }
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
                     const PectinTfuJob tfu = pectin_metal_scanout_tfu(srcVa, scanVa, tfuSrc->_pitch,
                                                                       gDisplay.mode.pitch, gDisplay.mode.width,
                                                                       gDisplay.mode.height);
-#else
-                    PectinTfuJob tfu;
-                    memset(&tfu, 0, sizeof(tfu));
-                    tfu.iia  = srcVa;
-                    tfu.iis  = (uint32_t)(tfuSrc->_pitch >> 2);
-                    tfu.ioa  = scanVa;
-                    tfu.ios  = (gDisplay.mode.height << 16) | gDisplay.mode.width;
-                    tfu.ioc  = (gDisplay.mode.pitch >> 2) << 16;
-                    tfu.icfg = (101u << 16);
-#endif
                     tfuAttempted = true;
                     if (IOConnectCallMethod(gDev.conn, 4, NULL, 0, &tfu, sizeof(tfu),
                                             &tfuDurationUs, &tfuOutputCount, NULL, NULL) == KERN_SUCCESS) {
@@ -14641,11 +11526,7 @@ static int pectin_present_timing_fd(void) {
     }
     _sigCount = 0;
     /* It had its place in the queue and ran while it was encoded: those behind it are next. */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    PectinV3DCommandQueue *queued = _rvQueued ? (PectinV3DCommandQueue *)_queue : nil;
-#else
     PectinV3DCommandQueue *queued = _rvEntry.buffer ? (PectinV3DCommandQueue *)_queue : nil;
-#endif
     if (queued) rv_q_pop(queued, self);
     __atomic_store_n(&_status, (NSUInteger)3, __ATOMIC_RELEASE);
     os_sync_wake_by_address_all(&_status, sizeof(_status), PECTIN_SYNC_WAKE_NONE);
@@ -14759,11 +11640,7 @@ static void rv_cb_wait_async(PectinV3DCommandBuffer *cb, id block, BOOL complete
     _sigCount = 0;
     PectinV3DCommandQueue *q = [(PectinV3DCommandQueue *)_queue retain];
     rv_q_lock(q);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    _rvReady = YES;
-#else
     _rvEntry.ready = true;
-#endif
     rv_q_unlock(q);
     rv_q_request(q);
     [q release];
@@ -15072,11 +11949,7 @@ PECTIN_RESOLVE_FALLBACK
 }
 /* Metal uses this frozen feature profile to select the compiler and AIR slice
  * without identifying V3D as an Apple GPU. */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (NSUInteger)featureProfile { return pectin_metal_profile.feature_profile; }
-#else
-- (NSUInteger)featureProfile { return 10001; }
-#endif
 - (void)initFeatureQueries { }
 - (id)architecture {
     static PectinV3DArchitecture *sArch = nil;
@@ -15093,32 +11966,17 @@ PECTIN_RESOLVE_FALLBACK
     return [NSString stringWithUTF8String:name];
 }
 /* NO as on every Apple GPU: V3D loads and stores no packed 24-bit depth here */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (BOOL)isDepth24Stencil8PixelFormatSupported { return pectin_metal_profile.depth24_stencil8; }
 - (NSUInteger)readWriteTextureSupport { return pectin_metal_profile.read_write_textures; }
 - (NSUInteger)argumentBuffersSupport { return pectin_metal_profile.argument_buffers; /* Tier 1 */ }
-#else
-- (BOOL)isDepth24Stencil8PixelFormatSupported { return NO; }
-- (NSUInteger)readWriteTextureSupport { return 1; }
-- (NSUInteger)argumentBuffersSupport { return 0; /* Tier 1 */ }
-#endif
 /* V3D backs threadgroup memory with a GPU buffer. The limit covers all bindings combined. */
 - (NSUInteger)maxThreadgroupMemoryLength { return MFCS_MAX_THREADGROUP_MEMORY; }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (NSUInteger)maxArgumentBufferSamplerCount { return pectin_metal_profile.argument_samplers; }
 - (BOOL)areRasterOrderGroupsSupported { return pectin_metal_profile.raster_order_groups; }
 - (BOOL)areProgrammableSamplePositionsSupported { return pectin_metal_profile.programmable_samples; }
 - (BOOL)areBarycentricCoordsSupported { return pectin_metal_profile.barycentric_coordinates; }
 - (BOOL)isBCTextureCompressionSupported { return pectin_metal_profile.bc_compression; }
 - (BOOL)supportsBCTextureCompression { return pectin_metal_profile.bc_compression; }
-#else
-- (NSUInteger)maxArgumentBufferSamplerCount { return 96; }
-- (BOOL)areRasterOrderGroupsSupported { return NO; }
-- (BOOL)areProgrammableSamplePositionsSupported { return NO; }
-- (BOOL)areBarycentricCoordsSupported { return NO; }
-- (BOOL)isBCTextureCompressionSupported { return YES; }
-- (BOOL)supportsBCTextureCompression { return YES; }
-#endif
 - (NSUInteger)location { return 0; }
 - (NSUInteger)locationNumber { return 0; }
 - (uint64_t)maxTransferRate { return 0; }
@@ -15126,7 +11984,6 @@ PECTIN_RESOLVE_FALLBACK
 - (uint32_t)peerCount { return 0; }
 - (uint32_t)peerIndex { return 0; }
 - (id)counterSets { return nil; }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (BOOL)supportsCounterSampling:(NSUInteger)pt { (void)pt; return pectin_metal_profile.counter_sampling; }
 - (BOOL)supports32BitFloatFiltering { return pectin_metal_profile.float_filtering; }
 - (BOOL)supports32BitMSAA { return pectin_metal_profile.float_msaa; }
@@ -15139,21 +11996,6 @@ PECTIN_RESOLVE_FALLBACK
 - (BOOL)supportsDynamicLibraries { return pectin_metal_profile.dynamic_libraries; }
 - (BOOL)supportsRaytracing { return pectin_metal_profile.raytracing; }
 - (BOOL)supportsPrimitiveMotionBlur { return pectin_metal_profile.primitive_motion_blur; }
-#else
-- (BOOL)supportsCounterSampling:(NSUInteger)pt { (void)pt; return NO; }
-/* the V3D TMU cannot filter 32-bit float (Mesa v3dvx_formats.c); no multisample textures (C11) */
-- (BOOL)supports32BitFloatFiltering { return NO; }
-- (BOOL)supports32BitMSAA { return YES; }
-- (BOOL)supportsQueryTextureLOD { return YES; }
-- (BOOL)supportsNonUniformThreadgroupSize { return YES; }
-- (BOOL)supportsFunctionPointersFromRender { return NO; }
-- (BOOL)supportsPullModelInterpolation { return NO; }
-- (BOOL)supportsShaderBarycentricCoordinates { return NO; }
-- (BOOL)supportsFunctionPointers { return NO; }
-- (BOOL)supportsDynamicLibraries { return NO; }
-- (BOOL)supportsRaytracing { return NO; }
-- (BOOL)supportsPrimitiveMotionBlur { return NO; }
-#endif
 /* Use the same uptime clock for both timestamps and command buffer execution times. */
 - (void)sampleTimestamps:(uint64_t *)cpu gpuTimestamp:(uint64_t *)gpu {
     static struct PectinTimebase tb = { 0, 0 };
@@ -15171,19 +12013,11 @@ PECTIN_RESOLVE_FALLBACK
 }
 - (NSString *)name { return [self productName]; }
 - (uint64_t)registryID { return gDev.registryID ? gDev.registryID : 0x27127107ULL; }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (BOOL)hasUnifiedMemory { return pectin_metal_profile.unified_memory; }
 - (BOOL)isLowPower { return pectin_metal_profile.low_power; }
 - (BOOL)isHeadless { return pectin_metal_profile.headless; }
 - (BOOL)isRemovable { return pectin_metal_profile.removable; }
-#else
-- (BOOL)hasUnifiedMemory { return YES; }
-- (BOOL)isLowPower { return NO; }
-- (BOOL)isHeadless { return NO; }
-- (BOOL)isRemovable { return NO; }
-#endif
 - (uint64_t)recommendedMaxWorkingSetSize { return [self sharedMemorySize]; }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 static PectinMetalMemory rv_device_memory(void) {
     uint64_t mem = 0;
     size_t len = sizeof(mem);
@@ -15191,47 +12025,18 @@ static PectinMetalMemory rv_device_memory(void) {
     return pectin_metal_memory(mem);
 }
 - (NSUInteger)maxBufferLength { return rv_device_memory().max_buffer; }
-#else
-/* an eighth of the memory: 1 GB (the kernel's limit) with 8 GB, 512 MB with 4 GB */
-- (NSUInteger)maxBufferLength {
-    extern int sysctlbyname(const char *, void *, size_t *, void *, size_t);
-    uint64_t m = 0; size_t n = sizeof(m);
-    return sysctlbyname("hw.memsize", &m, &n, NULL, 0) == 0 && m > (6ULL << 30) ? 1024UL * 1024UL * 1024UL : 512UL * 1024UL * 1024UL;
-}
-#endif
 - (NSUInteger)currentAllocatedSize { return (NSUInteger)gDev.allocatedBytes; }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (MTLSize)maxThreadsPerThreadgroup {
     const NSUInteger limit = pectin_metal_profile.threads_per_axis;
     return (MTLSize){limit, limit, limit};
 }
-#else
-- (MTLSize)maxThreadsPerThreadgroup { MTLSize s = {1024, 1024, 1024}; return s; }
-#endif
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (uint64_t)sharedMemorySize { return rv_device_memory().shared; }
-#else
-/* Memory the GPU works in: system RAM (no VRAM), bounded by V3D's 32-bit MMU address space;
- * 3/4 of RAM is left to the GPU like on other unified-memory Macs. */
-- (uint64_t)sharedMemorySize {
-    uint64_t mem = 0; size_t len = sizeof(mem);
-    if (sysctlbyname("hw.memsize", &mem, &len, NULL, 0) != 0 || !mem) mem = 4ULL << 30;
-    uint64_t gpu = mem / 4 * 3;
-    return gpu < (4ULL << 30) ? gpu : (4ULL << 30);
-}
-#endif
 - (uint64_t)dedicatedMemorySize { return 0; }
 /* compute binding limits of the AIR kernel path (mfcs.h) */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 _Static_assert(MFCS_MAX_BUFFERS == 31 && MFCS_MAX_TEXTURES == 16 && MFCS_MAX_SAMPLERS == 16, "Metal compute bindings");
 - (NSUInteger)maxComputeBuffers { return MFCS_MAX_BUFFERS; }
 - (NSUInteger)maxComputeTextures { return MFCS_MAX_TEXTURES; }
 - (NSUInteger)maxComputeSamplers { return MFCS_MAX_SAMPLERS; }
-#else
-- (NSUInteger)maxComputeBuffers { return 31; }
-- (NSUInteger)maxComputeTextures { return 16; }
-- (NSUInteger)maxComputeSamplers { return 16; }
-#endif
 - (NSUInteger)maxComputeThreadgroupMemory { return MFCS_MAX_THREADGROUP_MEMORY; }
 /* whether 'address' is in a library, and there in a function whose name contains 'function' (NULL: any) */
 static BOOL rv_called_by(const void *address, const char *library, const char *function) {
@@ -15246,7 +12051,6 @@ static BOOL rv_called_by(const void *address, const char *library, const char *f
     return NO;
 }
 - (BOOL)supportsFamily:(NSInteger)family {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinMetalFamily rule = pectin_metal_family(family);
     if (rule.program) {
         const char *prog = getprogname();
@@ -15256,35 +12060,10 @@ static BOOL rv_called_by(const void *address, const char *library, const char *f
     const void *caller = __builtin_return_address(0);
     return rv_called_by(caller, rule.library, rule.symbol) ||
            (rule.alternative && rv_called_by(caller, rule.alternative, NULL));
-#else
-    /* Mac1/Mac2, Common2 and Common3 imply more than this device has (indirect
-     * command buffers): applications get Common1 only. Indirect draws and
-     * dispatches themselves work (read at execution time).
-     * WebKit starts WebGL only on Mac2.
-     * Unlike Apple: WebGL then offers textures of 16384 texels, and creating one larger than
-     * RV_MAX_TEX_DIM_2D fails with a WebGL error. */
-    if (family == 2002) {
-        const char *prog = getprogname();
-        return prog && !strcmp(prog, "com.apple.WebKit.GPU");
-    }
-    /* AppleMetalOpenGLRenderer takes the limits of one of Apple's GPUs from this.
-     * Unlike Apple: only that caller gets the answer, as the device has not all of Apple7's features. */
-    if (family == 1007) return rv_called_by(__builtin_return_address(0), "AppleMetalOpenGLRenderer", NULL);
-    /* Metal's table of pixel formats has the 16-bit and compressed ones only for these families, and so has WebGL. */
-    if (family == 1001 || family == 1002)
-        return rv_called_by(__builtin_return_address(0), "Metal", "MTLPixelFormatGetInfo") ||
-               rv_called_by(__builtin_return_address(0), "libANGLE-shared.dylib", NULL);
-    return family == 3001 ? YES : NO;
-#endif
 }
 /* the MTLFeatureSet values (iOS, tvOS, macOS GPU families 1/2): all of them imply features this
  * device lacks (indirect command buffers) */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (BOOL)supportsFeatureSet:(NSUInteger)fs { (void)fs; return pectin_metal_profile.legacy_feature_sets; }
-#else
-- (BOOL)supportsFeatureSet:(NSUInteger)fs { (void)fs; return NO; }
-#endif
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (BOOL)supportsTextureSampleCount:(NSUInteger)count { return pectin_metal_samples(count).supported; }
 - (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return pectin_metal_views(count, false) == PectinViewsSingle; }
 - (void)getDefaultSamplePositions:(MTLSamplePosition *)pos count:(NSUInteger)count {
@@ -15295,24 +12074,6 @@ static BOOL rv_called_by(const void *address, const char *library, const char *f
         pos[i] = (MTLSamplePosition){sample[0], sample[1]};
     }
 }
-#else
-/* V3D's tile buffer holds 1 or 4 samples per pixel (TILE_RENDERING_MODE_CFG multisample_mode_4x);
- * 4x textures, render passes, resolves, sample masks, per-sample shading and texture2d_ms reads */
-- (BOOL)supportsTextureSampleCount:(NSUInteger)count { return count == 1 || count == 4; }
-/* The encoder and pipeline accept one view. V3D has no multiview support. */
-- (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return count == 1; }
-/* V3D's 4x sample positions (fixed: no programmable positions; Mesa v3d_get_sample_position for
- * V3D 4.2+: x = 0.5 + {-1, 3, -3, 1}[i] / 8, y = 1/8 + i / 4), in the same order as the host Mac's GPU
- * reports and renders its own (ms_capture): (0.375, 0.125), (0.875, 0.375), (0.125, 0.625),
- * (0.625, 0.875) */
-- (void)getDefaultSamplePositions:(MTLSamplePosition *)pos count:(NSUInteger)count {
-    static const float p4[4][2] = { { 0.375f, 0.125f }, { 0.875f, 0.375f }, { 0.125f, 0.625f }, { 0.625f, 0.875f } };
-    for (NSUInteger i = 0; pos && i < count; ++i) {
-        pos[i].x = count == 4 ? p4[i][0] : 0.5f;
-        pos[i].y = count == 4 ? p4[i][1] : 0.5f;
-    }
-}
-#endif
 - (id)newCommandQueue { return [self newCommandQueueWithMaxCommandBufferCount:64]; }
 - (id)newCommandQueueWithMaxCommandBufferCount:(NSUInteger)maxCount {
     PectinV3DCommandQueue *q = [[PectinV3DCommandQueue alloc] init];
@@ -15365,29 +12126,6 @@ static void rv_iosurface_refused(uint32_t sid, const char *why) {
     snprintf(b, sizeof(b), "IOSurface texture (surface %u) refused: %s", sid, why);
     pectin_public_log(b);
 }
-#ifdef PECTIN_METAL_TEXTURE_REFERENCE
-static BOOL rv_pf_known(NSUInteger pf, BOOL iosurface) {
-    /* 2-plane formats: only over an IOSurface, whose planes they read */
-    if (pectin_compressed(pf)) return !iosurface;
-    if (pf == 505u) return iosurface && gIsWindowServer;
-    if (pf == 543u) return iosurface;   /* 'x420', the raw values: for compute (HDRProcessing) */
-    if (pf == 500u || pf == 502u || pf == 503u || pf == 550u || pf == 551u) return iosurface;
-    switch (pf) {
-        case 1: case 10: case 11: case 12: case 13: case 14:                         /* 8-bit */
-        case 20: case 22: case 23: case 24: case 25: case 30: case 31: case 32: case 33: case 34:
-        case 40: case 41: case 42: case 43: case 240: case 241: case 501: case 562:  /* 16-bit */
-        case 53: case 54: case 55: case 60: case 62: case 63: case 64: case 65:
-        case 70: case 71: case 72: case 73: case 74: case 75: case 80: case 81:
-        case 84: case 90: case 91: case 92: case 93: case 94: case 554: case 555:             /* 32-bit */
-        case 250: case 252: case 253: case 255: case 260:                            /* depth / stencil */
-        case 103: case 104: case 105: case 110: case 112: case 113: case 114: case 115:
-        case 552: case 553: case 123: case 124: case 125:                            /* 64/128-bit */
-            return YES;
-        default:
-            return NO;
-    }
-}
-#endif
 static const char *rv_tex_desc_refusal(id desc, BOOL iosurface, char *buf, size_t n) {
     if (!desc) return NULL;
     const NSUInteger tt = [desc respondsToSelector:@selector(textureType)] ? [desc textureType] : 2u;
@@ -15396,7 +12134,6 @@ static const char *rv_tex_desc_refusal(id desc, BOOL iosurface, char *buf, size_
     const NSUInteger sc = [desc respondsToSelector:@selector(sampleCount)] ? [desc sampleCount] : 1u;
     const NSUInteger pf = [desc pixelFormat];
     const NSUInteger lv = [desc respondsToSelector:@selector(mipmapLevelCount)] ? [desc mipmapLevelCount] : 1u;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     const PectinMetalDescriptor descriptor = {
         tt, d, al, sc, pf, lv, iosurface, gDev.isWindowServer, gIsWindowServer,
         pectin_compressed(pf), pectin_texel_format(pf) != 0, pectin_pvrtc(pf),
@@ -15433,62 +12170,17 @@ static const char *rv_tex_desc_refusal(id desc, BOOL iosurface, char *buf, size_
         case PectinMetalSurfaceFormat: snprintf(buf, n, "pixel format %lu (2-plane: only over an IOSurface)", pf); break;
         case PectinMetalUnknownFormat: snprintf(buf, n, "pixel format %lu (compressed or not supported)", pf); break;
     }
-#else
-    const int kind = rv_mtl_kind(tt);
-    if (tt == 8u) snprintf(buf, n, "texture type 8: multisample arrays are not supported");
-    else if ((tt == 4u || sc > 1u) && gDev.isWindowServer)
-        snprintf(buf, n, "texture type %lu, sample count %lu: WindowServer's compositor renders single-sampled (4x "
-                 "render passes are the application encoder's)", (unsigned long)tt, (unsigned long)sc);
-    else if (tt == 4u && sc != 4u)
-        snprintf(buf, n, "sample count %lu: V3D's tile buffer holds 1 or 4 samples per pixel (supportsTextureSampleCount)",
-                 (unsigned long)sc);
-    else if (tt != 4u && sc > 1u)
-        snprintf(buf, n, "sample count %lu for a type %lu texture", (unsigned long)sc, (unsigned long)tt);
-    else if (tt == 4u && lv > 1u) snprintf(buf, n, "a 4x texture with %lu mipmap levels", (unsigned long)lv);
-    else if (pectin_texel_format(pf) && !rv_blocks_kind(pf, kind))
-        snprintf(buf, n, "format %lu for a type %lu texture", (unsigned long)pf, (unsigned long)tt);
-    else if (pectin_pvrtc(pf) && ([desc width] != [desc height] || ([desc width] & ([desc width] - 1))))
-        snprintf(buf, n, "PVRTC of %lux%lu (a square with a power of two on each side)", (unsigned long)[desc width],
-                 (unsigned long)[desc height]);
-    else if (kind < 0) snprintf(buf, n, "texture type %lu is not supported", (unsigned long)tt);
-    else if (iosurface && kind != RV_TEX_2D) snprintf(buf, n, "texture type %lu over an IOSurface (2D only)", (unsigned long)tt);
-    else if (d > 1u && kind != RV_TEX_3D) snprintf(buf, n, "depth %lu for a type %lu texture", (unsigned long)d, (unsigned long)tt);
-    else if (al > 1u && kind != RV_TEX_1D_ARRAY && kind != RV_TEX_2D_ARRAY && kind != RV_TEX_CUBE_ARRAY)
-        snprintf(buf, n, "array length %lu for a type %lu texture", (unsigned long)al, (unsigned long)tt);
-    else if (rv_swz_norm(rv_desc_swizzle(desc)) == 0xffffffffu)
-        snprintf(buf, n, "swizzle %08x (a channel value above 5 is not a MTLTextureSwizzle)", rv_desc_swizzle(desc));
-    else if (!rv_pf_known(pf, iosurface))
-        snprintf(buf, n, "pixel format %lu (%s)", (unsigned long)pf,
-                 pf >= 500u && pf <= 551u ? "2-plane: only over an IOSurface" : "compressed or not supported");
-    else return NULL;
-#endif
     return buf;
 }
-#ifdef PECTIN_METAL_TEXTURE_REFERENCE
-/* Mesa limits V3D texture dimensions to avoid GPU hangs (broadcom/common/v3d_limits.h). */
-#define RV_MAX_TEX_DIM 4096u
-/* Single-sample 2D textures use Mesa’s larger v3d_nonmsaa_texture_size_limit.
- * MetalPerformanceShaders may retry refused temporary allocations indefinitely. */
-#define RV_MAX_TEX_DIM_2D 7680u
-#define RV_MAX_TEX_DIM_3D 2048u
-#define RV_MAX_TEX_LAYERS 2048u
-#endif
 static const char *rv_tex_size_refusal(id desc, char *buf, size_t n) {
     const NSUInteger tt = [desc respondsToSelector:@selector(textureType)] ? [desc textureType] : 2u;
     const NSUInteger w = [desc width], h = [desc height];
     const NSUInteger d = [desc respondsToSelector:@selector(depth)] ? [desc depth] : 1u;
     const NSUInteger al = [desc respondsToSelector:@selector(arrayLength)] ? [desc arrayLength] : 1u;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     const PectinMetalSizeCheck check = pectin_metal_size(pectin_metal_texture_limits, tt, w, h, d, al);
     if (check.dimension)
         snprintf(buf, n, "above %lu texels per dimension (the largest texture V3D is known to handle)", check.dimension);
     else if (check.layers) snprintf(buf, n, "array length %lu above %lu", al, check.layers);
-#else
-    const NSUInteger lim = rv_mtl_kind(tt) == RV_TEX_3D ? RV_MAX_TEX_DIM_3D : tt == 2u || tt == 3u ? RV_MAX_TEX_DIM_2D : RV_MAX_TEX_DIM;
-    if (w > lim || h > lim || (rv_mtl_kind(tt) == RV_TEX_3D && d > lim))
-        snprintf(buf, n, "above %lu texels per dimension (the largest texture V3D is known to handle)", (unsigned long)lim);
-    else if (al > RV_MAX_TEX_LAYERS) snprintf(buf, n, "array length %lu above %u", (unsigned long)al, RV_MAX_TEX_LAYERS);
-#endif
     else return NULL;
     return buf;
 }
@@ -15532,19 +12224,9 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
     const NSUInteger imgs0 = kind == RV_TEX_3D ? dep : imgs;
     NSUInteger bpp = pectin_bpp(pf);
     const PectinBlock block = pectin_block(pf);
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     const PectinMetalBlock storage = { block.width, block.height, bpp, pf };
     const PectinMetalImage base = pectin_metal_texture_image(storage, w, h, kind == RV_TEX_2D_MS);
     NSUInteger pitch = base.pitch, bytes = base.bytes;
-#else
-    /* 4x: the samples, rows of 2 x width pixels, 2 x height of them (_rvKind) */
-    const NSUInteger msf = kind == RV_TEX_2D_MS ? 2u : 1u;
-    /* Depth32Float_Stencil8 and Stencil8 hold UIF S8 (mfrp_zs_pitch, mfrp_s8_pitch) */
-    NSUInteger pitch = pf == 260   ? mfrp_zs_pitch(w * msf, h * msf)
-                       : pf == 253 ? mfrp_s8_pitch(w * msf, h * msf)
-                                   : ((msf * pectin_blocks(w, block.width) * bpp) + 63) & ~63UL;
-    NSUInteger bytes = pitch * pectin_blocks(h, block.height) * msf;
-#endif
     PECTIN_TRACE("newTex %lux%lu pf=%lu bpp=%lu", (unsigned long)w, (unsigned long)h, (unsigned long)pf, (unsigned long)bpp);
     PectinV3DTexture *tex = [[PectinV3DTexture alloc] init];
     tex->_device = self; tex->_conn = gDev.conn;
@@ -15560,30 +12242,11 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
     NSUInteger levels = desc && [desc respondsToSelector:@selector(mipmapLevelCount)] ? [desc mipmapLevelCount] : 1;
     NSUInteger total = bytes * imgs0;
     if (levels > 1) {
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
         const PectinMetalMipChain chain = pectin_metal_texture_mips(storage, base, w, h, dep, imgs, levels);
         levels = chain.levels;
         total = chain.bytes;
         memcpy(tex->_rvLvlOff, chain.offsets, levels * sizeof(NSUInteger));
         memcpy(tex->_rvLvlPitch, chain.pitches, levels * sizeof(NSUInteger));
-#else
-        NSUInteger full = 1;
-        NSUInteger m0 = w > h ? w : h;
-        if (kind == RV_TEX_3D && dep > m0) m0 = dep;
-        for (NSUInteger m = m0; m > 1; m >>= 1) ++full;
-        if (levels > full) levels = full;
-        if (levels > RV_MAX_LEVELS) levels = RV_MAX_LEVELS;
-        tex->_rvLvlOff[0] = 0;
-        tex->_rvLvlPitch[0] = pitch;
-        for (NSUInteger l = 1; l < levels; ++l) {
-            NSUInteger lw = w >> l ? w >> l : 1, lh = h >> l ? h >> l : 1;
-            tex->_rvLvlOff[l] = total;
-            tex->_rvLvlPitch[l] = pf == 260   ? mfrp_zs_pitch(lw, lh)
-                                  : pf == 253 ? mfrp_s8_pitch(lw, lh)
-                                              : ((pectin_blocks(lw, block.width) * bpp) + 63) & ~63UL;
-            total += tex->_rvLvlPitch[l] * pectin_blocks(lh, block.height) * rv_tex_imgs(tex, l);
-        }
-#endif
     }
     tex->_rvLevels = levels > 1 ? levels : 1;
     tex->_allocationBytes = total;
@@ -15599,31 +12262,14 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
     bytes = total; /* _bytesLen describes a single level-zero image */
     /* MTLTextureUsageRenderTarget: GPU memory at any size, or every pass on it waits for the CPU */
     const BOOL target = (rv_msg_u(desc, @selector(usage), 0) & 4u) != 0;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     int wantHwBo = gDev.useHwBo || pectin_compressed(pf) ||
         pectin_metal_prefers_gpu(w, h, pf, bytes, imgs0, levels, gIsWindowServer, target);
-#else
-    int wantHwBo = gDev.useHwBo || pectin_compressed(pf) || (imgs0 > 1 && bytes <= 64u * 1024u * 1024u) ||
-        (gIsWindowServer &&
-         (((levels > 1 || target) && bytes <= 40u * 1024u * 1024u) ||
-          ((pf == 80u || pf == 81u || pf == 70u || pf == 71u || pf == 554u || pf == 555u || pf == 115u) &&
-           w >= 64 && h >= 64 && bytes <= 40u * 1024u * 1024u) ||
-          (pf == 63u /* RG16Uint render targets */ && w >= 8 && h >= 8 && bytes <= 16u * 1024u * 1024u) ||
-          ((pf == 1u || pf == 10u || pf == 11u) && w >= 8 && h >= 8 && bytes <= 4u * 1024u * 1024u)));
-#endif
     if (wantHwBo && gDev.conn) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         uint64_t in1 = bytes, out3[3] = {0, 0, 0}; uint32_t oc = 3;
-#endif
         if (heap) {
             tex->_rvHeap = [heap retain];
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             uint32_t kept;
             const BOOL reused = rv_heap_reuse(heap, tex, &kept, &in1);
-#else
-            const BOOL reused = rv_heap_reuse(heap, tex);
-            const uint32_t kept = PECTIN_GRAPHICS_DIAGNOSTICS ? heap->_kept.count : 0;
-#endif
             if (PECTIN_GRAPHICS_DIAGNOSTICS)
                 mf_perf_trace("H%lux%lu/f%lu/%c/k%u/m%lu", (unsigned long)w, (unsigned long)h, (unsigned long)pf,
                               reused ? 'r' : 'n', kept, (unsigned long)(heap->_size >> 20));
@@ -15632,20 +12278,11 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
                 return rv_tex_swizzled(tex, desc);
             }
         }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        uint64_t in1 = heap ? rv_heap_alloc_bytes(bytes) : bytes, out3[3] = {0, 0, 0}; uint32_t oc = 3;
-#endif
         if (IOConnectCallScalarMethod(gDev.conn, 2, &in1, 1, out3, &oc) == KERN_SUCCESS) {
             if (heap) {
                 tex->_rvHeapBytes = in1;
                 rv_heap_lock(&heap->_lock);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
                 tex->_rvHeapBefore = pectin_metal_heap_account(&heap->_kept, in1, (uint32_t)out3[0], true);
-#else
-                rv_heap_cache_use(&heap->_kept, in1);
-                tex->_rvHeapBefore = heap->_kept.last;
-                heap->_kept.last = (uint32_t)out3[0];
-#endif
                 rv_heap_unlock(&heap->_lock);
             }
             tex->_boHandle = (uint32_t)out3[0]; tex->_gpuVa = (uint32_t)out3[1];
@@ -15671,15 +12308,8 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
  * including padding, independently of any smaller descriptor crop. */
 static BOOL rv_x420_layout(uintptr_t root, uintptr_t base, size_t alloc, size_t w, size_t h,
                            size_t stride, size_t element, size_t bpp, size_t dw, size_t dh) {
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     return pectin_metal_x420_layout((PectinMetalPlane){w, h, stride}, root, base, alloc, element, bpp,
                                     (PectinMetalExtent){dw, dh});
-#else
-    if (!root || base < root || !dw || !dh || dw > w || dh > h || element != bpp ||
-        !stride || (stride & 3u) || w > stride / bpp || alloc > 0xffffffffu) return NO;
-    const size_t off = base - root;
-    return !(off & 3u) && off < alloc && h <= (alloc - off) / stride;
-#endif
 }
 - (id)newTextureWithDescriptor:(id)desc iosurface:(void *)iosurface plane:(NSUInteger)plane {
     if (!iosurface) return nil;
@@ -15755,7 +12385,6 @@ static BOOL rv_x420_layout(uintptr_t root, uintptr_t base, size_t alloc, size_t 
     tex->_pixelFormat = desc ? [desc pixelFormat] : 80;
     NSUInteger bpp = pectin_bpp(tex->_pixelFormat);
     rv_ycc_describe(tex);
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     const PectinMetalPlane first = {sw, sh, sp};
     const PectinMetalImage image = pectin_metal_plane_image(first, slen, bpp, pCnt);
     tex->_width = sw;
@@ -15785,48 +12414,6 @@ static BOOL rv_x420_layout(uintptr_t root, uintptr_t base, size_t alloc, size_t 
             }
         }
     }
-#else
-    tex->_width = sw; tex->_height = sh; tex->_pitch = sp ? sp : sw * bpp;
-    tex->_bytesLen = (pCnt > 1) ? (tex->_pitch * sh) : (slen ? slen : tex->_pitch * sh);
-    {
-        /* A Metal texture over an IOSurface has the descriptor's size, which may be smaller
-         * than the surface: CoreImage and WebKit render into pooled IOSurfaces and rely on
-         * normalized UVs and clamp-to-edge matching the descriptor's dimensions while keeping
-         * the backing IOSurface row stride (_pitch). */
-        NSUInteger dw = desc ? [desc width] : 0, dh = desc ? [desc height] : 0;
-        if (dw && dh && dw <= sw && dh <= sh && (dw != sw || dh != sh)) {
-            tex->_width = dw; tex->_height = dh;
-        }
-    }
-    /* 2-plane Y'CbCr (pf 500/502/503, '420v'/'420f'/'422v'/'444v'): the Cb Cr plane, 2 bytes per
-     * sample (read by mfws fetch_ycc2p only). A texture smaller than the surface covers the same
-     * share of the chroma plane. */
-    if (pCnt >= 2 && plane == 0 && tex->_rvYccOrder == 3) {
-        void *cBase = IOSurfaceGetBaseAddressOfPlane(iosurface, 1);
-        size_t cW = IOSurfaceGetWidthOfPlane(iosurface, 1);
-        size_t cH = IOSurfaceGetHeightOfPlane(iosurface, 1);
-        size_t cP = IOSurfaceGetBytesPerRowOfPlane(iosurface, 1);
-        if (cBase && cW && cH && cW <= sw && cH <= sh && cP >= cW * (tex->_pixelFormat == 505u || tex->_pixelFormat == 543u ? 4u : 2u)) {
-            tex->_alphaContents = cBase;
-            tex->_alphaPitch = cP;
-            tex->_alphaLen = cP * cH;
-            tex->_rvCw = (tex->_width * cW + sw - 1u) / sw;
-            tex->_rvCh = (tex->_height * cH + sh - 1u) / sh;
-        }
-    }
-    /* Map real Plane-1 8-bit alpha channel for 2-plane RGB10A8_2P_XR10 (pf=550/551) IOSurfaces */
-    if (pCnt >= 2 && plane == 0 && (tex->_pixelFormat == 550u || tex->_pixelFormat == 551u)) {
-        void *aBase = IOSurfaceGetBaseAddressOfPlane(iosurface, 1);
-        size_t aW = IOSurfaceGetWidthOfPlane(iosurface, 1);
-        size_t aH = IOSurfaceGetHeightOfPlane(iosurface, 1);
-        size_t aP = IOSurfaceGetBytesPerRowOfPlane(iosurface, 1);
-        if (aBase && aW == sw && aH == sh && aP >= sw) {
-            tex->_alphaContents = aBase;
-            tex->_alphaPitch = aP;
-            tex->_alphaLen = aP * aH;
-        }
-    }
-#endif
     texture_resource_id(tex);
     if (gIsWindowServer && compositor_log.remaining) {
         PECTIN_TRACE("newTexIO sid=%u %lux%lu pf=%lu p=%lu ro=%u",
@@ -15872,12 +12459,7 @@ static NSError *rv_make_error(NSInteger code, const char *msg) {
  * Unlike Apple: WindowServer always gets the pipeline. On nil QuartzCore builds it on another thread and draws
  * with a general shader until then. */
 static BOOL rv_archive_miss(id desc, NSUInteger opts, NSError **err) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (!pectin_metal_require_archive(gDev.isWindowServer, opts)) return NO;
-#else
-    enum { FAIL_ON_MISS = 1 << 2 };
-    if (!(opts & FAIL_ON_MISS) || gDev.isWindowServer) return NO;
-#endif
     NSArray *archives = rv_msg_o(desc, @selector(binaryArchives));
     const NSUInteger n = [archives count];
     if (!n) return NO;
@@ -15897,7 +12479,6 @@ static void rv_rp_desc_state(struct mfrp_pipeline_desc *d, id desc) {
     d->alpha_to_one = rv_msg_u(desc, @selector(isAlphaToOneEnabled), 0) ? 1 : 0;
     if (rv_msg_u(desc, @selector(openGLModeEnabled), 0)) {
         d->opengl = 1;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const bool enabled = rv_msg_u(desc, @selector(isLogicOperationEnabled), 0) != 0;
         const NSUInteger op = enabled ? rv_msg_u(desc, @selector(logicOperation), 2) : 0;
         const NSUInteger mask = rv_msg_u(desc, @selector(sampleMask), 15);
@@ -15908,14 +12489,6 @@ static void rv_rp_desc_state(struct mfrp_pipeline_desc *d, id desc) {
         d->has_sample_mask = 1;
         d->sample_mask = gl.mask;
         d->sample_coverage = gl.coverage;
-#else
-        if (rv_msg_u(desc, @selector(isLogicOperationEnabled), 0))
-            d->logic_op = (uint8_t)(1 + (rv_msg_u(desc, @selector(logicOperation), 2) & 15));
-        d->has_sample_mask = 1;
-        d->sample_mask = (uint8_t)(rv_msg_u(desc, @selector(sampleMask), 15) & 15);
-        d->sample_coverage = [desc sampleCoverage];
-        if (rv_msg_u(desc, @selector(sampleCoverageInvert), 0)) d->sample_coverage = 1.0f - d->sample_coverage;
-#endif
     }
     d->depth_format = (uint32_t)rv_msg_u(desc, @selector(depthAttachmentPixelFormat), 0);
     d->stencil_format = (uint32_t)rv_msg_u(desc, @selector(stencilAttachmentPixelFormat), 0);
@@ -15942,11 +12515,7 @@ static void rv_rp_desc_state(struct mfrp_pipeline_desc *d, id desc) {
             id a = [attrs objectAtIndexedSubscript:i];
             NSUInteger f = a ? rv_msg_u(a, @selector(format), 0) : 0;
             if (!f) continue;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             d->attr[i].format = pectin_metal_vertex_format(f, false, 0);
-#else
-            d->attr[i].format = (uint8_t)(f < 256 ? f : 255);
-#endif
             d->attr[i].buffer = (uint8_t)rv_msg_u(a, @selector(bufferIndex), 0);
             d->attr[i].offset = (uint32_t)rv_msg_u(a, @selector(offset), 0);
             d->has_vertex_desc = 1;
@@ -15955,13 +12524,8 @@ static void rv_rp_desc_state(struct mfrp_pipeline_desc *d, id desc) {
             id l = [lays objectAtIndexedSubscript:i];
             if (!l) continue;
             const NSUInteger lst = rv_msg_u(l, @selector(stride), 0);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             _Static_assert(MFRP_STRIDE_DYNAMIC == UINT32_MAX && RV_NSU_MAX == SIZE_MAX, "Metal layout stride");
             d->layout[i].stride = pectin_metal_vertex_stride(lst);
-#else
-            if (lst == RV_NSU_MAX) d->layout[i].stride = MFRP_STRIDE_DYNAMIC;  /* MTLBufferLayoutStrideDynamic */
-            else d->layout[i].stride = lst > 0xfffffffeu ? 0xfffffffeu : (uint32_t)lst;
-#endif
             d->layout[i].step_function = (uint8_t)rv_msg_u(l, @selector(stepFunction), 1);
             d->layout[i].step_rate = (uint32_t)rv_msg_u(l, @selector(stepRate), 1);
         }
@@ -15990,11 +12554,7 @@ static int rv_rp_linked(id desc, SEL which, const char *stage, struct mfrp_linke
     id lf = rv_msg_o(desc, which);
     if (!lf) return 1;
     NSArray *bin = [lf respondsToSelector:@selector(binaryFunctions)] ? rv_msg_o(lf, @selector(binaryFunctions)) : nil;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if ([bin count] && !pectin_metal_profile.function_pointers) {
-#else
-    if ([bin count]) {
-#endif
         snprintf(why, why_size, "%s stage links %lu binary function(s) (function pointers), which the V3D cannot call",
                  stage, (unsigned long)[bin count]);
         return 0;
@@ -16007,20 +12567,12 @@ static int rv_rp_linked(id desc, SEL which, const char *stage, struct mfrp_linke
             id f = [fns objectAtIndex:i];
             NSString *nm = rv_msg_o(f, @selector(name));
             id bc = [f respondsToSelector:@selector(bitcodeData)] ? rv_msg_o(f, @selector(bitcodeData)) : nil;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             const PectinMetalLink link = pectin_metal_link_function(nm != nil, nm ? [bc length] : 0, *count, RV_MAX_LINKED);
             if (link == PectinLinkMissingAir) {
-#else
-            if (!nm || ![bc length]) {
-#endif
                 snprintf(why, why_size, "%s linked function %s has no AIR bitcode", stage, nm ? [nm UTF8String] : "-");
                 return 0;
             }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             if (link == PectinLinkFull) {
-#else
-            if (*count >= RV_MAX_LINKED) {
-#endif
                 snprintf(why, why_size, "%s stage links more than %d functions", stage, RV_MAX_LINKED);
                 return 0;
             }
@@ -16055,12 +12607,7 @@ static id rv_new_air_render_pipeline(PectinV3DDevice *dev, id desc, NSError **er
     rv_rp_desc_state(&d, desc);
     /* Core Animation in an application draws with the same generic shader as WindowServer. Compiled as a whole it takes
      * longer than Safari waits for its GPU process. */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     d.fs_config = pectin_metal_application_fragment(d.vs_name, d.fs_name);
-#else
-    int texture, blend;
-    d.fs_config = pectin_has_prefix(d.vs_name, "Vfx") && rv_qc_frag_grammar(d.fs_name, &texture, &blend) == 2;
-#endif
     const int linked_ok =
         rv_rp_linked(desc, @selector(vertexLinkedFunctions), "vertex", vs_linked, &d.vs_linked_count, why, sizeof(why)) &&
         rv_rp_linked(desc, @selector(fragmentLinkedFunctions), "fragment", fs_linked, &d.fs_linked_count, why, sizeof(why));
@@ -16074,7 +12621,6 @@ static id rv_new_air_render_pipeline(PectinV3DDevice *dev, id desc, NSError **er
     char dwhy[160];
     const char *dyl = rv_desc_dylibs(desc, @selector(vertexPreloadedLibraries), "vertexPreloadedLibraries", dwhy, sizeof(dwhy));
     if (!dyl) dyl = rv_desc_dylibs(desc, @selector(fragmentPreloadedLibraries), "fragmentPreloadedLibraries", dwhy, sizeof(dwhy));
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinMetalPipelineRefusal refusal = pectin_metal_pipeline_check((PectinMetalRequirements){
         .patch = patch, .views = ampl, .primary = vf != nil, .primary_air = d.vs_bitcode && d.vs_size,
         .fragment = ff != nil, .fragment_air = d.fs_bitcode && d.fs_size,
@@ -16092,20 +12638,6 @@ static id rv_new_air_render_pipeline(PectinV3DDevice *dev, id desc, NSError **er
     } else if (refusal == PectinPipelineLibraries || refusal == PectinPipelineLinked) {
         snprintf(msg, sizeof(msg), "render pipeline (%s, %s): %s", d.vs_name, d.fs_name,
                  refusal == PectinPipelineLibraries ? dyl : why);
-#else
-    if (!vf || !d.vs_bitcode || !d.vs_size || (ff && (!d.fs_bitcode || !d.fs_size))) {
-        snprintf(msg, sizeof(msg), "render pipeline (%s, %s): function without AIR bitcode", d.vs_name, d.fs_name);
-    } else if (patch) {
-        snprintf(msg, sizeof(msg), "render pipeline (%s, %s): a post-tessellation vertex function (%s patches): "
-                 "tessellation is not supported on V3D", d.vs_name, d.fs_name, patch == 1 ? "triangle" : patch == 2 ? "quad" : "other");
-    } else if (ampl > 1) {
-        snprintf(msg, sizeof(msg), "render pipeline (%s, %s): maxVertexAmplificationCount %lu: vertex amplification is "
-                 "not supported on V3D", d.vs_name, d.fs_name, (unsigned long)ampl);
-    } else if (dyl) {
-        snprintf(msg, sizeof(msg), "render pipeline (%s, %s): %s", d.vs_name, d.fs_name, dyl);
-    } else if (!linked_ok) {
-        snprintf(msg, sizeof(msg), "render pipeline (%s, %s): %s", d.vs_name, d.fs_name, why);
-#endif
     } else if (!mfcs_init(gDev.conn)) {
         snprintf(msg, sizeof(msg), "render pipeline (%s, %s): V3D back end unavailable", d.vs_name, d.fs_name);
     } else {
@@ -16148,13 +12680,6 @@ extern void *mmap(void *addr, size_t len, int prot, int flags, int fd, long long
 #define RV_SL_METALLIB "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/SkyLightShaders.air64.metallib"
 #define RV_LIB_QUARTZCORE 1   /* PectinV3DLibrary / PectinV3DFunction _rvSrc */
 #define RV_LIB_SKYLIGHT 2
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static const uint8_t *gQcMtlb, *gSlMtlb;
-static size_t gQcMtlbLen, gSlMtlbLen;
-static int gQcMtlbTried, gSlMtlbTried;
-static uint32_t rv_be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
-static uint64_t rv_le64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
-#endif
 /* WindowServer AIR modes: 0 disables AIR, 1 enables compute, glass and passes without a
  * built-in renderer, and 2 enables every render pipeline. Select mode 2 with PECTIN_WS_AIR=2m
  * or, in diagnostic builds, the word "2m" in RV_WS_AIR_OPTIN.
@@ -16177,34 +12702,18 @@ static int rv_ws_air_mode(void) {
         if (fd >= 0) { long n = read(fd, b, sizeof(b) - 1); b[n > 0 ? n : 0] = 0; close(fd); }
         sOpt = rv_contains(b, "2m");
     }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const int requested = pectin_metal_air_request(sEnv, sOpt);
     const bool limited = requested > 1 && rv_off_word("wsairall");
     const bool disabled = rv_off_word("wsair");
     const PectinMetalAirMode mode = pectin_metal_air_mode(requested, limited, disabled, sLast);
     const int m = mode.level;
     if (mode.changed) {
-#else
-    int m = sEnv;
-    if (m == 1 && sOpt) m = 2;
-    if (m > 1 && rv_off_word("wsairall")) m = 1;
-    if (rv_off_word("wsair")) m = 0;
-    if (m != sLast) {
-#endif
         if (sLast >= 0) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
             char c[64] = {0};
             if (mode.cancel) {
                 const unsigned dropped = mfrp_cancel_background();
                 snprintf(c, sizeof(c), "; %u queued translations / compiles cancelled", dropped);
             }
-#else
-            unsigned dropped = 0;
-            if (m < sLast) dropped = mfrp_cancel_background();
-            char c[64];
-            c[0] = 0;
-            if (m < sLast) snprintf(c, sizeof(c), "; %u queued translations / compiles cancelled", dropped);
-#endif
             rv_ws_air_log("AIR level %d -> %d (%s)%s", sLast, m,
                           m == 2 ? "2m: every render pipeline" : m == 1 ? "compute kernels and Liquid Glass passes"
                                                                        : "hand paths only", c);
@@ -16218,7 +12727,6 @@ static int rv_ws_air_mode(void) {
     return m;
 }
 static int rv_ws_air_on(void) { return rv_ws_air_mode() > 0; }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 _Static_assert(RV_LIB_QUARTZCORE == 1 && RV_LIB_SKYLIGHT == 2, "Metal library IDs");
 /* The Rust cache holds the selected archive for the life of the plug-in.
  * Pipeline workers also retain pointers into these permanent mappings. */
@@ -16244,105 +12752,6 @@ static const void *rv_ws_fn_air(id f, const char *name, size_t *size, const char
     *from = code.origin;
     return code.bytes;
 }
-#else
-/* The MTLB archive of the metallib at 'path' (mapped read-only), or nothing. */
-static void rv_mtlb_open(const char *path, const uint8_t **mtlb, size_t *mtlbLen) {
-    {
-        int fd = open(path, 0 /* O_RDONLY */);
-        if (fd >= 0) {
-            long long n = lseek(fd, 0, 2 /* SEEK_END */);
-            void *m = n > 0x58 ? mmap(NULL, (size_t)n, 1 /* PROT_READ */, 2 /* MAP_PRIVATE */, fd, 0) : (void *)-1;
-            close(fd);
-            if (m != (void *)-1) {
-                const uint8_t *b = (const uint8_t *)m;
-                if (!memcmp(b, "MTLB", 4)) { *mtlb = b; *mtlbLen = (size_t)n; }
-                else if (rv_be32(b) == 0xcafebabeu) {
-                    /* fat file: the AIR archive is the slice that starts with 'MTLB' */
-                    uint32_t nf = rv_be32(b + 4);
-                    for (uint32_t i = 0; i < nf && 8 + 20 * (i + 1) <= (uint64_t)n; ++i) {
-                        uint64_t off = rv_be32(b + 8 + 20 * i + 8), sz = rv_be32(b + 8 + 20 * i + 12);
-                        if (off + sz <= (uint64_t)n && sz > 0x58 && !memcmp(b + off, "MTLB", 4)) {
-                            *mtlb = b + off; *mtlbLen = (size_t)sz; break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-/* QuartzCore's and SkyLight's MTLB archives (each mapped once), or NULL */
-static const uint8_t *rv_qc_mtlb(size_t *len) {
-    if (!gQcMtlbTried) { gQcMtlbTried = 1; rv_mtlb_open(RV_QC_METALLIB, &gQcMtlb, &gQcMtlbLen); }
-    if (len) *len = gQcMtlbLen;
-    return gQcMtlb;
-}
-static const uint8_t *rv_sl_mtlb(size_t *len) {
-    if (!gSlMtlbTried) { gSlMtlbTried = 1; rv_mtlb_open(RV_SL_METALLIB, &gSlMtlb, &gSlMtlbLen); }
-    if (len) *len = gSlMtlbLen;
-    return gSlMtlb;
-}
-/* AIR bitcode of function 'name' in an MTLB archive (function list: tagged entries NAME,
- * MDSZ = bitcode size, OFFT = public / private metadata / bitcode offsets). */
-static const void *rv_mtlb_air(const uint8_t *b, size_t n, const char *name, size_t *size) {
-    *size = 0;
-    if (!b || !name) return NULL;
-    const uint64_t flOff = rv_le64(b + 0x18), bcOff = rv_le64(b + 0x48), bcSize = rv_le64(b + 0x50);
-    if (flOff + 4 > n || bcOff + bcSize > n) return NULL;
-    uint32_t count; memcpy(&count, b + flOff, 4);
-    uint64_t pos = flOff + 4;
-    for (uint32_t f = 0; f < count && pos + 4 <= n; ++f) {
-        uint32_t esz; memcpy(&esz, b + pos, 4);
-        const uint64_t end = pos + esz;
-        if (esz < 4 || end > n) return NULL;
-        uint64_t p = pos + 4, mdsz = 0, bco = ~0ull;
-        int match = 0;
-        while (p + 6 <= end && memcmp(b + p, "ENDT", 4)) {
-            uint16_t ln; memcpy(&ln, b + p + 4, 2);
-            const uint8_t *pl = b + p + 6;
-            if (p + 6 + ln > end) break;
-            if (!memcmp(b + p, "NAME", 4)) {
-                const size_t nl = strlen(name);
-                match = ln > nl && !memcmp(pl, name, nl) && pl[nl] == 0;
-            }
-            else if (!memcmp(b + p, "MDSZ", 4) && ln >= 8) mdsz = rv_le64(pl);
-            else if (!memcmp(b + p, "OFFT", 4) && ln >= 24) bco = rv_le64(pl + 16);
-            p += 6 + (uint64_t)ln;
-        }
-        if (match) {
-            if (bco == ~0ull || !mdsz || bco + mdsz > bcSize) return NULL;
-            *size = (size_t)mdsz;
-            return b + bcOff + bco;
-        }
-        pos = end;
-    }
-    return NULL;
-}
-static const void *rv_qc_air(const char *name, size_t *size) {
-    size_t n = 0;
-    const uint8_t *b = rv_qc_mtlb(&n);
-    return rv_mtlb_air(b, n, name, size);
-}
-static const void *rv_sl_air(const char *name, size_t *size) {
-    size_t n = 0;
-    const uint8_t *b = rv_sl_mtlb(&n);
-    return rv_mtlb_air(b, n, name, size);
-}
-/* The AIR of WindowServer function 'f' (library function 'name'): from the library its library
- * was loaded from. 'from' names it; for a library whose origin was not seen (made another way
- * than from QuartzCore's bundle or a QuartzCore / SkyLight path) the function is looked up by
- * name in QuartzCore's, then SkyLight's metallib, and 'from' says so. */
-static const void *rv_ws_fn_air(id f, const char *name, size_t *size, const char **from) {
-    const int src = f && pectin_is_cls(f, "PectinV3DFunction") ? ((PectinV3DFunction *)f)->_rvSrc : 0;
-    *size = 0;
-    if (src == RV_LIB_QUARTZCORE) { *from = "QuartzCore"; return rv_qc_air(name, size); }
-    if (src == RV_LIB_SKYLIGHT) { *from = "SkyLight"; return rv_sl_air(name, size); }
-    const void *b = rv_qc_air(name, size);
-    if (b) { *from = "QuartzCore (by name: library origin not seen)"; return b; }
-    b = rv_sl_air(name, size);
-    *from = b ? "SkyLight (by name: library origin not seen)" : "QuartzCore or SkyLight";
-    return b;
-}
-#endif
 /* ws-air log: /private/tmp/pectin_ws_air.log (appended; mfws.log only exists once mfws has drawn) */
 extern int vsnprintf(char *str, size_t size, const char *fmt, __builtin_va_list ap);
 static void rv_ws_air_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -16372,40 +12781,6 @@ typedef struct {
     char spec[96];            /* the fragment function's specialised name (QuartzCore's variant) */
     struct mfcs_constants vc, fc;   /* the vertex / fragment function's constants (d.vs_/fs_constants) */
 } RvWsAir;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static int rv_ws_air_fs(const char *fn) {
-    static const char *const k[] = { "glass_background_", "glass_foreground_", "displacement_map_l",
-                                     "chromatic_aberration_l", "chromatic_aberration_map_l", "simple_rim_l",
-                                     "rim_outline_l", "variable_blur_frag_l" };
-    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); ++i) if (pectin_has_prefix(fn, k[i])) return 1;
-    return 0;
-}
-/* QuartzCore compute kernels executed natively on V3D 7.1 CSD from their AIR bitcode
- * (variable-blur mip pyramid, explicit imageblock blurs/downsamples, backdrop capture, APL). */
-static int rv_ws_air_cs(const char *fn) {
-    if (!fn) return 0;
-    static const char *const k[] = {
-        "variable_blur_copy_base_mip_compute",
-        "variable_blur_downsample_compute",
-        "blur_copy_compute",
-        "compute_clear",
-        "compute_apl_fast",
-        "narrow_blur_",
-        "downsample_",
-        "backdrop_capture_compute_tile_",
-    };
-    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); ++i) {
-        if (pectin_has_prefix(fn, k[i])) {
-            /* Exclude fragment/vertex shaders that share narrow_blur_/downsample_ prefix */
-            if (rv_contains(fn, "_frag") || rv_contains(fn, "_vert")) return 0;
-            return 1;
-        }
-    }
-    return 0;
-}
-/* The self-test kernels WindowServer runs through a hand path by name: not from AIR. */
-static int rv_ws_cs_hand(const char *fn) { return rv_cs_selftest(fn); }
-#endif
 /* The function constants of 'fn' as mfcs takes them: every value it was given, resolved against
  * the function's AIR declarations by mf_air_resolve_constants (as Metal specialises: by the
  * declared name or index; values for constants the function does not declare are ignored; a
@@ -16434,14 +12809,9 @@ static id rv_ws_air_cs_make(PectinV3DDevice *dev, PectinV3DFunction *fn) {
      * without a hand path is run from its AIR as well (it used to get the placeholder pipeline,
      * whose dispatch only marks the outputs unusable, so draws that sample them were skipped).
      * A kernel QuartzCore renames or adds in an update is then translated, not silently lost. */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinMetalComputeName kernel = pectin_metal_compute_name(name);
     if (kernel.builtin) return nil;
     const int listed = kernel.listed;
-#else
-    const int listed = rv_ws_air_cs(name);
-    if (!listed && rv_ws_cs_hand(name)) return nil;
-#endif
     size_t bcSize = 0;
     const void *bc = rv_qc_air(name, &bcSize);
     if (!bc || !bcSize) {
@@ -16469,13 +12839,9 @@ static id rv_ws_air_cs_make(PectinV3DDevice *dev, PectinV3DFunction *fn) {
         }
         return nil;
     }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (mfcs_pipeline_tile_rt_mask(mp)) {
-#else
     struct pectin_pipeline_layout layout;
     struct pectin_tile_reason reason;
     if (!mfcs_pipeline_layout(mp, NULL, &layout, &reason)) {
-#endif
         /* as on Apple's GPUs: a tile function runs in a tile render pipeline only */
         mfcs_pipeline_destroy(mp);
         rv_ws_air_log("compute pipeline from tile function %s refused: it runs in a tile render pipeline", name);
@@ -16487,11 +12853,7 @@ static id rv_ws_air_cs_make(PectinV3DDevice *dev, PectinV3DFunction *fn) {
     pso->_mfcs = mp;
     rv_ws_air_log("compute %s%s%s%s from QuartzCore AIR (max_t=%u ib_pb=%u sh=%u)", [fn->_name UTF8String],
                   fn->_airName ? " = " : "", fn->_airName ? name : "", listed ? "" : " (unlisted)",
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-                  mfcs_pipeline_max_threads(mp), mfcs_pipeline_imageblock_pixel_bytes(mp),
-#else
                   layout.advertised, layout.pixel_bytes,
-#endif
                   mfcs_pipeline_static_shared(mp));
     return pso;
 }
@@ -16520,25 +12882,10 @@ static void rv_ws_air_make(PectinV3DRenderPipelineState *pso) {
 static int rv_ws_air_allows(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipelineState *pso, BOOL dynamicShader) {
     const int m = rv_ws_air_mode();
     const RvWsAir *w = (const RvWsAir *)pso->_rvAir;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinMetalAir choice = pectin_metal_draw_air(rv_draw_shader(pso), m, w != NULL,
                                                        (w && (w->glass || w->needsShader)) || dynamicShader,
                                                        e->_airPass && e->_airDst == e->_colorTex, e->_airDraws);
     if (choice != PectinAirJoin) return choice == PectinAirUse;
-#else
-    if (m == 2) return 1;
-    if (m != 1 || !w) return 0;
-    if (w->glass || w->needsShader || dynamicShader) return 1;
-
-    /* A solid fill or procedural rim between two translated draws can
-     * stay in tile memory. Don't start a new pass, copy a texture, or
-     * compile synchronously for this optimization. */
-    if (!e->_airPass || e->_airDst != e->_colorTex || e->_airDraws >= 16 ||
-        pso->_rvVs != RV_VS_QC_SPC ||
-        !(pso->_rvFs == RV_FS_COLOR ||
-          (pso->_rvFs == RV_FS_QC && pso->_rvTexFn == RV_TF_RIM && pso->_rvQcIn0 == RV_IN_REF)))
-        return 0;
-#endif
     if (pso->_rvAirState == 1) rv_ws_air_make(pso);
     return pso->_rvAirState == 2 && mfrp_can_join(pso->_mfrp);
 }
@@ -16574,15 +12921,10 @@ static void rv_ws_air_prepare(PectinV3DRenderPipelineState *pso, id desc) {
     snprintf(w->vn, sizeof(w->vn), "%s", vn);
     snprintf(w->fn, sizeof(w->fn), "%s", fn);
     snprintf(w->spec, sizeof(w->spec), "%s", [pso->_fragName UTF8String] ? [pso->_fragName UTF8String] : fn);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     _Static_assert(RV_FS_SKIP == 0 && RV_FS_GENERIC == 6, "Metal render function types");
     const PectinMetalRenderName render = pectin_metal_render_name(fn, pso->_rvFs, level);
     w->glass = render.glass;
     w->needsShader = render.needs_shader;
-#else
-    w->glass = rv_ws_air_fs(fn);
-    w->needsShader = pso->_rvFs == RV_FS_SKIP;
-#endif
     rv_rp_desc_state(&w->d, desc);
     w->d.vs_name = w->vn;
     w->d.fs_name = w->fn;
@@ -16611,15 +12953,8 @@ static void rv_ws_air_prepare(PectinV3DRenderPipelineState *pso, id desc) {
     w->d.fs_constants = (w->fc.set[0] | w->fc.set[1]) ? &w->fc : NULL;
     /* With fc_generic (function constant 0) QuartzCore's uber shader reads what to do from its FragmentShaderConfig.
      * Compiled as a whole it is over 55,000 instructions. */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     w->d.fs_config = render.generic && (w->fc.set[0] & 1u) && w->fc.bytes[0][0];
     if (render.compile_now) rv_ws_air_make(pso);
-#else
-    w->d.fs_config = pso->_rvFs == RV_FS_GENERIC && pectin_has_prefix(fn, "fixed_frag_") && (w->fc.set[0] & 1u) && w->fc.bytes[0][0];
-    /* made now if the current level runs it, else at its first draw under a level that does
-     * (state 1: rv_ws_air_draw) */
-    if (level == 2 || (level == 1 && (w->glass || w->needsShader))) rv_ws_air_make(pso);
-#endif
 }
 static struct { uint64_t draws, passes, compiling, declined, lost; } gRvAirStat;
 static void rv_ws_air_decline(PectinV3DRenderPipelineState *pso, const char *why) {
@@ -16681,11 +13016,7 @@ static void rv_ws_air_pass_end(PectinV3DRenderCommandEncoder *e) {
             if (b->_iosurface) mfrp_desktop_barrier();
             mfrp_wait_resource(b->_mirHandle);
         }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        rv_mirror_prepare_render(e->_airMir);
-#else
         pectin_metal_upload_mirrors(e->_airMir, PectinUploadWindow, rv_buf_upload);
-#endif
     }
     if (gIsWindowServer && dst && dst->_width >= 1280 && dst->_height >= 720 && !rv_off_word("airbbox"))
         mfrp_ws_bound_draws(pass, rv_ws_air_uploaded, e->_airMir);
@@ -16738,7 +13069,7 @@ static void rv_ws_air_pass_end(PectinV3DRenderCommandEncoder *e) {
                       (unsigned long long)nTr, (unsigned long long)nCo, nQ, nTh);
     }
 }
-#if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
+#ifndef PECTIN_COMPILER_COMPARISON
 #include "../../crates/graphics-compiler/native/window_pass.h"
 #else
 /* Whether a draw to 'dst' can become part of the compositor's open job on it. That job writes only 'dst', so the
@@ -16806,28 +13137,13 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
                                              : (i < 8 ? &e->_vertexData[i] : NULL);
             PectinV3DBuffer *b = s ? e->_fbufs[i] : e->_vbufs[i];
             if (slot && slot->length) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-                sb->buffers[i].bytes = pectin_inline_bytes(slot);
-                sb->buffers[i].bytes_len = (uint32_t)slot->length;
-#else
                 sb->buffers[i] = pectin_metal_inline_buffer(pectin_inline_bytes(slot), slot->length, NULL);
-#endif
             } else if (b) {
                 uint32_t bh = 0, bva = 0;
                 const NSUInteger off = s ? e->_foffs[i] : e->_voffs[i];
                 if (!rv_buf_gpu(b, &bh, &bva)) { bad = "buffer without GPU memory"; break; }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-                rv_mirror_note(&mir, b);
-                sb->buffers[i].handle = bh; sb->buffers[i].va = bva;
-                sb->buffers[i].owned_bo = rv_owned_buffer(b);
-                if (b->_iosurface) sb->buffers[i].surface_id = IOSurfaceGetID(b->_iosurface);
-                sb->buffers[i].offset = (uint32_t)off;
-                sb->buffers[i].size = off < b->_length ? (uint32_t)(b->_length - off) : 0;
-                if (s && b->_contents && off < b->_length) sb->buffers[i].contents = (const uint8_t *)b->_contents + off;
-#else
                 const PectinMetalBufferRole role = s ? PectinBufferWindowFragment : PectinBufferWindowVertex;
                 sb->buffers[i] = rv_bind_buffer(&mir, b, bh, bva, off, role);
-#endif
             }
             PectinV3DTexture *t = s ? e->_textures.fragment[i] : e->_textures.vertex[i];
             if (t) {
@@ -16839,11 +13155,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
                 }
                 rv_app_shader_tex(&sb->textures[i], t, &mir);
                 if (!sb->textures[i].handle) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-                    if (!t->_contents || t->_iosurface || t->_parentBuf || t->_boHandle) {
-#else
                     if (!rv_cs_mirror_plan(t, false).host) {
-#endif
                         bad = "texture without GPU memory";
                         break;
                     }
@@ -16854,22 +13166,6 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         }
     }
     if (bad) { rv_mirror_free(&mir); rv_ws_air_decline(pso, bad); return NO; }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    if (e->_hasVp) {
-        st.viewport[0] = e->_vp.originX; st.viewport[1] = e->_vp.originY;
-        st.viewport[2] = e->_vp.width; st.viewport[3] = e->_vp.height;
-        st.viewport[4] = e->_vp.znear; st.viewport[5] = e->_vp.zfar;
-    } else {
-        st.viewport[2] = mt.width; st.viewport[3] = mt.height; st.viewport[5] = 1.0;
-    }
-    if (e->_hasScissor) {
-        st.has_scissor = 1;
-        st.scissor[0] = (uint32_t)e->_scissor.x; st.scissor[1] = (uint32_t)e->_scissor.y;
-        st.scissor[2] = (uint32_t)e->_scissor.width; st.scissor[3] = (uint32_t)e->_scissor.height;
-    }
-    st.cull_mode = e->_cullBack ? 2 : 0;   /* MTLCullModeBack, Metal's default (clockwise) winding */
-    st.depth_compare = 7;                  /* no depth attachment */
-#else
     const PectinMetalRenderArea area = pectin_metal_render_area(mt.width, mt.height, 0, 0,
                                                                e->_hasVp ? &e->_vp : NULL,
                                                                e->_hasScissor ? &e->_scissor : NULL, e->_cullBack);
@@ -16880,38 +13176,10 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
     memcpy(st.scissor, area.scissor, sizeof(area.scissor));
     st.cull_mode = area.cull_mode;
     st.depth_compare = pectin_metal_draw_defaults.compare;
-#endif
     st.fs_values = !rv_off_word("values");
     if (w->d.fs_config && config) {
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        st.fs_config_size = (uint8_t)(configLength < FRAGMENT_CONFIG_SIZE ? configLength : FRAGMENT_CONFIG_SIZE);
-        memcpy(st.fs_config, config, st.fs_config_size);
-#else
         st.fs_config_size = pectin_metal_fragment_config(st.fs_config, NULL, config, configLength);
-#endif
     }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    struct mfrp_draw dr;
-    memset(&dr, 0, sizeof(dr));
-    dr.primitive = (uint8_t)pt;
-    dr.vertex_start = (uint32_t)vstart;
-    dr.vertex_count = (uint32_t)cnt;
-    dr.instance_count = 1;
-    if (indexed) {
-        uint32_t bh = 0, bva = 0;
-        if (!pectin_is_cls(ibObj, "PectinV3DBuffer") || !rv_buf_gpu((PectinV3DBuffer *)ibObj, &bh, &bva)) {
-            rv_mirror_free(&mir); rv_ws_air_decline(pso, "index buffer without GPU memory"); return NO;
-        }
-        rv_mirror_note(&mir, (PectinV3DBuffer *)ibObj);
-        dr.indexed = 1;
-        dr.index_type = (uint8_t)(it == 1u ? 1 : 0);
-        dr.index.handle = bh; dr.index.va = bva; dr.index.offset = (uint32_t)ibo;
-        dr.index.owned_bo = rv_owned_buffer((PectinV3DBuffer *)ibObj);
-        void *surface = ((PectinV3DBuffer *)ibObj)->_iosurface;
-        if (surface) dr.index.surface_id = IOSurfaceGetID(surface);
-        dr.base_vertex = (int32_t)bv;
-    }
-#else
     const PectinMetalDirect draw = {
         .primitive = pt, .start = vstart, .count = cnt, .indexed = indexed != NO, .window = true,
         .index_type = it, .base_vertex = bv,
@@ -16921,8 +13189,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         rv_mirror_free(&mir); rv_ws_air_decline(pso, "index buffer without GPU memory"); return NO;
     }
     struct mfrp_draw dr = rv_direct_draw(draw, &mir, indexed ? (PectinV3DBuffer *)ibObj : nil, bh, bva, ibo);
-#endif
-#if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
+#ifndef PECTIN_COMPILER_COMPARISON
     const struct pectin_window_draw input = {
         texMirrors, e->_airDraws, gIsWindowServer, e->_fragSamp[0] && e->_fragSamp[0]->_rvValid,
         w->needsShader, dynamicShader, e->_airDst != dst
@@ -16970,7 +13237,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
 #endif
     if (ready < 0) { rv_mirror_free(&mir); rv_ws_air_decline(pso, err); return NO; }
     if (ready == 0) { rv_mirror_free(&mir); rv_ws_air_compiling(pso); return NO; }
-#if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
+#ifndef PECTIN_COMPILER_COMPARISON
     const BOOL settle = plan.settle;
     if (e->_airPass && plan.end_pass) rv_ws_air_pass_end(e);
 #else
@@ -16986,7 +13253,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
 #endif
     const BOOL cleared = !e->_airPass && rv_gpu_take_clear(dst);
     struct mfws_surface share;
-#if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
+#ifndef PECTIN_COMPILER_COMPARISON
     const struct pectin_window_sharing sharing = {
         gIsWindowServer, dst->_viewOf != nil, dst->_parentBuf != nil, settle, cleared,
         e->_airPass != NULL, e->_airShare != NULL
@@ -17002,7 +13269,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
     if (PECTIN_GRAPHICS_DIAGNOSTICS)
         mf_perf_trace("S%s", w->spec);
     if (settle) mfws_flush();
-#if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
+#ifndef PECTIN_COMPILER_COMPARISON
     else pectin_window_submit(&mt, &st.vs, &st.fs, shared ? &share : NULL,
                                !shared && mfrp_pipeline_writes_memory(st.pipeline));
 #else
@@ -17071,15 +13338,6 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         rv_ws_air_decline(pso, err);
         return NO;
     }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (NSUInteger i = 0; i < mir.n; ++i) {
-        if (e->_airMir) rv_mirror_note(e->_airMir, mir.b[i]);
-        else {
-            mfrp_desktop_barrier();
-            rv_buf_upload(mir.b[i]);
-        }
-    }
-#else
     if (e->_airMir) {
         rv_mirror_add(e->_airMir, mir.b, mir.n);
     } else {
@@ -17089,7 +13347,6 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
             rv_buf_upload(mir.b[i]);
         }
     }
-#endif
     rv_mirror_free(&mir);
     ++e->_airDraws;
     static uint32_t sDraws = 0;
@@ -17115,21 +13372,13 @@ static id rv_new_air_compute_pipeline(PectinV3DDevice *dev, id fn, id desc, NSEr
     char lwhy[200];
     lwhy[0] = 0;
     const int linked_ok = !desc || rv_rp_linked(desc, @selector(linkedFunctions), "kernel", linked, &nlinked, lwhy, sizeof(lwhy));
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinMetalPipelineRefusal refusal = pectin_metal_pipeline_check((PectinMetalRequirements){
         .primary = name != NULL, .primary_air = bytes && len, .linked = linked_ok,
     });
     if (refusal == PectinPipelineMissingAir) {
-#else
-    if (!name || !bytes || !len) {
-#endif
         snprintf(msg, sizeof(msg), "compute pipeline: function %s (%s) has no AIR bitcode",
                  name ? name : "?", object_getClassName(fn));
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     } else if (refusal == PectinPipelineLinked) {
-#else
-    } else if (!linked_ok) {
-#endif
         snprintf(msg, sizeof(msg), "compute pipeline %s: %s", name, lwhy);
     } else if (!mfcs_init(gDev.conn)) {
         snprintf(msg, sizeof(msg), "compute pipeline %s: V3D compute back end unavailable", name);
@@ -17138,14 +13387,6 @@ static id rv_new_air_compute_pipeline(PectinV3DDevice *dev, id fn, id desc, NSEr
         struct mfcs_pipeline *mp = rv_opencl(desc)
             ? mfcs_pipeline_create_opencl(bytes, len, name, emsg, sizeof(emsg))
             : mfcs_pipeline_create_linked(bytes, len, name, NULL, linked, nlinked, emsg, sizeof(emsg));
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-        if (mp && mfcs_pipeline_tile_rt_mask(mp)) {
-            mfcs_pipeline_destroy(mp);
-            mp = NULL;
-            snprintf(emsg, sizeof(emsg), "a tile function (tile memory) runs in a tile render pipeline only "
-                     "(newRenderPipelineStateWithTileDescriptor:)");
-        }
-#else
         struct pectin_pipeline_layout layout;
         struct pectin_tile_reason reason;
         if (mp && !mfcs_pipeline_layout(mp, NULL, &layout, &reason)) {
@@ -17153,7 +13394,6 @@ static id rv_new_air_compute_pipeline(PectinV3DDevice *dev, id fn, id desc, NSEr
             mp = NULL;
             snprintf(emsg, sizeof(emsg), "%s", reason.text);
         }
-#endif
         if (mp) {
             PectinV3DComputePipelineState *pso = [[PectinV3DComputePipelineState alloc] init];
             pso->_device = dev;
@@ -17186,32 +13426,11 @@ typedef void (*rv_libasync2_fn)(id, SEL, id, id, id);
  * from them are not the compositor's: they come from Apple's front end as in an application and
  * run from their AIR (mfcs). So do HDRProcessing's, which adapt HDR videos to an SDR display.
  * The compositor's own libraries stay the built-in one. */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-static int rv_ws_foreign_path(const char *p) {
-    static const char *const kDirs[] = {
-        "/System/Library/Frameworks/CoreImage.framework/",
-        "/System/Library/Frameworks/MetalPerformanceShaders.framework/",
-        "/System/Library/PrivateFrameworks/HDRProcessing.framework/",
-    };
-    if (!p) return 0;
-    for (unsigned i = 0; i < sizeof(kDirs) / sizeof(kDirs[0]); ++i)
-    {
-        const char *d = kDirs[i], *q = p;
-        while (*d && *q == *d) { ++d; ++q; }
-        if (!*d) return 1;
-    }
-    return 0;
-}
-#endif
 static int rv_ws_foreign_lib(id pathOrURL) {
     if (!gDev.isWindowServer || !pathOrURL) return 0;
     id s = [pathOrURL respondsToSelector:@selector(path)] ? [pathOrURL path] : pathOrURL;
     if (!s || ![s respondsToSelector:@selector(UTF8String)]) return 0;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const int r = pectin_metal_library_source([s UTF8String]).foreign;
-#else
-    const int r = rv_ws_foreign_path([s UTF8String]);
-#endif
     if (r) {
         static int sLogs = 0;
         if (sLogs < 16) { ++sLogs; char m[300]; snprintf(m, sizeof(m), "library %s from Apple's front end (AIR kernels)", [s UTF8String]); pectin_public_log(m); }
@@ -17226,15 +13445,8 @@ static id rv_lib_tag(id lib, id src) {
          : [src respondsToSelector:@selector(path)] ? rv_msg_o(src, @selector(path)) : src;
     const char *p = s && [s respondsToSelector:@selector(UTF8String)] ? [s UTF8String] : NULL;
     if (!p) return lib;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinMetalSource source = pectin_metal_library_source(p);
     if (source.library) ((PectinV3DLibrary *)lib)->_rvSrc = source.library;
-#else
-    if (rv_contains(p, "/QuartzCore.framework"))
-        ((PectinV3DLibrary *)lib)->_rvSrc = RV_LIB_QUARTZCORE;
-    else if (rv_contains(p, "/SkyLight.framework"))
-        ((PectinV3DLibrary *)lib)->_rvSrc = RV_LIB_SKYLIGHT;
-#endif
     return lib;
 }
 /* a stitched library of functions from such libraries (none of them built-in) */
@@ -17288,25 +13500,17 @@ static void pectin_warn_stub_library(void) {
     pectin_warn_stub_library();
     return [self newDefaultLibrary];
 }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 static PectinMetalComputeRoute rv_compute_route(id fn) {
     return pectin_metal_compute_route(gDev.isWindowServer, fn != nil, pectin_is_cls(fn, "PectinV3DFunction"));
 }
-#endif
 - (id)newComputePipelineStateWithFunction:(id)fn error:(NSError **)err {
     if (err) *err = nil;
     /* a function with AIR (an application's, or CoreImage's in WindowServer - see
      * rv_ws_foreign_lib): an mfcs kernel; the built-in library's functions are WindowServer's
      * compositor kernels, emulated by name below */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const PectinMetalComputeRoute route = rv_compute_route(fn);
     if (route == PectinComputeAir) return rv_new_air_compute_pipeline(self, fn, nil, err);
     if (route == PectinComputeTryQuartzCore) {
-#else
-    if (fn && !pectin_is_cls(fn, "PectinV3DFunction"))
-        return rv_new_air_compute_pipeline(self, fn, nil, err);
-    if (gDev.isWindowServer && fn && pectin_is_cls(fn, "PectinV3DFunction")) {
-#endif
         id airPso = rv_ws_air_cs_make(self, (PectinV3DFunction *)fn);
         if (airPso) return airPso;
     }
@@ -17315,11 +13519,7 @@ static PectinMetalComputeRoute rv_compute_route(id fn) {
      * QPU code of their own, dispatched by name); any other function has no kernel on V3D, so
      * the pipeline is refused with the reason. WindowServer's compositor kernels are handled by
      * name at dispatch (GPU paths, else their outputs are marked as not produced). */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (route == PectinComputeRequireBuiltin && !(nm && rv_cs_selftest([nm UTF8String]))) {
-#else
-    if (!gDev.isWindowServer && !(nm && rv_cs_selftest([nm UTF8String]))) {
-#endif
         char msg[300];
         snprintf(msg, sizeof(msg), "compute pipeline %s: the built-in library has no V3D kernel of that name",
                  nm ? [nm UTF8String] : "(unnamed)");
@@ -17337,13 +13537,9 @@ static PectinMetalComputeRoute rv_compute_route(id fn) {
     if (!gDev.isWindowServer && desc) {
         id vf = [desc respondsToSelector:@selector(vertexFunction)] ? [desc vertexFunction] : nil;
         id ff = [desc respondsToSelector:@selector(fragmentFunction)] ? [desc fragmentFunction] : nil;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
         const bool vertex = vf && !pectin_is_cls(vf, "PectinV3DFunction");
         const bool fragment = !vertex && ff && !pectin_is_cls(ff, "PectinV3DFunction");
         if (pectin_metal_render_route(gDev.isWindowServer, false, vertex, fragment) == PectinRenderAir)
-#else
-        if ((vf && !pectin_is_cls(vf, "PectinV3DFunction")) || (ff && !pectin_is_cls(ff, "PectinV3DFunction")))
-#endif
             return rv_new_air_render_pipeline(self, desc, err);
     }
     PectinV3DRenderPipelineState *pso = [[PectinV3DRenderPipelineState alloc] init];
@@ -17401,7 +13597,6 @@ static PectinMetalComputeRoute rv_compute_route(id fn) {
 }
 - (id)newDepthStencilStateWithDescriptor:(id)desc {
     PectinV3DDepthStencilState *dss = [[PectinV3DDepthStencilState alloc] init];
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     dss->_device = self;
     PectinMetalDepthStencil input = {0};
     uint8_t faces = 0;
@@ -17427,29 +13622,6 @@ static PectinMetalComputeRoute rv_compute_route(id fn) {
     dss->_stencilEnabled = state.stencil;
     _Static_assert(sizeof(dss->_st) == sizeof(state.faces), "Metal stencil faces");
     memcpy(dss->_st, state.faces, sizeof(state.faces));
-#else
-    dss->_device = self; dss->_depthWrite = YES;
-    dss->_depthCompare = 7; /* always */
-    for (int f = 0; f < 2; ++f) {
-        dss->_st[f][0] = 7; dss->_st[f][4] = 0xff; dss->_st[f][5] = 0xff;
-    }
-    if (desc && !gDev.isWindowServer) {
-        dss->_depthCompare = (uint8_t)rv_msg_u(desc, @selector(depthCompareFunction), 7);
-        dss->_depthWrite = rv_msg_u(desc, @selector(isDepthWriteEnabled), 0) ? YES : NO;
-        for (int f = 0; f < 2; ++f) {
-            id sd = rv_msg_o(desc, f ? @selector(backFaceStencil) : @selector(frontFaceStencil));
-            if (!sd) continue;
-            dss->_st[f][0] = (uint8_t)rv_msg_u(sd, @selector(stencilCompareFunction), 7);
-            dss->_st[f][1] = (uint8_t)rv_msg_u(sd, @selector(stencilFailureOperation), 0);
-            dss->_st[f][2] = (uint8_t)rv_msg_u(sd, @selector(depthFailureOperation), 0);
-            dss->_st[f][3] = (uint8_t)rv_msg_u(sd, @selector(depthStencilPassOperation), 0);
-            dss->_st[f][4] = (uint8_t)rv_msg_u(sd, @selector(readMask), 0xff);
-            dss->_st[f][5] = (uint8_t)rv_msg_u(sd, @selector(writeMask), 0xff);
-            if (dss->_st[f][0] != 7 || dss->_st[f][1] || dss->_st[f][2] || dss->_st[f][3])
-                dss->_stencilEnabled = 1;
-        }
-    }
-#endif
     return dss;
 }
 - (id)newSamplerStateWithDescriptor:(id)desc {
@@ -17526,7 +13698,6 @@ static PectinMetalComputeRoute rv_compute_route(id fn) {
     return e;
 }
 /* macOS 27 WindowServer / SkyLight / CompositorMetal / QuartzCore SPIs */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (BOOL)supportPriorityBand { return pectin_metal_profile.priority_band; }
 - (BOOL)supportDynamicAttributeStride { return pectin_metal_profile.dynamic_stride; }
 - (BOOL)supportIndirectCommandBuffers { return pectin_metal_profile.indirect_command_buffers; }
@@ -17538,59 +13709,22 @@ static PectinMetalComputeRoute rv_compute_route(id fn) {
 - (BOOL)isFramebufferReadSupported { return pectin_metal_profile.framebuffer_read; }
 - (BOOL)isFloat32FilteringSupported { return pectin_metal_profile.float_filtering; }
 - (BOOL)supportsTextureSwizzle { return pectin_metal_profile.texture_swizzle; }
-#else
-- (BOOL)supportPriorityBand { return NO; }
-- (BOOL)supportDynamicAttributeStride { return NO; }
-- (BOOL)supportIndirectCommandBuffers { return NO; }
-- (BOOL)supportRayTracing { return NO; }
-- (BOOL)supportsBufferWithIOSurface { return YES; }
-- (BOOL)supportsSRGBwrites { return YES; }
-- (BOOL)supportsBGR10A2 { return YES; }
-- (BOOL)supportsP3DisplaySpace { return YES; }
-- (BOOL)isFramebufferReadSupported { return YES; }
-- (BOOL)isFloat32FilteringSupported { return NO; }
-- (BOOL)supportsTextureSwizzle { return YES; }
-#endif
 - (id)deviceWrapper { return self; }
 - (id)newCommandQueueWithDescriptor:(id)desc {
     return [self newCommandQueueWithMaxCommandBufferCount:rv_msg_u(desc, @selector(maxCommandBufferCount), 64)];
 }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (NSUInteger)linearTextureAlignmentBytes { return pectin_metal_profile.linear_alignment; }
 - (NSUInteger)iosurfaceTextureAlignmentBytes { return pectin_metal_profile.surface_alignment; }
 - (NSUInteger)iosurfaceReadOnlyTextureAlignmentBytes { return pectin_metal_profile.surface_alignment; }
 - (NSUInteger)minConstantBufferAlignmentBytes { return pectin_metal_profile.constant_alignment; }
-#else
-- (NSUInteger)linearTextureAlignmentBytes { return 64; }
-/* bytesPerRow alignment an IOSurface needs to be made into a texture. The base class reads it
- * from its own limits table, which this device does not fill (0), and CoreImage then renders
- * nothing. Clients check IOSurfaces sized by IOSurfaceAlignProperty (32-byte rows) against it,
- * so it must not exceed that; the compute path (mfcs) needs only texel alignment. */
-- (NSUInteger)iosurfaceTextureAlignmentBytes { return 16; }
-- (NSUInteger)iosurfaceReadOnlyTextureAlignmentBytes { return 16; }
-/* QuartzCore's MetalBufferPool uses this as the minimum sub-allocation alignment. Returning 0
-   (forwarding stub) makes align(cursor, 0) == 0, so a zero-sized arg rewinds the pool cursor and
-   later args overwrite earlier MVP/vertex data of the same encoder (garbage first frames). */
-- (NSUInteger)minConstantBufferAlignmentBytes { return 16; }
-#endif
 - (NSUInteger)minBufferNoCopyAlignmentBytes { return vm_page_size; }   /* 4096 for Intel apps, like on a Mac */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (NSUInteger)deviceLinearTextureAlignmentBytes { return pectin_metal_profile.linear_alignment; }
 - (NSUInteger)deviceLinearReadOnlyTextureAlignmentBytes { return pectin_metal_profile.linear_alignment; }
 - (NSUInteger)linearTextureArrayAlignmentBytes { return pectin_metal_profile.linear_alignment; }
 - (NSUInteger)linearTextureArrayAlignmentSlice { return pectin_metal_profile.linear_alignment; }
 - (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(NSUInteger)pf { (void)pf; return pectin_metal_profile.linear_alignment; }
 - (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(NSUInteger)pf { (void)pf; return pectin_metal_profile.linear_alignment; }
-#else
-- (NSUInteger)deviceLinearTextureAlignmentBytes { return 64; }
-- (NSUInteger)deviceLinearReadOnlyTextureAlignmentBytes { return 64; }
-- (NSUInteger)linearTextureArrayAlignmentBytes { return 64; }
-- (NSUInteger)linearTextureArrayAlignmentSlice { return 64; }
-- (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(NSUInteger)pf { (void)pf; return 64; }
-- (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(NSUInteger)pf { (void)pf; return 64; }
-#endif
 /* Keep these limits consistent with rv_tex_size_refusal so Core Animation and Core Image tile correctly. */
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
 - (NSUInteger)maxTextureWidth1D { return pectin_metal_texture_limits.dimension; }
 - (NSUInteger)maxTextureWidth2D { return pectin_metal_texture_limits.dimension_2d; }
 - (NSUInteger)maxTextureHeight2D { return pectin_metal_texture_limits.dimension_2d; }
@@ -17599,21 +13733,7 @@ static PectinMetalComputeRoute rv_compute_route(id fn) {
 - (NSUInteger)maxTextureDepth3D { return pectin_metal_texture_limits.dimension_3d; }
 - (NSUInteger)maxTextureDimensionCube { return pectin_metal_texture_limits.dimension; }
 - (NSUInteger)maxTextureLayers { return pectin_metal_texture_limits.layers; }
-#else
-- (NSUInteger)maxTextureWidth1D { return RV_MAX_TEX_DIM; }
-- (NSUInteger)maxTextureWidth2D { return RV_MAX_TEX_DIM_2D; }
-- (NSUInteger)maxTextureHeight2D { return RV_MAX_TEX_DIM_2D; }
-- (NSUInteger)maxTextureWidth3D { return RV_MAX_TEX_DIM_3D; }
-- (NSUInteger)maxTextureHeight3D { return RV_MAX_TEX_DIM_3D; }
-- (NSUInteger)maxTextureDepth3D { return RV_MAX_TEX_DIM_3D; }
-- (NSUInteger)maxTextureDimensionCube { return RV_MAX_TEX_DIM; }
-- (NSUInteger)maxTextureLayers { return RV_MAX_TEX_LAYERS; }
-#endif
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (NSUInteger)maxTextureBufferWidth { return pectin_metal_profile.texture_buffer_width; }
-#else
-- (NSUInteger)maxTextureBufferWidth { return 65536; }
-#endif
 /* Core Animation reads these limits when it creates a Metal context. */
 - (NSUInteger)maxColorAttachments { return MFRP_MAX_RTS; }
 - (NSUInteger)maxFragmentTextures { return MFCS_MAX_TEXTURES; }
@@ -17625,11 +13745,7 @@ static PectinMetalComputeRoute rv_compute_route(id fn) {
 - (NSUInteger)maxVertexAttributes { return MFRP_MAX_ATTRS; }
 /* per pixel, all colour attachments: 4 render targets of up to 128 bits (RGBA32) in the tile buffer */
 - (NSUInteger)maxFramebufferStorageBits { return MFRP_MAX_RTS * 128u; }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 - (NSUInteger)maxViewportCount { return pectin_metal_profile.viewports; }
-#else
-- (NSUInteger)maxViewportCount { return 1; }
-#endif
 /* function constant indices mfcs takes (mfcs_pipeline_create_raw: fc_set[2], fc_bytes[128]) */
 - (NSUInteger)maxFunctionConstantIndices { return 128; }
 - (NSUInteger)maxTotalComputeThreadsPerThreadgroup { return 1024; }
@@ -17637,23 +13753,11 @@ static PectinMetalComputeRoute rv_compute_route(id fn) {
 - (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(id)desc {
     NSUInteger w = desc ? [desc width] : 256;
     NSUInteger h = desc ? [desc height] : 256;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     return pectin_metal_heap_size(true, w, h);
-#else
-    if (!w) w = 1; if (!h) h = 1;
-    NSUInteger sz = (((w * 4) + 63) & ~63UL) * h;
-    MTLSizeAndAlign r = { sz ? sz : 4096, 64 };
-    return r;
-#endif
 }
 - (MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)len options:(NSUInteger)opts {
     (void)opts;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     return pectin_metal_heap_size(false, len, 0);
-#else
-    MTLSizeAndAlign r = { (len + 255) & ~255UL, 256 };   /* RV_HEAP_ALIGN */
-    return r;
-#endif
 }
 - (id)newDefaultLibraryWithBundle:(id)b error:(NSError **)err {
     RV_BASE_LIB1(newDefaultLibraryWithBundle:error:, b);
@@ -17786,7 +13890,6 @@ static PectinMetalComputeRoute rv_compute_route(id fn) {
     if (handler) pectin_invoke_block3((id)handler, pso, refl, err);
     if (pso) [pso release];
 }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 static const void *rv_tile_attachments(const void *descriptor) {
     return rv_msg_o((id)descriptor, @selector(colorAttachments));
 }
@@ -17794,7 +13897,6 @@ static size_t rv_tile_format(const void *attachments, uint32_t index) {
     id attachment = attachments ? [(id)attachments objectAtIndexedSubscript:index] : nil;
     return rv_msg_u(attachment, @selector(pixelFormat), 0);
 }
-#endif
 /* a tile render pipeline (MTLTileRenderPipelineDescriptor). Its tile function is a kernel on
  * the render pass's tile memory, which V3D has no programmable form of: mfcs runs it as a compute
  * kernel with the tile memory in memory - render target n is the colour attachment's texture, bound
@@ -17836,30 +13938,12 @@ static id rv_new_tile_pipeline(PectinV3DDevice *dev, id desc, NSError **err) {
         else if (!(mp = mfcs_pipeline_create(bytes, len, name, NULL, emsg, sizeof(emsg))))
             snprintf(msg, sizeof(msg), "tile render pipeline %s: %s", name, emsg);
     }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    NSUInteger pf[8] = { 0 };
-    const uint32_t rts = mp ? mfcs_pipeline_tile_rt_mask(mp) : 0;
-    if (mp && mfcs_pipeline_imageblock_pixel_bytes(mp))
-        snprintf(msg, sizeof(msg), "tile render pipeline %s: an explicit imageblock (tile memory kept across the render "
-                 "pass) has no equivalent between V3D's tile passes", name);
-    else if (mp && (rts >> MFRP_MAX_RTS))
-        snprintf(msg, sizeof(msg), "tile render pipeline %s: tile memory render target above %u", name, MFRP_MAX_RTS - 1);
-    id cas = mp && !msg[0] ? rv_msg_o(desc, @selector(colorAttachments)) : nil;
-    for (unsigned i = 0; mp && !msg[0] && i < MFRP_MAX_RTS; ++i) {
-        id ca = cas ? [cas objectAtIndexedSubscript:i] : nil;
-        pf[i] = ca ? rv_msg_u(ca, @selector(pixelFormat), 0) : 0;
-        if ((rts >> i & 1u) && !pf[i])
-            snprintf(msg, sizeof(msg), "tile render pipeline %s: render target %u of its tile memory has no pixel format",
-                     name, i);
-    }
-#else
     const struct pectin_tile_descriptor descriptor = {desc, rv_tile_attachments, rv_tile_format};
     struct pectin_pipeline_layout layout = {0};
     struct pectin_tile_reason reason;
     if (mp && !mfcs_pipeline_layout(mp, &descriptor, &layout, &reason))
         snprintf(msg, sizeof(msg), "tile render pipeline %s: %s", name, reason.text);
     const uint32_t rts = layout.mask;
-#endif
     if (msg[0]) {
         if (mp) mfcs_pipeline_destroy(mp);
         if (gDev.isWindowServer) rv_ws_air_log("%s", msg);
@@ -17878,20 +13962,12 @@ static id rv_new_tile_pipeline(PectinV3DDevice *dev, id desc, NSError **err) {
     pso->_fragName = [nm retain];
     pso->_rvTileCs = cs;
     pso->_rvTileRts = rts;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    for (unsigned i = 0; i < 8; ++i) pso->_rvTilePf[i] = pf[i];
-#else
     _Static_assert(sizeof(pso->_rvTilePf) == sizeof(layout.formats), "tile pipeline pixel formats");
     memcpy(pso->_rvTilePf, layout.formats, sizeof(layout.formats));
-#endif
     pso->_rvTileTgMatch = rv_msg_u(desc, @selector(threadgroupSizeMatchesTileSize), 0) ? YES : NO;
     if (gDev.isWindowServer)
         rv_ws_air_log("tile pipeline %s from %s AIR (render targets 0x%x, max_t=%u)", name,
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-                      pectin_is_cls(fn, "PectinV3DFunction") ? "QuartzCore" : "its", rts, mfcs_pipeline_max_threads(mp));
-#else
                       pectin_is_cls(fn, "PectinV3DFunction") ? "QuartzCore" : "its", rts, layout.advertised);
-#endif
     return pso;
 }
 - (id)newRenderPipelineStateWithTileDescriptor:(id)desc error:(NSError **)err {
@@ -17930,22 +14006,14 @@ static id rv_new_tile_pipeline(PectinV3DDevice *dev, id desc, NSError **err) {
     return nil;
 }
 - (id)newRenderPipelineStateWithMeshDescriptor:(id)desc error:(NSError **)err {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (pectin_metal_render_route(gDev.isWindowServer, true, false, false) == PectinRenderRefuseMesh)
         return [self rvMeshRefusal:desc error:err];
-#else
-    if (!gDev.isWindowServer) return [self rvMeshRefusal:desc error:err];
-#endif
     return [self newRenderPipelineStateWithDescriptor:desc error:err];
 }
 - (id)newRenderPipelineStateWithMeshDescriptor:(id)desc options:(NSUInteger)opts reflection:(id *)refl error:(NSError **)err {
     (void)opts; if (refl) *refl = nil;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (pectin_metal_render_route(gDev.isWindowServer, true, false, false) == PectinRenderRefuseMesh)
         return [self rvMeshRefusal:desc error:err];
-#else
-    if (!gDev.isWindowServer) return [self rvMeshRefusal:desc error:err];
-#endif
     return [self newRenderPipelineStateWithDescriptor:desc error:err];
 }
 - (id)newRenderPipelineWithDescriptor:(id)desc vertexVariant:(void *)vv fragmentVariant:(void *)fv errorMessage:(id *)em {
@@ -17968,11 +14036,7 @@ static id pectin_cs_desc_fn(id desc) {
  * cannot be translated - refused with the reason. NULL: none. */
 static const char *rv_desc_dylibs(id desc, SEL which, const char *what, char *why, size_t whyLen) {
     NSArray *libs = [desc respondsToSelector:which] ? rv_msg_o(desc, which) : nil;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (![libs count] || pectin_metal_profile.dynamic_libraries) return NULL;
-#else
-    if (![libs count]) return NULL;
-#endif
     snprintf(why, whyLen, "%s: %lu dynamic librar%s (supportsDynamicLibraries is NO on V3D)", what,
              (unsigned long)[libs count], [libs count] == 1 ? "y" : "ies");
     return why;
@@ -17993,15 +14057,9 @@ static const char *rv_cs_desc_refusal(id desc) {
         return why;
     id sid = rv_msg_o(desc, @selector(stageInputDescriptor));
     id attrs = rv_msg_o(sid, @selector(attributes));
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     for (NSUInteger i = 0; attrs && i < MFCS_MAX_BUFFERS; ++i) {
         id a = [attrs objectAtIndexedSubscript:i];
         if (a && rv_msg_u(a, @selector(format), 0) && !pectin_metal_profile.compute_stage_input) {
-#else
-    for (NSUInteger i = 0; attrs && i < 31; ++i) {
-        id a = [attrs objectAtIndexedSubscript:i];
-        if (a && rv_msg_u(a, @selector(format), 0)) {
-#endif
             snprintf(why, sizeof(why), "compute pipeline: stageInputDescriptor attribute %lu ([[stage_in]] kernel input "
                      "fetched from buffers) is not supported", (unsigned long)i);
             return why;
@@ -18016,11 +14074,7 @@ static const char *rv_cs_desc_refusal(id desc) {
         return nil;
     }
     id fn = pectin_cs_desc_fn(desc);
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     if (rv_compute_route(fn) == PectinComputeAir) return rv_new_air_compute_pipeline(self, fn, desc, err);
-#else
-    if (fn && !pectin_is_cls(fn, "PectinV3DFunction")) return rv_new_air_compute_pipeline(self, fn, desc, err);
-#endif
     return [self newComputePipelineStateWithFunction:fn error:err];
 }
 - (id)newComputePipelineStateWithDescriptor:(id)desc error:(NSError **)err {

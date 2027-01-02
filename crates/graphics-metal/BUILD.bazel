@@ -2,16 +2,6 @@ load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    [
-        "native/encoder.h",
-        "native/pixels.h",
-        "native/sampler.h",
-        "native/transfer.h",
-    ],
-    visibility = ["//tests/graphics:__pkg__"],
-)
-
 config_setting(
     name = "metal",
     constraint_values = ["@platforms//os:macos"],
@@ -120,25 +110,19 @@ rust_static_library(
     edition = "2024",
     rustc_flags = DEVICE_FLAGS,
     deps = ["//crates/graphics-layout"],
-    visibility = ["//tests/graphics:__pkg__"],
 )
 
 # Comparison workloads inspect selected operations that have no native production caller.
 rust_static_library(
     name = "comparison",
     testonly = True,
-    srcs = DEVICE_SRCS + [
-        "src/draw_ffi/comparison.rs",
-        "src/transfer_ffi/comparison.rs",
-        "src/vertex_ffi/comparison.rs",
-    ],
+    srcs = DEVICE_SRCS + ["src/draw_ffi/comparison.rs"],
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_metal_comparison",
     crate_root = "src/device.rs",
     edition = "2024",
     rustc_flags = DEVICE_FLAGS,
     deps = ["//crates/graphics-layout"],
-    visibility = ["//tests/graphics:__pkg__"],
 )
 
 rust_static_library(
@@ -192,9 +176,12 @@ rust_test(
     size = "small",
     srcs = DEVICE_SRCS + [
         "src/bitmap_ffi/tests.rs",
+        "src/encoder_ffi/tests.rs",
         "src/integral/tests.rs",
         "src/pixels_ffi/tests.rs",
         "src/raster/tests.rs",
+        "src/transfer/tests.rs",
+        "src/vertex_ffi/tests.rs",
     ],
     crate_root = "src/device.rs",
     edition = "2024",
@@ -234,11 +221,5 @@ test_suite(
         ":device_unit",
         ":rustfmt",
         ":unit",
-        "//tests/graphics:arguments_c",
-        "//tests/graphics:arguments_rust",
-        "//tests/graphics:geometry_c",
-        "//tests/graphics:geometry_rust",
-        "//tests/graphics:transfer_c",
-        "//tests/graphics:transfer_rust",
     ],
 )

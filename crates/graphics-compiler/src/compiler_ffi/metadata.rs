@@ -65,15 +65,6 @@ unsafe extern "C" fn mfcs_pipeline_max_threads(p: Option<&Pipeline>) -> u32 {
 
 /// # Safety
 /// Supply a live immutable pipeline prefix or null.
-// SAFETY: Sole thread capacity query declared in mfcs.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfcs_pipeline_most_threads(p: Option<&Pipeline>) -> u32 {
-    properties(p, 0, 0, 0).capacity
-}
-
-/// # Safety
-/// Supply a live immutable pipeline prefix or null.
 // SAFETY: Sole threadgroup buffer mask query declared in mfcs.h.
 #[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
@@ -88,15 +79,6 @@ unsafe extern "C" fn mfcs_pipeline_tg_buffer_mask(p: Option<&Pipeline>) -> u32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfcs_pipeline_tg_buffer_size(p: Option<&Pipeline>, index: u32) -> u32 {
     p.map_or(0, |p| p.info.threadgroup_size(index))
-}
-
-/// # Safety
-/// Supply a live immutable pipeline prefix or null.
-// SAFETY: Sole imageblock pixel size query declared in mfcs.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfcs_pipeline_imageblock_pixel_bytes(p: Option<&Pipeline>) -> u32 {
-    p.map_or(0, |p| p.info.imageblock_pixel_bytes())
 }
 
 /// # Safety

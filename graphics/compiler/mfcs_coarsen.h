@@ -27,14 +27,6 @@ _Static_assert(sizeof(struct wg_site) == 16 && _Alignof(struct wg_site) == 8 &&
 _Static_assert(sizeof(struct wg_shape) == 8 && _Alignof(struct wg_shape) == 4 &&
                offsetof(struct wg_shape, components) == 0 && offsetof(struct wg_shape, bits) == 4, "wg_shape");
 
-#if 0 /* Original tags produced by wg_kind. */
-enum {
-   WG_OTHER, WG_IF, WG_LOOP, WG_JUMP, WG_PHI, WG_CONSTANT, WG_ALU, WG_BARRIER, WG_FLUSH,
-   WG_GROUP_ID, WG_GROUP_COUNT, WG_GROUP_SIZE, WG_UBO, WG_LOCAL_INDEX, WG_LOCAL_ID,
-   WG_GLOBAL_ID, WG_SUBGROUP_ID, WG_SUBGROUP_COUNT, WG_LOAD, WG_STORE, WG_UNEVEN_LOOP,
-};
-#endif
-
 /* nir_instr_remove_v unlinks the instruction without freeing it. The Mesa
  * exec_node_remove implementation clears both links. Check before touching
  * its block or sources, including in release builds without assertions. */
@@ -48,41 +40,6 @@ wg_attached(nir_instr *i)
 
 static nir_instr *wg_producer(nir_def *d) { return wg_attached(nir_def_instr(d)); }
 static nir_def *wg_def(nir_instr *i) { return nir_instr_def(wg_attached(i)); }
-
-#if 0 /* Rust classifies instructions and deferred flushes from one projection. */
-static uint8_t
-wg_kind(nir_instr *i)
-{
-   wg_attached(i);
-   switch (i->type) {
-   case nir_instr_type_jump: return WG_JUMP;
-   case nir_instr_type_phi: return WG_PHI;
-   case nir_instr_type_load_const:
-   case nir_instr_type_undef: return WG_CONSTANT;
-   case nir_instr_type_alu: return WG_ALU;
-   case nir_instr_type_intrinsic:
-      if (is_wg_barrier(i))
-         return WG_BARRIER;
-      if (is_parallel_ib_flush(i))
-         return WG_FLUSH;
-      switch (nir_instr_as_intrinsic(i)->intrinsic) {
-      case nir_intrinsic_load_workgroup_id: return WG_GROUP_ID;
-      case nir_intrinsic_load_num_workgroups: return WG_GROUP_COUNT;
-      case nir_intrinsic_load_workgroup_size: return WG_GROUP_SIZE;
-      case nir_intrinsic_load_ubo: return WG_UBO;
-      case nir_intrinsic_load_local_invocation_index: return WG_LOCAL_INDEX;
-      case nir_intrinsic_load_local_invocation_id: return WG_LOCAL_ID;
-      case nir_intrinsic_load_global_invocation_id: return WG_GLOBAL_ID;
-      case nir_intrinsic_load_subgroup_id: return WG_SUBGROUP_ID;
-      case nir_intrinsic_load_num_subgroups: return WG_SUBGROUP_COUNT;
-      case nir_intrinsic_load_deref: return WG_LOAD;
-      case nir_intrinsic_store_deref: return WG_STORE;
-      default: return WG_OTHER;
-      }
-   default: return WG_OTHER;
-   }
-}
-#endif
 
 /* The type belongs to the instruction or control node identified by wg_site.
  * Read only metadata present on that kind of instruction. Mesa's intrinsic
@@ -126,30 +83,6 @@ wg_instruction(nir_instr *i)
    return fields;
 }
 
-#if 0 /* Cleanup ordering now belongs to the Rust workgroup driver. */
-static bool
-wg_prepare(struct wg_context *ctx)
-{
-   NIR_PASS(_, ctx->shader, nir_lower_vars_to_ssa);
-   NIR_PASS(_, ctx->shader, nir_remove_dead_variables, nir_var_function_temp, NULL);
-   ctx->impl = nir_shader_get_entrypoint(ctx->shader);
-   return exec_list_is_empty(&ctx->impl->locals);
-}
-
-static void
-wg_finish(struct wg_context *ctx)
-{
-   if (ctx->pending)
-      abort();
-   nir_progress(true, ctx->impl, nir_metadata_none);
-   NIR_PASS(_, ctx->shader, nir_opt_dce);
-   NIR_PASS(_, ctx->shader, nir_remove_dead_variables, nir_var_function_temp, NULL);
-   NIR_PASS(_, ctx->shader, nir_lower_vars_to_ssa);
-   NIR_PASS(_, ctx->shader, nir_opt_dce);
-   NIR_PASS(_, ctx->shader, nir_remove_dead_variables, nir_var_function_temp, NULL);
-}
-#endif
-
 static bool
 wg_entrypoint(struct wg_context *ctx)
 {
@@ -167,76 +100,6 @@ wg_progress(struct wg_context *ctx)
 
 /* Borrow only instruction and control-flow identities. Mesa may split and
  * merge basic blocks during extraction, invalidating their identities. */
-#if 0 /* The original visitors pushed directly into Rust vectors. */
-typedef void (*wg_visit)(void *, struct wg_site, uint8_t);
-typedef void (*wg_edge)(void *, nir_src *, nir_def *, struct wg_site);
-
-static void
-wg_walk(struct wg_context *ctx, nir_cf_node *parent, bool alternate, void *data, wg_visit visit)
-{
-   struct exec_list *list = &ctx->impl->body;
-   if (parent && parent->type == nir_cf_node_loop) {
-      list = &nir_cf_node_as_loop(parent)->body;
-   } else if (parent) {
-      nir_if *branch = nir_cf_node_as_if(parent);
-      list = alternate ? &branch->else_list : &branch->then_list;
-   }
-   foreach_list_typed(nir_cf_node, node, node, list) {
-      if (node->type == nir_cf_node_block) {
-         if (ctx->scan == WG_DIVERGENCE)
-            continue;
-         nir_foreach_instr(i, nir_cf_node_as_block(node)) {
-            const uint8_t kind = wg_kind(i);
-            if (ctx->scan == WG_FULL || kind == WG_BARRIER || kind == WG_FLUSH || kind == WG_JUMP)
-               visit(data, (struct wg_site){.instr = i}, kind);
-         }
-      } else if (node->type == nir_cf_node_if || node->type == nir_cf_node_loop) {
-         uint8_t kind = node->type == nir_cf_node_if ? WG_IF : WG_LOOP;
-         if (ctx->scan == WG_DIVERGENCE && kind == WG_LOOP && nir_cf_node_as_loop(node)->divergent_break)
-            kind = WG_UNEVEN_LOOP;
-         visit(data, (struct wg_site){.node = node}, kind);
-      }
-   }
-}
-
-struct wg_inputs {
-   void *data;
-   wg_edge visit;
-};
-
-static bool
-wg_input(nir_src *src, void *data)
-{
-   struct wg_inputs *inputs = data;
-   inputs->visit(inputs->data, src, src->ssa, (struct wg_site){.instr = nir_def_instr(src->ssa)});
-   return true;
-}
-
-static void
-wg_operands(struct wg_site site, void *data, wg_edge visit)
-{
-   struct wg_inputs inputs = {data, visit};
-   if (site.instr)
-      nir_foreach_src(wg_attached(site.instr), wg_input, &inputs);
-   else if (site.node->type == nir_cf_node_if)
-      wg_input(&nir_cf_node_as_if(site.node)->condition, &inputs);
-}
-
-static void
-wg_uses(nir_def *def, void *data, wg_edge visit)
-{
-   wg_producer(def);
-   nir_foreach_use_including_if(src, def) {
-      struct wg_site owner = {0};
-      if (nir_src_is_if(src))
-         owner.node = &nir_src_use_if(src)->cf_node;
-      else
-         owner.instr = nir_src_use_instr(src);
-      visit(data, src, def, owner);
-   }
-}
-
-#endif
 
 struct wg_walk_cursor {
    nir_cf_node *node;

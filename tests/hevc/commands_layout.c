@@ -1,5 +1,5 @@
 // Match the compile-time assertions in crates/hevc-registers/src/abi.rs.
-#include "../../drivers/video/check.h"
+#include "../../drivers/video/hevcfe.h"
 
 _Static_assert(HFE_MAX_SLOTS == 32 && HFE_MAX_REFS == 16 && HFE_MAX_ACTIVE == 15, "references");
 _Static_assert(HFE_PHASE1_WRITES == 6 && HFE_PHASE2_WRITES == 80, "register lists");

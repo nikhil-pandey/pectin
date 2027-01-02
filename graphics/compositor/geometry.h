@@ -126,12 +126,4 @@ cover_locked(const struct mfws_draw *d, uint32_t ntri, bool opaque, int x0, int 
       mf_job_cover(&g_batch.job, touch, counts.touched, full, counts.full);
 }
 #endif
-#if 0 /* Rust now supplies the original vertex pointers to coverage. */
-static struct pectin_coverage_inputs
-coverage_inputs(const struct mfws_draw *d)
-{
-   static struct mf_rect touch[512], full[256]; /* under g_lock */
-   return (struct pectin_coverage_inputs){d->verts, d->vok, touch, full, d->strip};
-}
-#endif
 #endif

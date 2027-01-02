@@ -1,16 +1,13 @@
-//! Exports for native/transfer.h and native/blit.h. C retains all pixel memory.
+//! Exports for native/transfer.h and native/blit.h. Metal owns both mappings.
 #![allow(
     unsafe_code,
     reason = "native/transfer.h and native/blit.h declare the Metal plug-in symbols"
 )]
 
-#[cfg(feature = "comparison")]
-mod comparison;
-
 use crate::sampling::Storage;
 use crate::transfer::{
     Blit, BlitError, BlitMemory, BlitRows, BlockSize, BufferError, BufferPlan, BufferRegion,
-    ByteRange, CopyChunk, CopyRows, Fill, GpuMemory, HostTexture, HostTransfer, Level, Region, Run,
+    ByteRange, CopyChunk, CopyRows, Fill, GpuMemory, HostTexture, HostTransfer, Region, Run,
     RunError, Strides, Texture, TfuJob, Transfer,
 };
 use core::mem::{align_of, offset_of, size_of};
@@ -21,11 +18,6 @@ const _: () = {
     );
     assert!(size_of::<BlockSize>() == 2 && align_of::<BlockSize>() == 1);
     assert!(offset_of!(BlockSize, width) == 0 && offset_of!(BlockSize, height) == 1);
-    assert!(size_of::<Level>() == 56 && align_of::<Level>() == 8);
-    assert!(offset_of!(Level, capacity) == 0 && offset_of!(Level, offset) == 8);
-    assert!(offset_of!(Level, pitch) == 16 && offset_of!(Level, pixel_bytes) == 24);
-    assert!(offset_of!(Level, width) == 32 && offset_of!(Level, height) == 40);
-    assert!(offset_of!(Level, planes) == 48);
     assert!(size_of::<Region>() == 48 && align_of::<Region>() == 8);
     assert!(offset_of!(Region, x) == 0 && offset_of!(Region, y) == 8);
     assert!(offset_of!(Region, z) == 16 && offset_of!(Region, width) == 24);
@@ -108,6 +100,25 @@ extern "C" fn pectin_metal_host_transfer(
     texture
         .access(index, slice, region, host)
         .unwrap_or_default()
+}
+
+/// # Safety
+/// Lend the successful, unchanged host transfer plan and both live mappings.
+/// The texture pointer is the allocation base. Each copy requires readable
+/// source bytes and disjoint writable destination bytes, as for memcpy.
+// SAFETY: Unique native/transfer.h definition for transfer_texture in device.m.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_copy_rows(
+    plan: &Transfer,
+    destination: *mut u8,
+    source: *const u8,
+    upload: bool,
+) {
+    plan.copy_rows(upload, |dst, src, bytes| {
+        // SAFETY: Both offsets and the length fit the planned spans. Keep raw
+        // pointers because different rows may alias across the two mappings.
+        unsafe { core::ptr::copy_nonoverlapping(source.add(src), destination.add(dst), bytes) };
+    });
 }
 
 // SAFETY: Unique native/transfer.h symbol. A non-null buffer description is an

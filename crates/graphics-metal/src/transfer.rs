@@ -5,6 +5,9 @@
 use crate::sampling::Storage;
 use crate::texture::{MAX_LEVELS, level_images};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub(crate) struct BlockSize {
@@ -12,16 +15,16 @@ pub(crate) struct BlockSize {
     pub height: u8,
 }
 
-#[derive(Default)]
-#[repr(C)]
-pub(crate) struct Level {
-    pub capacity: usize,
-    pub offset: usize,
-    pub pitch: usize,
-    pub pixel_bytes: usize,
-    pub width: usize,
-    pub height: usize,
-    pub planes: usize,
+// The offset includes the view's selected mip and first slice. The logical
+// width excludes padding at the end of each row.
+struct Level {
+    capacity: usize,
+    offset: usize,
+    pitch: usize,
+    pixel_bytes: usize,
+    width: usize,
+    height: usize,
+    planes: usize,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -51,6 +54,29 @@ pub(crate) struct Transfer {
     pub bytes: usize,
     pub rows: usize,
     pub planes: usize,
+}
+
+impl Transfer {
+    // The planner checked both spans. Preserve memcpy order across rows and
+    // planes, combining rows only when both sides are tightly packed.
+    pub(crate) fn copy_rows(&self, upload: bool, mut copy: impl FnMut(usize, usize, usize)) {
+        let (bytes, rows) = if self.bytes == self.texture.row && self.bytes == self.host.row {
+            (self.bytes * self.rows, 1)
+        } else {
+            (self.bytes, self.rows)
+        };
+        for z in 0..self.planes {
+            for y in 0..rows {
+                let texture = self.offset + z * self.texture.plane + y * self.texture.row;
+                let host = z * self.host.plane + y * self.host.row;
+                if upload {
+                    copy(texture, host, bytes);
+                } else {
+                    copy(host, texture, bytes);
+                }
+            }
+        }
+    }
 }
 
 #[repr(C)]
@@ -110,7 +136,7 @@ impl HostTexture<'_> {
     }
 }
 
-pub(crate) fn block_range(origin: usize, extent: usize, limit: usize, side: usize) -> bool {
+fn block_range(origin: usize, extent: usize, limit: usize, side: usize) -> bool {
     side != 0
         && origin < limit
         && extent != 0
@@ -126,11 +152,7 @@ impl Region {
             && block_range(self.y, self.height, height, block.height.into())
     }
 
-    pub(crate) fn into_blocks(
-        mut self,
-        mut level: Level,
-        block: BlockSize,
-    ) -> Option<(Level, Self)> {
+    fn into_blocks(mut self, mut level: Level, block: BlockSize) -> Option<(Level, Self)> {
         if !self.covers_blocks(level.width, level.height, block) {
             return None;
         }
@@ -152,7 +174,7 @@ impl Region {
             && self.height <= height - self.y
     }
 
-    pub(crate) fn transfer(self, level: Level, mut host: Strides) -> Option<Transfer> {
+    fn transfer(self, level: Level, mut host: Strides) -> Option<Transfer> {
         if self.width == 0
             || self.height == 0
             || self.depth == 0

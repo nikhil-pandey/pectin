@@ -19,7 +19,7 @@ Drawing, blur transfers and submission read the current index again after any wa
 
 The [thread startup code](src/stream_ffi/startup.rs) calls libdispatch and pthreads directly. The once
 callback allocates the ring and semaphore and publishes the detached worker only after successful creation.
-If startup fails, later calls observe that result. An auxiliary Metal thread uses the same 8 MiB stack and
+If startup fails, later calls observe that result. The Metal tint thread uses the same 8 MiB stack and
 inherits the caller’s fixed priority. Rust [queries Mach](src/stream_ffi/startup/priority.rs) for the caller’s
 round-robin priority and adjusts each new thread after disabling timesharing. The [stream](src/stream_ffi.rs)
 keeps the wake semaphore for the life of the process. The [native adapter](native/stream_abi.c) initializes the
@@ -38,8 +38,8 @@ the recording thread before querying the swap. An unanswered query leaves the cu
 up to 4 ms unless another thread needs it. The [native pthread entry](../../graphics/metal/device.m) pulls
 one action at a time. Each Objective-C encoder or commit call runs after Rust returns, on the same thread
 under the stream lock. The next pull completes a held swap after the command buffer reference is released,
-then records slow calls, unlocks and advances the tail. The native render reference and stream fixture
-retain the generic callback and lookahead interface.
+then records slow calls, unlocks and advances the tail. The [stream fixture](../../tests/graphics/test_stream.c)
+retains the generic callback and lookahead interface.
 
 The [session](src/runtime_ffi.rs) checks GPU availability before reading client data. An expired pause needs
 a second clock check under the native mutex. Only the thread that clears the pause logs the recovery.
@@ -111,7 +111,7 @@ The [pipeline cache](src/pipeline.rs) assigns color program IDs before lookup. B
 the same locked cache, including cached compilation failures. The [Metal adapter](../../graphics/compositor/mfws_glue.inc)
 lends the six opcode bytes to [Rust](src/color.rs) for packing and validation. A wide opcode or an unsupported
 step returns `UINT32_MAX` so the adapter can still distinguish a valid empty program for logging.
-The native `PECTIN_METAL_RENDER_REFERENCE` device calls `mfws_cprog_ok` from the compiler comparison archive.
+The [color fixture](../../tests/graphics/test_color_nir.c) calls `mfws_cprog_ok` from the compositor comparison archive.
 The standalone C shader fixture gets that entry from the compositor comparison archive. Both use the same
 validator as the production packing operation.
 

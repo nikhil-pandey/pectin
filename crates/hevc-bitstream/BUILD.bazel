@@ -37,6 +37,17 @@ rust_library(
     ],
 )
 
+# Use the test harness's panic strategy in the direct VideoToolbox workload.
+rust_library(
+    name = "for_tests",
+    testonly = True,
+    srcs = BITSTREAM_SRCS,
+    compile_data = ["//media/hevc/lib:cabac.h"],
+    crate_name = "pectin_hevc_bitstream",
+    edition = "2024",
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+)
+
 # Standalone host tool. The decoder continues to compile the checked-in table.
 rust_binary(
     name = "generate-contexts",
@@ -48,16 +59,23 @@ rust_binary(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = BITSTREAM_SRCS + ["src/pace/tests.rs"],
+    srcs = BITSTREAM_SRCS + [
+        "src/commands.rs",
+        "src/pace/tests.rs",
+    ],
     compile_data = ["//media/hevc/lib:cabac.h"],
     crate_root = "src/lib.rs",
     edition = "2024",
     visibility = ["//crates/hevc-decoder:__pkg__"],
+    deps = [
+        "//crates/hevc-layout:for_tests",
+        "//crates/hevc-registers:for_tests",
+    ],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":generate-contexts", ":hevc-bitstream", ":unit"],
+    targets = [":for_tests", ":generate-contexts", ":hevc-bitstream", ":unit"],
 )
 
 rustfmt_test(
@@ -71,6 +89,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
+        "//crates/hevc-registers:tests",
     ],
     visibility = ["//crates/hevc-decoder:__pkg__"],
 )

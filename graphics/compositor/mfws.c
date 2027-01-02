@@ -112,15 +112,6 @@ _Static_assert(COMPACT_BYTES == 16384 && VB_SIZE == 524288 && PARAM_SIZE == 1515
                UPLOAD_SM_SIZE == 1048576 && UPLOAD_LG_SIZE == 10485760 && BIG_CACHE_MAX == 67108864 &&
                MAX_FOREIGN == 40, "draw ring capacities");
 
-#if 0 /* Retain the original encoding inputs with encode_batch below. */
-static struct pectin_usage
-ring_usage(void)
-{
-   const struct pectin_recording *r = &g_batch.record;
-   return (struct pectin_usage){r->progress.vb_used, r->progress.param_used, r->small, r->large};
-}
-#endif
-
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct pectin_stream_buffers
 stream_buffers(void)
@@ -211,46 +202,8 @@ static const struct pectin_session g_session = {
 int
 mfws_enabled(void)
 {
-#if 0 /* Retain the previous pause and recovery sequence for upstream changes. */
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   const uint32_t path = pectin_ws_probe(gpu_environment, mf_perf_now_ns);
-#else
-   const uint32_t path = pectin_ws_probe(gpu_environment);
-#endif
-   if (path != PECTIN_WS_CHECK_RESUME)
-      return path == PECTIN_WS_ON;
-   pthread_mutex_lock(&g_lock);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   if (pectin_ws_resume(&g_recovery, mf_perf_now_ns))
-#else
-   if (pectin_ws_resume(&g_recovery))
-#endif
-      logf_("mfws: GPU path on again");
-   pthread_mutex_unlock(&g_lock);
-   return !pectin_ws_dead();
-#else
    return pectin_ws_enabled(&g_session);
-#endif
 }
-
-#if 0 /* Retain the original allocation and cache setup for upstream changes. */
-static bool
-init_slot(int i)
-{
-   g_uploads.compact[i] = mf_bo_create(&g_dev, COMPACT_BYTES, "draw_streams");
-   g_slots[i].vb = mf_bo_create(&g_dev, VB_SIZE, "mfws_vb");
-   g_slots[i].params = mf_bo_create(&g_dev, PARAM_SIZE, "mfws_params");
-   return g_uploads.compact[i] && g_slots[i].vb && g_slots[i].params;
-}
-
-static bool
-user_cache(struct mf_device *dev, const char *directory)
-{
-   (void)directory;
-   logf_("mfws: disk cache %s", mf_device_use_user_cache(dev) ? "enabled" : "unavailable");
-   return true;
-}
-#endif
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 static struct pectin_setup_streams
@@ -292,27 +245,6 @@ log_setup(uint32_t status)
             g_kio.info.total_qpus, g_kio.has_v2 ? "v2-async" : "v1-sync");
 }
 
-#if 0 /* Rust initializes the device before the first clear or draw. */
-static bool
-init_locked(uint32_t conn)
-{
-   if (g_inited)
-      return !pectin_ws_dead();
-   g_inited = true;
-   g_log = fopen("/private/tmp/mfws.log", "a");
-   logf_("mfws: init (conn 0x%x)", conn);
-   const bool attached = mf_iokit_attach(&g_kio, conn, g_log);
-   const struct pectin_setup setup = {&g_dev, user_cache, init_slot, log_setup};
-   return pectin_ws_initialize(setup, &g_queue.slots, attached, &mf_iokit_ops, &g_kio, NULL);
-}
-
-static bool
-test_cache(struct mf_device *dev, const char *directory)
-{
-   return !directory || mf_device_set_shader_cache_dir(dev, directory);
-}
-#endif
-
 static const struct pectin_setup g_setup = {
    .device = &g_dev, .client = &g_kio, .initialized = &g_inited, .slots = &g_queue.slots,
    .open_log = open_log, .backend_log = backend_log, .cache = log_cache,
@@ -335,15 +267,7 @@ mfws_init_backend(const struct mf_backend_ops *ops, void *backend, const char *l
 {
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    pthread_mutex_lock(&g_lock);
-#if 0 /* Previous replacement-backend sequence. */
-   g_inited = true;
-   pectin_ws_force_backend();
-   g_log = log_path ? fopen(log_path, "w") : NULL;
-   const struct pectin_setup setup = {&g_dev, test_cache, init_slot, NULL};
-   const bool ok = pectin_ws_initialize(setup, &g_queue.slots, true, ops, backend, cache_dir);
-#else
    const bool ok = pectin_ws_install_backend(&g_setup, ops, backend, log_path, cache_dir);
-#endif
    pthread_mutex_unlock(&g_lock);
    return ok;
 #else
@@ -437,85 +361,11 @@ build_fs(uint64_t key)
 }
 #endif
 
-#if 0 /* Retained native emitter adapters. Rust builds both stages directly. */
-typedef void (*pectin_vertex_emitter)(struct pectin_color_builder);
-typedef void (*pectin_fragment_emitter)(struct pectin_color_builder, uint64_t key, const uint32_t programs[31]);
-static nir_shader *
-vertex_shader(pectin_vertex_emitter emit)
-{
-   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_VERTEX, mf_nir_options(&g_dev), "mfws_vs");
-   emit(color_builder(&b));
-   return b.shader;
-}
-
-static nir_shader *
-fragment_shader(uint64_t key, pectin_fragment_emitter emit)
-{
-   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, mf_nir_options(&g_dev), "mfws_fs");
-   emit(color_builder(&b), key, g_cprogs);
-   return b.shader;
-}
-#endif
-
 /* The locked cache owns the same slot in both arrays for the life of the device. */
 static struct pectin_pipeline_slot g_pipe_slots[PECTIN_PIPELINE_SLOTS];
 static struct mf_render_pipeline g_pipes[PECTIN_PIPELINE_SLOTS];
 _Static_assert(sizeof(struct mf_render_pipeline) == 256 && _Alignof(struct mf_render_pipeline) == 8,
                "native pipeline array stride");
-
-#if 0 /* Retain the previous compiler and cache calls for upstream changes. */
-static bool
-compile_pipe(uint32_t slot, uint64_t key, struct pectin_compile_plan plan)
-{
-   struct mf_render_pipeline *p = &g_pipes[slot];
-   const uint64_t t0 = now_us();
-   nir_shader *vs = build_vs();
-   nir_shader *fs = build_fs(key);
-   bool ok;
-   switch (plan.target) {
-   case PECTIN_PIPE_ONEPASS: {
-      /* RT1 as RGBA16F: write the same 16-bit floats as the copy job. The tile buffer makes them 8 bit. */
-      static const enum mf_format both[2] = { MF_FORMAT_RGBA16F, MF_FORMAT_RGBA16F };
-      ok = mf_pipeline_compile_targets(&g_dev, vs, fs, 3, plan.components, both, 2, 0, p, NULL);
-      break;
-   }
-   case PECTIN_PIPE_XR10_2P:
-      ok = mf_pipeline_compile_xr10_2p(&g_dev, vs, fs, 3, plan.components, p, NULL);
-      break;
-   case PECTIN_PIPE_XR10:
-      ok = mf_pipeline_compile_uint(&g_dev, vs, fs, 3, plan.components, p, NULL);
-      break;
-   case PECTIN_PIPE_COLOR:
-   case PECTIN_PIPE_BLEND:
-      ok = mf_pipeline_compile(&g_dev, vs, fs, 3, plan.components, false, plan.target == PECTIN_PIPE_BLEND, p, NULL);
-      break;
-   default:
-      abort();
-   }
-   logf_("mfws: pipeline 0x%010llx %s (%llu us, fs %u QPU instructions)", (unsigned long long)key,
-         ok ? "compiled" : "FAILED", (unsigned long long)(now_us() - t0), ok ? p->fs.qpu_count : 0);
-   return ok;
-}
-
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-static const struct mf_render_pipeline *
-get_pipe(uint64_t key)
-{
-   const uint32_t slot = pectin_cached_pipeline(g_pipe_slots, key, compile_pipe);
-   return slot < PECTIN_PIPELINE_SLOTS ? &g_pipes[slot] : NULL;
-}
-#else
-static const struct mf_render_pipeline *
-pipeline_at(uint32_t slot)
-{
-   return &g_pipes[slot];
-}
-
-static const struct pectin_pipelines g_pipelines = {
-   .programs = &g_cprogs, .slots = &g_pipe_slots, .compile = compile_pipe, .at = pipeline_at,
-};
-#endif
-#endif
 
 static void
 log_pipeline(uint64_t key, bool ok, uint64_t elapsed_us, uint32_t instructions)
@@ -705,19 +555,6 @@ hash_bytes(uint64_t h, const void *data, size_t n)
    return h ? h : 1;
 }
 
-#if 0 /* Retain the original picture comparison for upstream changes. */
-/* Whether the target already shows what the closing batch draws. Otherwise notes that it will. */
-static bool
-same_picture_locked(void)
-{
-   const struct mfws_surface *t = &g_batch.dst;
-   const bool same = pectin_remember_picture(&g_batch.record, g_drawn, g_batch.job.clear_color, hash_bytes);
-   if (mf_perf_tracing())
-      mf_perf_trace("%c%ux%u/h%u/d%u", same ? 'E' : 'e', t->width, t->height, t->handle, g_batch.record.progress.draws);
-   return same;
-}
-#endif
-
 static void
 trace_picture(bool same)
 {
@@ -725,52 +562,12 @@ trace_picture(bool same)
    mf_perf_trace("%c%ux%u/h%u/d%u", same ? 'E' : 'e', t->width, t->height, t->handle, g_batch.record.progress.draws);
 }
 
-#if 0 /* Retain the original stream accounting for upstream changes. */
-/* The command list borrows slot storage until the GPU finishes. The native
- * recording job can be destroyed immediately after the encoding attempt. */
-struct batch_dispatch {
-   struct mf_submit_cl sub;
-   uint64_t render_px;
-   int load;
-   bool used_big;
-};
-
-static bool
-encode_batch(void *context)
-{
-   struct batch_dispatch *job = context;
-   const struct mf_job *jb = &g_batch.job;
-   const uint64_t target_px = (uint64_t)jb->width * jb->height;
-   const uint64_t render_px = mf_job_render_px(jb);
-   const int job_load = (int)jb->load;
-   mf_perf_record_job(target_px, render_px, job_load);
-   const int i = g_queue.slots.current;
-   mf_bo_wrote(g_uploads.compact[i], pectin_compact_used(ring_usage()));
-   mf_bo_wrote(g_slots[i].vb, g_batch.record.progress.vb_used);
-   mf_bo_wrote(g_slots[i].params, g_batch.record.progress.param_used);
-   mf_bo_wrote(g_uploads.small[i], g_batch.record.small);
-   mf_bo_wrote(g_uploads.large.slots[i], g_batch.record.large);
-   job->render_px = render_px;
-   job->load = job_load;
-   return mf_job_end(&g_batch.job, &job->sub);
-}
-#endif
-
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 static void
 destroy_recording(void *context)
 {
    (void)context;
    mf_job_destroy(&g_batch.job);
-}
-
-#endif
-
-#if 0 /* Kept for upstream changes. Rust now submits the recording directly. */
-static bool
-submit_commands(const struct mf_submit_cl *commands)
-{
-   return g_dev.ops->submit_cl(g_dev.backend, commands);
 }
 
 #endif
@@ -850,14 +647,6 @@ static bool
 submit_batch_locked(enum pectin_send mode)
 {
    return pectin_order_submit(&g_order, mode);
-}
-#endif
-
-#if 0 /* Rust performs the drain under the timed flush lock. */
-static bool
-flush_locked(void)
-{
-   return submit_batch_locked(PECTIN_DRAIN);
 }
 #endif
 
@@ -1016,14 +805,6 @@ copy_upload(const void *draw, uint32_t slot, int fmt, struct pectin_binding bind
                              g_dev.ops == &mf_iokit_ops ? g_dev.backend : NULL);
 }
 #else
-#if 0 /* Retained with the earlier upload projections. */
-static struct pectin_upload_data
-upload_fields(const void *draw, uint32_t slot, int fmt)
-{
-   const struct mfws_draw *d = draw;
-   return upload_data(&d->tex[slot], fmt);
-}
-#endif
 
 static void
 log_upload(uint32_t bytes, const char *label, bool cached)
@@ -1135,41 +916,6 @@ emit_draw(void *context, const struct pectin_raster *bl, const struct pectin_bou
                    bound->pitch, bound->alpha_offset, bound->alpha_pitch);
    }
    return count;
-}
-#endif
-
-#if 0 /* Retain the previous blur transfer for upstream comparison. */
-enum { PECTIN_BLUR_DONE, PECTIN_BLUR_ALLOC_FAILED, PECTIN_BLUR_COPY_FAILED };
-static uint32_t
-blur_capacity(void)
-{
-   const struct mf_bo *bo = g_slots[g_queue.slots.current].blur_uif;
-   return bo ? bo->size : 0;
-}
-
-static uint32_t
-copy_blur(void *context, const struct pectin_bound *bound, struct blur_region crop, struct pectin_blur_copy copy,
-          struct mf_surface **result)
-{
-   struct draw_frame *frame = context;
-   struct mf_bo **bo = &g_slots[g_queue.slots.current].blur_uif;
-   if (copy.allocate) {
-      if (*bo)
-         mf_bo_destroy(&g_dev, *bo);
-      *bo = mf_bo_create_ex(&g_dev, crop.size, "mfws_blur", false);
-      if (!*bo)
-         return PECTIN_BLUR_ALLOC_FAILED;
-      (*bo)->no_sync = true;
-   }
-   struct mf_surface raster;
-   struct mf_submit_tfu tfu;
-   mf_surface_init_raster(&raster, bound->buffers[0], copy.offset, crop.w, crop.h, bound->pitch[0], MF_FORMAT_RGBA16F);
-   mf_surface_init_uif(&frame->uif, *bo, 0, crop.w, crop.h, MF_FORMAT_RGBA16F);
-   if (!mf_tfu_raster_to_uif(&g_dev, &raster, &frame->uif, &tfu) || !g_dev.ops->submit_tfu(g_dev.backend, &tfu))
-      return PECTIN_BLUR_COPY_FAILED;
-   pectin_blur_crop(frame->params, crop.x, crop.y, crop.w, crop.h);
-   *result = &frame->uif;
-   return PECTIN_BLUR_DONE;
 }
 #endif
 
@@ -1303,15 +1049,7 @@ static const struct pectin_draw_ops g_draw = {
 int
 mfws_draw(uint32_t conn, const struct mfws_draw *d)
 {
-#if 0 /* Retain the previous draw sequence for upstream comparison. */
-   if (!mfws_enabled())
-      return 0;
-   pthread_mutex_lock(&g_lock);
-   struct draw_frame frame = {.draw = d};
-   const struct pectin_draw_result result = pectin_submit_draw(&g_draw, conn, d, &frame, false);
-   pthread_mutex_unlock(&g_lock);
-   return result.status;
-#elif defined(PECTIN_COMPOSITOR_COMPARISON)
+#if defined(PECTIN_COMPOSITOR_COMPARISON)
    struct draw_frame frame = {.draw = d};
    return pectin_submit_draw(&g_draw, conn, d, &frame, NULL);
 #else
@@ -1322,17 +1060,7 @@ mfws_draw(uint32_t conn, const struct mfws_draw *d)
 int
 mfws_draw_alone(uint32_t conn, const struct mfws_draw *d, uint64_t *seq)
 {
-#if 0 /* Retain the previous standalone draw sequence for upstream comparison. */
-   *seq = 0;
-   if (!mfws_enabled())
-      return 0;
-   pthread_mutex_lock(&g_lock);
-   struct draw_frame frame = {.draw = d};
-   const struct pectin_draw_result result = pectin_submit_draw(&g_draw, conn, d, &frame, true);
-   *seq = result.sequence;
-   pthread_mutex_unlock(&g_lock);
-   return result.status;
-#elif defined(PECTIN_COMPOSITOR_COMPARISON)
+#if defined(PECTIN_COMPOSITOR_COMPARISON)
    struct draw_frame frame = {.draw = d};
    return pectin_submit_draw(&g_draw, conn, d, &frame, seq);
 #else
@@ -1357,12 +1085,7 @@ mfws_onepass_pair(const struct mfws_surface *src, const struct mfws_surface *bgr
 {
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    pthread_mutex_lock(&g_lock);
-#if 0 /* Retain the previous pairing sequence for upstream comparison. */
-   if (pectin_display_pair(display_fields(src), display_storage(bgra)))
-      pectin_pair_scanout(&g_twins, target_key(src), scanout_storage(bgra));
-#else
    pectin_attach_scanout(&g_twins, display_fields(src), display_storage(bgra), src, bgra, pair_layout);
-#endif
    pthread_mutex_unlock(&g_lock);
 #else
    pectin_attach_scanout(&g_context, src, bgra);
@@ -1613,16 +1336,7 @@ mfws_flush(void)
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    if (!g_inited)
       return;
-#if 0 /* Retain the previous timed drain for upstream comparison. */
-   const uint64_t t0 = mf_perf_now_ns();
-   pthread_mutex_lock(&g_lock);
-   const bool had_work = flush_locked();
-   pthread_mutex_unlock(&g_lock);
-   mf_perf_record_flush((uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)),
-                        mf_perf_now_ns() - t0, had_work);
-#else
    pectin_flush(&g_session, &g_order, (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)));
-#endif
 #else
    pectin_flush(&g_context, (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)));
 #endif
@@ -1690,29 +1404,9 @@ mfws_flush_for(const uint32_t *handles, unsigned n)
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    if (!g_inited)
       return;
-#if 0 /* Retain the previous selective flush for upstream comparison. */
-   if (PECTIN_GRAPHICS_DIAGNOSTICS) {
-      /* All switch reads share the same cache under g_lock. Release it
-       * before calling mfws_flush, which acquires the lock itself. */
-      pthread_mutex_lock(&g_lock);
-      const bool selective = pectin_order_selective_flush(&g_order);
-      pthread_mutex_unlock(&g_lock);
-      if (!selective) {
-         mfws_flush();
-         return;
-      }
-   }
-   const uint64_t t0 = mf_perf_now_ns();
-   pthread_mutex_lock(&g_lock);
-   const bool had_work = pectin_order_flush_for(&g_order, handles, n);
-   pthread_mutex_unlock(&g_lock);
-   mf_perf_record_flush((uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0)),
-                        mf_perf_now_ns() - t0, had_work);
-#else
    const uintptr_t caller = (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0));
    if (!pectin_try_flush_for(&g_session, &g_order, caller, handles, n, PECTIN_GRAPHICS_DIAGNOSTICS))
       mfws_flush();
-#endif
 #else
    const uintptr_t caller = (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0));
    if (!pectin_try_flush_for(&g_context, caller, handles, n, PECTIN_GRAPHICS_DIAGNOSTICS))

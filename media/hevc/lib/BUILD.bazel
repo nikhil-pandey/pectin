@@ -24,26 +24,6 @@ cc_library(
 )
 
 cc_library(
-    name = "commands_reference",
-    testonly = True,
-    srcs = [
-        "check.c",
-        "emit.c",
-    ],
-    hdrs = [
-        "cabac.h",
-        "check.h",
-        "internal.h",
-    ],
-    local_defines = [
-        "hfe_check_fifo=media_check_fifo",
-        "hfe_registers=media_registers",
-    ],
-    visibility = ["//tests/hevc:__pkg__"],
-    deps = [":frontend_header"],
-)
-
-cc_library(
     name = "decoder_reference",
     testonly = True,
     srcs = [
@@ -63,7 +43,6 @@ cc_library(
         "hfe_init=reference_init",
         "hfe_nal=reference_nal",
         "hfe_next_output=reference_next_output",
-        "hfe_registers=reference_registers",
         "hfe_release=reference_release",
         "hfe_resync=reference_resync",
         "hfe_starts_picture=reference_starts_picture",

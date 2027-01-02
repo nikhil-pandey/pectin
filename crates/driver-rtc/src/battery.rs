@@ -16,11 +16,11 @@ pub struct BatteryTelemetry {
     pub chg_max_uv: u32,
 }
 
-pub fn uv_to_mv(uv: u32) -> u32 {
+fn uv_to_mv(uv: u32) -> u32 {
     (uv / 1_000).saturating_add(u32::from(uv % 1_000 >= 500))
 }
 
-pub fn is_battery_present(telemetry: &BatteryTelemetry) -> bool {
+fn is_battery_present(telemetry: &BatteryTelemetry) -> bool {
     telemetry.bbat_ok && uv_to_mv(telemetry.bbat_uv) >= BATTERY_PRESENT_MIN_MV
 }
 
@@ -38,6 +38,9 @@ impl<'a> LogBuffer<'a> {
         }
     }
 
+    // Inlining the fixed prefix can emit a call to the target's memcpy,
+    // which clobbers XNU's reserved x18. Keep one bounded byte loop.
+    #[inline(never)]
     fn append(&mut self, text: &[u8]) {
         let available = self.remaining.len().saturating_sub(1);
         for (&byte, slot) in text.iter().take(available).zip(&mut self.remaining) {
@@ -84,10 +87,27 @@ pub fn format_voltage(readable: bool, uv: u32, output: &mut [MaybeUninit<u8>]) -
     buffer.finish()
 }
 
-pub fn format_battery_summary(
+#[repr(C)]
+pub(crate) struct BatteryReport {
+    pub length: usize,
+    pub battery_mv: u32,
+    pub charge_mv: u32,
+    pub present: bool,
+}
+
+pub(crate) fn report(
     telemetry: &BatteryTelemetry,
     output: &mut [MaybeUninit<u8>],
-) -> usize {
+) -> BatteryReport {
+    BatteryReport {
+        length: format_battery_summary(telemetry, output),
+        battery_mv: uv_to_mv(telemetry.bbat_uv),
+        charge_mv: uv_to_mv(telemetry.chg_uv),
+        present: is_battery_present(telemetry),
+    }
+}
+
+fn format_battery_summary(telemetry: &BatteryTelemetry, output: &mut [MaybeUninit<u8>]) -> usize {
     let mut buffer = LogBuffer::new(output);
     buffer.append(b"bbat=");
     buffer.voltage(telemetry.bbat_ok, telemetry.bbat_uv);

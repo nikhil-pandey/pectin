@@ -16,31 +16,31 @@ typedef struct {
     size_t *capacity;
 } PectinMetalStorage;
 
-// Defined and checked beside the encoder's geometry helpers.
-struct PectinGeometry;
+// The generic QuartzCore vertex function pulls records from slot 1.
+// Configuration byte 2 selects the layout. Vertex constant fc_base_color
+// (index 1) selects normalized bytes instead of half precision.
+typedef enum { PECTIN_SURFACE_VERTEX, PECTIN_LINE_VERTEX, PECTIN_POINT_VERTEX } PectinVertexKind;
+typedef struct PectinGeometry {
+    PectinVertexKind kind;
+    unsigned stride, colorOffset;
+    bool packed;
+} PectinGeometry;
+
+_Static_assert(sizeof(PectinGeometry) == 16 && _Alignof(PectinGeometry) == 4 &&
+               offsetof(PectinGeometry, kind) == 0 && offsetof(PectinGeometry, stride) == 4 &&
+               offsetof(PectinGeometry, colorOffset) == 8 && offsetof(PectinGeometry, packed) == 12 &&
+               PECTIN_SURFACE_VERTEX == 0 && PECTIN_LINE_VERTEX == 1 && PECTIN_POINT_VERTEX == 2,
+               "Metal vertex layout");
 
 typedef struct {
     int8_t position, texture0, texture1, color;
     uint8_t transform;
 } PectinMetalSources;
 
-#ifdef PECTIN_METAL_VERTEX_COMPARISON
-typedef struct {
-    float position[4], texture0[2], texture1[2], color[4];
-    bool valid;
-} PectinMetalVertex;
-#endif
-
 _Static_assert(sizeof(PectinMetalSources) == 5 && _Alignof(PectinMetalSources) == 1 &&
                offsetof(PectinMetalSources, position) == 0 && offsetof(PectinMetalSources, texture0) == 1 &&
                offsetof(PectinMetalSources, texture1) == 2 && offsetof(PectinMetalSources, color) == 3 &&
                offsetof(PectinMetalSources, transform) == 4, "Metal vertex sources");
-#ifdef PECTIN_METAL_VERTEX_COMPARISON
-_Static_assert(sizeof(PectinMetalVertex) == 52 && _Alignof(PectinMetalVertex) == 4 &&
-               offsetof(PectinMetalVertex, position) == 0 && offsetof(PectinMetalVertex, texture0) == 16 &&
-               offsetof(PectinMetalVertex, texture1) == 24 && offsetof(PectinMetalVertex, color) == 32 &&
-               offsetof(PectinMetalVertex, valid) == 48, "Metal vertex fields");
-#endif
 _Static_assert(sizeof(PectinMetalRecord) == 16 && _Alignof(PectinMetalRecord) == 8 &&
                offsetof(PectinMetalRecord, offset) == 0 && offsetof(PectinMetalRecord, valid) == 8, "Metal encoder record");
 _Static_assert(sizeof(PectinMetalStorage) == 16 && _Alignof(PectinMetalStorage) == 8 &&
@@ -48,17 +48,40 @@ _Static_assert(sizeof(PectinMetalStorage) == 16 && _Alignof(PectinMetalStorage) 
                "Metal inline allocation");
 
 size_t pectin_metal_argument_offset(size_t base, size_t element, size_t stride, bool reflected);
-#if defined(PECTIN_METAL_ARGUMENT_COMPARISON) || defined(PECTIN_METAL_VERTEX_COMPARISON)
-PectinMetalRecord pectin_metal_record(size_t length, size_t base, size_t index, size_t stride, size_t bytes);
-#endif
-uint64_t pectin_metal_texture_id(uint32_t issued);
+// Client offsets can be unaligned. Lend a writable eight-byte field for this call.
+enum { PECTIN_ARGUMENT_BYTES = 512, PECTIN_ARGUMENT_ALIGN = 8 };
+void pectin_encode(uint8_t *field, uint64_t value);
+
+// IDs cross the boundary between the argument encoder and compositor.
+// The low word contains 20 generation bits and 12 slot bits. The tag and
+// the treatment of zero in either field are part of the existing ABI.
+enum { PECTIN_TEXTURE_SLOTS = 4096 };
+static const uint64_t pectin_texture_tag = 0x5241565900000000ULL;
+
+typedef struct {
+    uint64_t id;
+    void *object;
+} PectinTextureEntry;
+
+typedef struct {
+    uint32_t issued;
+    PectinTextureEntry slots[PECTIN_TEXTURE_SLOTS];
+} PectinTextureTable;
+
+static inline unsigned pectin_texture_slot(uint64_t id) {
+    return id & (PECTIN_TEXTURE_SLOTS - 1);
+}
+
+_Static_assert(sizeof(PectinTextureEntry) == 16 && _Alignof(PectinTextureEntry) == 8 &&
+               offsetof(PectinTextureEntry, id) == 0 && offsetof(PectinTextureEntry, object) == 8, "Texture entry");
+_Static_assert(sizeof(PectinTextureTable) == 65544 && _Alignof(PectinTextureTable) == 8 &&
+               offsetof(PectinTextureTable, issued) == 0 && offsetof(PectinTextureTable, slots) == 8, "Texture table");
+
+// Hold the texture lock through each call and until any returned object has been retained.
+uint64_t pectin_publish_texture(PectinTextureTable *table, void *object);
+void *pectin_find_texture(const PectinTextureTable *table, uint64_t id);
+void pectin_retire_texture(PectinTextureTable *table, uint64_t id, const void *object);
 size_t pectin_metal_texture_count(size_t first, size_t count, size_t limit);
-#ifdef PECTIN_METAL_VERTEX_COMPARISON
-struct PectinGeometry pectin_metal_geometry(uint8_t kind, bool packed);
-// Borrow the initialized fields of a complete vertex only for this read.
-PectinMetalVertex pectin_metal_vertex(struct PectinGeometry layout, const uint8_t *base, size_t bytes, size_t index);
-float pectin_metal_point_size(struct PectinGeometry layout, const uint8_t *base, size_t bytes, size_t index);
-#endif
 // The source must be disjoint from the encoder's private slots. The
 // optional compute slot and length are supplied together for slots 0..11.
 void pectin_metal_inline_copy(PectinMetalStorage, size_t *active, uint8_t local[512], const void *bytes, size_t length);

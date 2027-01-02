@@ -71,10 +71,6 @@ struct Operations {
     void (*publish)(uint32_t seconds) noexcept;
 };
 
-namespace offset {
-inline constexpr uint64_t kUsecPerSec = 1'000'000;
-}
-
 extern "C" {
 Sample pectin_rtc_sample(Mailbox) noexcept;
 void pectin_rtc_inspect(Mailbox, Snapshot *) noexcept;
@@ -86,27 +82,6 @@ Origin pectin_rtc_begin(Mailbox, Calendar *, Sample, uint64_t current) noexcept;
 StoreResult pectin_rtc_store(Mailbox, Calendar *, uint64_t seconds, uint32_t ns, const int64_t *offset,
                              Operations) noexcept;
 }
-
-template<const Mailbox &mailbox>
-class MailboxClock {
-    Calendar calendar{};
-
-public:
-    static Sample sample() noexcept { return pectin_rtc_sample(mailbox); }
-    static Snapshot inspect() noexcept {
-        Snapshot state{};
-        pectin_rtc_inspect(mailbox, &state);
-        return state;
-    }
-    static bool charge(uint32_t uv) noexcept { return pectin_rtc_charge(mailbox, uv); }
-    int64_t offset() const noexcept { return calendar.offset; }
-    Origin begin(Sample time, uint64_t current) noexcept {
-        return pectin_rtc_begin(mailbox, &calendar, time, current);
-    }
-    StoreResult store(uint64_t seconds, uint32_t ns, const int64_t *offset, Operations ops) noexcept {
-        return pectin_rtc_store(mailbox, &calendar, seconds, ns, offset, ops);
-    }
-};
 
 static_assert(sizeof(Calendar) == 32 && alignof(Calendar) == 8);
 static_assert(offsetof(Calendar, history) == 0 && offsetof(Calendar, offset) == 16);

@@ -1,7 +1,20 @@
 #pragma once
 
-// Included by graphics/metal/transfer.h after its value types. Block dimensions
-// come from pixels.h. All texture and buffer memory stays in Objective-C.
+#include "pixels.h"
+
+typedef struct {
+    size_t x, y, z, width, height, depth;
+} PectinBox;
+
+typedef struct {
+    size_t row, plane;
+} PectinStrides;
+
+typedef struct {
+    PectinStrides texture, host;
+    size_t offset, bytes, rows, planes;
+} PectinTransfer;
+
 typedef struct {
     size_t width, height, images, levels;
     bool volume;
@@ -37,24 +50,15 @@ typedef struct {
 typedef struct {
     size_t width, height, images, first_image, columns, rows, row_bytes;
     PectinBlitError error;
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
     bool base_image, tfu;
     PectinMetalBufferPlan buffer;
-#endif
 } PectinMetalBlit;
 
-#ifndef PECTIN_METAL_TEXTURE_REFERENCE
 _Static_assert(sizeof(PectinBlitError) == 4 && sizeof(PectinRunError) == 4 && sizeof(PectinBufferError) == 4,
                "Metal blit errors");
 _Static_assert(sizeof(PectinBlock) == 2 && _Alignof(PectinBlock) == 1 &&
                offsetof(PectinBlock, width) == 0 && offsetof(PectinBlock, height) == 1,
                "Metal BlockSize layout");
-_Static_assert(sizeof(PectinLevel) == 56 && _Alignof(PectinLevel) == 8 &&
-               offsetof(PectinLevel, capacity) == 0 && offsetof(PectinLevel, offset) == 8 &&
-               offsetof(PectinLevel, pitch) == 16 && offsetof(PectinLevel, pixelBytes) == 24 &&
-               offsetof(PectinLevel, width) == 32 && offsetof(PectinLevel, height) == 40 &&
-               offsetof(PectinLevel, planes) == 48,
-               "Metal Level layout");
 _Static_assert(sizeof(PectinBox) == 48 && _Alignof(PectinBox) == 8 &&
                offsetof(PectinBox, x) == 0 && offsetof(PectinBox, y) == 8 &&
                offsetof(PectinBox, z) == 16 && offsetof(PectinBox, width) == 24 &&
@@ -100,37 +104,7 @@ PectinMetalRun pectin_metal_matching_levels(PectinMetalTexture source, PectinMet
 PectinRunError pectin_metal_check_run(PectinMetalRun run, PectinMetalTexture source, PectinMetalTexture destination,
                                       size_t source_slice, size_t destination_slice);
 
-#ifdef PECTIN_METAL_TRANSFER_COMPARISON
-typedef struct {
-    PectinLevel level;
-    PectinBox box;
-} PectinMetalBlocks;
-
-_Static_assert(sizeof(PectinMetalBlocks) == 104 && _Alignof(PectinMetalBlocks) == 8 &&
-               offsetof(PectinMetalBlocks, level) == 0 && offsetof(PectinMetalBlocks, box) == 56,
-               "Metal Blocks layout");
-
-PectinMetalBlocks pectin_metal_blocks(PectinLevel level, PectinBox box, PectinBlock block);
-PectinTransfer pectin_metal_transfer(PectinLevel level, PectinBox box, PectinStrides host);
-bool pectin_metal_block_range(size_t origin, size_t extent, size_t limit, size_t side);
-
-static inline int pectin_block_range(size_t origin, size_t extent, size_t limit, size_t side) {
-    return pectin_metal_block_range(origin, extent, limit, side);
-}
-
-static inline int pectin_block_region(PectinLevel *level, PectinBox *box, PectinBlock block) {
-    PectinMetalBlocks result = pectin_metal_blocks(*level, *box, block);
-    if (!result.box.width) return 0;
-    *level = result.level;
-    *box = result.box;
-    return 1;
-}
-
-static inline int pectin_transfer_plan(PectinLevel level, PectinBox box, PectinStrides host, PectinTransfer *out) {
-    PectinTransfer plan = pectin_metal_transfer(level, box, host);
-    if (!plan.bytes) return 0;
-    *out = plan;
-    return 1;
-}
-#endif
-#endif
+// Use an unchanged successful host plan. The texture starts at the root
+// allocation base. Keep both mappings live, readable at the source and
+// writable at the destination, with disjoint ranges for each memcpy.
+void pectin_metal_copy_rows(const PectinTransfer *plan, void *destination, const void *source, bool upload);

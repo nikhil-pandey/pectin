@@ -2,19 +2,6 @@
 #ifndef PECTIN_MFCS_TMU_H
 #define PECTIN_MFCS_TMU_H
 
-#if 0 /* Original normalized tags for texture_op below. */
-enum {
-   OP_OTHER, OP_TEX, OP_TXL, OP_FILTERED, OP_FETCH, OP_FETCH_MS, OP_GATHER, OP_SIZE, OP_LEVELS, OP_LOD,
-};
-enum { RESULT_OTHER, RESULT_FLOAT, RESULT_INTEGER };
-
-struct pectin_texture_op {
-   uint32_t texture, sampler;
-   uint8_t op, dimension, result;
-   bool array, shadow, offset, minimum;
-};
-#endif
-
 struct pectin_texture_op {
    uint32_t texture, sampler, result;
    struct pectin_sample_info sample;
@@ -90,53 +77,6 @@ texture_shape(nir_def *value)
    return (struct pectin_texture_shape){ value->num_components, value->bit_size };
 }
 
-#if 0 /* Rust decodes the same raw instruction fields for scans and lowering. */
-static struct pectin_texture_op
-texture_op(const nir_tex_instr *t)
-{
-   uint8_t op;
-   switch (t->op) {
-   case nir_texop_tex: op = OP_TEX; break;
-   case nir_texop_txl: op = OP_TXL; break;
-   case nir_texop_txb:
-   case nir_texop_txd: op = OP_FILTERED; break;
-   case nir_texop_txf: op = OP_FETCH; break;
-   case nir_texop_txf_ms: op = OP_FETCH_MS; break;
-   case nir_texop_tg4: op = OP_GATHER; break;
-   case nir_texop_txs: op = OP_SIZE; break;
-   case nir_texop_query_levels: op = OP_LEVELS; break;
-   case nir_texop_lod: op = OP_LOD; break;
-   default: op = OP_OTHER; break;
-   }
-   return (struct pectin_texture_op) {
-      .texture = t->texture_index, .sampler = t->sampler_index,
-      .op = op, .dimension = sample_dimension(t->sampler_dim),
-      .result = t->dest_type == nir_type_float32 ? RESULT_FLOAT :
-                t->dest_type == nir_type_int32 || t->dest_type == nir_type_uint32 ? RESULT_INTEGER : RESULT_OTHER,
-      .array = t->is_array, .shadow = t->is_shadow,
-      .offset = nir_tex_instr_src_index(t, nir_tex_src_offset) >= 0,
-      .minimum = nir_tex_instr_src_index(t, nir_tex_src_min_lod) >= 0,
-   };
-}
-
-/* Rust pulls individual projections from each read-only scan. */
-typedef void (*pectin_texture_visit)(void *, struct pectin_texture_op);
-typedef void (*pectin_texture_walk)(nir_shader *, void *, pectin_texture_visit);
-static void
-walk_textures(nir_shader *s, void *state, pectin_texture_visit visit)
-{
-   nir_foreach_function_impl(impl, s) {
-      nir_foreach_block(block, impl) {
-         nir_foreach_instr(instr, block) {
-            if (instr->type == nir_instr_type_tex)
-               visit(state, texture_op(nir_instr_as_tex(instr)));
-         }
-      }
-   }
-}
-
-#endif
-
 static struct pectin_texture_op
 texture_fields(const nir_tex_instr *t)
 {
@@ -164,76 +104,6 @@ next_texture(struct shader_scan *scan, struct pectin_texture_op *out)
    } while (scan_next_function(scan));
    return false;
 }
-
-#if 0 /* Rust assigns units, tracks fetches and owns the rewrite order. */
-/* Keep Mesa source rewrites in order. Adding an LOD can relocate all sources
- * and the size query must see the combined unit and final sampler dimension. */
-static void
-apply_tmu(struct pectin_sample_builder builder, struct lower_ctx *lc, nir_tex_instr *t,
-          struct sampler_key key, struct pectin_texture_plan plan)
-{
-   nir_builder *b = builder.alu.nir;
-   const unsigned slot = t->texture_index;
-   if (plan.unit == *lc->nunits) {
-      lc->units[plan.unit] = (struct rp_unit){ slot, plan.sampler };
-      (*lc->nunits)++;
-   }
-   if (lc->fetches)
-      record_fetch(lc->fetches, slot, fetches_base_level(t));
-   if (plan.wide)
-      *lc->tex32 |= 1u << plan.unit;
-   if (plan.rect) {
-      const int ci = nir_tex_instr_src_index(t, nir_tex_src_coord);
-      nir_def *coord = t->src[ci].src.ssa;
-      if (coord->num_components > 2) {
-         nir_def *xy = nir_trim_vector(b, coord, 2);
-         if (!xy)
-            abort();
-         nir_src_rewrite(&t->src[ci].src, xy);
-      }
-      t->sampler_dim = GLSL_SAMPLER_DIM_RECT;
-      t->coord_components = 2;
-   }
-   if (plan.zero_lod) {
-      nir_def *zero = nir_imm_float(b, 0.0f);
-      if (!zero)
-         abort();
-      nir_tex_instr_add_src(t, nir_tex_src_lod, zero);
-      t->op = nir_texop_txl;
-   }
-   t->texture_index = t->sampler_index = plan.unit;
-   if (t->op == nir_texop_txf)
-      t->backend_flags = plan.unit;
-   const int li = t->op == nir_texop_txl ? nir_tex_instr_src_index(t, nir_tex_src_lod) : -1;
-   if (plan.quantize && li >= 0) {
-      b->cursor = nir_before_instr(&t->instr);
-      nir_src_rewrite(&t->src[li].src, pectin_tmu_lod(builder, key, t->src[li].src.ssa));
-   }
-   if (!plan.round)
-      return;
-   const int ci = nir_tex_instr_src_index(t, nir_tex_src_coord);
-   if (ci < 0)
-      return;
-   nir_def *coord = t->src[ci].src.ssa;
-   if (coord->num_components < 2 || coord->bit_size != 32)
-      return;
-   if (coord->num_components > 4) {
-      snprintf(lc->err, lc->err_size, "unsupported texture vector shape");
-      lc->failed = true;
-      return;
-   }
-   nir_def *size = NULL;
-   if (!plan.rect) {
-      size = nir_get_texture_size(b, t);
-      if (!size)
-         abort();
-      b->cursor = nir_before_instr(&t->instr);
-   }
-   nir_def *lod = li < 0 ? NULL : t->src[li].src.ssa;
-   nir_src_rewrite(&t->src[ci].src, pectin_tmu_coord(builder, key, coord, coord->num_components, size, lod));
-}
-
-#endif
 
 /* One synchronous Mesa instruction callback. The builder and the linked
  * instruction stay live through replacement. Adding a source can move the

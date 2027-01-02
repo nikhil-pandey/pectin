@@ -1,6 +1,15 @@
 #pragma once
 
-// Included by graphics/metal/arguments.h after the native sampler value.
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// A sampler's ID is its state, so nothing has to keep a table of them. The clamps are in 1/256, V3D's precision.
+typedef struct {
+    uint8_t normalized, min_linear, mag_linear, mip, addr_s, addr_t, addr_r, border, compare, aniso;
+    float lod_min, lod_max;
+} PectinSampler;
+
 _Static_assert(sizeof(PectinSampler) == 20 && _Alignof(PectinSampler) == 4 &&
                offsetof(PectinSampler, normalized) == 0 && offsetof(PectinSampler, min_linear) == 1 &&
                offsetof(PectinSampler, mag_linear) == 2 && offsetof(PectinSampler, mip) == 3 &&

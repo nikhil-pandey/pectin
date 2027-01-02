@@ -7,9 +7,18 @@
 pub(crate) mod reflection;
 
 use crate::encoder::{self, Geometry, Record, Sampler, SamplerBinding};
+use crate::encoder::{TextureEntry, TextureTable};
+use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
+#[cfg(test)]
+mod tests;
+
 const _: () = {
+    assert!(size_of::<TextureEntry>() == 16 && align_of::<TextureEntry>() == 8);
+    assert!(offset_of!(TextureEntry, id) == 0 && offset_of!(TextureEntry, object) == 8);
+    assert!(size_of::<TextureTable>() == 65544 && align_of::<TextureTable>() == 8);
+    assert!(offset_of!(TextureTable, issued) == 0 && offset_of!(TextureTable, slots) == 8);
     assert!(size_of::<Record>() == 16 && align_of::<Record>() == 8);
     assert!(offset_of!(Record, offset) == 0 && offset_of!(Record, valid) == 8);
     assert!(size_of::<Sampler>() == 20 && align_of::<Sampler>() == 4);
@@ -90,10 +99,38 @@ unsafe extern "C" fn pectin_metal_argument_resource(
     word
 }
 
-// SAFETY: Unique native/encoder.h symbol. The locked table stays with the caller.
+/// # Safety
+/// Supply a field writable for eight bytes. Its offset may be unaligned.
+// SAFETY: The native encoder validates the field in its retained buffer.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_texture_id(issued: u32) -> u64 {
-    encoder::texture_id(issued)
+unsafe extern "C" fn pectin_encode(field: *mut u8, value: u64) {
+    // SAFETY: The native caller supplies one complete argument word.
+    unsafe { write_word(field, value) }
+}
+
+/// # Safety
+/// The caller owns eight writable bytes starting at field.
+unsafe fn write_word(field: *mut u8, value: u64) {
+    // SAFETY: No alignment is required. The word uses native byte order.
+    unsafe { field.cast::<u64>().write_unaligned(value) }
+}
+
+// SAFETY: The caller holds the texture lock and lends the initialized table exclusively.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_publish_texture(table: &mut TextureTable, object: *mut c_void) -> u64 {
+    table.publish(object)
+}
+
+// SAFETY: The lock protects the table and the returned object through the caller's retain.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_find_texture(table: &TextureTable, id: u64) -> *mut c_void {
+    table.find(id)
+}
+
+// SAFETY: The lock protects the table during final release. The object is only compared.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_retire_texture(table: &mut TextureTable, id: u64, object: *const c_void) {
+    table.retire(id, object);
 }
 
 // SAFETY: Unique native/encoder.h symbol. The texture array stays with the caller.

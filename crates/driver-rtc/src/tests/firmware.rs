@@ -1,13 +1,54 @@
-//! Simulated PMIC and boot sessions from tests/drivers/rtc_host_test.cpp.
+//! Simulated PMIC, recorded replies and boot sessions from tests/drivers/rtc_host_test.cpp at 3ed2fff8.
 #![forbid(unsafe_code)]
 
-use crate::battery::is_battery_present;
-use crate::clock::{
-    Adjustment, Calendar, Change, Clock, MIN_EPOCH, Sample, Snapshot, WriteLimiter, epoch,
-};
+use crate::battery::report;
+use crate::clock::{Adjustment, Calendar, Change, Clock, Sample, Snapshot, WriteLimiter};
 use crate::mailbox::{
-    ALARM, ALARM_ENABLE, BATTERY, CHARGE, CHARGE_MAX, Frame, Reply, TIME, Transport, tag,
+    ALARM, ALARM_ENABLE, BATTERY, CHARGE, CHARGE_MAX, Frame, Reply, TIME, Transport, response,
 };
+
+// The original register bank used these firmware values independently of the driver.
+const MIN_EPOCH: u32 = 1_704_067_200;
+const SET_RTC: u32 = 0x0003_8087;
+
+// Replay each recorded reply through the production read and write operations
+// as well as the standalone parser. Missing replies and firmware errors fail
+// the transfer before the tag is inspected, just as in the VideoCore channel.
+struct Replay<'a>(Option<&'a Frame>);
+
+impl Transport for Replay<'_> {
+    fn send(&mut self, frame: &mut Frame) -> Reply {
+        let Some(reply) = self.0 else {
+            return Reply::Failed;
+        };
+        *frame = *reply;
+        if frame[1] == 0x8000_0000 {
+            Reply::Received
+        } else {
+            Reply::Failed
+        }
+    }
+
+    fn failure(&mut self, _: bool, _: u32, _: u32, _: bool, _: &Frame) {}
+}
+
+pub(super) fn check_get(frame: Option<&Frame>, expected: Option<u32>) {
+    assert_eq!(response(false, frame), expected);
+    let sample = Replay(frame).sample();
+    assert_eq!(sample.readable.then_some(sample.raw), expected);
+}
+
+pub(super) fn check_set(frame: Option<&Frame>, expected: bool) {
+    assert_eq!(response(true, frame).is_some(), expected);
+    let result = Calendar::default().store(
+        &mut Replay(frame),
+        Adjustment::Time(1_796_842_731, 0),
+        || 0,
+        || 0,
+        |_| {},
+    );
+    assert_eq!(result.change == Change::Stored, expected);
+}
 
 #[derive(Default)]
 struct Registers {
@@ -21,7 +62,7 @@ struct Registers {
 impl Transport for Registers {
     fn send(&mut self, frame: &mut Frame) -> Reply {
         let reg = frame[5];
-        if frame[2] == tag(true) {
+        if frame[2] == SET_RTC {
             assert!(matches!(reg, TIME | ALARM | CHARGE));
             self.writes += 1;
             if self.fail {
@@ -59,15 +100,28 @@ impl Registers {
 }
 
 fn seconds(time: &Sample) -> Option<u32> {
-    if time.readable {
-        epoch(time.raw.into(), 0)
-    } else {
-        None
-    }
+    time.valid.then_some(time.raw)
 }
 
 #[test]
 fn clock() {
+    // Exercise the direct register update and the complete calendar transaction.
+    let mut history = WriteLimiter::default();
+    check_clock(|clock, seconds, ns, now, written| {
+        clock.update(&mut history, seconds, ns, now, written)
+    });
+
+    let mut calendar = Calendar::default();
+    check_clock(|clock, seconds, ns, now, written| {
+        let result = calendar.store(clock, Adjustment::Time(seconds, ns), || 0, || now, |_| {});
+        if result.change == Change::Stored {
+            *written = result.written;
+        }
+        result.change
+    });
+}
+
+fn check_clock(mut update: impl FnMut(&mut Registers, u64, u32, u64, &mut u32) -> Change) {
     let mut clock = Registers {
         missing: 1 << TIME,
         ..Default::default()
@@ -81,32 +135,31 @@ fn clock() {
     clock.values[BATTERY as usize] = 3_000_000;
     let state = clock.snapshot();
     assert!(state.time.readable && seconds(&state.time).is_none());
-    assert!(is_battery_present(&state.battery));
+    assert!(report(&state.battery, &mut []).present);
     assert!(!state.battery.chg_range_ok && !state.alarm_known);
 
-    let mut history = WriteLimiter::default();
     let mut written = 1;
     let future = 2_500_000_000;
     assert_eq!(
-        clock.update(&mut history, u64::MAX, 0, 0, &mut written),
+        update(&mut clock, u64::MAX, 0, 0, &mut written),
         Change::Invalid
     );
     assert_eq!(clock.writes, 0);
     clock.fail = true;
     assert_eq!(
-        clock.update(&mut history, future, 500_000_000, 10, &mut written),
+        update(&mut clock, future, 500_000_000, 10, &mut written),
         Change::Failed
     );
     assert_eq!((written, clock.writes), (1, 1));
     clock.fail = false;
     assert_eq!(
-        clock.update(&mut history, future, 500_000_000, 11, &mut written),
+        update(&mut clock, future, 500_000_000, 11, &mut written),
         Change::Stored
     );
     assert_eq!(written, future as u32 + 1);
     assert_eq!(seconds(&clock.sample()), Some(written));
     assert_eq!(
-        clock.update(&mut history, future, 0, 12, &mut written),
+        update(&mut clock, future, 0, 12, &mut written),
         Change::Deferred
     );
     assert_eq!(clock.writes, 2);

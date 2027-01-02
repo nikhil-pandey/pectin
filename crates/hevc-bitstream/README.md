@@ -20,7 +20,14 @@ checks all state fields after each operation in the original playback sequences 
 It counts affordable layers directly from each measurement window. See `media/hevc/src/pace.c` at `8b9bac3b`
 for the original implementation.
 
-The
-[CABAC workload](../hevc-decoder/src/contexts.rs) uses the same Rust emitter and
+The [command workload](src/commands.rs) emits four pictures covering tiles, wavefront synchronization,
+dependent slices, scaling data and partial blocks at both bit depths. It checks 60 register plans against
+explicit writes and errors. Each FIFO prefix, unknown register and one-bit payload change has an independent
+expected result. The aggregate checks retain the 35,059 acceptances and 13,619 rejections recorded for
+`tests/hevc/commands_parity.c` at `3ed2fff8`. The Rust test harness requires unwinding, so the command and
+engine workloads build the same sources with the default test panic strategy. The optimized macOS provider
+and native decoder archive keep their abort strategy.
+
+The [CABAC workload](../hevc-decoder/src/contexts.rs) uses the same Rust emitter and
 [HM reference table](../../media/hevc/lib/cabac.h). The [comparison](../../tests/hevc/contexts_parity.sh)
 checks all 1,536 slice type, initialization and signed quantization parameter combinations.

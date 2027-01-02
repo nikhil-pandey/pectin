@@ -224,16 +224,6 @@ struct pectin_sample_builder {
 _Static_assert(MFCS_TEX_SSBO_BASE == 32 && MFCS_MAX_LEVELS == 15 && PARAM_TEX == 16 &&
                CS_PARAM_TEX_MIP == 288 && CS_PARAM_TEX_LAYERS == 4128, "texture parameter layout");
 
-#if 0 /* Rust assembles the sample after selecting its optional sources. */
-struct pectin_sample {
-   struct pectin_sample_builder builder;
-   nir_def *coord, *offset, *comparison, *lod, *bias, *minimum;
-   struct sampler_key sampler;
-   uint8_t dimension, array_channel, component, offset_channels;
-   bool explicit_lod, implicit_lod, gather, query;
-};
-#endif
-
 /* Mirror Mesa's raw tags. Leave unrecognized operations intact for diagnostics. */
 _Static_assert(GLSL_SAMPLER_DIM_1D == 0 && GLSL_SAMPLER_DIM_2D == 1 && GLSL_SAMPLER_DIM_3D == 2 &&
                GLSL_SAMPLER_DIM_CUBE == 3, "sampler dimensions");
@@ -351,35 +341,6 @@ sample_dimension(enum glsl_sampler_dim dim)
    return dim == GLSL_SAMPLER_DIM_1D ? SAMPLE_1D : dim == GLSL_SAMPLER_DIM_3D ? SAMPLE_3D :
           dim == GLSL_SAMPLER_DIM_CUBE ? SAMPLE_CUBE : dim == GLSL_SAMPLER_DIM_2D ? SAMPLE_2D : 0;
 }
-
-#if 0 /* The detached sample fixture uses the same Rust decisions as production. */
-static struct pectin_sample
-sample_inputs(struct pectin_sample_builder builder, nir_tex_instr *tex, struct sampler_key key, nir_def *coord)
-{
-   nir_def *off = nir_get_tex_src(tex, nir_tex_src_offset);
-   const struct pectin_sample sample = {
-      .builder = builder,
-      .coord = coord,
-      .offset = off,
-      .comparison = tex->is_shadow ? nir_get_tex_src(tex, nir_tex_src_comparator) : NULL,
-      .lod = tex->op == nir_texop_txl ? nir_get_tex_src(tex, nir_tex_src_lod) : NULL,
-      .bias = tex->op == nir_texop_txb ? nir_get_tex_src(tex, nir_tex_src_bias) : NULL,
-      .minimum = nir_get_tex_src(tex, nir_tex_src_min_lod),
-      .sampler = key,
-      .dimension = sample_dimension(tex->sampler_dim),
-      .array_channel = tex->is_array ? tex->coord_components - 1 : 0,
-      .component = tex->component,
-      .offset_channels = off ? off->num_components : 0,
-      .explicit_lod = tex->op == nir_texop_txl,
-      .implicit_lod = builder.alu.nir->shader->info.stage == MESA_SHADER_FRAGMENT &&
-                      (tex->op == nir_texop_tex || tex->op == nir_texop_txb || tex->op == nir_texop_lod),
-      .gather = tex->op == nir_texop_tg4,
-      .query = tex->op == nir_texop_lod,
-   };
-   return sample;
-}
-
-#endif
 
 static nir_def *
 lower_sample(struct pectin_sample_builder builder, nir_tex_instr *tex, const struct sampler_key *s, nir_def *coord)

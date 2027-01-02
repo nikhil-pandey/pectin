@@ -1,13 +1,12 @@
-//! Port of tests/drivers/rtc_host_test.cpp. The C++ suite still checks the native caller.
+//! DA9091 workload from tests/drivers/rtc_host_test.cpp and rtc_rust.hpp at 3ed2fff8.
 
-use crate::battery::{
-    BatteryTelemetry, format_battery_summary, format_voltage, is_battery_present, uv_to_mv,
-};
-use crate::clock::{DEBOUNCE_US, WriteDecision, WriteLimiter, epoch, from_calendar, to_calendar};
+use crate::battery::{BatteryTelemetry, format_voltage, report};
+use crate::clock::{WriteDecision, WriteLimiter, epoch, from_calendar, to_calendar};
 use crate::ffi;
 use crate::mailbox::*;
 use core::ffi::CStr;
 use core::mem::MaybeUninit;
+use firmware::{check_get, check_set};
 
 mod firmware;
 
@@ -42,15 +41,15 @@ fn mailbox_framing() {
     let mut get = [32, 0x8000_0000, 0x0003_0087, 8, 0x8000_0008, TIME, time, 0];
     for length in [8, 4, 0] {
         get[4] = 0x8000_0000 | length;
-        assert_eq!(response(false, Some(&get)), Some(time));
+        check_get(Some(&get), Some(time));
     }
     get[4] = 0x8000_0008;
     get[6] = 0x9000_0000;
-    assert_eq!(response(false, Some(&get)), Some(0x9000_0000));
+    check_get(Some(&get), Some(0x9000_0000));
     for (index, value) in [(1, 0x8000_0001), (4, 8), (4, 0), (2, 0x0003_8087), (0, 28)] {
         let mut bad = get;
         bad[index] = value;
-        assert_eq!(response(false, Some(&bad)), None);
+        check_get(Some(&bad), None);
     }
 
     assert_eq!(
@@ -58,17 +57,17 @@ fn mailbox_framing() {
         [32, 0, 0x0003_8087, 8, 8, TIME, time, 0]
     );
     let mut set = [32, 0x8000_0000, 0x0003_8087, 8, 0x8000_0008, TIME, time, 0];
-    assert!(response(true, Some(&set)).is_some());
+    check_set(Some(&set), true);
     set[4] = 0x8000_0000;
-    assert!(response(true, Some(&set)).is_some());
+    check_set(Some(&set), true);
     set[4] = 8;
-    assert!(response(true, Some(&set)).is_none());
+    check_set(Some(&set), false);
     set[4] = 0x8000_0008;
     set[1] = 0x8000_0001;
-    assert!(response(true, Some(&set)).is_none());
+    check_set(Some(&set), false);
     set[1] = 0x8000_0000;
     set[2] = 0x0003_0087;
-    assert!(response(true, Some(&set)).is_none());
+    check_set(Some(&set), false);
 }
 
 #[test]
@@ -78,11 +77,11 @@ fn mailbox_framing() {
 )]
 fn null_native_arguments() {
     // A failed transport has no reply to parse, for either GET or SET.
-    assert_eq!(response(false, None), None);
-    assert_eq!(response(true, None), None);
+    check_get(None, None);
+    check_set(None, false);
     // SAFETY: The summary adapter accepts a null buffer regardless of the capacity.
     let output = unsafe { ffi::output(core::ptr::null_mut(), 10) };
-    assert_eq!(format_battery_summary(&present_battery(), output), 0);
+    assert_eq!(report(&present_battery(), output).length, 0);
 }
 
 #[test]
@@ -151,7 +150,7 @@ fn format_log<const N: usize>(reading: Reading<'_>, fill: u8) -> (usize, [u8; N]
     let mut output = [MaybeUninit::new(fill); N];
     let len = match reading {
         Reading::Voltage(readable, uv) => format_voltage(readable, uv, &mut output),
-        Reading::Summary(battery) => format_battery_summary(battery, &mut output),
+        Reading::Summary(battery) => report(battery, &mut output).length,
     };
     // SAFETY: Every slot starts initialized. Both formatters only overwrite slots with bytes.
     (len, output.map(|slot| unsafe { slot.assume_init() }))
@@ -167,7 +166,12 @@ fn battery_telemetry_formatting() {
         (3_012_500, 3013),
         (u32::MAX, 4_294_967),
     ] {
-        assert_eq!(uv_to_mv(uv), mv);
+        let battery = BatteryTelemetry {
+            bbat_ok: true,
+            bbat_uv: uv,
+            ..Default::default()
+        };
+        assert_eq!(report(&battery, &mut []).battery_mv, mv);
     }
 
     for (readable, uv, expected) in [
@@ -190,7 +194,7 @@ fn battery_telemetry_formatting() {
         (&absent, false, c"bbat=0mV(absent) chg=0mV"),
         (&unavailable, false, c"bbat=n/a chg=n/a"),
     ] {
-        assert_eq!(is_battery_present(battery), detected);
+        assert_eq!(report(battery, &mut []).present, detected);
         let (_, bytes) = format_log::<64>(Reading::Summary(battery), b'X');
         assert_eq!(CStr::from_bytes_until_nul(&bytes).unwrap(), expected);
     }
@@ -200,9 +204,9 @@ fn battery_telemetry_formatting() {
         bbat_uv: 999_400,
         ..Default::default()
     };
-    assert!(!is_battery_present(&edge));
+    assert!(!report(&edge, &mut []).present);
     edge.bbat_uv = 1_000_000;
-    assert!(is_battery_present(&edge));
+    assert!(report(&edge, &mut []).present);
 
     let (len, tiny) = format_log::<8>(Reading::Summary(&present), b'X');
     assert_eq!(len, 7);
@@ -211,7 +215,7 @@ fn battery_telemetry_formatting() {
     let (len, one) = format_log::<1>(Reading::Voltage(true, 3_000_000), b'Z');
     assert_eq!(len, 0);
     assert_eq!(one[0], 0);
-    assert_eq!(format_battery_summary(&present, &mut []), 0);
+    assert_eq!(report(&present, &mut []).length, 0);
 }
 
 #[test]
@@ -248,7 +252,7 @@ fn write_limiter() {
             (Write, seconds as u32)
         );
     }
-    let t1 = t0 + DEBOUNCE_US;
+    let t1 = t0 + 5_000_000;
     let (decision, target) = limiter.evaluate_utc(time + 5, 0, t1);
     assert_eq!((decision, target), (Write, 1_796_842_736));
     limiter.record_write(target, t1);

@@ -74,7 +74,7 @@ test-hevc:
 	cmp drivers/video/hevcfe.h media/hevc/lib/hevcfe.h
 	bazelisk test --lockfile_mode=error --config=sanitize //crates/hevc-bitstream:unit
 	bazelisk test --lockfile_mode=error --config=release \
-		//crates/hevc-commands:unit //crates/hevc-decoder:unit \
+		//crates/hevc-layout:unit //crates/hevc-decoder:unit \
 		//crates/hevc-videotoolbox:engine_test //tests/hevc:contexts_parity
 	bazelisk run --lockfile_mode=error --config=release //crates/hevc-decoder:contexts > build/tests/hevc/commands.bin
 	echo "54275254834fd5f567a91b9a421090b597b3dc8b226cddf354bf04d9a8e46d1d  build/tests/hevc/commands.bin" | shasum -c

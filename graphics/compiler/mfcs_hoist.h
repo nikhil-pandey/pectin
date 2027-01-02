@@ -3,79 +3,6 @@
 #ifndef PECTIN_MFCS_HOIST_H
 #define PECTIN_MFCS_HOIST_H
 
-#if 0 /* Rust follows the scalar opcode and requests only its selected sources. */
-enum {
-   IB_OTHER, IB_LOCAL, IB_INDEX, IB_MOV, IB_CAST8, IB_CAST, IB_VEC,
-   IB_MUL, IB_SHL, IB_OR, IB_ADD, IB_NOT, IB_EQ, IB_NE, IB_AND, IB_CONSTANT,
-};
-
-struct ib_step {
-   nir_def *x, *y;
-   uint8_t cx, cy, op, bits;
-   uint32_t literal;
-};
-
-/* Return the inputs of a single scalar operation, including its swizzles. */
-static struct ib_step
-ib_step(nir_def *value, uint32_t channel)
-{
-   struct ib_step step = {0};
-   if (channel >= value->num_components)
-      return step;
-   nir_instr *i = wg_producer(value);
-   if (i->type == nir_instr_type_load_const) {
-      step.op = IB_CONSTANT;
-      step.bits = value->bit_size;
-      step.literal = (uint32_t)nir_scalar_as_uint((nir_scalar){.def = value, .comp = channel});
-      return step;
-   }
-   if (i->type == nir_instr_type_intrinsic) {
-      nir_intrinsic_op op = nir_instr_as_intrinsic(i)->intrinsic;
-      if (op == nir_intrinsic_load_local_invocation_id)
-         step.op = IB_LOCAL;
-      if (op == nir_intrinsic_load_local_invocation_index)
-         step.op = IB_INDEX;
-      return step;
-   }
-   if (i->type != nir_instr_type_alu)
-      return step;
-   nir_alu_instr *a = nir_instr_as_alu(i);
-   switch (a->op) {
-   case nir_op_mov: step.op = IB_MOV; break;
-   case nir_op_u2u8:
-   case nir_op_i2i8: step.op = IB_CAST8; break;
-   case nir_op_u2u16:
-   case nir_op_i2i16:
-   case nir_op_u2u32:
-   case nir_op_i2i32: step.op = IB_CAST; break;
-   case nir_op_vec2:
-   case nir_op_vec3:
-   case nir_op_vec4:
-      step.op = IB_VEC;
-      step.x = a->src[channel].src.ssa;
-      step.cx = a->src[channel].swizzle[0];
-      return step;
-   case nir_op_imul: step.op = IB_MUL; break;
-   case nir_op_ishl: step.op = IB_SHL; break;
-   case nir_op_ior: step.op = IB_OR; break;
-   case nir_op_iadd: step.op = IB_ADD; break;
-   case nir_op_inot: step.op = IB_NOT; break;
-   case nir_op_ieq: step.op = IB_EQ; break;
-   case nir_op_ine: step.op = IB_NE; break;
-   case nir_op_iand: step.op = IB_AND; break;
-   default: return step;
-   }
-   step.x = a->src[0].src.ssa;
-   step.cx = a->src[0].swizzle[channel];
-   if (nir_op_infos[a->op].num_inputs == 2) {
-      step.y = a->src[1].src.ssa;
-      step.cy = a->src[1].swizzle[channel];
-   }
-   return step;
-}
-
-#endif
-
 struct ib_scalar {
    const char *name;
    uint32_t literal;
@@ -129,23 +56,6 @@ _Static_assert(sizeof(struct ib_scalar) == 16 && _Alignof(struct ib_scalar) == 8
 _Static_assert(sizeof(struct ib_scalar_ops) == 16 && _Alignof(struct ib_scalar_ops) == 8 &&
                offsetof(struct ib_scalar_ops, inspect) == 0 && offsetof(struct ib_scalar_ops, input) == 8,
                "ib_scalar_ops");
-
-#if 0 /* The workgroup cursor now includes these details. */
-enum { IB_ORDINARY, IB_NOP, IB_RETURN, IB_FLUSH, IB_INDIRECT_FLUSH };
-
-static uint8_t
-ib_detail(nir_instr *i)
-{
-   wg_attached(i);
-   if (is_ib_flush(i))
-      return nir_src_is_const(nir_instr_as_intrinsic(i)->src[0]) ? IB_FLUSH : IB_INDIRECT_FLUSH;
-   if (i->type == nir_instr_type_intrinsic && nir_instr_as_intrinsic(i)->intrinsic == nir_intrinsic_nop)
-      return IB_NOP;
-   if (i->type == nir_instr_type_jump && nir_instr_as_jump(i)->type == nir_jump_return)
-      return IB_RETURN;
-   return IB_ORDINARY;
-}
-#endif
 
 static bool
 ib_fixed_flush(nir_instr *i)

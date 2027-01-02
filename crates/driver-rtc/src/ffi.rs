@@ -6,7 +6,7 @@
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::battery::{self, BatteryTelemetry};
+use crate::battery::{self, BatteryReport, BatteryTelemetry};
 use crate::clock::{
     Adjustment, Calendar, Change, Clock, Origin, Sample, Snapshot, StoreResult, WriteLimiter,
 };
@@ -29,14 +29,6 @@ impl Transport for Mailbox<'_> {
     fn failure(&mut self, write: bool, reg: u32, value: u32, received: bool, frame: &Frame) {
         (self.failure)(write, reg, value, received, frame);
     }
-}
-
-#[repr(C)]
-pub struct BatteryReport {
-    length: usize,
-    battery_mv: u32,
-    charge_mv: u32,
-    present: bool,
 }
 
 #[repr(C)]
@@ -108,13 +100,8 @@ pub unsafe extern "C" fn pectin_rtc_report(
     buf: *mut MaybeUninit<u8>,
     cap: usize,
 ) -> BatteryReport {
-    BatteryReport {
-        // SAFETY: Borrow only for this formatting call.
-        length: battery::format_battery_summary(&battery, unsafe { output(buf, cap) }),
-        battery_mv: battery::uv_to_mv(battery.bbat_uv),
-        charge_mv: battery::uv_to_mv(battery.chg_uv),
-        present: battery::is_battery_present(&battery),
-    }
+    // SAFETY: Borrow only for this formatting call.
+    battery::report(&battery, unsafe { output(buf, cap) })
 }
 
 /// # Safety

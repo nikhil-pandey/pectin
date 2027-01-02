@@ -67,50 +67,6 @@ pectin_gpu_workgroup(nir_builder *b, const uint32_t size[3])
    b->shader->info.workgroup_size[2] = size[2];
 }
 
-#if 0 /* Retained vertex and fragment builders. Rust emits both stages directly. */
-/* Both vertex layouts pass attribute 1 through unchanged. */
-nir_shader *
-pectin_gpu_vertex(struct mf_device *dev, const char *name, const char *attr, const char *varying,
-                  uint32_t position_width, uint32_t varying_width)
-{
-   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_VERTEX, mf_nir_options(dev), "%s", name);
-   nir_variable *pos = nir_variable_create(b.shader, nir_var_shader_in, glsl_vec_type(position_width), "pos");
-   pos->data.location = VERT_ATTRIB_GENERIC0;
-   nir_variable *in = nir_variable_create(b.shader, nir_var_shader_in, glsl_vec_type(varying_width), attr);
-   in->data.location = VERT_ATTRIB_GENERIC1;
-   nir_variable *out_pos = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), "position");
-   out_pos->data.location = VARYING_SLOT_POS;
-   nir_variable *out = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec_type(varying_width), varying);
-   out->data.location = VARYING_SLOT_VAR0;
-   nir_def *p = nir_load_var(&b, pos);
-   nir_store_var(&b, out_pos,
-                 nir_vec4(&b, nir_channel(&b, p, 0), nir_channel(&b, p, 1),
-                          position_width == 3 ? nir_channel(&b, p, 2) : nir_imm_float(&b, 0.0f),
-                          nir_imm_float(&b, 1.0f)), 0xf);
-   nir_store_var(&b, out, nir_load_var(&b, in), nir_component_mask(varying_width));
-   return b.shader;
-}
-
-nir_shader *
-pectin_gpu_fragment(struct mf_device *dev, const char *name, const char *varying, uint32_t width,
-                    nir_def *(*emit)(nir_builder *, nir_def *))
-{
-   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, mf_nir_options(dev), "%s", name);
-   if (!emit)
-      return b.shader;
-   nir_variable *in = NULL;
-   if (width) {
-      in = nir_variable_create(b.shader, nir_var_shader_in, glsl_vec_type(width), varying);
-      in->data.location = VARYING_SLOT_VAR0;
-      in->data.interpolation = INTERP_MODE_SMOOTH;
-   }
-   nir_variable *out = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), "color");
-   out->data.location = FRAG_RESULT_DATA0;
-   nir_store_var(&b, out, emit(&b, in ? nir_load_var(&b, in) : NULL), 0xf);
-   return b.shader;
-}
-#endif
-
 nir_def *
 pectin_gpu_sample(nir_builder *b, nir_def *uv)
 {
@@ -139,19 +95,6 @@ nir_def *pectin_gpu_color(nir_builder *b, float r, float g, float blue, float a)
 {
    return nir_imm_vec4(b, r, g, blue, a);
 }
-
-#if 0 /* Retained compute builder. Rust sets the group size before emitting the kernel. */
-nir_shader *
-pectin_gpu_compute(struct mf_device *dev, const char *name, uint32_t width, void (*emit)(nir_builder *))
-{
-   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, mf_nir_options(dev), "%s", name);
-   b.shader->info.workgroup_size[0] = width;
-   b.shader->info.workgroup_size[1] = 1;
-   b.shader->info.workgroup_size[2] = 1;
-   emit(&b);
-   return b.shader;
-}
-#endif
 
 nir_def *pectin_gpu_gid(nir_builder *b) { return nir_channel(b, nir_load_global_invocation_id(b, 32), 0); }
 nir_def *pectin_gpu_lid(nir_builder *b) { return nir_channel(b, nir_load_local_invocation_id(b), 0); }

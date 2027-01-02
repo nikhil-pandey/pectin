@@ -1,8 +1,12 @@
 //! HEVC bitstream parsing, decoded picture buffer, commands and pacing.
 
 #![no_std]
-#![forbid(unsafe_code)]
+#![cfg_attr(not(test), forbid(unsafe_code))]
+#![cfg_attr(test, deny(unsafe_code))]
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+#[cfg(test)]
+mod commands;
 mod decoder;
 mod emit;
 mod pace;

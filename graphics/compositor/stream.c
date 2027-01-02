@@ -193,13 +193,6 @@ start_thread(pthread_t *thread, const char *name, void *(*run)(void *), void *ar
    return ok;
 }
 
-bool
-mf_thread_start(const char *name, void *(*run)(void *), void *arg)
-{
-   pthread_t thread;
-   return start_thread(&thread, name, run, arg);
-}
-
 static void
 start_once(void *run)
 {

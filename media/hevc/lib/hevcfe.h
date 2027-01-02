@@ -206,9 +206,4 @@ enum hfe_status hfe_release(struct hfe_decoder *d, uint32_t slot);
 void hfe_flush(struct hfe_decoder *d);      // end of stream: output everything
 void hfe_resync(struct hfe_decoder *d);     // seek or hardware failure
 const struct hfe_sps *hfe_active_sps(const struct hfe_decoder *d);
-
-enum hfe_status hfe_sizes(uint32_t width, uint32_t height, uint32_t depth, struct hfe_sizes *s);
-// Pure function of its inputs. The last write of each list starts the phase.
-enum hfe_status hfe_registers(const struct hfe_picture *p, const struct hfe_buffers *b,
-    struct hfe_write one[HFE_PHASE1_WRITES], struct hfe_write two[HFE_PHASE2_WRITES]);
 #endif

@@ -23,7 +23,8 @@ reference and motion availability again. A late failure changes accepted state o
 still the newest writer. Completion and cancellation update the same 16-entry ring. Waiters recheck
 the session after each wake and receive a copy of the last matching nonzero serial.
 
-Run `bazelisk test //crates/driver-hevc:tests //crates/hevc-commands:tests` for the Rust checks and host comparisons.
+Run `bazelisk test //crates/driver-hevc:tests //crates/hevc-bitstream:tests //crates/hevc-layout:tests`
+for the Rust checks and command workloads.
 The [identity script](../../tests/drivers/run_hevc_identity_tests.sh) uses local firmware trees. Optimized macOS
 checks build the driver with the same abort strategy as the layout library. Rust rejects linking that library
 into an unwinding archive on both Apple targets.

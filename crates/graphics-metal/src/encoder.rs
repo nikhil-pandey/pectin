@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use crate::encoder_ffi::reflection::{Array, Member, Structure};
+use core::ffi::c_void;
 
 // Fixed records use a size_t overflow sentinel. Reflected argument buffers
 // and their nested arrays have native NSUInteger arithmetic, including wrap.
@@ -260,13 +261,57 @@ impl Sampler {
     }
 }
 
-// The native table increments its counter under the texture lock. Slot zero
+// The device holds its texture lock during each operation. Slot zero
 // aliases slot one, generation zero aliases one, and the first number is two.
-pub(crate) fn texture_id(issued: u32) -> u64 {
+fn texture_id(issued: u32) -> u64 {
     let number = issued.wrapping_add(1);
     let slot = (number & 0xfff).max(1);
     let generation = (number >> 12).max(1);
     0x5241_5659_0000_0000 | u64::from((generation << 12) | slot)
+}
+
+// Entries are non-owning. Only the native caller may retain or dereference a texture.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TextureEntry {
+    pub id: u64,
+    pub object: *mut c_void,
+}
+
+#[repr(C)]
+pub(crate) struct TextureTable {
+    pub issued: u32,
+    pub slots: [TextureEntry; 4096],
+}
+
+impl TextureTable {
+    fn slot(id: u64) -> usize {
+        (id & 0xfff) as usize
+    }
+
+    pub(crate) fn publish(&mut self, object: *mut c_void) -> u64 {
+        self.issued = self.issued.wrapping_add(1);
+        let id = texture_id(self.issued);
+        self.slots[Self::slot(id)] = TextureEntry { id, object };
+        id
+    }
+
+    pub(crate) fn find(&self, id: u64) -> *mut c_void {
+        let entry = &self.slots[Self::slot(id)];
+        if entry.id == id {
+            entry.object
+        } else {
+            core::ptr::null_mut()
+        }
+    }
+
+    pub(crate) fn retire(&mut self, id: u64, object: *const c_void) {
+        let entry = &mut self.slots[Self::slot(id)];
+        // Slot zero aliases slot one. A newer texture can have the same ID.
+        if core::ptr::eq(entry.object, object) {
+            *entry = TextureEntry::default();
+        }
+    }
 }
 
 pub(crate) fn texture_count(first: usize, count: usize, limit: usize) -> usize {

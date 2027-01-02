@@ -7,16 +7,6 @@
 #include "broadcom/compiler/v3d_compiler.h"
 #include "util/format_rgb9e5.h"
 
-#if 0 /* job_ffi/finish.rs now follows the same rounding policy. */
-/* Keep the contraction policy of graphics/flags.sh. Clang fuses this on
- * arm64 and rounds twice on x86_64, changing codes at half-step boundaries. */
-double
-pectin_v3d_xr_scale(double value)
-{
-   return value * 510.0 + 384.0;
-}
-#endif
-
 uint32_t
 pectin_v3d_rgb9e5(float red, float green, float blue)
 {
@@ -46,22 +36,6 @@ CHECK_FIELD(v3d_compute_prog_data, local_size, 60, 6);
 CHECK_FIELD(v3d_compute_prog_data, can_use_supergroups, 66, 1);
 #undef CHECK_FIELD
 
-#if 0 /* Rust reads the common and compute records directly. */
-struct pectin_compute_info {
-   const enum quniform_contents *kinds;
-   const uint32_t *data;
-   uint32_t count;
-   uint32_t shared_size;
-   uint16_t local_size[3];
-   uint8_t threads;
-   bool single_seg;
-   bool has_control_barrier;
-   bool can_use_supergroups;
-   bool exact_batches;
-};
-
-_Static_assert(sizeof(struct pectin_compute_info) == 40, "compute metadata");
-#endif
 _Static_assert(sizeof(enum quniform_contents) == 4, "uniform kind width");
 #define CHECK_UNIFORM(name, value) _Static_assert(QUNIFORM_##name == value, #name)
 CHECK_UNIFORM(CONSTANT, 0);
@@ -96,35 +70,6 @@ CHECK_UNIFORM(BLEND_CONSTANT_B, 44);
 CHECK_UNIFORM(BLEND_CONSTANT_A, 45);
 #undef CHECK_UNIFORM
 
-#if 0 /* Retained batch count and metadata projection. */
-struct pectin_compute_info
-pectin_v3d_compute_info(const struct v3d_device_info *info, const struct v3d_compute_prog_data *prog)
-{
-   return (struct pectin_compute_info){
-      .kinds = prog->base.uniforms.contents,
-      .data = prog->base.uniforms.data,
-      .count = prog->base.uniforms.count,
-      .shared_size = prog->shared_size,
-      .local_size = { prog->local_size[0], prog->local_size[1], prog->local_size[2] },
-      .threads = prog->base.threads,
-      .single_seg = prog->base.single_seg,
-      .has_control_barrier = prog->base.has_control_barrier,
-      .can_use_supergroups = prog->can_use_supergroups,
-      /* 7.1.6 introduced the exact batch count. */
-      .exact_batches = info->ver > 71 || (info->ver == 71 && info->rev >= 6),
-   };
-}
-
-#endif
-
-#if 0 /* Rust binds the standard stream directly. */
-FILE *
-pectin_v3d_stderr(void)
-{
-   return stderr;
-}
-#endif
-
 /* Draws read separate compiler records for each stage. Keep their layouts
  * and the device's clipper granularity on this side of the interface. */
 struct pectin_vertex_info {
@@ -157,30 +102,6 @@ _Static_assert(sizeof(struct pectin_geometry_info) == 3, "geometry metadata");
 _Static_assert(sizeof(struct pectin_draw_info) == 112, "draw metadata");
 _Static_assert(offsetof(struct pectin_draw_info, fs) == 60, "fragment metadata");
 _Static_assert(offsetof(struct pectin_draw_info, gs_bin) == 104, "geometry metadata");
-
-#if 0 /* Rust reads the same stage prefix for render and compute. */
-struct pectin_draw_program {
-   const enum quniform_contents *kinds;
-   const uint32_t *data;
-   uint32_t count;
-   uint8_t threads;
-   bool single_seg;
-};
-
-_Static_assert(sizeof(struct pectin_draw_program) == 24, "draw program");
-_Static_assert(offsetof(struct pectin_draw_program, count) == 16, "draw uniform count");
-_Static_assert(offsetof(struct pectin_draw_program, threads) == 20, "draw threads");
-
-struct pectin_draw_program
-pectin_v3d_draw_program(const struct v3d_prog_data *prog)
-{
-   return (struct pectin_draw_program){
-      .kinds = prog->uniforms.contents, .data = prog->uniforms.data, .count = prog->uniforms.count,
-      .threads = prog->threads, .single_seg = prog->single_seg,
-   };
-}
-
-#endif
 
 static struct pectin_vertex_info
 vertex_info(const struct v3d_vs_prog_data *prog)

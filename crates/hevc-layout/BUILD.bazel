@@ -21,7 +21,20 @@ rust_library(
     }),
     visibility = [
         "//crates/driver-hevc:__pkg__",
-        "//crates/hevc-commands:__pkg__",
+        "//crates/hevc-registers:__pkg__",
+        "//crates/hevc-videotoolbox:__pkg__",
+    ],
+)
+
+# The Rust test harness needs unwinding even in optimized macOS builds.
+rust_library(
+    name = "for_tests",
+    testonly = True,
+    srcs = ["src/lib.rs"],
+    crate_name = "pectin_hevc_layout",
+    edition = "2024",
+    visibility = [
+        "//crates/hevc-bitstream:__pkg__",
         "//crates/hevc-registers:__pkg__",
         "//crates/hevc-videotoolbox:__pkg__",
     ],
@@ -32,16 +45,16 @@ rust_test(
     size = "small",
     srcs = [
         "src/lib.rs",
+        "src/outputs.rs",
         "src/tests.rs",
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
-    visibility = ["//crates/hevc-commands:__pkg__"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":hevc-layout", ":unit"],
+    targets = [":for_tests", ":hevc-layout", ":unit"],
 )
 
 rustfmt_test(
@@ -56,5 +69,4 @@ test_suite(
         ":rustfmt",
         ":unit",
     ],
-    visibility = ["//crates/hevc-commands:__pkg__"],
 )

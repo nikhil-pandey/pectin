@@ -52,32 +52,6 @@ static void compare_constants(LLVMModuleRef source, const struct mf_air_constant
     struct fc_context rust = { .mod = LLVMCloneModule(source) };
     bool ok = specialize(&c, fc);
     uint64_t declared[2] = {0};
-#if 0 /* Previous comparison reconstructed the message from a status code. */
-    struct mf_air_specialization r = mf_air_specialize(rust.mod, fc, declared);
-    assert(ok == (r.status == MF_AIR_FC_DONE));
-    assert(!memcmp(info.function_constants, declared, sizeof(declared)));
-    switch (r.status) {
-    case MF_AIR_FC_DONE:
-        compare_predicates(rust.mod);
-        break;
-    case MF_AIR_FC_LIMIT:
-        fc_fail(&rust, "%u function constants (max %u)", (unsigned)r.detail, MF_AIR_MAX_FUNCTION_CONSTANTS);
-        break;
-    case MF_AIR_FC_MALFORMED:
-        fc_fail(&rust, "malformed !air.function_constants entry");
-        break;
-    case MF_AIR_FC_INDEX:
-        fc_fail(&rust, "function constant index %lld out of range", (long long)r.detail);
-        break;
-    case MF_AIR_FC_UNSUPPORTED: {
-        const char *name = md_str(r.name);
-        char *type = LLVMPrintTypeToString(r.type);
-        fc_fail(&rust, "function constant %s of type %.40s not supported yet", name ? name : "?", type);
-        LLVMDisposeMessage(type);
-        break;
-    }
-    }
-#endif
     bool result = mf_air_specialize(rust.mod, fc, declared, rust.error, sizeof(rust.error));
     assert(ok == result);
     assert(!memcmp(info.function_constants, declared, sizeof(declared)));

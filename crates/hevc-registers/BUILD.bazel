@@ -1,26 +1,36 @@
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
+REGISTER_SRCS = [
+    "src/abi.rs",
+    "src/check.rs",
+    "src/lib.rs",
+    "src/regs.rs",
+]
+
 rust_library(
     name = "hevc-registers",
-    srcs = [
-        "src/abi.rs",
-        "src/check.rs",
-        "src/lib.rs",
-        "src/regs.rs",
-    ],
+    srcs = REGISTER_SRCS,
     crate_name = "pectin_hevc_registers",
     edition = "2024",
-    visibility = [
-        "//crates/driver-hevc:__pkg__",
-        "//crates/hevc-commands:__pkg__",
-    ],
+    visibility = ["//crates/driver-hevc:__pkg__"],
     deps = ["//crates/hevc-layout"],
+)
+
+# Both the planner and the Rust command workload need the same layout types.
+rust_library(
+    name = "for_tests",
+    testonly = True,
+    srcs = REGISTER_SRCS,
+    crate_name = "pectin_hevc_registers",
+    edition = "2024",
+    visibility = ["//crates/hevc-bitstream:__pkg__"],
+    deps = ["//crates/hevc-layout:for_tests"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":hevc-registers"],
+    targets = [":for_tests", ":hevc-registers"],
 )
 
 rustfmt_test(
@@ -34,5 +44,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
     ],
-    visibility = ["//crates/hevc-commands:__pkg__"],
+    visibility = ["//crates/hevc-bitstream:__pkg__"],
 )

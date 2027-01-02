@@ -335,6 +335,7 @@ pub struct OutputQueue {
     pub output_count: u32,
 }
 
+#[cfg_attr(test, derive(Default))]
 #[repr(C)]
 pub struct Assembly {
     pub busy: u8,

@@ -4,24 +4,6 @@ exports_files(["hevc_probe.hpp"], visibility = ["//tests/drivers:__pkg__"])
 
 cc_library(
     name = "commands_headers",
-    hdrs = [
-        "check.h",
-        "hevcfe.h",
-    ],
+    hdrs = ["hevcfe.h"],
     visibility = ["//tests/hevc:__pkg__"],
-)
-
-cc_library(
-    name = "commands_reference",
-    testonly = True,
-    srcs = [
-        "hevc_check.c",
-        "hevc_regs.c",
-    ],
-    local_defines = [
-        "hfe_check_fifo=driver_check_fifo",
-        "hfe_registers=driver_registers",
-    ],
-    visibility = ["//tests/hevc:__pkg__"],
-    deps = [":commands_headers"],
 )

@@ -1,4 +1,4 @@
-//! Stripe and row transitions. The host command tests also exercise the
+//! Stripe and row transitions. The output tests also exercise the
 //! nullable sizing entry point and compare all eleven output words.
 
 use super::{MAX_SIDE, Status, sizes};

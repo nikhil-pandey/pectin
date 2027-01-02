@@ -162,16 +162,6 @@ pectin_nir_stage(nir_shader *s)
    return s->info.stage;
 }
 
-#if 0 /* Mesa now receives the Rust logging callback. */
-void
-pectin_v3d_debug_output(const char *msg, void *data)
-{
-   if (data && msg && *msg)
-      fprintf(data, "  [v3d] %s\n", msg);
-}
-
-#endif
-
 /* Mesa keeps a variable-size ralloc object per stage. The uniforms are
  * children of that object. Their enum type is a 32-bit word in this ABI. */
 _Static_assert(sizeof(enum quniform_contents) == sizeof(uint32_t), "uniform word");
@@ -195,18 +185,6 @@ pectin_v3d_inputs(const struct v3d_prog_data *pd, int stage, uint8_t slots[64])
 
 bool pectin_v3d_uses_pid(const struct v3d_fs_prog_data *pd) { return pd->uses_pid; }
 bool pectin_v3d_sample_rate(const struct v3d_fs_prog_data *pd) { return pd->force_per_sample_msaa; }
-#if 0 /* Rust reads these fields from the checked device and program records. */
-uint32_t pectin_v3d_spill(const struct v3d_prog_data *pd) { return pd->spill_size; }
-uint32_t pectin_v3d_qpus(const struct v3d_device_info *info) { return info->qpu_count; }
-
-uint32_t
-pectin_v3d_local_size(const struct v3d_compute_prog_data *pd, uint32_t size[3])
-{
-   for (int i = 0; i < 3; i++)
-      size[i] = pd->local_size[i];
-   return pd->shared_size;
-}
-#endif
 
 /* Only dyld supplies this image. Its load commands remain mapped for
  * the lifetime of the caller. The Linux fixture supplies the same prefix. */
@@ -419,63 +397,6 @@ pectin_qpu_signals(const struct v3d_device_info *info, const uint8_t *bytes, uin
    }
 }
 
-#if 0 /* Retained diagnostic and logging implementations. */
-void
-pectin_shader_hash(struct mf_device *dev, const char *name, const uint64_t *code,
-                   uint32_t size, const struct v3d_prog_data *pd, uint64_t hsh,
-                   bool cached, uint64_t compiler_ns)
-{
-   printf("QHASH %s %u thr %u spill %u %016llx\n", name, size / 8, pd->threads, pd->spill_size,
-          (unsigned long long)hsh);
-#if PECTIN_GRAPHICS_DIAGNOSTICS
-   unsigned dots = 0, modes = 0, ballots = 0, mul24 = 0;
-   for (uint32_t i = 0; i < size / 8; ++i) {
-      struct v3d_qpu_instr op;
-      if (!v3d_qpu_instr_unpack(dev->devinfo, code[i], &op) ||
-          op.type != V3D_QPU_INSTR_TYPE_ALU) continue;
-      dots += op.alu.mul.op == V3D_QPU_M_V8DOT;
-      mul24 += op.alu.mul.op == V3D_QPU_M_UMUL24_RTOP0;
-      ballots += op.alu.add.op == V3D_QPU_A_BALLOT;
-      switch (op.alu.add.op) {
-      case V3D_QPU_A_SETNNMODE_UU: modes |= 1; break;
-      case V3D_QPU_A_SETNNMODE_SS: modes |= 2; break;
-      case V3D_QPU_A_SETNNMODE_SU: modes |= 4; break;
-      case V3D_QPU_A_SETNNMODE_US: modes |= 8; break;
-      default: break;
-      }
-   }
-   printf("QSTATS %s %016llx words=%u strategy=%u spills=%u fills=%u cached=%u compile_us=%llu "
-          "v8dot=%u modes=%x ballot=%u mul24=%u\n", name, (unsigned long long)hsh, size / 8,
-          pd->compile_strategy_idx, pd->tmu_spills, pd->tmu_fills, cached,
-          (unsigned long long)(compiler_ns / 1000), dots, modes, ballots, mul24);
-   fflush(stdout);
-#endif
-}
-
-void
-pectin_shader_log(struct mf_device *dev, const char *name, const uint64_t *code,
-                  uint32_t size, const struct v3d_prog_data *pd, int stage, FILE *log)
-{
-   fprintf(log, "[%s] %u QPU instructions, %u threads, %u uniforms, spill %u bytes\n",
-           name, size / 8, pd->threads, pd->uniforms.count, pd->spill_size);
-   if (stage == MESA_SHADER_FRAGMENT) {
-      const struct v3d_fs_prog_data *fpd = (const void *)pd;
-      uint32_t thrsw = 0, first_thrsw = ~0u, first_tlbr = ~0u;
-      for (uint32_t i = 0; i < size / 8; i++) {
-         struct v3d_qpu_instr in;
-         if (!v3d_qpu_instr_unpack(dev->devinfo, code[i], &in))
-            continue;
-         if (in.sig.thrsw) { thrsw++; if (first_thrsw == ~0u) first_thrsw = i; }
-         if ((in.sig.ldtlb || in.sig.ldtlbu) && first_tlbr == ~0u)
-            first_tlbr = i;
-      }
-      fprintf(log, "[%s] fs: lock_scoreboard_on_first_thrsw %d, %u thrsw (first at %d), first tlb read at %d\n",
-              name, fpd->lock_scoreboard_on_first_thrsw, thrsw, (int)first_thrsw, (int)first_tlbr);
-   }
-}
-
-#endif
-
 /* Accessors for NIR's tagged instruction structure, swizzles and use lists.
  * Use Mesa's generated opcode names rather than freezing enum indices. */
 struct pectin_scalar {
@@ -537,41 +458,6 @@ pectin_half_next_use(nir_alu_instr *alu, nir_src **previous, const char **name)
    }
    return NULL;
 }
-
-#if 0 /* The Rust width policy supplies decisions for the native callback. */
-extern bool pectin_half_convert(nir_alu_instr *alu, const char *name, uint32_t components, bool compared);
-extern uint32_t pectin_half_width(const char *name);
-
-static bool
-mark_exact(nir_builder *b, nir_instr *instruction, void *compared)
-{
-   if (instruction->type != nir_instr_type_alu)
-      return false;
-   nir_alu_instr *alu = nir_instr_as_alu(instruction);
-   const nir_op_info *info = &nir_op_infos[alu->op];
-   if (!info->num_inputs || nir_alu_instr_is_exact(alu) || alu->src[0].src.ssa->bit_size != 32 ||
-       !pectin_half_convert(alu, info->name, alu->def.num_components, compared != NULL))
-      return false;
-   alu->fp_math_ctrl |= nir_op_valid_fp_math_ctrl(alu->op, nir_fp_exact);
-   return true;
-}
-
-static unsigned
-half_alu_width(const nir_instr *instr, void *data)
-{
-   if (instr->type != nir_instr_type_alu)
-      return 0;
-   const nir_alu_instr *alu = nir_instr_as_alu(instr);
-   const nir_op_info *info = &nir_op_infos[alu->op];
-   if (nir_alu_type_get_base_type(info->output_type) == nir_type_float && alu->def.bit_size == 16)
-      return pectin_half_width(info->name);
-   for (unsigned i = 0; i < info->num_inputs; i++)
-      if (nir_alu_type_get_base_type(info->input_types[i]) == nir_type_float && alu->src[i].src.ssa->bit_size == 16)
-         return pectin_half_width(info->name);
-   return 0;
-}
-
-#endif
 
 nir_alu_instr *
 pectin_half_conversion(nir_instr *instr, const char **name, uint32_t *components, uint32_t *bits, bool *exact)
@@ -725,11 +611,6 @@ PASS(elements, nir_lower_io_array_vars_to_elements_no_indirects, false)
 PASS(remove_dead, nir_remove_dead_variables, nir_var_shader_out, NULL)
 PASS(lower_io, nir_lower_io, nir_var_shader_in | nir_var_shader_out, type_size_vec4, 0)
 PASS(scalar, nir_lower_alu_to_scalar, NULL, NULL)
-#if 0 /* Rust drives both conversion passes and selects widths. */
-PASS(half, nir_shader_instructions_pass, mark_exact, nir_metadata_all, NULL)
-PASS(widen, nir_lower_bit_size, half_alu_width, NULL)
-PASS(compared, nir_shader_instructions_pass, mark_exact, nir_metadata_all, s)
-#else
 /* The Rust caller provides stationary opaque storage for one complete
  * iteration. The final advance closes the pass, even on an empty shader. */
 _Static_assert(sizeof(struct pectin_nir_cursor) == 144 && _Alignof(struct pectin_nir_cursor) == 8,
@@ -756,7 +637,6 @@ pectin_nir_widen(nir_shader *s, const struct pectin_alu_widths *widths)
 {
    NIR_PASS(_, s, nir_lower_bit_size, pectin_alu_width, (void *)widths);
 }
-#endif
 PASS(sample_mask, nir_shader_intrinsics_pass, lower_single_sample_mask, nir_metadata_control_flow, NULL)
 PASS(alpha, nir_shader_intrinsics_pass, lower_alpha_to_one, nir_metadata_control_flow, NULL)
 PASS(group_base, nir_shader_intrinsics_pass, add_group_base, nir_metadata_control_flow, NULL)
@@ -828,24 +708,6 @@ _Static_assert(sizeof(struct pectin_input) == 24 && _Alignof(struct pectin_input
                offsetof(struct pectin_input, fraction) == 8 && offsetof(struct pectin_input, length) == 12 &&
                offsetof(struct pectin_input, elements) == 16 && offsetof(struct pectin_input, compact) == 20,
                "pectin_input");
-
-#if 0 /* Rust owns the fallible input list and its iteration. */
-bool
-pectin_nir_inputs(nir_shader *s, void *ctx, bool (*add)(void *, const struct pectin_input *))
-{
-   nir_foreach_shader_in_variable(var, s) {
-      const struct pectin_input input = {
-         var->data.location, var->data.driver_location, var->data.location_frac,
-         glsl_count_vec4_slots(var->type, false, false),
-         glsl_type_is_struct(glsl_without_array(var->type)) ? 4 : glsl_get_vector_elements(var->type),
-         var->data.compact,
-      };
-      if (!add(ctx, &input))
-         return false;
-   }
-   return true;
-}
-#endif
 
 /* Same list order and mode filter as nir_foreach_shader_in_variable.
  * The shader retains its variables throughout this read-only walk. */
@@ -949,27 +811,3 @@ pectin_nir_geometry(nir_shader *vs, unsigned layer_slot, unsigned nv,
    nir_end_primitive(&b, 0);
    return gs;
 }
-
-#if 0 /* Rust now formats the slots, instruction words and uniforms. */
-void
-pectin_v3d_dump_input(uint32_t index, uint32_t slot)
-{
-   fprintf(stderr, "fs input %u: slot 0x%x\n", index, slot);
-}
-
-void
-pectin_v3d_disasm(struct mf_device *dev, const struct mf_shader *sh, FILE *out)
-{
-   const uint64_t *code = (const uint64_t *)((const uint8_t *)sh->bo->map + sh->code_offset);
-   for (uint32_t i = 0; i < sh->qpu_count; i++) {
-      const char *d = v3d_qpu_disasm(dev->devinfo, code[i]);
-      fprintf(out, "  %3u: %016llx  %s\n", i, (unsigned long long)code[i], d ? d : "<invalid>");
-      ralloc_free((void *)d);
-   }
-   const struct v3d_uniform_list *u = &sh->prog_data->uniforms;
-   fprintf(out, "  uniforms (%u):", u->count);
-   for (uint32_t i = 0; i < u->count; i++)
-      fprintf(out, " [%u]=%u:0x%x", i, (unsigned)u->contents[i], u->data[i]);
-   fprintf(out, "\n");
-}
-#endif

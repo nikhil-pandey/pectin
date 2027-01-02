@@ -16,7 +16,6 @@ rust_static_library(
     srcs = RTC_SRCS,
     crate_name = "pectin_driver_rtc",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
     deps = ["//crates/platform-mailbox-channel"],
 )
 
@@ -48,7 +47,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:rtc_cpp",
-        "//tests/drivers:rtc_rust",
     ],
 )

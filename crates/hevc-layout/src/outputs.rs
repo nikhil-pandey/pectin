@@ -1,17 +1,37 @@
-//! Exercise the nullable sizing entry point used by the command comparison.
-use super::{MaybeUninit, Sizes, Status, write_sizes};
+//! Preserve the caller storage checks from the original command comparison.
+use super::{Sizes, Status, sizes};
 
-const UNTOUCHED: [u32; 11] = [0xa5a5_a5a5; 11];
+const SENTINEL: u32 = 0xa5a5_a5a5;
+const UNTOUCHED: [u32; 11] = [SENTINEL; 11];
+
+fn write_sizes(width: u32, height: u32, depth: u32, output: Option<&mut Sizes>) -> Status {
+    let Some(output) = output else {
+        return Status::Argument;
+    };
+    match sizes(width, height, depth) {
+        Ok(result) => {
+            *output = result;
+            Status::Ok
+        }
+        Err(status) => status,
+    }
+}
 
 fn check(width: u32, height: u32, depth: u32) -> bool {
-    let mut output = MaybeUninit::<Sizes>::uninit();
-    // SAFETY: All eleven fields are u32. Fill every byte before the call
-    // so a failed request must preserve the entire caller-owned record.
-    let (status, sizes) = unsafe {
-        output.as_mut_ptr().write_bytes(0xa5, 1);
-        let status = write_sizes(width, height, depth, Some(&mut output));
-        (status, output.assume_init())
+    let mut sizes = Sizes {
+        columns: SENTINEL,
+        column_height: SENTINEL,
+        luma_pitch: SENTINEL,
+        chroma_offset: SENTINEL,
+        output: SENTINEL,
+        motion_pitch: SENTINEL,
+        motion: SENTINEL,
+        prediction: SENTINEL,
+        coefficients: SENTINEL,
+        fifo: SENTINEL,
+        bitstream: SENTINEL,
     };
+    let status = write_sizes(width, height, depth, Some(&mut sizes));
     let actual = [
         sizes.columns,
         sizes.column_height,

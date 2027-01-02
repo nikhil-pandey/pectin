@@ -20,7 +20,7 @@ struct mf_stream_op {
    uint8_t data[];      /* aligned to 16 bytes */
 };
 
-#if defined(PECTIN_METAL_RENDER_REFERENCE) || defined(PECTIN_COMPOSITOR_COMPARISON)
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 /* Starts the thread once. false: it cannot run, nothing may be recorded.
  * run() returns whether the operation is done. If not, it is called again soon, and what follows waits. */
 bool mf_stream_start(bool (*run)(const struct mf_stream_op *op));
@@ -75,11 +75,6 @@ uint64_t mf_stream_position(void);
 /* Until everything up to a position has run. Returns at once on the stream's own thread. */
 void mf_stream_wait(uint64_t position);
 void mf_stream_drain(void);
-
-#if defined(PECTIN_METAL_RENDER_REFERENCE) || defined(PECTIN_COMPOSITOR_COMPARISON)
-/* A thread beside the stream's, with the same stack and the fixed priority of the caller. */
-bool mf_thread_start(const char *name, void *(*run)(void *), void *arg);
-#endif
 
 bool mf_stream_here(void);   /* on the stream's own thread */
 void mf_stream_lock(void);   /* no effect on the stream's own thread, which holds it while an operation runs */

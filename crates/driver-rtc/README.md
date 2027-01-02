@@ -10,6 +10,8 @@ IORTC registration, the sysctls, clock readings and I/O Registry publication.
 Each reading reports its raw seconds, whether the register was readable and whether its epoch is valid.
 Only a readable sample updates the registry. Both a read failure and an invalid epoch return zero to IORTC.
 The [battery report](src/battery.rs) supplies rounded voltages, presence and the startup message together.
+Its bounded byte loop stays out of line because inlining the log prefix can call the freestanding `memcpy`,
+which uses XNU’s reserved x18 register.
 
 The native clock lock protects the entire [calendar transaction](src/ffi.rs), including the initial sample and
 the DA9091 alarm register used to preserve the clock's start across boots. An existing alarm takes precedence.
@@ -18,7 +20,9 @@ An unrepresentable conversion keeps the requested offset and skips the PMIC writ
 updates the rate limiter and publishes the new epoch. Publication precedes saving the start. A deferred write
 still retries that save. Only the first failed save and the first eight invalid epochs produce warnings.
 
-The [host fixture](../../tests/drivers/rtc_rust.hpp) supplies simulated registers and time readings to the same
-operations. [Rust units](src/tests.rs) retain individual epoch, voltage and offset conversions, and the
-[restart workload](src/tests/firmware.rs) checks preservation across simulated boots. The original driver
-remains available with `PECTIN_CPP_REFERENCE`. Firmware behavior and persistence still need Pi verification.
+The [eight Rust tests](src/tests.rs) cover the DA9091 cases from `tests/drivers/rtc_host_test.cpp` at
+`3ed2fff8`. The [firmware fixture](src/tests/firmware.rs) replays ten read replies and six write replies
+through both the frame parser and the production sample and calendar operations. Its simulated registers
+also check charging, write retries, rate limiting and preservation across restarts. The fixture supplies
+frames at the RTC transport boundary. The [mailbox suite](../platform-mailbox/BUILD.bazel) exercises the
+shared channel. Firmware behavior and persistence still need Pi verification.

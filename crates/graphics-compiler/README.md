@@ -15,7 +15,7 @@ The [Metal renderer archive](../../graphics/build.sh) links AIR, the compiler, c
 The compiler already uses the hosted runtime. Its AIR and V3D dependencies use the same runtime to avoid a second
 [panic handler](../../docs/issues/fixed/091-graphics-layout-panic.md). The standalone compositor and command-list
 workloads retain their separate archives. Compiler comparisons include the mip layout used by the mip cache fixture.
-The [depth and stencil fixture](../../tests/graphics/test_depth_stencil.c) and retained Metal encoder use the
+The [depth and stencil fixture](../../tests/graphics/test_depth_stencil.c) uses the
 [comparison pitch queries](src/pass_ffi/comparison.rs). Production uses the shared Rust layout directly.
 
 [Compute creation](src/compiler_ffi/creation.rs) borrows a packed AIR constant table or packs just the selected
@@ -65,10 +65,9 @@ tile planning and argument bindings. A missing binding leaves the caller's outpu
 share the same lookup through a native projection of their AIR records. Mesa still supplies the live shader's
 static shared size and texture instructions. The sampling override and mutable variants remain outside the borrow.
 
-The [reference device](../../graphics/metal/device.m) and
-[compute workload](../../tests/graphics/test_mfcs.c) link the comparison archive for six individual
-queries. These return the advertised and maximum thread counts, threadgroup buffer mask and size,
-imageblock pixel size and tile render target mask. Production reads the aggregate properties and layouts.
+The [compute workload](../../tests/graphics/test_mfcs.c) links the comparison archive for four individual
+queries. These return the advertised thread count, threadgroup buffer mask and size, and tile render
+target mask. The [device](../../graphics/metal/device.m) reads the aggregate properties and layouts.
 The other six metadata operations remain native entry points implemented by Rust.
 
 [Compute properties](src/compiler/pipeline.rs) preserve the separate C and Metal limits. The C API reports
@@ -264,8 +263,8 @@ first 16 buffers in each stage for aliases by handle or IOSurface ID. An indepen
 The [submission adapter](src/pass_ffi/window.rs) calls the compositor directly with both locks free.
 Objective-C retains the textures, asks for live diagnostic settings, projects the current GPU surface and
 performs full flushes at the original call site for timing. The [native declarations](native/window_pass.h)
-check the layouts used by the encoder. The original bodies remain in [device.m](../../graphics/metal/device.m)
-for Metal reference and compiler comparison builds.
+check the layouts used by the encoder. The compiler comparison branches in
+[device.m](../../graphics/metal/device.m) retain the original bodies.
 
 [WindowServer draw bounds](src/pass_ffi/bounds.rs) resolve uploaded positions, matrices and indices at submission.
 Rust reads only the four position floats in each referenced vertex. A partial scissor needs no vertex lookup.

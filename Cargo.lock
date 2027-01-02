@@ -342,10 +342,6 @@ dependencies = [
 [[package]]
 name = "pectin-hevc-bitstream"
 version = "0.1.0"
-
-[[package]]
-name = "pectin-hevc-commands"
-version = "0.1.0"
 dependencies = [
  "pectin-hevc-layout",
  "pectin-hevc-registers",

@@ -147,7 +147,7 @@ struct mfcs_pipeline *mfcs_pipeline_create_raw(const void *bitcode, size_t size,
                                                char *err, size_t err_size);
 void mfcs_pipeline_destroy(struct mfcs_pipeline *p);
 
-/* The C queries return advertised and capacity. Metal reports the descriptor
+/* The properties include advertised and capacity. Metal reports the descriptor
  * limit clamped to capacity, or advertised when requested is zero. A null
  * template selects the built-in kernel's Metal limits and pixel size. */
 struct mfcs_properties {
@@ -156,7 +156,6 @@ struct mfcs_properties {
 };
 struct mfcs_properties mfcs_pipeline_properties(const struct mfcs_pipeline *p, size_t requested,
                                                 size_t width, size_t height);
-uint32_t mfcs_pipeline_most_threads(const struct mfcs_pipeline *p);   /* the largest threadgroup that runs */
 uint32_t mfcs_pipeline_max_threads(const struct mfcs_pipeline *p);
 uint32_t mfcs_pipeline_static_shared(const struct mfcs_pipeline *p);
 /* [[threadgroup(n)]] buffer arguments of the kernel (bit n), and the bytes argument n's type needs
@@ -164,7 +163,6 @@ uint32_t mfcs_pipeline_static_shared(const struct mfcs_pipeline *p);
  * at least that many bytes. */
 uint32_t mfcs_pipeline_tg_buffer_mask(const struct mfcs_pipeline *p);
 uint32_t mfcs_pipeline_tg_buffer_size(const struct mfcs_pipeline *p, unsigned n);
-uint32_t mfcs_pipeline_imageblock_pixel_bytes(const struct mfcs_pipeline *p);
 /* A tile function (implicit imageblock): the render targets it reads and writes, bound as
  * texture slot MF_AIR_TILE_RT_SLOT(n) = 15 - n; bindings' imageblock_width/height = the tile size,
  * one threadgroup per tile (threadgroup_position_in_grid x tile size = the tile's origin). */
@@ -465,9 +463,6 @@ struct mfrp_output {
 #endif
 };
 void mfrp_track_output(struct mfrp_pass *pass, struct mfrp_output output);
-
-/* whether a 4x pass resolves this pixel format itself (resolve_handle) */
-int mfrp_format_resolves(uint32_t pixel_format);
 
 #ifdef PECTIN_COMPILER_COMPARISON
 /* Lets a pass join the compositor's open job on the same surface instead of running as its own job. 'call' takes the

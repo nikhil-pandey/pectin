@@ -1,5 +1,5 @@
 //! Synchronous libdispatch initialization and detached pthread ownership.
-//! The stream worker and auxiliary Metal threads inherit the caller's fixed
+//! The stream worker and Metal tint thread inherit the caller's fixed
 //! priority because WindowServer may wait for either of them.
 
 mod priority;
@@ -210,21 +210,4 @@ unsafe extern "C" fn pectin_tint_start(entry: Thread, device: *mut c_void) -> bo
 unsafe extern "C" fn pectin_tint_device(start: *mut c_void) -> *mut c_void {
     // SAFETY: The launcher supplies a Start<*mut c_void> to this thread.
     unsafe { take(start) }
-}
-
-#[cfg(any(feature = "comparison", feature = "compiler-test"))]
-/// # Safety
-/// Supply a stable name, a detached thread entry and its live argument.
-// SAFETY: Generic launch for the retained native Metal device in stream.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_thread_start(name: *const c_char, run: Thread, arg: *mut c_void) -> bool {
-    unsafe extern "C" fn auxiliary(start: *mut c_void) -> *mut c_void {
-        // SAFETY: The sole caller transferred this callback and its argument.
-        let (run, arg) = unsafe { take::<(Thread, *mut c_void)>(start) };
-        // SAFETY: The native caller guarantees both values remain live.
-        unsafe { run(arg) }
-    }
-    let mut id = MaybeUninit::uninit();
-    // SAFETY: The thread consumes exactly the pair supplied here.
-    unsafe { spawn(name, (run, arg), auxiliary, id.as_mut_ptr()) }
 }

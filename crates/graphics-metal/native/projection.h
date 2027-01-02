@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Include after encoder/geometry.h. All buffers are borrowed for one call.
+// Include after encoder.h. All buffers are borrowed for one call.
 struct RvVert;
 typedef struct {
     const uint8_t *base;

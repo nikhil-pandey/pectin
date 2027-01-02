@@ -77,6 +77,8 @@ pub struct Buffers {
 }
 
 #[cfg(test)]
+mod outputs;
+#[cfg(test)]
 mod tests;
 
 const PAGE: u32 = 16384;

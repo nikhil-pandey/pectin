@@ -76,10 +76,10 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 )
 
 # The unit binary checks half components, pixel conversion, clipped blits,
-# triangle coverage and depth directly in Rust. Both layer planners use
+# triangle coverage, depth and texture transfers in Rust. Both layer planners use
 # the device archive to sample the same bounded texture mappings.
 bazel-bin/crates/graphics-metal/device_unit
-for name in arguments geometry integral display layers desktop draw resources; do
+for name in integral display layers desktop draw resources; do
     reference=(-DPECTIN_METAL_RENDER_REFERENCE)
     if [[ $name == layers ]]; then
         reference+=(-Wl,-dead_strip "$out/lib/libpectin_graphics_metal_device.a")
@@ -88,12 +88,8 @@ for name in arguments geometry integral display layers desktop draw resources; d
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" "${reference[@]}" -o "$name"
     "./$name"
     encoder=("$out/lib/libpectin_graphics_metal_device.a")
-    if [[ $name == arguments ]]; then
-        encoder=(-DPECTIN_METAL_ARGUMENT_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
-    elif [[ $name == draw || $name == resources ]]; then
+    if [[ $name == draw || $name == resources ]]; then
         encoder=(-DPECTIN_METAL_PASS_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
-    elif [[ $name == geometry ]]; then
-        encoder=(-DPECTIN_METAL_VERTEX_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
     fi
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" "${encoder[@]}" -o "${name}_rust"
@@ -117,16 +113,6 @@ done
     bazelisk test --lockfile_mode=error --config=release --config=sanitize \
         //crates/graphics-v3d:iokit_test
 )
-
-# Both transfer planners use the same Rust pixel formats and block dimensions.
-xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-    -DPECTIN_METAL_TEXTURE_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" \
-    "$out/lib/libpectin_graphics_metal_device.a" -o transfer
-./transfer
-xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-    -DPECTIN_METAL_TRANSFER_COMPARISON "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" \
-    bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a -o transfer_rust
-./transfer_rust
 
 # Run the same fragment assertions against the individual Rust decisions.
 for name in blend image_inputs fragment_inputs; do
