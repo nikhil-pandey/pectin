@@ -18,6 +18,7 @@ SENSOR_SRCS = [
 ]
 
 SENSOR_DEPS = [
+    "//crates/driver-gpu:report",
     "//crates/kernel-io-pages",
     "//crates/kernel-iokit:dma",
     "//crates/platform-firmware",

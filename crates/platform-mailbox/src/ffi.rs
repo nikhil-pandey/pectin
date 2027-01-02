@@ -86,9 +86,18 @@ pub unsafe extern "C" fn pectin_mailbox_telemetry(
     v3d_max: u32,
     out: &mut MaybeUninit<Telemetry>,
 ) {
-    out.write(telemetry::snapshot(
-        &sender, ready, revision, arm_max, v3d_max,
-    ));
+    let live = pectin_platform_mailbox_channel::readings(|words| sender.send(words), ready);
+    out.write(Telemetry {
+        revision,
+        arm: live.arm,
+        arm_measured: live.arm_measured,
+        arm_max,
+        v3d: live.v3d,
+        v3d_measured: live.v3d_measured,
+        v3d_max,
+        temperature: live.temperature,
+        throttled: live.throttled,
+    });
 }
 
 pub(crate) fn publish<T>(result: Option<T>, out: Option<&mut MaybeUninit<T>>) -> bool {

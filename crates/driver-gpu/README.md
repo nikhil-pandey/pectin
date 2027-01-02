@@ -52,13 +52,18 @@ A prefetched binning job retires after its own render pass. A render/compute pai
 order. The queue snapshot reports the requested job's outcome separately from the latest failed job's fault.
 Native code holds the queue lock, publishes the completed sequence and wakes waiters at the original address.
 
-The [accelerator service](../../drivers/gpu/v3d_service.cpp) samples the clock and busy counters and publishes
-the [utilization estimates](src/performance.rs) to IORegistry. The first sample establishes the baseline.
+The [accelerator service](../../drivers/gpu/v3d_service.cpp) lends its permanent client table, hardware
+readers and service pointer to the [Rust reporter](src/report.rs). Registration establishes the baseline
+before display discovery. The [fan worker](../driver-sensors/src/fan_driver.rs) then publishes the
+[utilization estimates](src/performance.rs) to IORegistry every second regular poll. The shared
+[mailbox readings](../platform-mailbox-channel/src/lib.rs) preserve all six exchanges in order.
+The display owner supplies locked flip totals and a pointer to the independent atomic counters.
+The GPU reporter reads [those counters](../driver-display/src/scanout/stats.rs) directly after unlock.
 Each counter that moved backwards contributes zero. Renderer and tiler estimates both include control-list
 time, which counts once toward the device total. The three integer percentages are capped independently at 100.
 
 The service keeps the same 64 client slots. [Rust](src/performance.rs) registers and removes clients,
-charges time and collects dirty counters. The service holds the lock through the retain callback. It publishes
+charges time and collects dirty counters. The reporter holds the lock while retaining the clients. It publishes
 the retained snapshots and releases each client after unlocking. [Queue replies](src/queue.rs) report only
 the requested prefix of the seven status words, with the wait result taken from the original queue snapshot.
 

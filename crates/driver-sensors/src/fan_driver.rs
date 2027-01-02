@@ -12,6 +12,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::MaybeUninit;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
+use pectin_driver_gpu::report::{Reporter, Sources};
 use pectin_kernel_io_pages::IoPages;
 use pectin_kernel_iokit::Mapping;
 use pectin_platform_mailbox_channel::{Channel, Mailbox, Reply, temperature};
@@ -148,7 +149,6 @@ struct Fan {
     config: &'static Config,
     mailbox: &'static Channel,
     avs: &'static Mapping,
-    update_stats: extern "C" fn(),
     io: Banks,
     program: Program,
     lock: *mut c_void,
@@ -250,22 +250,46 @@ pub extern "C" fn pectin_fan_release(client: usize) {
     }
 }
 
+// Registration takes the baseline before display discovery. The worker is
+// the only subsequent owner, including when registration was skipped.
+static mut GPU: Option<Reporter> = None;
+
+/// # Safety
+/// Supply the boot-owned V3D counters and service exactly once before
+/// launching the fan worker, as required by Reporter::new.
+// SAFETY: root_search calls register_service once before pectin_fan_init.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_sensor_start_gpu(sources: &'static Sources) {
+    let slot = &raw mut GPU;
+    // SAFETY: Registration has exclusive access until worker launch.
+    let gpu = unsafe { &mut *slot };
+    // SAFETY: The native service lends permanent sources under the caller contract.
+    let reporter = gpu.insert(unsafe { Reporter::new(sources) });
+    reporter.update();
+}
+
 unsafe extern "C" fn worker(arg: *mut c_void) {
     // SAFETY: The only creator passes permanent initialized storage and
     // stops modifying the program as soon as the thread starts.
     let fan = unsafe { &*arg.cast::<Fan>() };
+    let slot = &raw mut GPU;
+    // SAFETY: The only GPU registration precedes this single worker.
+    // There are no other accesses to the reporter after initialization.
+    let gpu = unsafe { &mut *slot };
     loop {
         // SAFETY: This IOKit thread can sleep and holds no lock here.
         unsafe { kpi_IOSleep(fan.program.period_ms) };
-        if fan.poll(false) {
-            (fan.update_stats)();
+        if fan.poll(false)
+            && let Some(reporter) = gpu
+        {
+            reporter.update();
         }
     }
 }
 
 /// # Safety
 /// Call once during board discovery, before service publication. Keep the
-/// configuration, mailbox, AVS mapping and both native operations valid for
+/// configuration, mailbox, AVS mapping and RP1 base reader valid for
 /// boot. Supply RP1's enumerated BAR or zero. Native calls must not unwind.
 // SAFETY: root_search.cpp starts this after boot device, mailbox and RP1 setup.
 #[unsafe(no_mangle)]
@@ -274,7 +298,6 @@ pub unsafe extern "C" fn pectin_fan_init(
     mailbox: &'static Channel,
     avs: &'static Mapping,
     rp1_base: extern "C" fn() -> u64,
-    update_stats: extern "C" fn(),
 ) -> bool {
     let mut mode = 3_u32;
     // SAFETY: The key is static and the output is a private four-byte word.
@@ -287,7 +310,6 @@ pub unsafe extern "C" fn pectin_fan_init(
             config,
             mailbox,
             avs,
-            update_stats,
             lock: ptr::null_mut(),
             io: Banks::default(),
             program: Program::default(),

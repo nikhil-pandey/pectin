@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -41,9 +42,21 @@ DISPLAY_SRCS = [
     "src/scanout_ffi/frame.rs",
 ]
 
+rust_library(
+    name = "counters",
+    srcs = [
+        "src/lib.rs",
+        "src/scanout/stats.rs",
+    ],
+    crate_name = "pectin_driver_display",
+    edition = "2024",
+    visibility = ["//crates/driver-gpu:__pkg__"],
+)
+
 rust_static_library(
     name = "driver-display",
     srcs = DISPLAY_SRCS,
+    crate_features = ["native"],
     crate_name = "pectin_driver_display",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
@@ -64,18 +77,19 @@ rust_test(
         "src/tests/hotplug.rs",
         "src/tests/kms.rs",
     ],
+    crate_features = ["native"],
     crate_root = "src/lib.rs",
     edition = "2024",
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-display", ":unit"],
+    targets = [":counters", ":driver-display", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-display", ":unit"],
+    targets = [":counters", ":driver-display", ":unit"],
 )
 
 test_suite(

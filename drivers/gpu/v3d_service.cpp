@@ -110,8 +110,6 @@ static_assert(offsetof(ClientUsage, gpu_ns) == 16 && offsetof(ClientUsage, last_
 static_assert(offsetof(ClientUsage, dirty) == 32);
 extern "C" void pectin_gpu_remove_client(ClientUsage *, uintptr_t) noexcept;
 extern "C" void pectin_gpu_account_time(ClientUsage *, uintptr_t, uint64_t, uint64_t) noexcept;
-extern "C" void pectin_gpu_collect_usage(ClientUsage *, void *,
-                                         void (*)(void *, void *, uint64_t, uint64_t) noexcept) noexcept;
 IOLock *g_client_lock = nullptr;
 ClientUsage *g_client_usage = nullptr;
 
@@ -121,53 +119,6 @@ void track_client_remove(void *self) noexcept {
     kpi_IOLockLock(g_client_lock);
     pectin_gpu_remove_client(g_client_usage, owner);
     kpi_IOLockUnlock(g_client_lock);
-}
-
-void publish_client_usage() noexcept {
-    if (!g_client_lock || !g_client_usage) return;
-    struct Snapshot {
-        IOService *svc;
-        uint64_t gpu_ns;
-        uint64_t last_ns;
-    };
-    Snapshot batch[kMaxTrackedClients];
-    uint32_t count = 0u;
-    kpi_IOLockLock(g_client_lock);
-    Snapshot *next = batch;
-    pectin_gpu_collect_usage(g_client_usage, &next,
-        [](void *out, void *service, uint64_t gpu_ns, uint64_t last_ns) noexcept {
-            kpi_OSObject_retain(static_cast<const OSObject *>(service));
-            auto &cursor = *static_cast<Snapshot **>(out);
-            *cursor++ = {static_cast<IOService *>(service), gpu_ns, last_ns};
-        });
-    count = static_cast<uint32_t>(next - batch);
-    kpi_IOLockUnlock(g_client_lock);
-    for (uint32_t i = 0u; i < count; ++i) {
-        if (OSArray *arr = kpi_OSArray_withCapacity(1u)) {
-            if (batch[i].gpu_ns > 0ULL) {
-                if (OSDictionary *entry = kpi_OSDictionary_withCapacity(3u)) {
-                    if (OSObject *api = kpi_OSString_withCString("Metal")) {
-                        kpi_OSDictionary_setObject(entry, "API", api);
-                        kpi_OSObject_release(api);
-                    }
-                    if (OSObject *n = kpi_OSNumber_withNumber(batch[i].last_ns, 64u)) {
-                        kpi_OSDictionary_setObject(entry, "lastSubmittedTime", n);
-                        kpi_OSObject_release(n);
-                    }
-                    if (OSObject *n = kpi_OSNumber_withNumber(batch[i].gpu_ns, 64u)) {
-                        kpi_OSDictionary_setObject(entry, "accumulatedGPUTime", n);
-                        kpi_OSObject_release(n);
-                    }
-                    kpi_OSArray_setObject(arr, reinterpret_cast<OSObject *>(entry));
-                    kpi_OSObject_release(reinterpret_cast<const OSObject *>(entry));
-                }
-            }
-            kpi_IORegistryEntry_setPropObj(batch[i].svc, "AppUsage",
-                                           reinterpret_cast<OSObject *>(arr));
-            kpi_OSObject_release(reinterpret_cast<const OSObject *>(arr));
-        }
-        kpi_OSObject_release(reinterpret_cast<const OSObject *>(batch[i].svc));
-    }
 }
 
 const OSMetaClass *sgx_getMetaClass(const void *) noexcept { return profilerNode.type.as_meta(); }
@@ -647,6 +598,36 @@ IOService *publish_accelerator() noexcept {
 
 } // namespace
 
+// The boot service owns the client table and hardware views. The same Rust
+// reporter samples them at registration and on the single cooling worker.
+struct Sources {
+    IOService *service;
+    IOLock *lock;
+    ClientUsage *clients;
+    const mbox::property::Channel *mailbox;
+    decltype(&v3d::query_perf_stats) counters;
+    decltype(&display::scanout_counters) scanout;
+    void (*classes)(uint64_t, IOService *) noexcept;
+    bool ready;
+};
+static_assert(sizeof(Sources) == 64 && alignof(Sources) == 8);
+static_assert(offsetof(Sources, service) == 0 && offsetof(Sources, lock) == 8 &&
+              offsetof(Sources, clients) == 16 && offsetof(Sources, mailbox) == 24 &&
+              offsetof(Sources, counters) == 32 && offsetof(Sources, scanout) == 40 &&
+              offsetof(Sources, classes) == 48 && offsetof(Sources, ready) == 56);
+static_assert(sizeof(v3d::PerfStats) == 104 && alignof(v3d::PerfStats) == 8);
+static_assert(offsetof(v3d::PerfStats, cl_us) == 0 && offsetof(v3d::PerfStats, csd_us) == 8 &&
+              offsetof(v3d::PerfStats, tfu_us) == 16 && offsetof(v3d::PerfStats, alloc_bytes) == 24 &&
+              offsetof(v3d::PerfStats, recoveries) == 32 && offsetof(v3d::PerfStats, failed_resets) == 40 &&
+              offsetof(v3d::PerfStats, address_bytes) == 48 && offsetof(v3d::PerfStats, address_holes) == 56 &&
+              offsetof(v3d::PerfStats, address_lost_bytes) == 64 && offsetof(v3d::PerfStats, deadline_extensions) == 72 &&
+              offsetof(v3d::PerfStats, timeouts) == 80 && offsetof(v3d::PerfStats, page_faults) == 88 &&
+              offsetof(v3d::PerfStats, out_of_memory) == 96);
+extern "C" void pectin_sensor_start_gpu(const Sources *) noexcept;
+#if PECTIN_EL2_DIAGNOSTICS
+static void publish_entry_classes(uint64_t now, IOService *service) noexcept;
+#endif
+
 bool register_service() noexcept {
     if (!v3d::is_online()) return false;
     switch (pectin_gpu_claim_service()) {
@@ -661,13 +642,25 @@ bool register_service() noexcept {
     case Claim::Unavailable:
         return false;
     }
-    update_perf_stats();
+    // Only root_search calls this, once before the fan and SMC start.
+    static Sources sources{};
+    sources.service = pectin_gpu_current_service();
+    sources.lock = g_client_lock;
+    sources.clients = g_client_usage;
+    sources.mailbox = mbox::board_channel();
+    sources.counters = v3d::query_perf_stats;
+    sources.scanout = display::scanout_counters;
+#if PECTIN_EL2_DIAGNOSTICS
+    sources.classes = publish_entry_classes;
+#endif
+    sources.ready = mbox::is_ready();
+    pectin_sensor_start_gpu(&sources);
     return true;
 }
 
 #if PECTIN_EL2_DIAGNOSTICS
 // EL2 entry counts by class, on the existing fan poll for 60 minutes.
-static void publish_entry_classes(uint64_t now) noexcept {
+static void publish_entry_classes(uint64_t now, IOService *service) noexcept {
     static uint64_t stop = 0;
     if (stop && now > stop) return;
     if (!stop) stop = now + 3600000000ULL;
@@ -682,92 +675,12 @@ static void publish_entry_classes(uint64_t now) noexcept {
     if (x0 == ~0ULL) return;
     const uint64_t classes[] = {now, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13};
     if (OSData *data = kpi_OSData_withBytes(classes, sizeof(classes))) {
-        kpi_IORegistryEntry_setPropObj(pectin_gpu_current_service(), "PectinEL2Classes",
+        kpi_IORegistryEntry_setPropObj(service, "PectinEL2Classes",
                                        reinterpret_cast<OSObject *>(data));
         kpi_OSObject_release(reinterpret_cast<const OSObject *>(data));
     }
 }
 #endif
-
-void update_perf_stats() noexcept {
-    if (!pectin_gpu_current_service()) return;
-    static uint64_t prev_us = 0;
-    const uint64_t now = now_usec();
-    if (now <= prev_us) return;
-    const uint64_t elapsed_us = prev_us ? now - prev_us : 0ULL;
-    prev_us = now;
-#if PECTIN_EL2_DIAGNOSTICS
-    publish_entry_classes(now);
-#endif
-    v3d::PerfStats cur{};
-    v3d::query_perf_stats(cur);
-
-    static BusyTime previous{};
-    const BusyTime current{cur.cl_us, cur.csd_us, cur.tfu_us};
-    const auto [dev_pct, ren_pct, til_pct] = pectin_gpu_utilization(current, previous, elapsed_us);
-    previous = current;
-
-    const auto display_stats = display::scanout_stats(0u);
-    const auto second_stats = display::scanout_stats(1u);
-    OSDictionary *dict = kpi_OSDictionary_withCapacity(44u);
-    if (!dict) return;
-    auto put_u64 = [dict](const char *key, uint64_t val) noexcept {
-        if (OSObject *n = kpi_OSNumber_withNumber(val, 64u)) {
-            kpi_OSDictionary_setObject(dict, key, n);
-            kpi_OSObject_release(n);
-        }
-    };
-    put_u64("Device Utilization %", dev_pct);
-    put_u64("Renderer Utilization %", ren_pct);
-    put_u64("Tiler Utilization %", til_pct);
-    mbox::Telemetry tel{};
-    mbox::query_telemetry(tel);
-    if (tel.temp_millic) put_u64("Temperature(C)", tel.temp_millic / 1000u);
-    if (tel.v3d_cur_hz) put_u64("Core Clock(MHz)", tel.v3d_cur_hz / 1000000u);
-    put_u64("In use system memory", cur.alloc_bytes);
-    put_u64("Alloc system memory", cur.alloc_bytes);
-    put_u64("In use system memory (driver)", cur.alloc_bytes);
-    put_u64("PectinPrimaryFlipsArmed", display_stats.armed);
-    put_u64("PectinPrimaryFlipsConfirmed", display_stats.confirmed);
-    put_u64("PectinPrimaryFlipsUncertain", display_stats.uncertain);
-    put_u64("PectinSecondFlipsArmed", second_stats.armed);
-    put_u64("PectinSecondFlipsConfirmed", second_stats.confirmed);
-    put_u64("PectinSecondCopiesStarted", second_stats.presentation.copies);
-    put_u64("PectinSecondPresentationFailures", second_stats.presentation.failures);
-    const auto &p = display_stats.presentation;
-    put_u64("PectinPrimaryCopiesRejected", p.rejected);
-    put_u64("PectinPrimaryCopiesStarted", p.copies);
-    put_u64("PectinPrimaryPresentationFailures", p.failures);
-    put_u64("PectinPrimaryExpired", p.expired);
-    put_u64("PectinPrimarySuperseded", p.superseded);
-    put_u64("PectinPrimaryEarlySwaps", p.early);
-    put_u64("PectinPrimaryEarlySuperseded", p.early_superseded);
-    put_u64("PectinPrimaryOtherHeld", p.other_held);
-    put_u64("PectinPrimaryInvalidTarget", p.rejection.invalid);
-    put_u64("PectinPrimaryMissingSurface", p.rejection.missing);
-    put_u64("PectinPrimaryUnsupportedSource", p.rejection.unsupported);
-    put_u64("PectinPrimaryNoConversion", p.rejection.unconverted);
-    put_u64("PectinPrimaryBeforeAcquire", p.rejection.before_acquire);
-    put_u64("PectinPrimaryMappingFailed", p.rejection.mapping);
-    put_u64("PectinPrimaryRejectPresentUs", p.rejection.present_us);
-    put_u64("PectinPrimaryRejectAcquireUs", p.rejection.acquire_us);
-    put_u64("PectinPrimaryRejectHardwareUs", p.rejection.hardware_us);
-    put_u64("PectinPrimaryRejectBuffersUs", p.rejection.buffers_us);
-    put_u64("PectinPrimaryRejectResolveUs", p.rejection.resolve_us);
-    put_u64("recoveryCount", cur.recoveries);
-    put_u64("V3DFailedResetCount", cur.failed_resets);
-    put_u64("V3DAddressBytes", cur.address_bytes);
-    put_u64("V3DAddressHoles", cur.address_holes);
-    put_u64("V3DAddressLostBytes", cur.address_lost_bytes);
-    put_u64("V3DDeadlineExtensions", cur.deadline_extensions);
-    put_u64("V3DJobTimeouts", cur.timeouts);
-    put_u64("V3DJobPageFaults", cur.page_faults);
-    put_u64("V3DJobOutOfMemory", cur.out_of_memory);
-    kpi_IORegistryEntry_setPropObj(pectin_gpu_current_service(), "PerformanceStatistics",
-                                   reinterpret_cast<OSObject *>(dict));
-    kpi_OSObject_release(reinterpret_cast<const OSObject *>(dict));
-    publish_client_usage();
-}
 
 void account_gpu_time(uintptr_t owner, uint64_t busy_us) noexcept {
     if (!owner || !busy_us || !g_client_lock || !g_client_usage) return;

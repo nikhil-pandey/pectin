@@ -137,9 +137,8 @@ const fan::Config &bootdev::cooling() noexcept {
 const mbox::property::Channel *mbox::board_channel() noexcept { return nullptr; }
 const IoMapping *mbox::avs_mapping() noexcept { return nullptr; }
 uint64_t rp1::base() noexcept { return 0; }
-void v3d_svc::update_perf_stats() noexcept {}
 extern "C" bool pectin_fan_init(const fan::Config *, const mbox::property::Channel *, const IoMapping *,
-                                uint64_t (*)() noexcept, void (*)() noexcept) noexcept {
+                                uint64_t (*)() noexcept) noexcept {
     return record("fan");
 }
 void wifi::probe() noexcept { record("wifi"); }

@@ -9,6 +9,7 @@ publish.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
+pectin-driver-gpu = { path = "../driver-gpu", default-features = false, features = ["report"] }
 pectin-kernel-io-pages = { path = "../kernel-io-pages" }
 pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false }
 pectin-platform-firmware = { path = "../platform-firmware" }

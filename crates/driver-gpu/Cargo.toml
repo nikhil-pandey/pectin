@@ -6,7 +6,14 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+default = ["native"]
+native = ["dep:pectin-kernel-iokit"]
+report = ["dep:pectin-driver-display", "dep:pectin-platform-mailbox-channel"]
 
 [dependencies]
-pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false }
+pectin-driver-display = { path = "../driver-display", default-features = false, optional = true }
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, optional = true }
+pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel", optional = true }

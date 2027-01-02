@@ -73,6 +73,7 @@ static_assert(offsetof(PresentationStats, rejection) == 64);
 static_assert(sizeof(ScanoutStats) == 176 && alignof(ScanoutStats) == 8);
 static_assert(offsetof(ScanoutStats, presentation) == 24);
 
+const PresentationStats *scanout_counters(uint32_t display, ScanoutStats &out) noexcept;
 ScanoutStats scanout_stats(uint32_t display) noexcept;
 
 struct ScanoutBuffer {

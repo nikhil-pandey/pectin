@@ -211,7 +211,9 @@ version = "0.1.0"
 name = "pectin-driver-gpu"
 version = "0.1.0"
 dependencies = [
+ "pectin-driver-display",
  "pectin-kernel-iokit",
+ "pectin-platform-mailbox-channel",
 ]
 
 [[package]]
@@ -278,6 +280,7 @@ dependencies = [
 name = "pectin-driver-sensors"
 version = "0.1.0"
 dependencies = [
+ "pectin-driver-gpu",
  "pectin-kernel-io-pages",
  "pectin-kernel-iokit",
  "pectin-platform-firmware",

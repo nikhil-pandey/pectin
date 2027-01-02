@@ -64,9 +64,8 @@ impl Rates {
     }
 }
 
-pub(crate) const RATE: u32 = 0x30002;
+pub(crate) use pectin_platform_mailbox_channel::{MEASURED, RATE};
 pub(crate) const MAX_RATE: u32 = 0x30004;
-pub(crate) const MEASURED: u32 = 0x30047;
 const SET_STATE: u32 = 0x38001;
 const SET_RATE: u32 = 0x38002;
 

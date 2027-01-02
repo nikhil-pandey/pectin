@@ -3131,13 +3131,19 @@ static void scanout_release_for_display(DisplayState &d, uintptr_t owner) noexce
     kpi_IOLockUnlock(d.fb_lock);
 }
 
-ScanoutStats scanout_stats(uint32_t display) noexcept {
+const PresentationStats *scanout_counters(uint32_t display, ScanoutStats &out) noexcept {
     auto &d = display ? g_secondary : g_primary;
-    if (!d.fb_lock) return {};
+    if (!d.fb_lock) return nullptr;
     kpi_IOLockLock(d.fb_lock);
-    auto stats = d.scan_stats;
+    out = d.scan_stats;
     kpi_IOLockUnlock(d.fb_lock);
-    pectin_scanout_snapshot(&d.conversions.stats, &stats.presentation);
+    return &d.conversions.stats;
+}
+
+ScanoutStats scanout_stats(uint32_t display) noexcept {
+    ScanoutStats stats{};
+    if (const auto *counters = scanout_counters(display, stats))
+        pectin_scanout_snapshot(counters, &stats.presentation);
     return stats;
 }
 

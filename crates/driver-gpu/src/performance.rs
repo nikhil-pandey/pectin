@@ -54,6 +54,7 @@ pub fn collect(clients: &mut Clients, mut capture: impl FnMut(&ClientUsage)) {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct BusyTime {
     pub cl_us: u64,
     pub csd_us: u64,

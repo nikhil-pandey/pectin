@@ -19,6 +19,7 @@ rust_library(
     edition = "2024",
     visibility = [
         "//crates/driver-power:__pkg__",
+        "//crates/driver-gpu:__pkg__",
         "//crates/driver-rtc:__pkg__",
         "//crates/driver-sensors:__pkg__",
         "//crates/platform-bcm2712:__pkg__",

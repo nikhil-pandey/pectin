@@ -35,7 +35,7 @@ extern "C" uint64_t *volatile pectin_kept_sites;
 
 namespace pectin {
 extern "C" bool pectin_fan_init(const fan::Config *, const mbox::property::Channel *, const IoMapping *,
-                                uint64_t (*rp1_base)() noexcept, void (*update_stats)() noexcept) noexcept;
+                                uint64_t (*rp1_base)() noexcept) noexcept;
 namespace {
 
 int addon_view(addon_scanout *out) { return display::addon_view(*out); }
@@ -122,8 +122,7 @@ void connect_peripherals() {
     display::register_display();
     header::start();
     eth::register_ethernet();
-    pectin_fan_init(&bootdev::cooling(), mbox::board_channel(), mbox::avs_mapping(), rp1::base,
-                    v3d_svc::update_perf_stats);
+    pectin_fan_init(&bootdev::cooling(), mbox::board_channel(), mbox::avs_mapping(), rp1::base);
     // Complete the WLAN probe before Bluetooth takes over the shared GPIO words.
     wifi::probe();
     bt::register_bluetooth();

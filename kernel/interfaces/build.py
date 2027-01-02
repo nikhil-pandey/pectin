@@ -322,18 +322,29 @@ POWER_IMPORTS = frozenset({
     "kpi_IOSleep",
     "kpi_kernel_sysctlbyname",
 })
-# Moved unchanged from fan_rp1.cpp when the worker and mapping owner moved.
+# Fan worker and GPU reporting imports from fan_rp1.cpp and v3d_service.cpp.
 SENSOR_IMPORTS = frozenset({
     "kpi_IOCreateThread",
     "kpi_IOLockAlloc",
     "kpi_IOLockLock",
     "kpi_IOLockUnlock",
     "kpi_IORegistryEntry_setPropBool",
+    "kpi_IORegistryEntry_setPropObj",
     "kpi_IORegistryEntry_setPropStr",
     "kpi_IORegistryEntry_setPropU64",
     "kpi_IOService_getPlatform",
     "kpi_IOSleep",
+    "kpi_OSArray_setObject",
+    "kpi_OSArray_withCapacity",
+    "kpi_OSDictionary_setObject",
+    "kpi_OSDictionary_withCapacity",
+    "kpi_OSNumber_withNumber",
+    "kpi_OSObject_release",
+    "kpi_OSObject_retain",
+    "kpi_OSString_withCString",
     "kpi_PE_parse_boot_argn",
+    "kpi_absolutetime_to_nanoseconds",
+    "kpi_clock_get_uptime",
     "kpi_kauth_getuid",
     "kpi_ml_io_map",
 })

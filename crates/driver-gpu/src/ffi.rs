@@ -12,7 +12,7 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
 
 use crate::memory::{self, Arena, Bounds, BufferUse, PageRange, PhysicalRun, TOKENS};
-use crate::performance::{self, BusyTime, ClientUsage, Clients, Utilization};
+use crate::performance::{self, ClientUsage, Clients};
 use crate::queue::{self, Batch, Counters, Exception, History, MAX_BUFFERS, Outcome, Work};
 use crate::recovery::{self, MappingChanges, Overflow, Readiness, Recovery, Reserve, Retirement};
 use crate::submission::{
@@ -63,12 +63,6 @@ const _: () = {
     assert!(offset_of!(ClientUsage, service) == 0 && offset_of!(ClientUsage, owner) == 8);
     assert!(offset_of!(ClientUsage, gpu_ns) == 16 && offset_of!(ClientUsage, last_ns) == 24);
     assert!(offset_of!(ClientUsage, dirty) == 32 && size_of::<Clients>() == 64 * 40);
-    assert!(size_of::<BusyTime>() == 24 && align_of::<BusyTime>() == 8);
-    assert!(offset_of!(BusyTime, cl_us) == 0 && offset_of!(BusyTime, csd_us) == 8);
-    assert!(offset_of!(BusyTime, tfu_us) == 16);
-    assert!(size_of::<Utilization>() == 3 && align_of::<Utilization>() == 1);
-    assert!(offset_of!(Utilization, device) == 0 && offset_of!(Utilization, renderer) == 1);
-    assert!(offset_of!(Utilization, tiler) == 2);
     assert!(size_of::<[u16; TOKENS]>() == 128 * 1024);
     assert!(size_of::<BufferTable>() == 24 && align_of::<BufferTable>() == 8);
     assert!(offset_of!(BufferTable, entries) == 0 && offset_of!(BufferTable, bounds) == 8);
@@ -576,33 +570,6 @@ pub unsafe extern "C" fn pectin_gpu_account_time(
     now_us: u64,
 ) {
     performance::account(clients, owner, busy_us, now_us);
-}
-
-/// # Safety
-/// Lend the locked table exclusively and provide a disjoint batch with space
-/// for all 64 snapshots. The callback must not unwind or reenter the table.
-// SAFETY: publish_client_usage keeps the batch and all live services valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_gpu_collect_usage(
-    clients: &mut Clients,
-    batch: *mut c_void,
-    capture: unsafe extern "C" fn(*mut c_void, *mut c_void, u64, u64),
-) {
-    performance::collect(clients, |slot| {
-        // SAFETY: At most one capture per live slot. The native callback
-        // retains the service before saving it for publication after unlock.
-        unsafe { capture(batch, slot.service, slot.gpu_ns, slot.last_ns) };
-    });
-}
-
-// SAFETY: The service supplies both counter snapshots and elapsed time by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_gpu_utilization(
-    current: BusyTime,
-    previous: BusyTime,
-    elapsed_us: u64,
-) -> Utilization {
-    current.utilization(previous, elapsed_us)
 }
 
 // SAFETY: Only scalar addresses, lengths and the cached handle are copied.

@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -13,9 +14,27 @@ GPU_SRCS = [
     "src/submission.rs",
 ]
 
+rust_library(
+    name = "report",
+    srcs = [
+        "src/lib.rs",
+        "src/performance.rs",
+        "src/report.rs",
+    ],
+    crate_features = ["report"],
+    crate_name = "pectin_driver_gpu",
+    edition = "2024",
+    visibility = ["//crates/driver-sensors:__pkg__"],
+    deps = [
+        "//crates/driver-display:counters",
+        "//crates/platform-mailbox-channel",
+    ],
+)
+
 rust_static_library(
     name = "driver-gpu",
     srcs = GPU_SRCS,
+    crate_features = ["native"],
     crate_name = "pectin_driver_gpu",
     edition = "2024",
     deps = ["//crates/kernel-iokit:dma"],
@@ -31,6 +50,7 @@ rust_test(
         "src/tests/diagnostics.rs",
         "src/tests/jobs.rs",
     ],
+    crate_features = ["native"],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = ["//crates/kernel-iokit:dma"],
@@ -38,12 +58,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-gpu", ":unit"],
+    targets = [":report", ":driver-gpu", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-gpu", ":unit"],
+    targets = [":report", ":driver-gpu", ":unit"],
 )
 
 test_suite(

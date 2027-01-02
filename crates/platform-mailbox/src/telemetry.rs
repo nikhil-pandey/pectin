@@ -6,11 +6,9 @@ use crate::clock::{MAX_RATE, MEASURED, RATE, Range};
 use crate::property;
 use core::sync::atomic::{AtomicBool, Ordering::Acquire};
 pub(crate) use pectin_platform_mailbox_channel::temperature;
-use pectin_platform_mailbox_channel::{Sender, TEMPERATURE};
+use pectin_platform_mailbox_channel::{ARM, Sender, TEMPERATURE, V3D};
 
-const ARM: u32 = 3;
 const CORE: u32 = 4;
-const V3D: u32 = 5;
 const EMMC2: u32 = 12;
 
 const BOARD_REV: u32 = 0x10002;
@@ -80,33 +78,6 @@ pub(crate) fn probe(
         temperature: read(TEMPERATURE, 0).unwrap_or_default(),
         maximum: read(MAX_TEMPERATURE, 0).unwrap_or_default(),
         throttled: read(THROTTLED, 0).unwrap_or_default(),
-    }
-}
-
-pub(crate) fn snapshot(
-    sender: &Sender<'_>,
-    ready: bool,
-    revision: u32,
-    arm_max: u32,
-    v3d_max: u32,
-) -> Telemetry {
-    let read = |tag, id| {
-        if ready {
-            property::query(tag, id, false, |w| sender.send(w)).unwrap_or_default()
-        } else {
-            0
-        }
-    };
-    Telemetry {
-        revision,
-        arm: read(RATE, ARM),
-        arm_measured: read(MEASURED, ARM),
-        arm_max,
-        v3d: read(RATE, V3D),
-        v3d_measured: read(MEASURED, V3D),
-        v3d_max,
-        temperature: read(TEMPERATURE, 0),
-        throttled: read(THROTTLED, 0),
     }
 }
 
