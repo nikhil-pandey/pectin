@@ -637,14 +637,6 @@ pub unsafe extern "C" fn pectin_scanout_contrast(bits: u32, out: &mut MaybeUnini
 }
 
 /// # Safety
-/// Supply initialized immutable state for the call.
-// SAFETY: The caller lends one display color configuration.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_tone(colors: &Colors) -> u32 {
-    colors.tone()
-}
-
-/// # Safety
 /// Supply immutable colors and an exclusive initialized disjoint light.
 // SAFETY: The Light constructor initializes all fields before borrowing them.
 #[unsafe(no_mangle)]

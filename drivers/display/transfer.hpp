@@ -1,7 +1,5 @@
 #pragma once
-#ifdef PECTIN_RUST_DISPLAY
 #include "../../crates/driver-display/native/scanout_policy.hpp"
-#endif
 #include <stdint.h>
 
 namespace pectin::display {
@@ -21,40 +19,22 @@ struct CopyTiming {
 struct Raster {
     uint32_t width, height, pitch;
 
-    static constexpr Raster for_copy(uint32_t w, uint32_t h, Raster output, uint32_t capacity) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        if (!__builtin_is_constant_evaluated()) {
-            Raster result{};
-            pectin_scanout_layout(w, h, output, capacity, false, &result);
-            return result;
-        }
-#endif
-        if (w < 640 || w > 4096 || h < 400 || h > 2160) return {};
-        const auto row = w == output.width && h == output.height ? output.pitch : (4 * w + 63) & ~63u;
-        if (row < 4 * w || row > 0x1ffff || (row & 3) || uint64_t(row) * h > capacity) return {};
-        return {w, h, row};
+    static Raster for_copy(uint32_t w, uint32_t h, Raster output, uint32_t capacity) noexcept {
+        Raster result{};
+        pectin_scanout_layout(w, h, output, capacity, false, &result);
+        return result;
     }
 
     // A picture that is drawn in the back buffer. It has to fit in the
     // display's own frame, the part of the buffer that clients have mapped.
-    static constexpr Raster for_direct(uint32_t w, uint32_t h, Raster output) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        if (!__builtin_is_constant_evaluated()) {
-            Raster result{};
-            pectin_scanout_layout(w, h, output, 0, true, &result);
-            return result;
-        }
-#endif
-        if (w == output.width && h == output.height) return output;
-        const uint64_t frame = uint64_t(output.pitch) * output.height;
-        return for_copy(w, h, output, frame < UINT32_MAX ? uint32_t(frame) : UINT32_MAX);
+    static Raster for_direct(uint32_t w, uint32_t h, Raster output) noexcept {
+        Raster result{};
+        pectin_scanout_layout(w, h, output, 0, true, &result);
+        return result;
     }
 
-    constexpr bool scaled(Raster output) const noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        if (!__builtin_is_constant_evaluated()) return pectin_scanout_scaled(*this, output);
-#endif
-        return width != output.width || height != output.height;
+    bool scaled(Raster output) const noexcept {
+        return pectin_scanout_scaled(*this, output);
     }
 };
 
@@ -86,18 +66,11 @@ struct RejectionStats {
         add(acquire_us, acquire);
         add(hardware_us, waits.hardware_us);
         add(buffers_us, waits.buffers_us);
-#ifdef PECTIN_RUST_DISPLAY
         const auto resolved = pectin_scanout_resolve_us(waits.hardware_us, waits.buffers_us, total);
         if (resolved) add(resolve_us, resolved);
-#else
-        if (total >= waits.hardware_us && total - waits.hardware_us >= waits.buffers_us)
-            add(resolve_us, total - waits.hardware_us - waits.buffers_us);
-#endif
     }
 };
 
-#ifdef PECTIN_RUST_DISPLAY
 static_assert(sizeof(Raster) == 12 && alignof(Raster) == 4 && offsetof(Raster, pitch) == 8);
-#endif
 
 } // namespace pectin::display

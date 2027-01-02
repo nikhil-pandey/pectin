@@ -103,7 +103,6 @@ void pectin_scanout_console(ConsoleMove *out) noexcept;
 uint32_t pectin_scanout_matrix(uint64_t location, const tint::Matrix *matrix) noexcept;
 uint32_t pectin_scanout_filter(tint::Filter *filter) noexcept;
 bool pectin_scanout_contrast(uint32_t bits, uint32_t *out) noexcept;
-uint32_t pectin_scanout_tone(const tint::Colors *colors) noexcept;
 void pectin_scanout_light(const tint::Colors *colors, tint::Light *out) noexcept;
 bool pectin_scanout_give_matrix(
     tint::Displays *displays, uint32_t which, uint32_t source, const tint::Matrix *matrix,

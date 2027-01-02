@@ -114,6 +114,7 @@ cc_library(
         srcs = [
             "startup_host_test.cpp",
             "//:startup_headers",
+            "//crates/driver-display:native/scanout_policy.hpp",
             "//crates/driver-power:native/button_policy.hpp",
             "//crates/driver-rtc:native/rtc_policy.hpp",
             "//drivers/gpu:completion.hpp",
@@ -301,6 +302,7 @@ cc_test(
     srcs = [
         "gpu_host_test.cpp",
         "//:drivers/display/transfer.hpp",
+        "//crates/driver-display:native/scanout_policy.hpp",
         "//crates/driver-gpu:native/memory.hpp",
         "//crates/driver-gpu:native/recovery.hpp",
         "//crates/driver-gpu:native/submission.hpp",
@@ -532,16 +534,6 @@ _DISPLAY_FRAME_HEADERS = [
     "//:drivers/display/transfer.hpp",
 ]
 
-_DISPLAY_CURSOR_HEADERS = _DISPLAY_COLOR_HEADERS + [
-    "//:drivers/display/cursor.hpp",
-    "//:drivers/display/hvs_plane.hpp",
-    "//:drivers/display/inverse_grid.hpp",
-    "//:drivers/display/opaque_plane.hpp",
-    "//:drivers/display/sampling_grid.hpp",
-    "//:drivers/display/scanout.hpp",
-    "//:drivers/display/transfer.hpp",
-]
-
 _DISPLAY_EDID = "//crates/driver-display:native/edid.hpp"
 _DISPLAY_LINK = "//crates/driver-display:native/link_policy.hpp"
 _DISPLAY_SCANOUT = "//crates/driver-display:native/scanout_policy.hpp"
@@ -573,30 +565,26 @@ cc_test(
     deps = ["//crates/driver-display"],
 )
 
-[
-    cc_test(
-        name = "scanout_host_" + implementation,
-        size = "small",
-        srcs = _DISPLAY_CURSOR_HEADERS + [
-            "scanout_host_test.cpp",
-            "//:drivers/display/display_bcm2712.hpp",
-            "//:drivers/display/software_frame.hpp",
-            "//:drivers/display/swap.hpp",
-            "//:drivers/display/text_console.hpp",
-        ] + ([
-            _DISPLAY_EDID,
-            _DISPLAY_SCANOUT,
-        ] if implementation == "rust" else []),
-        copts = _DISPLAY_HOST_COPTS,
-        local_defines = ["PECTIN_RUST_DISPLAY"] if implementation == "rust" else [],
-        visibility = ["//crates/driver-display:__pkg__"],
-        deps = ["//crates/driver-display"] if implementation == "rust" else [],
-    )
-    for implementation in [
-        "cpp",
-        "rust",
-    ]
-]
+cc_test(
+    name = "scanout_host_rust",
+    size = "small",
+    srcs = [
+        "scanout_host_test.cpp",
+        "//:drivers/display/cursor.hpp",
+        "//:drivers/display/display_bcm2712.hpp",
+        "//:drivers/display/hvs_plane.hpp",
+        "//:drivers/display/scanout.hpp",
+        "//:drivers/display/software_frame.hpp",
+        "//:drivers/display/swap.hpp",
+        "//:drivers/display/text_console.hpp",
+        "//:drivers/display/tint.hpp",
+        "//:drivers/display/transfer.hpp",
+        _DISPLAY_SCANOUT,
+    ],
+    copts = _DISPLAY_HOST_COPTS,
+    visibility = ["//crates/driver-display:__pkg__"],
+    deps = ["//crates/driver-display"],
+)
 
 # The rejection cases include the mode setter to inject one failed stage.
 cc_library(
@@ -632,7 +620,6 @@ _HDMI_KMS_HEADERS = [
     "//:drivers/display/hdr.hpp",
     "//:drivers/display/hvs_layout.hpp",
     "//:drivers/display/hvs_plane.hpp",
-    "//:drivers/display/inverse_grid.hpp",
     "//:drivers/display/level_cycle.hpp",
     "//:drivers/display/link_synthesis.hpp",
     "//:drivers/display/native_plan.hpp",
@@ -655,12 +642,10 @@ _HDMI_KMS_HEADERS = [
     "//:drivers/display/raster_request.hpp",
     "//:drivers/display/receiver_gate.hpp",
     "//:drivers/display/rgb_identity.hpp",
-    "//:drivers/display/sampling_grid.hpp",
     "//:drivers/display/scanout.hpp",
     "//:drivers/display/startup_report.hpp",
     "//:drivers/display/static_program.hpp",
     "//:drivers/display/timing_program.hpp",
-    "//:drivers/display/tint.hpp",
     "//:drivers/display/tmds_link.hpp",
     "//:drivers/display/transfer.hpp",
     "//:drivers/display/video_plan.hpp",
@@ -670,6 +655,7 @@ _HDMI_KMS_HEADERS = [
     "//:platform/bcm2712/io_sync.hpp",
     "//:platform/bcm2712/lifetime_mutex.hpp",
     "//:platform/bcm2712/vc_mailbox.hpp",
+    _DISPLAY_SCANOUT,
 ]
 
 [
@@ -693,7 +679,7 @@ _HDMI_KMS_HEADERS = [
         ("cpp", ["//:drivers/display/sink_handshake.hpp"], ["PECTIN_CPP_REFERENCE"], []),
         (
             "rust",
-            [_DISPLAY_EDID, _DISPLAY_LINK, _DISPLAY_SCANOUT, "//crates/driver-display:native/sink.hpp"],
+            [_DISPLAY_EDID, _DISPLAY_LINK, "//crates/driver-display:native/sink.hpp"],
             ["PECTIN_RUST_DISPLAY"],
             ["//crates/driver-display"],
         ),

@@ -2,6 +2,7 @@
 use super::{Awaited, Picture, Receipts, Samples, channel, over, sleep_us, span, woke};
 
 mod hdr;
+mod planes;
 
 #[test]
 fn desktop_pointer_word() {
@@ -210,6 +211,60 @@ fn awaited_swaps() {
 }
 
 #[test]
+fn surface_displays() {
+    use super::{Surface, SurfaceDisplays};
+
+    let mut known = SurfaceDisplays {
+        surfaces: [const {
+            Surface {
+                surface: 0,
+                display: 0,
+                swaps: 0,
+                last_use: 0,
+            }
+        }; 16],
+        clock: 0,
+    };
+    let unknown = u32::MAX;
+    known.swapped(0, 0);
+    assert_eq!(known.find(0), unknown);
+    assert_eq!(known.find(7), unknown);
+    for i in 1..=5 {
+        known.swapped(7, 0);
+        known.swapped(8, 1);
+        assert_eq!(known.find(7), if i < 3 { unknown } else { 0 });
+        assert_eq!(known.find(8), if i < 3 { unknown } else { 1 });
+    }
+    known.swapped(7, 1);
+    assert_eq!(known.find(7), unknown);
+    known.swapped(7, 1);
+    known.swapped(7, 1);
+    assert_eq!((known.find(7), known.find(8)), (1, 1));
+    for i in 0..20 {
+        known.swapped(9, i % 2);
+        assert_eq!(known.find(9), unknown);
+    }
+    for i in 0..100 {
+        known.swapped(100 + i, 0);
+        known.swapped(7, 1);
+        assert_eq!(known.find(7), 1);
+    }
+    assert_eq!(known.find(8), unknown);
+
+    // Keep all relative ages intact as the next two swaps wrap the clock.
+    let shift = u32::MAX - 1 - known.clock;
+    for slot in &mut known.surfaces {
+        slot.last_use = slot.last_use.wrapping_add(shift);
+    }
+    known.clock += shift;
+    for i in 0..40 {
+        known.swapped(300 + i, 0);
+        known.swapped(7, 1);
+        assert_eq!(known.find(7), 1);
+    }
+}
+
+#[test]
 fn display_tint() {
     use super::{Colors, Display, Displays, Matrix};
 
@@ -293,11 +348,28 @@ fn display_tint() {
     assert!(pair.give_matrix(0, 1, &filter, 70, 0));
     assert!(pair.display[0].stale());
     assert!(pair.give_matrix(0, 0, &night, 70, 0));
+    assert!(pair.display[0].colors.same(&shade(Matrix::ONE / 8)));
+    assert!(pair.display[1].colors.same(&Colors::DEFAULT));
     assert!(!pair.give_matrix(0, 1, &filter, 70, 0));
     assert!(pair.give_matrix(0, 1, &Matrix::IDENTITY, 70, 0));
+    assert!(pair.display[0].colors.same(&shade(Matrix::ONE / 4)));
     assert!(pair.give_matrix(0, 0, &Matrix::IDENTITY, 70, 0));
     assert_eq!(pair.display[0].id, 0);
     assert!(!pair.display[0].stale());
+
+    // Changes belong to the client that supplied them.
+    pair.give_matrix(0, 1, &shade(1).matrix, 70, 0);
+    pair.give_matrix(0, 0, &shade(2).matrix, 70, 0);
+    pair.give_matrix(1, 1, &shade(3).matrix, 71, 0);
+    assert!(!pair.leave(0, 71, 0));
+    assert!(!pair.leave(0, 0, 0));
+    assert_ne!(pair.display[0].id, 0);
+    assert!(pair.leave(0, 70, 0));
+    assert_eq!(pair.display[0].id, 0);
+    assert_ne!(pair.display[1].id, 0);
+    assert!(!pair.leave(0, 70, 0));
+    assert!(pair.give_matrix(0, 1, &shade(5).matrix, 72, 0));
+    assert!(pair.display[0].colors.same(&shade(5)));
 
     let mut pair = displays();
     pair.display[0].show(5, 0, 0);
@@ -307,4 +379,62 @@ fn display_tint() {
     assert!(pair.give_tone(0, 3, 1, 70, 0));
     assert!(pair.display[0].stale());
     assert_ne!(pair.display[0].id, 0);
+    assert!(pair.give_tone(0, 2, 9, 70, 0));
+    assert!(pair.give_matrix(0, 1, &shade(4).matrix, 70, 0));
+    let colors = Colors {
+        contrast: 9,
+        inverted: true,
+        ..shade(4)
+    };
+    assert!(pair.display[0].colors.same(&colors));
+    assert!(!pair.display[0].colors.same(&Colors {
+        inverted: false,
+        ..colors
+    }));
+    assert_eq!(pair.display[0].colors.tone(), 9 | (1 << 31));
+    assert!(pair.give_tone(0, 3, 0, 70, 0));
+    assert!(pair.give_matrix(0, 1, &Matrix::IDENTITY, 70, 0));
+    assert_ne!(pair.display[0].id, 0);
+    assert!(pair.display[0].colors.same(&Colors {
+        contrast: 9,
+        ..Colors::DEFAULT
+    }));
+    assert!(pair.leave(0, 70, 0));
+    assert_eq!(pair.display[0].id, 0);
+    assert!(pair.display[0].colors.same(&Colors::DEFAULT));
+}
+
+#[test]
+fn redraw_swaps() {
+    use super::{Again, free};
+
+    assert!(free(0, 0));
+    for state in 1..=3 {
+        assert!(!free(state, 0));
+        assert!(!free(state, 999_999));
+        assert!(free(state, 1_000_000));
+    }
+    let begin = |drawing| Again {
+        drawing,
+        swapped: 0,
+    };
+    let mut again = begin(true);
+    assert!(again.drawing);
+    assert!(again.waits(1, 0));
+    assert!(again.waits(1, 500_000));
+    assert!(!again.waits(1, 1_000_000));
+    assert!(!again.waits(0, 0));
+    again.swap(4, 3);
+    again.swap(5, 3);
+    assert_eq!(again.end(), 5);
+    assert!(!again.drawing);
+    assert_eq!(again.end(), 0);
+    again = begin(true);
+    again.swap(5, 3);
+    again.swap(3, 3);
+    assert_eq!(again.end(), 0);
+    again = begin(false);
+    assert!(!again.drawing);
+    assert!(!again.waits(1, 0));
+    assert_eq!(again.end(), 0);
 }

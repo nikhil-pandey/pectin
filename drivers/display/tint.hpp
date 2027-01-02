@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#ifdef PECTIN_RUST_DISPLAY
 #include "../../crates/driver-display/native/scanout_policy.hpp"
-#endif
 
 #include <stdint.h>
 
@@ -12,7 +10,7 @@ namespace pectin::display::tint {
 
 // Rows for red, green and blue out, signed 32.32. It applies to linear light.
 struct Matrix {
-    static constexpr int64_t one = 1ll << 32, largest = 16 * one;
+    static constexpr int64_t one = 1ll << 32;
     int64_t m[9];
 
     static constexpr Matrix identity() noexcept { return {{one, 0, 0, 0, one, 0, 0, 0, one}}; }
@@ -22,20 +20,8 @@ struct Matrix {
             if (m[i] != other.m[i]) return false;
         return true;
     }
-
-    // This matrix after `first`. Entries within `largest` cannot overflow, and the identity changes nothing.
-    constexpr Matrix after(const Matrix &first) const noexcept {
-        Matrix out{};
-        for (unsigned i = 0; i < 9; ++i) {
-            __int128 sum = one / 2;
-            for (unsigned k = 0; k < 3; ++k) sum += static_cast<__int128>(m[i / 3 * 3 + k]) * first.m[3 * k + i % 3];
-            out.m[i] = static_cast<int64_t>(sum >> 32);
-        }
-        return out;
-    }
 };
 
-#ifdef PECTIN_RUST_DISPLAY
 // 26B131 names this place in the color pipeline for the matrix of the whole display.
 inline constexpr uint64_t location = 9;
 
@@ -54,12 +40,11 @@ inline Request read(uint64_t where, const void *data, uint32_t bytes, Matrix &ou
 
 // IOMobileFramebufferSwapSetColorMatrix, which carries the Color Filters.
 struct Filter {
-    static constexpr uint32_t place = 2;   // the only one that 26B131 names
     uint8_t none, unused[7];               // 1: no matrix
     int64_t before[3];                     // added to the colors before and after the matrix, always zero in 26B131
     int64_t m[9];
     int64_t behind[3];
-    uint32_t where, option;
+    uint32_t where, option;                // 2 is the only location that 26B131 names
 };
 static_assert(sizeof(Filter) == 0x88 && __builtin_offsetof(Filter, m) == 0x20 && __builtin_offsetof(Filter, where) == 0x80);
 
@@ -79,28 +64,15 @@ inline bool read_contrast(const void *data, uint32_t bytes, uint32_t &out) noexc
     __builtin_memcpy(&bits, data, sizeof(bits));
     return pectin_scanout_contrast(bits, &out);
 }
-#endif
 
 // Everything that changes the picture of one display. Contrast and inversion work on the sRGB signal and come first.
 struct Colors {
-    static constexpr uint32_t full = 65536;   // the highest contrast: only black and white are left of each channel
     Matrix matrix;
     uint32_t contrast;
     bool inverted;
 
     constexpr Colors(const Matrix &from = Matrix::identity(), uint32_t level = 0, bool invert = false) noexcept
         : matrix(from), contrast(level), inverted(invert) {}
-
-    constexpr bool operator==(const Colors &other) const noexcept {
-        return matrix == other.matrix && tone() == other.tone();
-    }
-    // For the Metal driver.
-    constexpr uint32_t tone() const noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        if (!__builtin_is_constant_evaluated()) return pectin_scanout_tone(this);
-#endif
-        return contrast | uint32_t{inverted} << 31;
-    }
 };
 
 // The same for the pointer, which the CPU draws: 16.16 on light from 0 to 65535.
@@ -110,32 +82,7 @@ struct Light {
     bool inverted = false, on = false;
 
     constexpr Light() noexcept = default;
-#ifdef PECTIN_RUST_DISPLAY
     explicit Light(const Colors &from) noexcept { pectin_scanout_light(&from, this); }
-#else
-    constexpr explicit Light(const Colors &from) noexcept
-        : contrast(from.contrast), inverted(from.inverted), on(!(from == Colors{})) {
-        for (unsigned i = 0; i < 9; ++i) m[i] = static_cast<int32_t>(from.matrix.m[i] >> 16);
-    }
-#endif
-
-    // An 8-bit sRGB code with the contrast. macOS cuts off half of the level at either end and stretches the rest.
-    constexpr uint32_t tone(uint32_t code) const noexcept {
-        const int32_t rest = static_cast<int32_t>(Colors::full - contrast);
-        const int64_t left = rest < 256 ? 256 : rest;   // a step of the 256 in macOS's table is the steepest
-        const int64_t from = (2 * static_cast<int64_t>(code) - 255) * (inverted ? -65536 : 65536);
-        const int64_t out = 255 * left + from + left;
-        return out <= 0 ? 0 : out >= 510 * left ? 255 : static_cast<uint32_t>(out / (2 * left));
-    }
-
-    constexpr void apply(uint32_t (&rgb)[3]) const noexcept {
-        if (!on) return;
-        const int64_t in[3] = {rgb[0], rgb[1], rgb[2]};
-        for (unsigned i = 0; i < 3; ++i) {
-            const int64_t sum = (in[0] * m[3 * i] + in[1] * m[3 * i + 1] + in[2] * m[3 * i + 2] + 0x8000) >> 16;
-            rgb[i] = static_cast<uint32_t>(sum < 0 ? 0 : sum > 65535 ? 65535 : sum);
-        }
-    }
 };
 
 struct DisplayTint {
@@ -154,96 +101,34 @@ struct DisplayTint {
 // 0 changes nothing.
 struct Displays {
     static constexpr uint32_t none = 2;
-    // When macOS draws anyway, its picture comes this soon after the matrix.
-    static constexpr uint64_t patience_us = 10000;
-    // A picture that is drawn or handed over goes first. After this long its swap does not come any more.
-    static constexpr uint64_t abandoned_us = 1000000;
-
     enum Source { night_shift, filter, contrast, inversion, gone };
 
     DisplayTint display[2];
     uint32_t issued = 0;
 
-#ifndef PECTIN_RUST_DISPLAY
-    bool set(uint32_t which, const Colors &colors, uint64_t now) noexcept {
-        auto &d = display[which];
-        const auto &other = display[which ^ 1u];
-        if (d.colors == colors) return false;
-        if (!stale(which)) d.since = now;
-        d.colors = colors;
-        ++d.change;
-        if (colors == Colors{}) d.id = 0;
-        else if (colors == other.colors) d.id = other.id;
-        else d.id = ++issued ? issued : ++issued;
-        return true;
-    }
-#endif
-
     // One of the two sources has a new matrix. macOS filters first and then applies Night Shift.
     bool give(uint32_t which, Source source, const Matrix &matrix, uintptr_t client, uint64_t now) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
         return pectin_scanout_give_matrix(this, which, uint32_t(source), &matrix, client, now);
-#else
-        auto &d = display[which];
-        d.from[source] = matrix;
-        d.client = client;
-        return set(which, {d.from[night_shift].after(d.from[filter]), d.colors.contrast, d.colors.inverted}, now);
-#endif
     }
 
     // The contrast as 16.16, or whether the colors are inverted.
     bool give(uint32_t which, Source source, uint32_t value, uintptr_t client, uint64_t now) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
         return pectin_scanout_give_tone(this, which, uint32_t(source), value, client, now);
-#else
-        auto &d = display[which];
-        d.client = client;
-        Colors next = d.colors;
-        if (source == contrast) next.contrast = value;
-        else next.inverted = value != 0;
-        return set(which, next, now);
-#endif
     }
 
     // The colors go with the client that sent them. A new WindowServer assumes a display without any and sends
     // nothing until one changes.
     bool leave(uint32_t which, uintptr_t client, uint64_t now) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
         return pectin_scanout_leave(this, which, client, now);
-#else
-        auto &d = display[which];
-        if (!client || d.client != client) return false;
-        d.client = 0;
-        d.from[night_shift] = d.from[filter] = Matrix::identity();
-        return set(which, {}, now);
-#endif
     }
 
     void show(uint32_t which, uint32_t surface, uint32_t id, uint64_t now) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
         pectin_scanout_show(&display[which], surface, id, now);
-#else
-        auto &d = display[which];
-        const bool was = stale(which);
-        d.surface = surface;
-        d.shown = id;
-        if (!was) d.since = now;
-#endif
     }
 
     // The surface has a new picture that waits for its swap.
     void drawn(uint32_t surface) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
         pectin_scanout_drawn(this, surface);
-#else
-        for (auto &d : display)
-            if (d.surface == surface) d.surface = 0;
-#endif
-    }
-
-    bool stale(uint32_t which) const noexcept {
-        const auto &d = display[which];
-        return d.surface && d.shown != d.id;
     }
 
     // The next display to draw again. `soon`: one that has to wait for macOS. One that is off waits for the event that
@@ -252,14 +137,9 @@ struct Displays {
     uint32_t next(const uint32_t (&given_up)[2], uint64_t now, bool &soon, On on, Busy busy) const noexcept {
         soon = false;
         for (uint32_t i = 0; i < 2; ++i) {
-#ifdef PECTIN_RUST_DISPLAY
             const auto candidate = pectin_scanout_candidate(&display[i], given_up[i], now);
             if (!candidate || !on(i)) continue;
             if (candidate == 2 && !busy(i)) return i;
-#else
-            if (!stale(i) || display[i].change == given_up[i] || !on(i)) continue;
-            if (now - display[i].since >= patience_us && !busy(i)) return i;
-#endif
             soon = true;
         }
         return none;
@@ -267,11 +147,8 @@ struct Displays {
 };
 
 // May the back buffer be taken for that? Never from a picture that macOS draws or has prepared.
-constexpr bool free(uint32_t state, uint64_t age_us) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    if (!__builtin_is_constant_evaluated()) return pectin_scanout_free(state, age_us);
-#endif
-    return !state || age_us >= Displays::abandoned_us;
+inline bool free(uint32_t state, uint64_t age_us) noexcept {
+    return pectin_scanout_free(state, age_us);
 }
 
 // A picture that has no swap: the same surface drawn again with another matrix.
@@ -281,21 +158,11 @@ struct Again {
 
     void begin(bool again) noexcept { *this = {again, 0}; }
     // state 1: the driver is still at it. A swap now would write to the same buffer.
-#ifdef PECTIN_RUST_DISPLAY
     bool waits(uint32_t state, uint64_t age_us) const noexcept {
         return pectin_scanout_waits(this, state, age_us);
     }
     void swap(uint32_t surface, uint32_t own) noexcept { pectin_scanout_swap(this, surface, own); }
     uint32_t end() noexcept { return pectin_scanout_end(this); }
-#else
-    bool waits(uint32_t state, uint64_t age_us) const noexcept { return drawing && state == 1 && !free(state, age_us); }
-    void swap(uint32_t surface, uint32_t own) noexcept { swapped = surface == own ? 0 : surface; }
-    uint32_t end() noexcept {
-        const uint32_t next = drawing ? swapped : 0;
-        *this = {};
-        return next;
-    }
-#endif
 };
 
 enum class Wait { found, closed, interrupted };
@@ -313,7 +180,6 @@ Wait wait(const Displays &displays, const uint32_t (&given_up)[2], uint32_t &whi
     }
 }
 
-#ifdef PECTIN_RUST_DISPLAY
 static_assert(sizeof(Matrix) == 72 && alignof(Matrix) == 8 && alignof(Filter) == 8);
 static_assert(sizeof(Colors) == 80 && alignof(Colors) == 8);
 static_assert(offsetof(Colors, contrast) == 72 && offsetof(Colors, inverted) == 76);
@@ -324,6 +190,5 @@ static_assert(offsetof(DisplayTint, client) == 144 && offsetof(DisplayTint, colo
 static_assert(offsetof(DisplayTint, id) == 232 && offsetof(DisplayTint, since) == 248);
 static_assert(sizeof(Displays) == 520 && offsetof(Displays, issued) == 512);
 static_assert(sizeof(Again) == 8 && offsetof(Again, swapped) == 4);
-#endif
 
 } // namespace pectin::display::tint

@@ -7,7 +7,6 @@
 #include "../../crates/driver-display/native/edid.hpp"
 #endif
 #include "avi_image.hpp"
-#include "tint.hpp"
 
 // HDR10: 10 bits per color, the PQ curve and BT.2020 primaries.
 namespace pectin::display::hdr {
@@ -61,94 +60,5 @@ inline avi_image::Image infoframe(uint8_t peak) noexcept {
 
 // The desktop's white until macOS sets the brightness of SDR content.
 inline constexpr uint32_t usual_white = 200;
-
-// The native scanout workload still calls Snapshot::upload.
-#ifndef PECTIN_RUST_DISPLAY
-namespace detail {
-
-constexpr double exponential(double x) noexcept {
-    int halvings = 0;
-    while (x > 0.01 || x < -0.01) x /= 2, ++halvings;
-    double sum = 1 + x * (1 + x / 2 * (1 + x / 3 * (1 + x / 4)));
-    while (halvings--) sum *= sum;
-    return sum;
-}
-constexpr double logarithm(double x) noexcept {
-    double y = 0;
-    for (; x > 1.4; x /= 2) y += 0.6931471805599453;
-    for (; x < 0.7; x *= 2) y -= 0.6931471805599453;
-    const double z = (x - 1) / (x + 1), z2 = z * z;
-    return y + 2 * z * (1 + z2 * (1.0 / 3 + z2 * (1.0 / 5 + z2 * (1.0 / 7 + z2 / 9))));
-}
-constexpr double power(double x, double y) noexcept { return x > 0 ? exponential(y * logarithm(x)) : 0; }
-
-// 16-bit light of the 8-bit sRGB codes, and 8-bit PQ codes for light in steps of 1 / 65535 nit,
-// sixteen in every octave.
-struct Curves {
-    uint16_t light[256];
-    uint8_t pq[30 * 16];
-};
-consteval Curves make_curves() {
-    Curves out{};
-    for (int i = 0; i < 256; ++i) {
-        const double v = i / 255.0;
-        out.light[i] = static_cast<uint16_t>(65535 * (v > 0.04045 ? power((v + 0.055) / 1.055, 2.4) : v / 12.92) + 0.5);
-    }
-    for (int i = 0; i < 30 * 16; ++i) {
-        const double nits = double(1u << i / 16) * (1 + (i % 16 + 0.5) / 16) / 65535;
-        const double y = power(nits < 10000 ? nits / 10000 : 1, 0.1593017578125);
-        out.pq[i] = static_cast<uint8_t>(255 * power((0.8359375 + 18.8515625 * y) / (1 + 18.6875 * y), 78.84375) + 0.5);
-    }
-    return out;
-}
-inline constexpr Curves curves = make_curves();
-
-constexpr uint32_t pq(uint32_t light) noexcept {
-    if (!light) return 0;
-    const unsigned octave = 31u - __builtin_clz(light);
-    const uint32_t step = octave > 4 ? light >> (octave - 4) : light << (4 - octave);
-    return octave < 30 ? curves.pq[octave * 16 + (step & 15u)] : 255u;
-}
-
-} // namespace detail
-
-// An sRGB pixel with straight alpha, as PQ codes at this many nits for white. The display blends
-// PQ codes, so alpha changes too: black lets as much of a white desktop through as in SDR.
-constexpr uint32_t pointer(uint32_t bgra, uint32_t white, const tint::Light &tint = {}) noexcept {
-    constexpr uint32_t bt2020[3][3] = {{41115, 21580, 2841}, {4529, 60261, 746}, {1074, 5768, 58694}};
-    const uint32_t from[3] = {detail::curves.light[tint.tone(bgra >> 16 & 255)],
-                              detail::curves.light[tint.tone(bgra >> 8 & 255)],
-                              detail::curves.light[tint.tone(bgra & 255)]};
-    const uint32_t through = detail::pq(detail::curves.light[255 - (bgra >> 24)] * white);
-    uint32_t out = 255 - through * 255 / detail::pq(65535u * white);
-    uint32_t light[3]{};
-    for (unsigned i = 0; i < 3; ++i) {
-        const auto &row = bt2020[i];
-        light[i] = static_cast<uint32_t>((uint64_t{from[0]} * row[0] + uint64_t{from[1]} * row[1] +
-                                          uint64_t{from[2]} * row[2]) >> 16);
-    }
-    tint.apply(light);   // like the desktop, in the display's own primaries
-    for (uint32_t part : light) out = out << 8 | detail::pq(part * white);
-    return out;
-}
-
-// The same pixel for an SDR display.
-constexpr uint32_t sdr_pointer(uint32_t bgra, const tint::Light &tint) noexcept {
-    if (!tint.on) return bgra;
-    uint32_t light[3] = {detail::curves.light[tint.tone(bgra >> 16 & 255)],
-                         detail::curves.light[tint.tone(bgra >> 8 & 255)], detail::curves.light[tint.tone(bgra & 255)]};
-    tint.apply(light);
-    uint32_t out = bgra >> 24;
-    for (uint32_t part : light) {
-        unsigned code = 0;   // the nearest sRGB code
-        for (unsigned step = 128; step; step /= 2)
-            if (detail::curves.light[code + step] <= part) code += step;
-        if (code < 255 && detail::curves.light[code + 1] - part < part - detail::curves.light[code]) ++code;
-        out = out << 8 | code;
-    }
-    return out;
-}
-
-#endif
 
 } // namespace pectin::display::hdr

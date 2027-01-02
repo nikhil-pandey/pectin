@@ -1,7 +1,5 @@
 #pragma once
-#ifdef PECTIN_RUST_DISPLAY
 #include "../../crates/driver-display/native/scanout_policy.hpp"
-#endif
 
 #include <stdint.h>
 
@@ -20,17 +18,11 @@ struct TextConsole {
 
     template <class Video, class Request>
     void move(Video *video, Request &&request) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
         ConsoleMove move;
         pectin_scanout_console(&move);
         request(nullptr, Operation(move.release));
         request(video, Operation(move.text_mode));
         request(nullptr, Operation(move.acquire));
-#else
-        request(nullptr, ReleaseScreen);
-        request(video, TextMode);
-        request(nullptr, AcquireScreen);   // clears the screen
-#endif
         __atomic_store_n(&drawing, true, __ATOMIC_RELEASE);
     }
 

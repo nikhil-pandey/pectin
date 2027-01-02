@@ -51,6 +51,7 @@ rust_test(
     srcs = DISPLAY_SRCS + [
         "src/scanout/tests.rs",
         "src/scanout/tests/hdr.rs",
+        "src/scanout/tests/planes.rs",
         "src/tests.rs",
         "src/tests/ddc.rs",
         "src/tests/edid.rs",
@@ -79,7 +80,6 @@ test_suite(
         "//tests/drivers:hdmi_kms_notify_cpp",
         "//tests/drivers:hdmi_kms_notify_rust",
         "//tests/drivers:hotplug_host_rust",
-        "//tests/drivers:scanout_host_cpp",
         "//tests/drivers:scanout_host_rust",
     ],
 )

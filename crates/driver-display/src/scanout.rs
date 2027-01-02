@@ -1451,9 +1451,9 @@ impl Again {
     }
 }
 
-// Preserve the compile-time assertions in scanout_host_test.cpp. Its
-// static_assert expressions necessarily evaluate the C++ definitions.
+// Compile-time layout and pixel checks from scanout_host_test.cpp and cursor.hpp.
 const _: () = {
+    assert!(row_bytes(128) * 128 <= 128 * 128 * 4);
     const HD: Raster = Raster {
         width: 1920,
         height: 1080,

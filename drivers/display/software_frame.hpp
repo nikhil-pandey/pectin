@@ -21,39 +21,16 @@ struct SoftwareFrame {
     SoftwareFrame(const uint32_t *words, uint32_t bytes, uint32_t previous) noexcept
         : background(previous) {
         if (!words || bytes < 0x108 || bytes == 0x6e0) return;
-#ifdef PECTIN_RUST_DISPLAY
         count = pectin_scanout_software(words, planes, &background);
-#else
-        const auto updates = words[0xd8 / 4];
-        const auto disabled = words[0xdc / 4];
-        if (updates & (1u << 31)) background = words[0xe0 / 4];
-
-        // Mode 8 can set both flags for the sole populated base plane.
-        const bool base_only = words[0x104 / 4] == 8 && updates == 1 && disabled == 1;
-        const auto mask = base_only ? 1u : updates & ~disabled;
-        auto rect = [words](unsigned offset) {
-            const auto *v = words + offset / 4;
-            return Rect{int32_t(v[0]), int32_t(v[1]), int32_t(v[2]), int32_t(v[3])};
-        };
-        for (unsigned slot = 0; slot < 3; ++slot) {
-            const auto id = words[0x54 / 4 + slot];
-            if (id && (mask & (1u << slot)))
-                planes[count++] = {slot, id, rect(0x60 + slot * 16), rect(0xa8 + slot * 16)};
-        }
-#endif
     }
 
     // Only the first successful plane initializes the background. Rejected
     // geometry must neither clear old pixels nor authorize a page flip.
     bool paint(Canvas target, const Plane &plane, Image image) noexcept {
         auto extent = [](Rect r, uint32_t width, uint32_t height) {
-#ifdef PECTIN_RUST_DISPLAY
             Rect out;
             pectin_scanout_extent(r, width, height, &out);
             return out;
-#else
-            return r.width && r.height ? r : Rect{0, 0, int32_t(width), int32_t(height)};
-#endif
         };
         if (!target.draw(image, extent(plane.crop, image.width, image.height),
                          extent(plane.destination, target.width, target.height),
@@ -63,9 +40,7 @@ struct SoftwareFrame {
     }
 };
 
-#ifdef PECTIN_RUST_DISPLAY
 static_assert(sizeof(SoftwarePlane) == 40 && alignof(SoftwarePlane) == 4);
 static_assert(offsetof(SoftwarePlane, crop) == 8 && offsetof(SoftwarePlane, destination) == 24);
-#endif
 
 } // namespace pectin::display::scanout

@@ -19,11 +19,21 @@ checks boot image copies, firmware framebuffer descriptors, native swaps, mode a
 rights. It also repeats the failed-read sequence on both connectors through the native monitor interface.
 
 The [color checks](src/scanout/tests/hdr.rs) preserve the matrix, filter, contrast, InfoFrame and cursor cases
-from `tests/drivers/hdr_test.cpp` at the same revision. The [scanout fixture](../../tests/drivers/scanout_host_test.cpp)
-still checks native input lengths, null buffers, wire offsets, unchanged outputs on rejection and volatile uploads
-against the Rust driver. The native hot-plug fixture compiles the
-[EDID and DDC layout assertions](native/edid_modes.hpp) against the mailbox records. The native scanout and KMS
-comparisons still use the cursor conversion and packet builder in [hdr.hpp](../../drivers/display/hdr.hpp).
+from `tests/drivers/hdr_test.cpp` at `064a5345`. The native hot-plug fixture compiles the
+[EDID and DDC layout assertions](native/edid_modes.hpp) against the mailbox records. The KMS comparison still
+uses the packet builder in [hdr.hpp](../../drivers/display/hdr.hpp).
+
+## Scanout
+
+The [display-list cases](src/scanout/tests/planes.rs) check desktop and cursor scaling, clipping and underscan
+against the expected HVS words for both HDMI ports and both C0 and D0 silicon. The
+[scanout cases](src/scanout/tests.rs) cover compositing, surface history across clock wrap, swap completion,
+redraws and per-client color changes. They preserve the portable cases from `tests/drivers/scanout_host_test.cpp`
+at `11621787`. The [Rust sampler](src/scanout.rs) replaces the HVS grids in `drivers/display/inverse_grid.hpp`
+and `drivers/display/sampling_grid.hpp` at that revision.
+
+The [native fixture](../../tests/drivers/scanout_host_test.cpp) checks wire offsets, input lengths, null buffers,
+unchanged outputs on rejection, volatile cursor uploads, framebuffer writes, atomic counters and wait callbacks.
 
 ## HDMI transmitter
 

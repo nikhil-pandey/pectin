@@ -289,7 +289,7 @@ The full Wi-Fi link remains outside the synthetic build.
 | Header | `pectin_gpio_inventory` | `pectin_spi_divisor` |
 | HDMI | `pectin_audio_{offered_rates,plan,dma_route,next_format,clip_frame}` | `pectin_audio_{word_length,stream_words,approach,to_pcm,fits_link,packets_per_second,fitting_rates}` |
 | GPU | `pectin_gpu_{register_client,remove_client,account_time,collect_usage,queue_reply}` | — |
-| Scanout | `pectin_scanout_{request,framebuffer_reply,acquired,direct,direct_reply,tint_reply}` | `pectin_scanout_tone` |
+| Scanout | `pectin_scanout_{request,framebuffer_reply,acquired,direct,direct_reply,tint_reply}` | — |
 
 The [HEVC service](../drivers/video/hevc_service.cpp) reads a 20-byte picture record from
 `pectin_hevc_accept`. Under its lock it lends a 584-byte progress record to the

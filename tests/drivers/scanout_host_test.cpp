@@ -1,3 +1,5 @@
+// Native display ABI, wire records, pixel mappings, counters and callbacks.
+// The portable scanout cases live in crates/driver-display/src/scanout/tests.
 #include "software_frame.hpp"
 #include "cursor.hpp"
 #include "hvs_plane.hpp"
@@ -12,172 +14,21 @@
 
 using namespace pectin::display::scanout;
 
-static void flip_wait() {
-    using pectin::display::FlipWait;
-    // The list switches `lag` after the end of the frame. Returns when the wait notices.
-    const auto finish = [](uint64_t frame, uint64_t start, uint64_t lag) {
-        FlipWait wait;
-        uint64_t now = start;
-        while (now < frame + lag) {
-            const uint64_t interrupt = (now / frame + 1) * frame;
-            const uint64_t timeout = now + wait.sleep_us(45000 - (now - start));
-            const bool woken = interrupt <= timeout;
-            now = woken ? interrupt : timeout;
-            wait.woke(woken);
-        }
-        return now;
-    };
-    for (uint64_t frame : {6944u, 8333u, 16667u}) {
-        for (uint64_t lag : {1u, 300u, 1500u}) {
-            const uint64_t seen = finish(frame, 1000, lag);
-            assert(seen >= frame + lag && seen < frame + lag + FlipWait::step_us);
-        }
-    }
-    FlipWait wait;
-    assert(wait.sleep_us(45000) == FlipWait::frame_us && wait.sleep_us(50) == 50);
-    wait.woke(true);
-    for (unsigned i = 0; i < FlipWait::steps; ++i) {
-        assert(wait.sleep_us(45000) == FlipWait::step_us && wait.sleep_us(50) == 50);
-        wait.woke(false);
-    }
-    assert(wait.sleep_us(45000) == FlipWait::frame_us);
-    puts("PASS a flip is noticed in the vertical blank after its frame");
-}
-
-static void display_scaling() {
-    using namespace pectin::display;
-    constexpr Raster hd{1920, 1080, 7680}, qhd{2560, 1440, 10240};
-    constexpr auto bytes = 1280 * 720 * 4;
-    constexpr auto frame = Raster::for_copy(1280, 720, qhd, bytes);
-    static_assert(frame.pitch == 5120);
-    static_assert(!Raster::for_copy(1280, 720, qhd, bytes - 1).width);
-    static_assert(!Raster::for_copy(4097, 720, hd, UINT32_MAX).width);
-    static_assert(!Raster::for_copy(1280, 0, hd, UINT32_MAX).width);
-    static_assert(Raster::for_copy(1281, 720, hd, UINT32_MAX).pitch == 5184);
-    static_assert(Raster::for_copy(1920, 1080, {1920, 1080, 8192}, UINT32_MAX).pitch == 8192);
-    // Drawn in the back buffer: any size that fits in the display's own frame, with the row layout of a copy.
-    constexpr auto own = Raster::for_direct(1920, 1080, hd), smaller = Raster::for_direct(1280, 720, hd);
-    static_assert(own.pitch == 7680 && !own.scaled(hd));
-    static_assert(smaller.width == 1280 && smaller.height == 720 && smaller.pitch == 5120 && smaller.scaled(hd));
-    static_assert(Raster::for_direct(1344, 756, hd).pitch == 5376);
-    static_assert(!Raster::for_direct(2560, 1440, hd).width && !Raster::for_direct(320, 200, hd).width);
-    static_assert(hvs::coefficient_word(5) == (240u | 240u << 9));
-    for (unsigned i = 0; i < 5; ++i) assert(hvs::coefficient_word(i) == hvs::coefficient_word(10 - i));
-    for (bool d0 : {false, true}) {
-        const uint32_t base[] = {d0 ? 0x490cc007u : 0x6000c007u, 0, d0 ? 0xfff0u : 0x4000fff0u,
-                                 (1439u << 16) | 2559u, 0, 0x1000801, 0xabc00000, 10240};
-        const hvs::Desktop native(base, {}, 2560, 1440, 1, 0x6c0);
-        assert(native.size == 9 && native.words[0] == (d0 ? 0x490cc007u : 0x4900c007u));
-        assert(hvs::pointer_word(native.words[0]) == 5 && native.words[7] == base[7]);
-        // A single 720p source, two 16:9 destinations. Only the swap knows which one.
-        const hvs::Desktop a(base, frame, hd.width, hd.height, 0, 0x6c0);
-        const hvs::Desktop b(base, frame, qhd.width, qhd.height, 1, 0x6c0);
-        assert(a.size == 18 && b.size == 18);
-        assert(a.words[3] == ((1079u << 16) | 1919) && b.words[3] == base[3]);
-        assert(a.words[9] == 0 && b.words[9] == 512);
-        assert(b.words[0] == (d0 ? 0x520c4007u : 0x52004007u));
-        assert(b.words[2] == base[2] && b.words[4] == ((719u << 16) | 1279));
-        assert(hvs::pointer_word(b.words[0]) == 6 && b.words[6] == base[5] && b.words[7] == base[6]);
-        assert(b.words[8] == 5120 && b.words[10] == 0x40800060 && b.words[11] == b.words[10]);
-        assert(b.words[12] == hvs::context && b.words[13] == 0x6c0 && b.words[16] == 0x6c0);
-        assert(b.words[17] == hvs::end && ((b.words[0] >> 24) & 63) == b.size);
-        const hvs::Desktop cursor_update(base, frame, qhd.width, qhd.height, 1, 0x6c0);
-        for (unsigned i = 0; i < b.size; ++i) assert(cursor_update.words[i] == b.words[i]);
-        const hvs::Desktop restored(base, qhd, 2560, 1440, 1, 0x6c0);
-        for (unsigned i = 0; i < native.size; ++i) assert(restored.words[i] == native.words[i]);
-        const hvs::Desktop inset(base, {1440, 1080, 5760}, 1920, 1080, 0, 0x6c0);
-        assert(inset.size == 9 && inset.words[1] == 240 && inset.words[7] == 5760);
-        const hvs::Desktop narrow(base, {1024, 768, 4096}, 1920, 1080, 0, 0x6c0);
-        assert(narrow.words[1] == 240 && narrow.words[3] == ((1079u << 16) | 1439));
-        const hvs::Desktop wide(base, {2560, 1080, 10240}, 1920, 1080, 1, 0x6c0);
-        assert(wide.words[1] == (135u << 16) && wide.words[3] == ((809u << 16) | 1919));
-        const hvs::Desktop half(base, {3840, 2160, 15360}, 1920, 1080, 0, 0x6c0);
-        assert(half.size == 16 && half.words[10] == 0x02000000 && half.words[11] == 32767);
-        assert(half.words[12] == half.words[10] && half.words[14] == hvs::context);
-        const hvs::Desktop mixed(base, {1921, 1080, 7744}, 1280, 720, 1, 0x6c0);
-        assert(mixed.size == hvs::Desktop::limit && mixed.words[mixed.size - 1] == hvs::end);
-    }
-}
-
 static void underscan() {
     using namespace pectin::display;
-    // The slider at 90%, a 4:3 mode, and rectangles that are not an inset.
-    constexpr Rect small{96, 54, 1728, 972};
-    static_assert(hvs::inset(small, 1920, 1080).width == 1728);
-    static_assert(hvs::inset({240, 0, 1440, 1080}, 1920, 1080).x == 240);
-    for (Rect r : {Rect{0, 0, 1920, 1080}, Rect{0, 0, 1728, 972}, Rect{96, 54, 1728, 970}, Rect{-96, 0, 2112, 1080},
-                   Rect{960, 0, 0, 1080}, Rect{}}) assert(!hvs::inset(r, 1920, 1080).width);
+    // Pass the centered inset through both the rectangle and plane interfaces.
+    const auto small = hvs::inset({96, 54, 1728, 972}, 1920, 1080);
+    assert(small.width == 1728);
 
     const uint32_t base[] = {0x490cc007u, 0, 0xfff0u, (1079u << 16) | 1919u, 0, 0x1000801, 0xabc00000, 7680};
     const hvs::Desktop native(base, {}, 1920, 1080, 0, 0x6c0, small);
     assert(native.size == 18 && native.words[1] == (54u << 16 | 96));
     assert(native.words[3] == (971u << 16 | 1727) && native.words[4] == base[3] && native.words[8] == 7680);
-    // A picture with exactly the size of the area is not scaled, but has its own size and pitch.
-    const hvs::Desktop exact(base, {1728, 972, 6912}, 1920, 1080, 0, 0x6c0, small);
-    assert(exact.size == 9 && exact.words[1] == native.words[1]);
-    assert(exact.words[3] == (971u << 16 | 1727) && exact.words[7] == 6912);
-    // More than 2:1 falls back to the whole output.
-    const hvs::Desktop dense(base, {3840, 2160, 15360}, 1920, 1080, 0, 0x6c0, small);
-    assert(dense.words[1] == 0 && dense.words[3] == base[3]);
-    // A 4:3 mode gets the same list with and without its area.
-    const hvs::Desktop bars(base, {1024, 768, 4096}, 1920, 1080, 0, 0x6c0);
-    const hvs::Desktop same(base, {1024, 768, 4096}, 1920, 1080, 0, 0x6c0, {240, 0, 1440, 1080});
-    assert(bars.size == same.size);
-    for (unsigned i = 0; i < bars.size; ++i) assert(bars.words[i] == same.words[i]);
-}
-
-static void cursor_scaling() {
-    using namespace pectin::display::cursor;
-    using namespace pectin::display::hvs;
-    static_assert(banks * bank_bytes == 192 * 1024);
-#ifndef PECTIN_RUST_DISPLAY
-    // scanout::tests::cursor_scaling exercises the same clip positions directly in Rust.
-    // Replay the 26B131 cursor rectangles, including the letterboxed mode.
-    for (unsigned n : {64, 85, 128, 192, 230, 256, 512}) {
-        for (unsigned skip = 0; skip < n; ++skip) {
-            const auto part = span(128, n, skip, n - skip);
-            assert(part.offset + part.axis.input <= 128 && part.axis.output == n - skip);
-            if (n == 128 || n == 64) {
-                assert(part.offset == skip * (128 / n));
-                continue;
-            }
-            // The first visible output keeps the same sampling coordinate
-            // as it had before clipping, to within one 1/64 phase step.
-            const int phase = int(part.axis.phase ^ 64) - 64;
-            const int start = int(part.offset * 65536) + phase * 1024;
-            const auto full = span(128, n, 0, n);
-            const int expected = (int(full.axis.phase ^ 64) - 64) * 1024 +
-                                 int(skip * full.axis.increment);
-            assert(start <= expected && expected - start < 1024);
-        }
-    }
-#endif
-
-    Snapshot image{nullptr, {25, 30, 192, 192}, 128, 128};
-    for (unsigned port : {0, 1}) for (unsigned control : {0x490cc007u, 0x4900c007u}) {
-        const pectin::display::cursor::Plane plane(image, 1920, 1080, 0x12abc00000ull, control, port, 0x690);
-        assert(plane.size == 18 && plane.words[0] == 0x52004007u);
-        assert(plane.words[1] == (30u << 16 | 25) && plane.words[2] == 0x2000fff0u);
-        assert(plane.words[3] == 0x00bf00bfu && plane.words[4] == 0x007f007fu);
-        assert(plane.words[5] == context && (plane.words[6] & 255) == 0x12);
-        assert(plane.words[7] == 0xabc00000 && plane.words[8] == 512);
-        assert(plane.words[9] == port * port_lines + desktop_lines);
-        assert(plane.words[10] == 0x40aaaa75 && plane.words[11] == plane.words[10]);
-        assert(plane.words[12] == context && plane.words[17] == end);
-        for (unsigned i = 13; i < 17; ++i) assert(plane.words[i] == 0x690);
-    }
-    image.rect = {-3, -7, 192, 192};
-    const pectin::display::cursor::Plane clipped(image, 1920, 1080, 0, 0x490cc007, 0, 0x690);
-    assert(clipped.words[1] == 0 && clipped.words[3] == (184u << 16 | 188));
-    assert(clipped.words[7] == 4 * 512 + 4);
-    image.rect = {1919, 1079, 256, 64};
-    const pectin::display::cursor::Plane mixed(image, 1920, 1080, 0, 0x490cc007, 0, 0x690);
-    assert(mixed.size == mixed.limit && mixed.words[3] == 0);
-    assert(mixed.words[11] == 0x02000000 && mixed.words[12] == 32767);
 }
 
 static void cursor_plane() {
     using namespace pectin::display::cursor;
+    static_assert(banks * bank_bytes == 192 * 1024);
     uint32_t record[0x6e0 / 4]{};
     // The surface and rectangle arrays of a swap record end at the update mask.
     static_assert(0x9c + 4 * (layer + 1) == 0xac && 0x10c + 16 * (layer + 1) == 0x14c);
@@ -194,10 +45,6 @@ static void cursor_plane() {
     assert(frame.surface == 37 && frame.destination.x == -2);
     record[0x150 / 4] = mask;
     assert(!Update::read(record).surface);
-
-    // The white outline of the arrow at 90 of 255, and pixels that stay as they are.
-    static_assert(premultiply(0x5af1f1f1) == 0x5a555555 && premultiply(0x00ffffff) == 0);
-    static_assert(premultiply(0xff3377aa) == 0xff3377aa && premultiply(0x80000000) == 0x80000000);
 
     uint32_t raw[12] = {99, 0, 0, 0x80665544, 0xff446688, 0, 99, 0, 4, 5, 0xff000006, 0};
     Image src{reinterpret_cast<uint8_t *>(raw), 5, 2, 24, sizeof(raw)};
@@ -228,11 +75,6 @@ static void cursor_plane() {
     const auto pos = place(frame.destination);
     assert(pos.size == 9 && pos.words[0] == 0x4900c007);
     assert(pos.words[6] == 8 && pos.words[1] == (7u << 16) && pos.words[3] == 1);
-    const auto edge = place({9, -1, 128, 128});
-    assert(edge.words[6] == 512 && edge.words[7] == 512 && edge.words[1] == 9 && edge.words[3] == (7u << 16));
-    assert(!place({INT32_MIN, 0, 128, 128}).size);
-    assert(!place({0, INT32_MAX, 128, 128}).size);
-    assert(!place({}).size);
     for (int n : {64, 65, 128}) {
         Update size{37, {0, 0, n, n}, {0, 0, n, n}};
         Image all{reinterpret_cast<uint8_t *>(pixels), 128, 128, 512, source_bytes};
@@ -269,39 +111,7 @@ static void cursor_plane() {
         size.destination = {0, 0, 128, 513};
         assert(!size.accepts(full, bgra));
     }
-    Storage storage{};
-    for (unsigned a = 0; a < banks; ++a) for (unsigned b = 0; b < banks; ++b) {
-        storage.images[0] = a;
-        storage.images[1] = b;
-        unsigned i = storage.available(0, 1);
-        assert(i < banks && i != a && i != b);
-    }
-    puts("PASS native cursor swaps, HVS scaling, alpha, image reuse, storage bounds and clipping");
-}
-
-static void compositing() {
-#ifndef PECTIN_RUST_DISPLAY
-    // scanout::tests::compositing checks the internal blend helpers directly in Rust.
-    for (unsigned a = 0; a <= 255; ++a) {
-        for (unsigned dst = 0; dst <= 255; ++dst) {
-            for (unsigned src = 0; src <= 255; ++src) {
-                unsigned expected = src + (dst * (255 - a) + 127) / 255;
-                if (expected > 255) expected = 255;
-                assert(channel(src, dst, 255 - a) == expected);
-            }
-        }
-    }
-    assert(over(0x00010203, 0x40112233) == 0x40112233);
-    assert(over(0x80010203, 0xff020406) == 0xff020406);
-    assert(over(0x80f04021, 0xffffffff) == 0xffffbfa0);
-#endif
-    for (unsigned input = 1; input <= 192; input++) {
-        for (unsigned output = 1; output <= 192; output++) {
-            Samples samples(input, output);
-            for (unsigned i = 0; i < output; i++, samples.advance())
-                assert(samples.index == i * input / output);
-        }
-    }
+    puts("PASS native cursor swaps, alpha, image reuse, storage bounds and clipping");
 }
 
 static void receipts() {
@@ -329,43 +139,10 @@ static void receipts() {
     assert(client.ready(3, poll) && !client.ready(1, poll));
     assert(client.begin() == 19);
     assert(!client.ready(3, poll) && client.ready(3, 1));
-    SwapReceipts wrap{UINT32_MAX, UINT32_MAX, 0xffff, false};
-    assert(wrap.begin() == 1 && !wrap.ready(UINT32_MAX, poll) && !wrap.ready(1, poll));
-    wrap.complete(UINT32_MAX);
-    assert(!wrap.accepted && !wrap.history);
-    // A cursor swap overtakes the desktop swap that is still being presented.
-    SwapReceipts overlap{};
-    assert(overlap.begin() == 1 && overlap.claim(1) && overlap.begin() == 2);
-    assert(!overlap.ready(1, poll) && !overlap.ready(2, poll));
-    assert(overlap.claim(2));
-    overlap.complete(2);
-    assert(overlap.ready(2, poll) && !overlap.ready(1, poll));
-    overlap.complete(1);
-    assert(overlap.ready(1, poll) && overlap.ready(2, poll) && overlap.accepted == 2);
 }
 
 static void awaited_swaps() {
-    pectin::display::AwaitedSwaps swaps{};
     uint32_t swapped = 1;
-    assert(!swaps.open(0) && !swaps.defer(7) && !swaps.close(1, swapped));
-    // Two parts of one update: the swap shows the second.
-    const auto first = swaps.open(7), second = swaps.open(7);
-    assert(first && second && first != second && swaps.defer(7) && !swaps.defer(6));
-    // The next update is recorded before the first one is drawn.
-    const auto next = swaps.open(6);
-    assert(!swaps.waiting(first) && swaps.waiting(second) && !swaps.waiting(next) && !swaps.waiting(0));
-    assert(swaps.close(first, swapped) && !swapped && !swaps.close(first, swapped));
-    assert(swaps.close(second, swapped) && swapped);
-    assert(!swaps.defer(7) && !swaps.waiting(second));   // drawn: an ordinary swap again
-    assert(swaps.defer(6) && swaps.defer(6));
-    assert(swaps.close(next, swapped) && swapped && !swaps.count);
-    uint32_t tickets[swaps.limit];
-    for (auto &ticket : tickets) assert((ticket = swaps.open(5)));
-    assert(!swaps.open(5) && swaps.defer(5));
-    for (auto ticket : tickets) assert(swaps.close(ticket, swapped) && !!swapped == (ticket == tickets[swaps.limit - 1]));
-    swaps.issued = UINT32_MAX;
-    assert(swaps.open(5) == 1);
-
     // Each display's swap is remembered, and carried out for that display only.
     pectin::display::AwaitedSwaps two{};
     const auto one = two.open(3), other = two.open(4), mirrored = two.open(5);
@@ -379,49 +156,6 @@ static void awaited_swaps() {
     assert(two.close(newer, swapped) && !swapped);
 }
 
-static void surface_displays() {
-    using pectin::display::SurfaceDisplays;
-    constexpr auto unknown = SurfaceDisplays::unknown;
-    SurfaceDisplays known{};
-    known.swapped(0, 0);
-    assert(known.find(0) == unknown && known.find(7) == unknown);
-    // Certain after a few swaps to one display.
-    for (uint32_t i = 1; i <= 5; ++i) {
-        known.swapped(7, 0);
-        known.swapped(8, 1);
-        assert(known.find(7) == (i < known.certain ? unknown : 0) && known.find(8) == (i < known.certain ? unknown : 1));
-    }
-    // It moves to the other display.
-    known.swapped(7, 1);
-    assert(known.find(7) == unknown);
-    known.swapped(7, 1);
-    known.swapped(7, 1);
-    assert(known.find(7) == 1 && known.find(8) == 1);
-    // Mirrored: on both displays in turn, never certain.
-    for (uint32_t i = 0; i < 20; ++i) {
-        known.swapped(9, i % 2);
-        assert(known.find(9) == unknown);
-    }
-    // More surfaces than room: the ones in use stay.
-    for (uint32_t i = 0; i < 100; ++i) {
-        known.swapped(100 + i, 0);
-        known.swapped(7, 1);
-        assert(known.find(7) == 1);
-    }
-    assert(known.find(8) == unknown);
-    // The clock wraps around.
-    const uint32_t shift = UINT32_MAX - 1 - known.clock;
-    for (auto &s : known.surfaces) s.use += shift;
-    known.clock += shift;
-    for (uint32_t i = 0; i < 40; ++i) {
-        known.swapped(300 + i, 0);
-        known.swapped(7, 1);
-        assert(known.find(7) == 1);
-    }
-}
-
-
-#ifdef PECTIN_RUST_DISPLAY
 // The native adapter still copies the three IOMobileFramebuffer payloads and
 // writes the cursor through a volatile mapping. Rust tests the color arithmetic.
 static void color_buffers() {
@@ -437,7 +171,8 @@ static void color_buffers() {
     assert(read(8, sent, sizeof(sent), out) == Request::bad && read(9, nullptr, sizeof(sent), out) == Request::bad);
     assert(out == one);
     assert(read(9, sent, sizeof(sent), out) == Request::set && !std::memcmp(out.m, sent, sizeof(sent)) && out.m[3] < 0);
-    for (int64_t far : {INT64_MAX, INT64_MIN, Matrix::largest + 1, -Matrix::largest - 1}) {
+    constexpr int64_t largest = int64_t{16} << 32;
+    for (int64_t far : {INT64_MAX, INT64_MIN, largest + 1, -largest - 1}) {
         int64_t bad[9]{far};
         assert(read(9, bad, sizeof(bad), out) == Request::bad && !std::memcmp(out.m, sent, sizeof(sent)));
     }
@@ -465,7 +200,7 @@ static void color_buffers() {
     refused([](Filter &f) { f.option = 1; });
     refused([](Filter &f) { f.before[2] = 1; });
     refused([](Filter &f) { f.behind[0] = 1; });
-    refused([](Filter &f) { f.m[4] = Matrix::largest + 1; });
+    refused([](Filter &f) { f.m[4] = largest + 1; });
     Filter off{};
     off.none = 1;
     off.where = 2;
@@ -489,18 +224,13 @@ static void color_buffers() {
     pointer.upload(&shown, 0, Light(blue));
     assert(shown == 0xffffffbc);
 }
-#endif
 
 static void display_tints() {
     using namespace pectin::display::tint;
     const auto shade = [](int64_t blue) { auto m = Matrix::identity(); m.m[8] = blue; return m; };
     // These redraw cases start with an identity filter and no contrast or inversion.
     const auto set_matrix = [](Displays &d, uint32_t which, const Matrix &matrix, uint64_t now) {
-#ifdef PECTIN_RUST_DISPLAY
         return d.give(which, Displays::night_shift, matrix, 0, now);
-#else
-        return d.set(which, matrix, now);
-#endif
     };
     constexpr uint32_t any[2] = {~0u, ~0u};
     const auto on = [](uint32_t) { return true; };
@@ -512,8 +242,8 @@ static void display_tints() {
         d.show(0, 7, 0, 0);
         assert(set_matrix(d, 0, shade(10), 1000) && !set_matrix(d, 0, shade(10), 2000));
         // macOS gets a moment to draw by itself. Its picture then has the new matrix, and nothing is left to do.
-        assert(d.next(any, 1000 + Displays::patience_us - 1, soon, on, idle) == Displays::none && soon);
-        assert(d.next(any, 1000 + Displays::patience_us, soon, on, idle) == 0);
+        assert(d.next(any, 1000 + 10000 - 1, soon, on, idle) == Displays::none && soon);
+        assert(d.next(any, 1000 + 10000, soon, on, idle) == 0);
         d.show(0, 8, d.display[0].id, 5000);
         assert(d.next(any, 1000000, soon, on, idle) == Displays::none && !soon);
 
@@ -538,17 +268,6 @@ static void display_tints() {
         d.show(0, 8, d.display[0].id, 4000000);
         set_matrix(d, 0, Matrix::identity(), 4000000);
         assert(d.next(gave_up, 4100000, soon, on, idle) == 0);
-        d.show(0, 8, 0, 4000000);
-        assert(!d.stale(0));
-
-        // Nothing is on the screen after a mode change, or once the surface has a newer picture.
-        set_matrix(d, 0, shade(1), 5000000);
-        d.show(0, 0, 0, 5000000);
-        assert(!d.stale(0));
-        d.show(0, 9, 0, 5000000);
-        assert(d.stale(0));
-        d.drawn(9);
-        assert(!d.stale(0));
     }
     {   // Two displays: the same matrix has one number, another one its own.
         Displays d;
@@ -565,36 +284,6 @@ static void display_tints() {
         assert(d.next(any, 100000, soon, on, idle) == 0);
         // One that is off waits for the event that turns it on, without a timer.
         assert(d.next(any, 100000, soon, [](uint32_t) { return false; }, idle) == Displays::none && !soon);
-    }
-    {   // Night Shift and a color filter share the picture. Each one can change or end without the other.
-        Displays d;
-        d.show(0, 4, 0, 0);
-        assert(d.give(0, Displays::filter, shade(Matrix::one / 2), 70, 0) && d.stale(0));
-        assert(d.give(0, Displays::night_shift, shade(Matrix::one / 4), 70, 0));
-        assert(d.display[0].colors == shade(Matrix::one / 8) && d.display[1].colors == Matrix::identity());
-        assert(!d.give(0, Displays::filter, shade(Matrix::one / 2), 70, 0));
-        assert(d.give(0, Displays::filter, Matrix::identity(), 70, 0) && d.display[0].colors == shade(Matrix::one / 4));
-        assert(d.give(0, Displays::night_shift, Matrix::identity(), 70, 0) && !d.display[0].id && !d.stale(0));
-
-        // The colors go with their client, but not with another one.
-        d.give(0, Displays::filter, shade(1), 70, 0);
-        d.give(0, Displays::night_shift, shade(2), 70, 0);
-        d.give(1, Displays::filter, shade(3), 71, 0);
-        assert(!d.leave(0, 71, 0) && !d.leave(0, 0, 0) && d.display[0].id);
-        assert(d.leave(0, 70, 0) && !d.display[0].id && d.display[1].id && !d.leave(0, 70, 0));
-        assert(d.give(0, Displays::filter, shade(5), 72, 0) && d.display[0].colors == shade(5));
-    }
-    {   // Contrast and inversion are part of the same colors, next to a matrix, and go with the client as well.
-        Displays d;
-        d.show(0, 5, 0, 0);
-        assert(!d.give(0, Displays::contrast, 0u, 70, 0) && !d.give(0, Displays::inversion, 0u, 70, 0) && !d.stale(0));
-        assert(d.give(0, Displays::inversion, 1u, 70, 0) && d.stale(0) && d.display[0].id);
-        assert(d.give(0, Displays::contrast, 9u, 70, 0) && d.give(0, Displays::filter, shade(4), 70, 0));
-        assert(d.display[0].colors == Colors(shade(4), 9, true) && !(d.display[0].colors == Colors(shade(4), 9)));
-        assert(d.display[0].colors.tone() == (9u | 1u << 31));
-        assert(d.give(0, Displays::inversion, 0u, 70, 0) && d.give(0, Displays::filter, Matrix::identity(), 70, 0));
-        assert(d.display[0].id && d.display[0].colors == Colors(Matrix::identity(), 9));
-        assert(d.leave(0, 70, 0) && !d.display[0].id && d.display[0].colors == Colors{});
     }
     {   // The waiting thread: woken by a change, kept off by a picture of macOS, sent home by a closed client.
         Displays d;
@@ -618,23 +307,15 @@ static void display_tints() {
         owner = true;
         assert(wait(d, any, which, owned, on, busy, clock, [](bool) { return false; }) == Wait::interrupted);
     }
-    // The back buffer is free only without a picture in it.
-    assert(free(0, 0));
-    for (uint32_t state : {1u, 2u, 3u}) assert(!free(state, 0) && !free(state, 999999) && free(state, 1000000));
-    {   // A swap that comes while the old picture is drawn again is carried out afterwards, the last one only.
-        Again again;
-        again.begin(true);
-        assert(again.drawing && again.waits(1, 0) && again.waits(1, 500000) && !again.waits(1, 1000000) && !again.waits(0, 0));
-        again.swap(4, 3);
-        again.swap(5, 3);
-        assert(again.end() == 5 && !again.drawing && again.end() == 0);
-        again.begin(true);
-        again.swap(5, 3);
-        again.swap(3, 3);
-        assert(again.end() == 0);
-        again.begin(false);
-        assert(!again.drawing && !again.waits(1, 0) && again.end() == 0);
-    }
+    // C++ initializes the state before Rust records and returns a pending swap.
+    Again again;
+    again.begin(true);
+    assert(again.drawing && again.waits(1, 0));
+    again.swap(4, 3);
+    again.swap(5, 3);
+    assert(again.end() == 5 && !again.drawing && again.end() == 0);
+    again.begin(false);
+    assert(!again.drawing && !again.waits(1, 0) && again.end() == 0);
     puts("PASS color matrices of two displays and pictures drawn again for them");
 }
 
@@ -759,8 +440,8 @@ static void software_frame() {
     assert(out[0] == 0xff563412 && out[1] == 0xff334455 && out[2] == 0xff112233);
     assert(out[5] == out[0] && out[8] == out[0] && !out[4] && !out[9]);
     assert(frame.paint(target, frame.planes[1], image));
-    // Compare the painted pixel with the native reference in both builds.
-    assert(out[1] == over(pixels[1], 0xff334455) && !out[4] && !out[9]);
+    // Premultiplied 0x80112233 over 0xff334455 retains 127/255 of the background.
+    assert(out[1] == 0xff2a445d && !out[4] && !out[9]);
     request[0xd8 / 4] = request[0xdc / 4] = 1;
     assert(!SoftwareFrame(request, sizeof request, 1).count);
     request[0x104 / 4] = 8;
@@ -818,24 +499,17 @@ static void text_console() {
 
 int main() {
     text_console();
-    display_scaling();
     underscan();
-    cursor_scaling();
     cursor_plane();
-    flip_wait();
     redraw_gives_way();
     swap_timing();
     software_frame();
     observations();
     conversion_history();
-#ifdef PECTIN_RUST_DISPLAY
     color_buffers();
-#endif
     display_tints();
     receipts();
     awaited_swaps();
-    surface_displays();
-    compositing();
     Framebuffer<16> framebuffer;
     const Canvas target{framebuffer.bytes, 5, 2, 32};
     target.clear(0xcc112233);
@@ -859,5 +533,5 @@ int main() {
     truncated.bytes--;
     target.draw(truncated, {1, 0, 1, 1}, {0, 0, 1, 1}, true);
     for (unsigned i = 0; i < 5; i++) assert(framebuffer[i] == (pixels[i] | 0xff000000));
-    puts("PASS BGRA blending, nearest-neighbor sampling, opaque spans, bounds and odd-width clears");
+    puts("PASS native framebuffer sampling, opaque spans, bounds and odd-width clears");
 }
