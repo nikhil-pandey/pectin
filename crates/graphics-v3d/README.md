@@ -21,7 +21,7 @@ native layouts and Mesa parameter IDs at compile time.
 ## Device and frame counters
 
 The [device workload](src/device_test.rs) in `//crates/graphics-v3d:device_test` runs the pinned
-[Mesa probe](../../tests/graphics/device_mesa.c) against the offline registers. Four threads each issue
+[Mesa probe](../../tests/graphics/job_packets.c) against the offline registers. Four threads each issue
 256 probes for V3D 4.2. The workload checks compiler rejection and [cache teardown](src/device_test/compiler.rs),
 then verifies V3D 7.1 revisions 7 through 10, mapping requests and the legacy allocator. Copied tables use Rust
 callbacks for allocation, release and parameter queries. The native Mesa ioctl callback remains in the probe.
@@ -40,7 +40,7 @@ from the [original comparison](https://github.com/nikhil-pandey/pectin/blob/8d8e
 It builds the expected bytes directly from the
 [original format and blend mappings](https://github.com/nikhil-pandey/pectin/blob/8d8e538c/graphics/v3d/mfv3d_shader.c)
 and checks the RGB10A2 clamp mask separately. The disk cache hashes all 296 bytes, including padding.
-The [native checks](../../tests/graphics/device_mesa.c) verify the field offsets against Mesa 26.3.2
+The [native checks](../../tests/graphics/job_packets.c) verify the field offsets against Mesa 26.3.2
 and the [shader adapter](native/mfv3d_shader_abi.c) checks the format IDs against Mesa's generated enums.
 
 ## Compute dispatch

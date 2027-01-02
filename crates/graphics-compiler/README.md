@@ -195,7 +195,7 @@ The [render workload](src/render/parity.rs) in `:compiler_test` preserves the
 The [scheduler](src/schedule/parity.rs) checks compiler callbacks, queue ownership and failure order. The
 [key comparison](src/render_ffi/parity.rs) checks bytes and capacities for 512 local and disk key pairs.
 The [raster comparison](src/render/raster/parity.rs) compares complete zeroed draw records after applying the
-selected state. The [native Mesa fixture](../../tests/graphics/device_mesa.c) checks the draw offsets and
+selected state. The [native Mesa fixture](../../tests/graphics/job_packets.c) checks the draw offsets and
 the blend factor and operation numbers used by the [color comparison](src/render/parity/colors.rs).
 
 [Render creation](src/render_ffi/lifetime.rs) rejects an unavailable backend before borrowing the descriptor.

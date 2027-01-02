@@ -32,7 +32,6 @@ cc_library(
     name = "device_mesa",
     testonly = True,
     srcs = [
-        "device_mesa.c",
         "job_packets.c",
         "job_packets.h",
         "shader_formats.h",

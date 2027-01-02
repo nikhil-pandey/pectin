@@ -19,7 +19,7 @@ mod layout;
 mod render;
 
 // SAFETY: The two hosts expose a writable errno slot for the calling thread.
-// device_mesa.c checks ENOTTY and the independent native clock IDs.
+// job_packets.c checks ENOTTY and the independent native clock IDs.
 unsafe extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
