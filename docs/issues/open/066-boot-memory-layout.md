@@ -32,7 +32,7 @@ showed 2,877 MiB used and 122 MiB unused. End addresses below are exclusive.
 
 Linux recovery on this board included `0x00080000` through `0x3fbfffff` in a RAM bank. The macOS boot has
 different requirements. The live firmware tree was at `0x2efec300` and UART placed the startup framebuffer
-at `0x3f400000`. The [mailbox](../../../platform/bcm2712/vc_mailbox.cpp) and
+at `0x3f400000`. The [mailbox](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp) and
 [V3D](../../../drivers/gpu/v3d71_hw.cpp) also use low RAM for a 4 KiB mailbox buffer, a 4 KiB scratch page
 and a 4 MiB GPU page table. Both desktop framebuffers were inside managed RAM.
 

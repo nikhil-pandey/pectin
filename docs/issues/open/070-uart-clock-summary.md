@@ -6,7 +6,7 @@
 | --- | --- |
 | Confirmed | 4 GB reproduced, correction pending |
 
-The [governor](../../../platform/bcm2712/vc_mailbox.cpp) sends load, clocks, temperature, power readings
+The [governor](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp) sends load, clocks, temperature, power readings
 and all time-in-state counters in one `dvfs_summary` call through [klog](../../../kernel/runtime/vma2_kpi.hpp).
 The UART output loses the last counters and the newline. This prevents a serial-only investigation from
 measuring the time spent at the highest clock and can join the following message to the summary.

@@ -13,6 +13,9 @@ under `crates/`. Create packages only as their first implementation lands. A ref
 comparison, production switch, 8 GB Pi 5 check and [final retirement](rust-retirement.md#verification-and-sign-off)
 are separate events. Record original paths and revisions when removing superseded C and C++.
 
+At `3e51b0ea` all 58 roots, 499 exclusions and 22 fixed inputs resolve. The DVFS output and
+encoder fixtures stay outside the runtime key.
+
 At `7b1258d1` all 58 roots, 497 exclusions and 22 fixed inputs resolve. The
 [diagnostic header generator](../crates/driver-wifi/tools/debug_header.rs) is excluded from runtime inputs.
 The driver and the version 6 ABI definitions remain included.
@@ -595,7 +598,7 @@ At `2e7bbfa`, [`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 84 n
 The [HDR implementation](../crates/driver-display/src/hdr.rs), files with inline tests, the shared
 [decoder](../crates/hevc-bitstream/src/emit.rs) and [table](../crates/hevc-bitstream/src/cabac.rs) remain covered.
 
-Only the [mailbox C++ reference](../platform/bcm2712/vc_mailbox.cpp) includes
+Only the [mailbox C++ reference](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp) includes
 [`sink_caps.hpp`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/sink_caps.hpp). The [Bazel glob](../BUILD.bazel) makes it visible to
 [driver tests](../tests/drivers/BUILD.bazel), but none include it. The production key covers the
 [Rust block parser](../crates/driver-display/src/modes/edid/blocks.rs),
@@ -664,7 +667,7 @@ At `25e9c49` both 26B131 source keys selected 1,282 files. These include [stream
 and [ACT policy](../crates/driver-power/src/led.rs).
 
 At `c5ff5ef` both Intel settings selected 1,281 files, including the [channel](../crates/platform-mailbox-channel/src/channel.rs),
-[FIFO](../crates/platform-mailbox-channel/src/transport.rs), [native table](../crates/platform-mailbox-channel/native/channel.hpp),
+[FIFO](../crates/platform-mailbox-channel/src/transport.rs), [native table](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/crates/platform-mailbox-channel/native/channel.hpp),
 [RTC sender](../crates/driver-rtc/src/mailbox.rs) and [visibility counters](../crates/graphics-compiler/src/pass_ffi/counters.rs).
 The count was unchanged at `4175e94`. The retained shader linker and standalone compiler comparison module
 remain excluded.

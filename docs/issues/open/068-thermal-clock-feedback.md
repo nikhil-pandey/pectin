@@ -6,7 +6,7 @@
 | --- | --- |
 | Inspected | Transition observed, clock verification pending |
 
-The [thermal watchdog](../../../platform/bcm2712/vc_mailbox.cpp) checks temperature every five seconds.
+The [thermal watchdog](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp) checks temperature every five seconds.
 On a threshold crossing it records the new state, calls `apply_locked`, discards the returned clock rates
 and logs the policy limits. If a mailbox write fails or firmware returns an unexpected rate, the watchdog
 skips subsequent samples in the same thermal state. Another clock change can reconcile V3D later.

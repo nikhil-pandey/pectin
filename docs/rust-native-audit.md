@@ -1,5 +1,17 @@
 # Native code in graphics, media, tools and crate adapters
 
+Through `3e51b0ea` the [Metal storage and display changes](rust-migration.md#sensors-clocks-and-metal-fixtures)
+removed the display mapping, inline data and texture headers. Hosted clients call Rust fixtures directly.
+The real display path calls IOKit. The device still needs Objective-C ARC and the full Metal SDK.
+
+At `f93565da` the [provider class records](../crates/hevc-videotoolbox/src/provider_ffi/classes.rs)
+matched the original provider's ten base and eleven decoder words on both Darwin targets. The comparison
+used the pinned WebKit headers with reduced framework declarations. The 13 literals matched, including the
+system log format. Both hosted Mach-O binaries linked with an initializer. The framework fixture retains
+independent class prefixes. At `9e4bc1b8` the Linux software decoder stopped shadowing the VideoToolbox
+header. [Timing and status checks](../crates/hevc-videotoolbox/src/software.rs) now build directly in Rust.
+The full SDK still owns the platform declarations, CFSTR and os_log macro expansion.
+
 From `5c3e0bb2` through `7b1258d1` the [fixed renderer](../crates/graphics-metal/src/fixed_renderer.rs)
 moved stage configuration, buffer submission, passes, textures, geometry and mesh handling into Rust.
 The [fixture](../crates/graphics-metal/src/fixed_test/resources.rs) now supplies Rust functions directly.
@@ -606,7 +618,7 @@ and Intel Darwin inspection links with both graphics diagnostic settings.
 | --- | --- | --- |
 | [AIR translation](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | [Typed arena allocations](../crates/graphics-air/src/storage.rs), [phi destinations](../crates/graphics-air/src/air2nir/flow.rs) and [stage bindings](../crates/graphics-air/src/air2nir/interface/bindings.rs) | LLVM and Mesa objects, NIR constructors and arena allocation |
 | [Resource scan](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) | [Intrinsic index source](../crates/graphics-compiler/src/compiler.rs) | [Mesa cursor](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/crates/graphics-compiler/native/resource_pass.h) supplies the current instruction and reads the chosen operand before advancing |
-| [Framebuffer](../graphics/metal/renderer/display.h) and [presentation](../graphics/metal/device.m) | [Mode validation, CPU and GPU mapping readiness, change detection and aspect fit](../crates/graphics-metal/src/display.rs) | IOKit calls, map and unmap, retain objects and submit display jobs |
+| [Framebuffer](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/graphics/metal/renderer/display.h) and [presentation](../graphics/metal/device.m) | [Mode validation, CPU and GPU mapping readiness, change detection and aspect fit](../crates/graphics-metal/src/display.rs) | IOKit calls, map and unmap, retain objects and submit display jobs |
 | [IOSurface textures](../graphics/metal/device.m) | [Padded x420 bounds, crop, alpha, chroma, component order, range and matrix](../crates/graphics-metal/src/texture/iosurface.rs) | Retain and lock surfaces, read plane descriptors and matrix values, publish pointers, rate-limit diagnostics and release objects |
 
 The Metal texture retains the original surface while Rust compares numeric addresses. Descriptor crops change
@@ -1310,7 +1322,7 @@ definitions, including seven from `mfws.h`. Count these at their source paths on
   array offsets, field and vertex bounds, sampler packing and decoding, texture IDs and texture range clipping.
   Fixed offsets saturate on overflow. Reflected arrays retain the original wrapping arithmetic.
   Rust also chooses vertex layouts and when to reuse or grow inline storage.
-  [Native callers](../graphics/metal/encoder/) retain allocation, memory access and texture ownership.
+  [Native callers](https://github.com/nikhil-pandey/pectin/tree/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/graphics/metal/encoder) retain allocation, memory access and texture ownership.
   [`device.m`](../graphics/metal/device.m) still walks reflected types and nested members. The
   [offline suite](../tests/graphics.sh) exercises both implementations with the same
   [argument](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_arguments.c) and [geometry](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_geometry.c) workloads.
@@ -1351,10 +1363,10 @@ the function body. Many wrappers still perform work around that call. Review tho
 | --- | --- |
 | [Camera](../crates/driver-camera/native/rp1.hpp), [audio](https://github.com/nikhil-pandey/pectin/blob/52d928b246d40f49f6d92a7e8b60c626a6ea7a7b/crates/driver-audio/native/record_loan.hpp), [RTC](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/crates/driver-rtc/native/rtc_policy.hpp) | At `ccd8cfe`, [direct Rust tests](../crates/driver-camera/src/tests.rs) replaced the migration-only register wrappers. The [original master](../drivers/camera/cam_rp1_regs.hpp) retains both byte orders. `RecordLoan::capture` copies fixed native arrays under the display lock. `MailboxClock` retains write history and passes it to [Rust](../crates/driver-rtc/src/clock.rs) for updates. |
 | [NVMe](../crates/driver-nvme/native/nvme.hpp), [SDHCI](../crates/driver-sdhci/native/card_layout.hpp) | Inspect `run_io` reset and retry order, `Cursor::reap` and `Cursor::execute`. Preserve volatile completion reads before the doorbell. The [SD inspector](../crates/driver-block/src/gpt/card.rs) leaves the 512-byte verified header copy in the native transfer callback while the freestanding helper uses reserved x18. |
-| [GPU](../crates/driver-gpu/native/memory.hpp), [mailbox](../crates/platform-mailbox/native/mailbox.hpp), [USB](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/crates/driver-usb/native/usb.hpp) | Check `PageTable::populate` callbacks and `single` against mapping and lock lifetimes. At the baseline, `config_read` and `config_write` still walk shared configuration bytes in C++. Preserve byte order and mask semantics through any port. |
+| [GPU](../crates/driver-gpu/native/memory.hpp), [mailbox](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/crates/platform-mailbox/native/mailbox.hpp), [USB](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/crates/driver-usb/native/usb.hpp) | Check `PageTable::populate` callbacks and `single` against mapping and lock lifetimes. At the baseline, `config_read` and `config_write` still walk shared configuration bytes in C++. Preserve byte order and mask semantics through any port. |
 
 At `78de17a`, the seven extra definitions included `default_params`, `cap_index`, `collapse_to_endpoints` and
-`append_dec` in [DVFS](../crates/driver-power/native/dvfs_policy.hpp). At `2ee8a6b`, the
+`append_dec` in [DVFS](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/crates/driver-power/native/dvfs_policy.hpp). At `2ee8a6b`, the
 [native fixture](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/cpu_dvfs_host_test.cpp) and [Rust cases](../crates/driver-power/src/tests.rs)
 stopped needing these four wrappers. The [identity workload](https://github.com/nikhil-pandey/pectin/blob/d80e0da6c32e43a00eb50856c12c8e110236c158/tests/drivers/keystore_identity_test.cpp)
 dropped the other three wrappers. The [Rust unit test](../crates/kernel-keystore/src/sha256.rs)

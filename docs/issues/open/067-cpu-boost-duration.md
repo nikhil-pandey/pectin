@@ -17,7 +17,7 @@ desktop averaged 8.5% CPU use across all cores over twelve five-second intervals
 The governor attributed 45.0 of 61.8 published seconds to 2,400 MHz. All 13 clock snapshots read about
 1,500 MHz. Temperature ranged from 39.15 to 43.55°C.
 
-The [governor thread](../../../platform/bcm2712/vc_mailbox.cpp) accounts elapsed time at the last clock
+The [governor thread](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp) accounts elapsed time at the last clock
 acknowledged by firmware before changing it, then periodically publishes the totals and a clock reading.
 Publication boundaries can differ from the 59.96 seconds of wall time. The counters cannot establish actual
 cycles executed or energy consumed. In another minute with only endpoint reads, the 2,400 MHz counter advanced
@@ -28,7 +28,7 @@ cycles executed or energy consumed. In another minute with only endpoint reads, 
 The [original governor](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/drivers/power/cpu_dvfs_governor.hpp) samples the busiest core every 100 ms.
 Above 50% load, a boost from a lower level to the ceiling applies a multiplier of 50 to the next interval.
 The [Rust port](../../../crates/driver-power/src/dvfs.rs) at `fd68bd3` retains the rule and
-[defaults](../../../crates/driver-power/native/dvfs_policy.hpp). The hardware recording predates that port.
+[defaults](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/crates/driver-power/native/dvfs_policy.hpp). The hardware recording predates that port.
 
 These three parameters match the [Raspberry Pi OS Trixie configuration](https://github.com/RPi-Distro/raspberrypi-sys-mods/blob/pios/trixie/usr/lib/tmpfiles.d/raspberrypi-sys-mods-ondemand-governor.conf).
 The [Linux ondemand governor](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/cpufreq/cpufreq_ondemand.c#L104-L163)

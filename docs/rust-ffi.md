@@ -5,6 +5,18 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Sensors, clocks and Metal fixtures](rust-migration.md#sensors-clocks-and-metal-fixtures).**
+At `3e51b0ea` eight archives exposed 232 hosted and 398 freestanding names. Each synthetic profile
+selected 331 names and retained 328 functions at 750 branch sites. Four of 49 callback roots had possible
+paths back through native code, one in audio and three in GPU operations. Dynamic verification remains open.
+
+Both feature selections covered 181 units on Linux ARM64, 187 on Darwin ARM64 and 181 on Intel Darwin.
+The workspace-wide scan matched `IOConnectUnmapMemory64` in six ARM64 users and five Intel users with
+an interposer in a different test binary. Grouping that fixture separately left zero direct calls through
+Rust C exports in all six scans. At `24efdd51` the [fixed renderer build](../tests/graphics.sh) replaced the
+unused export with a check that rejects either a definition or an import of the symbol. The indirect
+scan's `software_ffi::mock::YES` is a data symbol in the HEVC fixture.
+
 **January 2, 2027 · [USB and HID](rust-migration.md#usb-hid-radio-and-render-passes).**
 At `7b1258d1` eight archives exposed 232 hosted and 429 freestanding names. Both synthetic profiles
 selected 352 names and retained 349 functions at 773 branch sites. Five of 53 callback roots had potential
@@ -432,7 +444,7 @@ Dynamic registration and dispatch still need runtime verification.
 
 **January 2, 2027 · [Driver and decoder workloads](rust-migration.md#driver-and-decoder-workloads).**
 At `64ee9148` the new power workloads called `pectin_dvfs_format` and `pectin_pmic_sample` via their C ABI.
-At `d70ea55f` the [residency check](../crates/driver-power/src/dvfs_ffi.rs) calls the table formatter
+At `d70ea55f` the [residency check](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/crates/driver-power/src/dvfs_ffi.rs) calls the table formatter
 and the [rail check](../crates/driver-power/src/pmic_ffi.rs) shares a private Rust operation with the
 native entry. The six Linux ARM64, Darwin ARM64 and Darwin Intel scans then covered 127 units in 55 packages
 each, finding no direct calls through C exports or named functions passed to the checked indirect calls.
@@ -481,7 +493,7 @@ separate Wi-Fi object checks still apply to the unchanged worker.
 | Owner | Change since `0eccb923` |
 | --- | --- |
 | [HDMI](../crates/driver-display/src/link_ffi.rs) | `pectin_display_phy` takes a plan for startup or no plan for shutdown. The four [native callbacks](https://github.com/nikhil-pandey/pectin/blob/4f471a1f5e98ead59c5d0035261435e8eb3f17f2/drivers/display/hdmi_kms_bcm2712.cpp) write, read, delay and sleep under the HDMI lock. |
-| [Power](../crates/driver-power/src/dvfs_ffi.rs) | `pectin_dvfs_{start,arm_reply,check_v3d}` replace `pectin_dvfs_{params,build,accepted,exact}`. Host comparisons use the production operations. |
+| [Power](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/crates/driver-power/src/dvfs_ffi.rs) | `pectin_dvfs_{start,arm_reply,check_v3d}` replace `pectin_dvfs_{params,build,accepted,exact}`. Host comparisons use the production operations. |
 | [Mailbox](../crates/platform-mailbox/src/ffi.rs) | Display settings, MAC and serial operations replace `pectin_mailbox_frame`. The generic command export introduced at `57773330` was removed at `c13c7478`. |
 | [Board](../crates/platform-bcm2712/src/ffi.rs) | `pectin_board_{register,version,config,product}` replace `pectin_board_{read_mr,version_line,decode_soc_name,format_product_name}`. Board and PMIC call [Mailbox::command](../crates/platform-mailbox-channel/src/channel.rs) through Rust dependencies. |
 | [Storage](../crates/driver-sdhci/src/ffi/card.rs) and [audio](../crates/driver-audio/src/ffi.rs) | Added `pectin_sdhci_hotplug` and `pectin_audio_{progress,watchdog_ms}`. The [NVMe wait](../crates/driver-nvme/src/queue.rs) is shared inside Rust. |
@@ -1532,7 +1544,7 @@ or provide 8 GB Pi 5 sign-off.
 ### Drivers and hosted tests
 
 The [full and synthetic links](rust-migration.md#current-driver-interfaces) select all **505** names
-defined by the 27 freestanding archives. In both configurations the [mailbox](../platform/bcm2712/vc_mailbox.cpp)
+defined by the 27 freestanding archives. In both configurations the [mailbox](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp)
 was the only caller of ten former display imports. Four [block operations](../crates/driver-display/native/edid_modes.hpp)
 replace them, bringing the display archive from 107 names to 101.
 
@@ -2021,7 +2033,7 @@ indirect call.
 
 **December 29, 2026 · `0d3b850`.** Include structures passed by value. Trace `insertvalue`,
 `extractvalue`, aggregate loads and `memcpy` back to each initializer across translation units. The
-earlier pointer scan missed [the RTC mailbox](../platform/bcm2712/vc_mailbox.cpp) passed as two
+earlier pointer scan missed [the RTC mailbox](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp) passed as two
 pointers in one argument. The 35 address loads in the linked driver also miss those edges.
 
 | Source at this revision | Native step | Rust destination |

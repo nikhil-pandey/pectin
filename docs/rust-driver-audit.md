@@ -1,5 +1,11 @@
 # Native driver, board and kernel functions
 
+At `3e51b0ea` [AppleSMC, HID temperature, DVFS, mailbox and station startup](rust-migration.md#sensors-clocks-and-metal-fixtures)
+run through Rust. The sensor object retained 69 imports. Byte-wise reads and writes for unaligned selector data
+and direct telemetry output avoid compiler-generated copies that use the reserved XNU register x18.
+The governor keeps the 5,000 ms watchdog ahead of AVS publication. ARM and V3D transactions use the
+same mailbox lock. Native Wi-Fi still needs the 26B131 slot data and final radio verification.
+
 At `7b1258d1` the [USB and HID services](rust-migration.md#usb-hid-radio-and-render-passes) use the runtime
 archive. USB is reachable from XNU before startup. The [import audit](../kernel/interfaces/build.py) checks
 the complete USB entry set independently, including the descriptor slots and MSI frame. The work loop alone
@@ -695,7 +701,7 @@ both synthetic links. The two native Wi-Fi workers require separate compilation 
 
 | Native caller | Rust operation | Native work left |
 | --- | --- | --- |
-| [Mailbox](../platform/bcm2712/vc_mailbox.cpp) | [Governor startup and clock acknowledgments](../crates/driver-power/src/dvfs.rs), [display replies](../crates/platform-mailbox-channel/src/display.rs), [serial](../crates/kernel-keystore/src/board.rs), [MAC](../crates/platform-mailbox-channel/src/property.rs) | Read boot arguments, map the channel, run the worker, publish properties and report failures |
+| [Mailbox](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp) | [Governor startup and clock acknowledgments](../crates/driver-power/src/dvfs.rs), [display replies](../crates/platform-mailbox-channel/src/display.rs), [serial](../crates/kernel-keystore/src/board.rs), [MAC](../crates/platform-mailbox-channel/src/property.rs) | Read boot arguments, map the channel, run the worker, publish properties and report failures |
 | [System information](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/platform/bcm2712/sysinfo_pi5.cpp) and [rail sampling](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/crates/driver-power/native/pmic_policy.hpp) | [Board identity](../crates/platform-bcm2712/src/firmware.rs) and [PMIC readings](../crates/driver-power/src/pmic.rs) issue their own [firmware commands](../crates/platform-mailbox-channel/src/channel.rs) | Own mappings, timing diagnostics and registry writes |
 | [HDMI audio](../drivers/audio/hdmi_audio_iokit.cpp) | [Stream admission](../crates/driver-audio/src/format.rs), [ring positions, elapsed time and watchdog](../crates/driver-audio/src/transport.rs) | IOKit stream transitions, DMA, timer and clock access |
 | [SD host](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | [Stable insert and removal](../crates/driver-sdhci/src/card.rs) with two initialization attempts | Sample detect pins, lock the slot and announce changes |
@@ -751,7 +757,7 @@ cover both diagnostic settings. Reference board checks remain open.
 | [NVRAM](https://github.com/nikhil-pandey/pectin/tree/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/nvram) | 2 | 8 | 0 | 0 |
 | [Power](https://github.com/nikhil-pandey/pectin/tree/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/power) | 8 | 28 | 33 | 0 |
 | [RTC](https://github.com/nikhil-pandey/pectin/tree/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc) | 3 | 19 | 31 | 0 |
-| [Sensors](../drivers/sensors/) | 6 | 36 | 21 | 0 |
+| [Sensors](https://github.com/nikhil-pandey/pectin/tree/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/drivers/sensors) | 6 | 36 | 21 | 0 |
 | [Serial](https://github.com/nikhil-pandey/pectin/tree/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial) | 4 | 37 | 6 | 0 |
 | [SPI](https://github.com/nikhil-pandey/pectin/tree/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/spi) | 1 | 0 | 3 | 0 |
 | [Storage, top level](../drivers/storage/) | 10 | 68 | 8 | 0 |
@@ -808,7 +814,7 @@ The table already counts these functions.
   Collect raw replies for `readmr`, `version` and `bootloader_version` on the reference Pi. A processed
   IORegistry value cannot establish the firmware's original whitespace or line boundaries.
 - **Power and cooling.** [Load and residency](../crates/driver-power/src/dvfs.rs) and
-  [rail sampling](../crates/driver-power/src/pmic.rs) now run in Rust. [The mailbox owner](../platform/bcm2712/vc_mailbox.cpp)
+  [rail sampling](../crates/driver-power/src/pmic.rs) now run in Rust. [The mailbox owner](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp)
   reads counters, requests clocks and publishes the samples. Check the 14-rail snapshot under load.
   [PollState](../crates/driver-sensors/src/fan.rs) handles invalid temperatures, filtering, immediate duty
   changes and rate limiting. It shares [clock hysteresis](../crates/platform-firmware/src/lib.rs) directly with
@@ -832,7 +838,7 @@ The table already counts these functions.
   The bus interrupt handlers in `header.cpp` remain live even though no definition in `drivers/spi/` is selected.
 - **RTC.** [Rust](../crates/driver-rtc/src/mailbox.rs) builds and validates the eight-word mailbox frame.
   [Clock updates](../crates/driver-rtc/src/clock.rs) record a write only after the firmware acknowledges it,
-  allowing an immediate retry on failure. [The transport](../platform/bcm2712/vc_mailbox.cpp) still moves
+  allowing an immediate retry on failure. [The transport](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp) still moves
   words through the locked DMA buffer and logs failures. [The driver](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc/rtc_bcm2712.cpp) owns
   the clock lock, IORTC registration and result translation. The [host fixture](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/drivers/rtc_rust.hpp)
   replays 14 frames and maps two nulls to transport failures. The C++ reference still passes null pointers
@@ -858,7 +864,7 @@ The table already counts these functions.
   failed bank. Check interrupt routing and repeated setup on the reference board.
 - **Existing Rust callers.** [`heartbeat_timing`](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/drivers/power/act_led.cpp),
   [`acknowledged`](../crates/driver-power/src/cpu_report.rs),
-  [`poll_tick`](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),
+  [`poll_tick`](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/drivers/sensors/smc_pi5.cpp),
   and [`read` and `write`](../crates/driver-nvram/src/controller.rs)
   already use Rust policy. Keep timers, HID dispatch, native result translation, sysctl registration,
   locking and bank copies beside the IOKit callers. Review only residual value decisions with their owning port.
@@ -901,7 +907,7 @@ The table already counts these functions.
   [existing decoder](../crates/driver-display/src/edid.rs) for detailed timings and sink fields. The
   [adapter](../crates/driver-display/native/edid_modes.hpp) checks the 1,028-byte `EdidMode` layout.
   At `58a274d8` [Rust discovery](../crates/driver-display/src/ddc/discovery.rs) owns both reads of a
-  128- or 256-byte record and retries under a 500 ms budget. [The mailbox](../platform/bcm2712/vc_mailbox.cpp)
+  128- or 256-byte record and retries under a 500 ms budget. [The mailbox](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/platform/bcm2712/vc_mailbox.cpp)
   maps controllers and allocates per-port storage before Rust borrows it.
   Each later block is read in four 32-byte transfers. Preserve partial writes to the native cache.
   At `1d7d279c` the same transfer code reads the clock and classifies the probe's eight-byte header.

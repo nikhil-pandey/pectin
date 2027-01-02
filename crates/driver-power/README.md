@@ -61,7 +61,7 @@ one reply and publishes a new IORegistry dictionary. A failed command reports no
 older reply occupied the buffer. The [rail cases](src/tests.rs) check the parser and the published
 reading fields with the same replies.
 
-The [AppleSMC reader](../driver-sensors/src/smc_ffi.rs) checks the core rail validity flag with acquire
+The [AppleSMC reader](https://github.com/nikhil-pandey/pectin/blob/f481b7f9964a3e7f6d1d07e576f8e8fe35358f68/crates/driver-sensors/src/smc_ffi.rs) checks the core rail validity flag with acquire
 ordering before reading voltage and current separately. As in `vc_mailbox.cpp` at `8f17b8e2`, a new
 sample can overlap those two relaxed loads. Verify whether readers can observe different sampling
 intervals on the Pi before changing that synchronization contract.
