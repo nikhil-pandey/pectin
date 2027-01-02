@@ -5,7 +5,6 @@
 
 use crate::fixed_draw::Stream;
 
-#[repr(C)]
 pub(crate) struct Dispatch {
     pub base: u32,
     pub groups: u32,
@@ -15,7 +14,6 @@ pub(crate) struct Dispatch {
     pub saxpy: bool,
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub(crate) struct Compute {
     pub cfg: [u32; 8],

@@ -800,8 +800,11 @@ uniform writer with a private copy of the cursor for synchronous fill and SAXPY 
 
 [Geometry](src/fixed_geometry.rs) stages compact and textured vertices and records dependencies once.
 An invalid source rolls the cursor back. The [texture planner](src/fixed_texture.rs) sizes the mip chain,
-plans the TFU job and reserves a sampler pair. The native [renderer](../../graphics/metal/renderer/) keeps
-the generated shader metadata, Mesa packet packing, mappings, buffer synchronization and IOKit submission.
+plans the TFU job and reserves a sampler pair. The [renderer client](src/fixed_client.rs) imports surfaces
+and maps the seven resident allocations in order. A failed mapping releases its new handle. Shader uploads
+use volatile stores for instruction and prefetch words, leaving alignment gaps untouched. Fill and SAXPY
+synchronize the indirect stream before their input handles and the output after successful submission.
+The native [renderer](../../graphics/metal/renderer/) supplies the generated records and Mesa packet writers.
 
 [Fixed passes](src/fixed_pass.rs) check the target end address and stride, clip windows, choose 64-pixel
 tiles and assemble the batch. With no draws the batch omits the binning command range but still synchronizes

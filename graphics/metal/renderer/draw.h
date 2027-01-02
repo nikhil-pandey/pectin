@@ -26,6 +26,7 @@ typedef struct {
 } PectinDraw;
 
 #include "../../../crates/graphics-metal/native/fixed_draw.h"
+#include "../../../crates/graphics-metal/native/fixed_compute.h"
 
 static inline bool pectin_shader_state(PectinRenderer *ctx, const PectinDraw *draw, uint32_t *gpu) {
     const PectinPipeline *p = &pectin_pipelines[draw->pipe];

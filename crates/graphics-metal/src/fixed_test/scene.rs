@@ -1,7 +1,6 @@
 //! Hardware-only scene from tests/pi/fixed.c at 542aa2db. Each pipeline
 //! writes one tightly packed BGRA frame to stdout in resident program order.
 use super::*;
-use crate::transfer::TfuJob;
 use core::mem::MaybeUninit;
 use std::eprintln;
 use std::io::{self, Write};
@@ -41,27 +40,6 @@ unsafe extern "C" {
         output: &mut Info,
         bytes: &mut usize,
     ) -> i32;
-    fn IOConnectCallScalarMethod(
-        connection: u32,
-        method: u32,
-        input: &u64,
-        count: u32,
-        output: *mut u64,
-        outputs: *mut u32,
-    ) -> i32;
-    fn IOConnectCallMethod(
-        connection: u32,
-        method: u32,
-        input: *const u64,
-        count: u32,
-        job: &TfuJob,
-        size: usize,
-        elapsed: &mut u64,
-        outputs: &mut u32,
-        data: *mut c_void,
-        bytes: *mut usize,
-    ) -> i32;
-    safe static pectin_test_allocate: unsafe extern "C" fn(u32, &mut Buffer, u64) -> bool;
     safe static pectin_test_end_pass: unsafe extern "C" fn(&mut Renderer, *mut u64) -> i32;
 }
 
@@ -91,7 +69,7 @@ impl Client {
         let mut buffer = Buffer::default();
         // SAFETY: The unique output lives through allocation. The same client
         // retains the resulting shared mapping until all submissions finish.
-        if unsafe { pectin_test_allocate(self.0, &mut buffer, bytes as u64) }
+        if unsafe { client::allocate(self.0, &mut buffer, bytes as u64) }
             && !buffer.cpu.is_null()
             && buffer.size >= bytes as u64
         {
@@ -161,7 +139,7 @@ impl<'a> Scene<'a> {
         unsafe {
             if IOConnectCallStructMethod(client.0, GPU_INFO, null(), 0, &mut info, &mut bytes) != 0
                 || bytes != size_of::<Info>()
-                || !pectin_test_initialize(&mut gpu, client.0, &info)
+                || !client::initialize(&mut gpu, client.0, &info)
             {
                 return None;
             }
@@ -195,30 +173,17 @@ impl<'a> Scene<'a> {
         let port = self.client.0;
         let handle = u64::from(self.raster.handle);
         // SAFETY: Synchronize the source using a single scalar and no output.
-        unsafe { IOConnectCallScalarMethod(port, SYNC_BUFFER, &handle, 1, null_mut(), null_mut()) };
+        unsafe { client::action(port, SYNC_BUFFER, handle) };
         if port == 0 || self.raster.address == 0 || self.tiled.address == 0 {
             return false;
         }
         let layout = texture();
         let job = layout.transfer(self.raster.address, self.tiled.address, WIDTH);
         let mut elapsed = 0;
-        let mut count = 1;
         // SAFETY: Both GPU buffers are retained. The TFU borrows its fixed
         // request and returns one scalar. The sampler writes two disjoint slots.
         unsafe {
-            if IOConnectCallMethod(
-                port,
-                SUBMIT_TFU,
-                null(),
-                0,
-                &job,
-                size_of::<TfuJob>(),
-                &mut elapsed,
-                &mut count,
-                null_mut(),
-                null_mut(),
-            ) != 0
-            {
+            if !client::submit(port, SUBMIT_TFU, &job, &mut elapsed) {
                 return false;
             }
             let [address, state, _] = &mut inputs.storage;

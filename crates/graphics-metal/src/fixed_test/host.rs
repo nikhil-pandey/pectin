@@ -1,7 +1,7 @@
 //! Offline fixed renderer, packet writers and simulated IOKit clients.
-use super::super::{Bindings, Range, pectin_quad};
 use super::*;
 use crate::bitmap::{Bitmap, Clip, Coverage};
+use crate::fixed_draw_ffi::{Bindings, Range, pectin_quad};
 use crate::fixed_geometry::Stage;
 use crate::fixed_pass::Batch;
 use crate::layer::Layer;
@@ -64,7 +64,7 @@ mod encoders;
 #[path = "display.rs"]
 mod display;
 #[path = "resources.rs"]
-mod resources;
+pub(in crate::fixed_draw_ffi::renderer) mod resources;
 
 // SAFETY: These immutable addresses are initialized by native/fixed.c with
 // the actual inline functions. The layouts above and the native headers

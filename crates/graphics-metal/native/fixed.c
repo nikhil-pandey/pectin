@@ -7,14 +7,11 @@
 #include <math.h>
 
 extern __typeof__(IOConnectCallMethod) pectin_test_method;
-extern __typeof__(IOConnectCallScalarMethod) pectin_test_scalar;
 extern __typeof__(IOConnectMapMemory64) pectin_test_map;
 #define IOConnectCallMethod pectin_test_method
-#define IOConnectCallScalarMethod pectin_test_scalar
 #define IOConnectMapMemory64 pectin_test_map
 #include "desktop_gpu.h"
 #include "encoder/mesh.h"
-#include "renderer/compute.h"
 #include "renderer/texture.h"
 #include "../../../graphics/compiler/bc67.h"
 #include "../../../graphics/compiler/pvrtc.h"
@@ -49,7 +46,6 @@ ENCODER(pvrtc_texel, pvrtc_texel);
 
 /* Display maps reuse memory types across mode changes. Keep these three
  * methods separate from the resource client's buffer allocations. */
-#undef IOConnectCallScalarMethod
 #undef IOConnectMapMemory64
 extern __typeof__(IOConnectCallScalarMethod) pectin_test_display_query;
 extern __typeof__(IOConnectMapMemory64) pectin_test_display_acquire;
@@ -72,38 +68,6 @@ _Static_assert(PECTIN_QUAD_BGRA == 1 && PECTIN_QUAD_HALF == 2 && PECTIN_QUAD_XR 
 #define FIELD(type, field, offset) \
    _Static_assert(offsetof(Pectin##type, field) == offset, #type "." #field)
 
-LAYOUT(GpuBuffer, 24, 8);
-FIELD(GpuBuffer, gpuVa, 4);
-FIELD(GpuBuffer, size, 8);
-FIELD(GpuBuffer, cpu, 16);
-LAYOUT(CommandStream, 24, 8);
-FIELD(CommandStream, cur, 8);
-FIELD(CommandStream, gpuBase, 16);
-FIELD(CommandStream, cap, 20);
-LAYOUT(RenderPass, 224, 8);
-FIELD(RenderPass, binning, 40);
-FIELD(RenderPass, rendering, 64);
-FIELD(RenderPass, indirect_bytes, 88);
-FIELD(RenderPass, vertex_bytes, 92);
-FIELD(RenderPass, dependencies, 96);
-FIELD(RenderPass, dependency_count, 208);
-FIELD(RenderPass, draws, 212);
-FIELD(RenderPass, active, 216);
-LAYOUT(Renderer, 432, 8);
-FIELD(Renderer, initialized, 4);
-FIELD(Renderer, draw_index_record, 5);
-FIELD(Renderer, programs, 8);
-FIELD(Renderer, tiles, 32);
-FIELD(Renderer, tile_state, 56);
-FIELD(Renderer, binning, 80);
-FIELD(Renderer, rendering, 104);
-FIELD(Renderer, indirect, 128);
-FIELD(Renderer, vertices, 152);
-FIELD(Renderer, pass, 176);
-FIELD(Renderer, stats.dispatches, 416);
-FIELD(Renderer, stats.microseconds, 424);
-LAYOUT(Bindings, 24, 8);
-FIELD(Bindings, storage, 8);
 LAYOUT(Draw, 80, 8);
 FIELD(Draw, layout, 8);
 FIELD(Draw, vertex, 16);
@@ -118,10 +82,6 @@ FIELD(Draw, cull, 72);
 FIELD(Draw, depth, 73);
 FIELD(Draw, write_depth, 74);
 FIELD(Draw, blend, 76);
-LAYOUT(GpuInfo, 136, 8);
-FIELD(GpuInfo, ver, 28);
-FIELD(GpuInfo, iprev, 32);
-FIELD(GpuInfo, fb_blits, 104);
 #ifdef PECTIN_FIXED_TEST
 LAYOUT(MeshInput, 180, 4);
 FIELD(MeshInput, has_uv, 176);
@@ -137,8 +97,6 @@ FIELD(DesktopInput, constants, 8);
 LAYOUT(ClearState, 56, 8);
 FIELD(ClearState, tiles, 24);
 FIELD(ClearState, disabled, 48);
-LAYOUT(Upload, 4, 2);
-FIELD(Upload, count, 2);
 LAYOUT(Display, 80, 8);
 FIELD(Display, index, 0);
 FIELD(Display, mode, 8);
@@ -153,7 +111,6 @@ _Static_assert(PECTIN_FRAMEBUFFER_INFO == 9 && PECTIN_FRAMEBUFFER_VA == 10 &&
                PECTIN_FB_PRIMARY == 0xfb00 && PECTIN_FB_BACK == PECTIN_FB_PRIMARY + 1 &&
                PECTIN_FB_SECOND == PECTIN_FB_PRIMARY + 2 && PECTIN_FB_SECOND_BACK == PECTIN_FB_PRIMARY + 3,
                "display memory types");
-_Static_assert(sizeof(pectin_uploads) / sizeof(*pectin_uploads) == 29, "resident programs");
 _Static_assert(sizeof(CC_LONG) == 4 && CC_SHA256_DIGEST_LENGTH == 32, "CommonCrypto SHA-256");
 #endif
 _Static_assert(kIOMapAnywhere == 1 && PECTIN_SUBMIT_CL == 5 && PECTIN_SUBMIT_BATCH == 11, "user client");
@@ -167,9 +124,7 @@ ENTRY(sampler);
 ENTRY(begin_pass);
 ENTRY(clip);
 ENTRY(draw_quad);
-ENTRY(initialize);
 #ifdef PECTIN_FIXED_SCENE
-ENTRY(allocate);
 ENTRY(end_pass);
 #else
 ENTRY(shader_state);
@@ -179,9 +134,6 @@ ENTRY(stage_mesh);
 ENTRY(desktop_input);
 ENTRY(desktop_draw);
 ENTRY(desktop_flush);
-ENTRY(upload_programs);
-ENTRY(import);
-ENTRY(compute);
 ENTRY(clear);
 ENTRY(refresh_display);
 ENTRY(display_back);
@@ -191,9 +143,6 @@ const uint8_t *const pectin_test_code = (const uint8_t *)pectin_code;
 const size_t pectin_test_code_bytes = sizeof(pectin_code);
 
 /* Generated program records and uniform table for the host workload. */
-_Static_assert(sizeof(PectinProgram) == 22 && _Alignof(PectinProgram) == 2 &&
-               offsetof(PectinProgram, first_uniform) == 2 && offsetof(PectinProgram, uniform_count) == 4,
-               "generated uniform ranges");
 const PectinProgram *const pectin_test_saxpy = &pectin_cs_saxpy_f32;
 const PectinUniform *const pectin_test_bindings = pectin_bindings;
 const size_t pectin_test_entries = sizeof(pectin_bindings) / sizeof(*pectin_bindings);

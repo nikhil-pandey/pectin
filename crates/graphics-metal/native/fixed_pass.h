@@ -1,6 +1,8 @@
 #pragma once
 
 // Included by graphics/metal/renderer/pass.h after the renderer and job records.
+bool pectin_buffer(mach_port_t, unsigned, uint64_t, PectinGpuBuffer *);
+void pectin_buffer_action(mach_port_t, unsigned, uint64_t);
 typedef struct {
     uint32_t x, y, width, height;
 } PectinFixedWindow;

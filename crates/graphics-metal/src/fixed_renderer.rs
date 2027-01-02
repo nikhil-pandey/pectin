@@ -1,0 +1,125 @@
+//! Checked renderer records shared by the Metal device, simulated user
+//! client and live Pi scene.
+use super::Stream;
+use crate::fixed_pass::Target;
+use core::mem::offset_of;
+
+#[repr(C)]
+#[derive(Default)]
+struct Info {
+    ident: [u32; 7],
+    version: u32,
+    revision: u32,
+    other: [u32; 17],
+    counters: [u64; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Buffer {
+    handle: u32,
+    address: u32,
+    size: u64,
+    cpu: *mut u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Commands {
+    base: *mut u8,
+    cursor: *mut u8,
+    address: u32,
+    capacity: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Pass {
+    target: Target,
+    binning: Commands,
+    rendering: Commands,
+    indirect_bytes: u32,
+    vertex_bytes: u32,
+    dependencies: [u32; 28],
+    dependency_count: u32,
+    draws: u32,
+    active: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Renderer {
+    connection: u32,
+    initialized: bool,
+    draw_index_record: bool,
+    programs: Buffer,
+    tiles: Buffer,
+    tile_state: Buffer,
+    binning: Buffer,
+    rendering: Buffer,
+    indirect: Buffer,
+    vertices: Buffer,
+    pass: Pass,
+    passes: u64,
+    draws: u64,
+    dispatches: u64,
+    microseconds: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Inputs {
+    constants: *const u32,
+    storage: [u32; 3],
+}
+
+macro_rules! layout {
+    ($ty:ty, $size:literal, $alignment:literal, $($field:ident = $offset:literal),+) => {
+        const _: () = {
+            assert!(size_of::<$ty>() == $size && align_of::<$ty>() == $alignment);
+            $(assert!(offset_of!($ty, $field) == $offset);)+
+        };
+    };
+}
+
+layout!(Buffer, 24, 8, address = 4, size = 8, cpu = 16);
+layout!(Commands, 24, 8, cursor = 8, address = 16, capacity = 20);
+layout!(
+    Pass,
+    224,
+    8,
+    binning = 40,
+    rendering = 64,
+    indirect_bytes = 88,
+    vertex_bytes = 92,
+    dependencies = 96,
+    dependency_count = 208,
+    draws = 212,
+    active = 216
+);
+layout!(
+    Renderer,
+    432,
+    8,
+    initialized = 4,
+    draw_index_record = 5,
+    programs = 8,
+    tiles = 32,
+    tile_state = 56,
+    binning = 80,
+    rendering = 104,
+    indirect = 128,
+    vertices = 152,
+    pass = 176,
+    dispatches = 416,
+    microseconds = 424
+);
+layout!(Inputs, 24, 8, storage = 8);
+layout!(Info, 136, 8, version = 28, revision = 32, counters = 104);
+
+#[path = "fixed_client.rs"]
+mod client;
+
+#[cfg(any(feature = "fixed-test", feature = "fixed-scene"))]
+#[path = "fixed_test.rs"]
+mod fixed_test;

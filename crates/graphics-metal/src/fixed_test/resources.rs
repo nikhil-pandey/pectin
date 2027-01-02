@@ -24,12 +24,8 @@ layout!(Upload, 4, 2, count = 2);
 // SAFETY: The native adapter checks these SDK and generated table layouts.
 // All borrowed storage remains owned by this single-threaded workload.
 unsafe extern "C" {
-    safe static pectin_test_import: unsafe extern "C" fn(u32, u32, &mut u32, &mut u32) -> bool;
-    safe static pectin_test_compute:
-        unsafe extern "C" fn(&mut Renderer, bool, Inputs, u32, &[u32; 3], &mut u64) -> bool;
     safe static pectin_test_desktop_flush: unsafe extern "C" fn(&mut DesktopPass);
     safe static pectin_test_clear: unsafe extern "C" fn(&mut Clear, u32, Target, &mut f64) -> bool;
-    safe static pectin_test_upload_programs: unsafe extern "C" fn(Buffer) -> bool;
     safe static pectin_test_uploads: &'static [Upload; 29];
     safe static pectin_test_code: *const u8;
     safe static pectin_test_code_bytes: usize;
@@ -76,9 +72,7 @@ unsafe fn client<'a>() -> &'a Client {
 /// # Safety
 /// The renderer lends one scalar input and, for create or import, a count
 /// and three writable output words until this synchronous method returns.
-// SAFETY: The test-only IOKit declaration in fixed.c checks this prototype.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_scalar(
+pub(in crate::fixed_draw_ffi::renderer) unsafe fn pectin_test_scalar(
     _: u32,
     method: u32,
     input: &u64,
@@ -86,7 +80,7 @@ unsafe extern "C" fn pectin_test_scalar(
     output: *mut [u64; 3],
     count: *mut u32,
 ) -> i32 {
-    // SAFETY: Only the native renderer calls this mock on the runner thread.
+    // SAFETY: Only the renderer calls this mock on the runner thread.
     let client = unsafe { client() };
     assert_eq!(n, 1);
     match method {
@@ -137,7 +131,7 @@ unsafe extern "C" fn pectin_test_scalar(
 /// selected mapping until the runner removes the simulated client.
 // SAFETY: This definition is private to the IOKit interposition in fixed.c.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_map(
+pub(in crate::fixed_draw_ffi::renderer) unsafe extern "C" fn pectin_test_map(
     _: u32,
     handle: u32,
     _: u32,
@@ -161,7 +155,7 @@ unsafe extern "C" fn pectin_test_map(
 /// count words. No renderer writes may overlap the borrowed input.
 // SAFETY: The native adapter uses the SDK's IOConnectCallMethod signature.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_method(
+pub(in crate::fixed_draw_ffi::renderer) unsafe extern "C" fn pectin_test_method(
     _: u32,
     selector: u32,
     _: *const u64,
@@ -169,7 +163,7 @@ unsafe extern "C" fn pectin_test_method(
     input: *const c_void,
     size: usize,
     time: &mut u64,
-    count: &u32,
+    count: &mut u32,
     _: *mut c_void,
     _: *mut usize,
 ) -> i32 {
@@ -248,7 +242,7 @@ fn verify_upload(shaders: &[u8; 65536]) {
         ..Buffer::default()
     };
     // SAFETY: The aligned mapping covers the advertised short byte count.
-    assert!(!unsafe { pectin_test_upload_programs(buffer) });
+    assert!(!unsafe { client::upload(buffer) });
     assert!(before.0[..end].iter().all(|&b| b == 0xab));
 }
 
@@ -478,9 +472,9 @@ fn compute(ctx: &mut Renderer, client: &Client) {
     let (mut handle, mut address) = (0, 0);
     // SAFETY: The import results are separate words on the runner's stack.
     unsafe {
-        assert!(!pectin_test_import(1, 16, &mut handle, &mut address));
+        assert!(!client::import(1, 16, &mut handle, &mut address));
         assert_eq!((handle, address), (0, 0));
-        assert!(pectin_test_import(1, 15, &mut handle, &mut address));
+        assert!(client::import(1, 15, &mut handle, &mut address));
         assert_eq!((handle, address), (51, 0x5000000));
     }
     ctx.indirect.size = 1024;
@@ -494,7 +488,7 @@ fn compute(ctx: &mut Renderer, client: &Client) {
     let mut time = 0;
     // SAFETY: Both selected constants, all three handles and the mapped
     // 1 KiB indirect stream stay live through the synchronous dispatch.
-    assert!(unsafe { pectin_test_compute(ctx, true, inputs, 8, &handles, &mut time) });
+    assert!(unsafe { client::compute(ctx, true, inputs, 8, handles.as_ptr(), &mut time) });
     assert_eq!(
         (
             time,
@@ -516,7 +510,7 @@ fn compute(ctx: &mut Renderer, client: &Client) {
     client.fail_dispatch.set(true);
     time = 0;
     // SAFETY: The same buffers remain live with a new starting cursor.
-    assert!(!unsafe { pectin_test_compute(ctx, false, inputs, 1, &handles, &mut time) });
+    assert!(!unsafe { client::compute(ctx, false, inputs, 1, handles.as_ptr(), &mut time) });
     assert_eq!(client.syncs.get(), 8);
     assert_eq!(client.synced.get()[6..8], [6, 11]);
     assert_eq!(client.dispatch.get()[5..7], [0x1002b41, 0x6000080]);
@@ -549,10 +543,10 @@ pub(super) fn run() {
     // 64 KiB resident mapping and a 1 KiB indirect region. The renderer
     // accesses only those bytes until the desktop test installs new buffers.
     unsafe {
-        assert!(!pectin_test_initialize(&mut ctx, 1, &info));
+        assert!(!client::initialize(&mut ctx, 1, &info));
         assert_eq!(client.allocations.get(), 0);
         info.revision = 7;
-        assert!(!pectin_test_initialize(&mut ctx, 0, &info));
+        assert!(!client::initialize(&mut ctx, 0, &info));
         assert!(!ctx.initialized);
         assert_eq!(client.allocations.get(), 0);
         for i in 1..=7 {
@@ -560,20 +554,20 @@ pub(super) fn run() {
             client.freed.set(0);
             client.fail_map.set(0);
             client.fail_create.set(i);
-            assert!(!pectin_test_initialize(&mut ctx, 1, &info));
+            assert!(!client::initialize(&mut ctx, 1, &info));
             assert!(!ctx.initialized);
             assert_eq!((client.allocations.get(), client.freed.get()), (i, 0));
             client.fail_create.set(0);
             client.allocations.set(0);
             client.fail_map.set(i);
-            assert!(!pectin_test_initialize(&mut ctx, 1, &info));
+            assert!(!client::initialize(&mut ctx, 1, &info));
             assert!(!ctx.initialized);
             assert_eq!((client.allocations.get(), client.freed.get()), (i, i));
         }
         client.fail_map.set(0);
         client.allocations.set(0);
         (*client.shaders).fill(0xcd);
-        assert!(pectin_test_initialize(&mut ctx, 1, &info));
+        assert!(client::initialize(&mut ctx, 1, &info));
     }
     assert!(ctx.initialized);
     assert_eq!(client.allocations.get(), 7);
