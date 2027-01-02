@@ -158,6 +158,8 @@ macro_rules! inline {
 }
 
 inline! {
+    load_local_invocation_id() -> Def;
+    load_global_invocation_id(bits: u32) -> Def;
     imm_float(value: f32) -> Def;
     imm_int(value: i32) -> Def;
     imm_bool(value: bool) -> Pred;
@@ -191,7 +193,6 @@ inline! {
 
 #[cfg(any(native_texture_test, native_coarsen_test, native_variant_test))]
 inline! {
-    load_local_invocation_id() -> Def;
     load_workgroup_id() -> Def;
     ine_imm(x: Def<'a>, y: u64) -> Pred;
 }
@@ -206,7 +207,6 @@ inline! {
 
 #[cfg(any(native_coarsen_test, native_variant_test))]
 inline! {
-    load_global_invocation_id(bits: u32) -> Def;
     load_workgroup_size() -> Def;
     load_num_workgroups() -> Def;
     load_subgroup_id() -> Def;

@@ -99,7 +99,7 @@ unsafe extern "C" fn mfcs_pipeline_destroy(pipeline: *mut c_void) {
 #[repr(C, align(8))]
 pub(super) struct Cursor(MaybeUninit<crate::coarsen_ffi::passes::Context<'static>>);
 
-const _: () = assert!(size_of::<Cursor>() == 536 && align_of::<Cursor>() == 8);
+const _: () = assert!(size_of::<Cursor>() == 344 && align_of::<Cursor>() == 8);
 
 // SAFETY: compiler_abi.c supplies the fixed Mesa pass table and initializes
 // the retained native cursor for the duration of this lookup only.
@@ -115,7 +115,7 @@ unsafe extern "C" {
     ) -> Request;
 }
 
-pub(super) fn operations() -> &'static Ops {
+pub(crate) fn operations() -> &'static Ops {
     // SAFETY: The table is immutable and contains only static callbacks.
     unsafe { &pectin_cs_cache_ops }
 }
@@ -165,11 +165,11 @@ struct Program {
 }
 
 #[repr(C)]
-pub(super) struct Ops {
+pub(crate) struct Ops {
     describe: unsafe extern "C" fn(*mut c_void) -> Program,
     apply: unsafe extern "C" fn(*mut c_void, Step, u32),
-    cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
-    passes: &'static crate::coarsen_ffi::passes::Ops,
+    pub(crate) cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
+    pub(crate) passes: &'static crate::coarsen_ffi::passes::Ops,
     target: unsafe extern "C" fn(*mut c_void, bool) -> ComputeStage,
     open: crate::nir_ffi::Open,
     lower: unsafe extern "C" fn(*mut c_void, u32) -> bool,
@@ -406,7 +406,10 @@ impl Request {
                             // SAFETY: Cleanup left a valid graph with no
                             // outstanding cursors. Read shared size before
                             // emitting any mailboxes.
-                            unsafe { ops.passes.hoist(context, &local, *program.shared, cleanup) };
+                            unsafe {
+                                ops.passes
+                                    .hoist(program.shader, &local, *program.shared, cleanup)
+                            };
                             return true;
                         }
                         Stage::Guard => {

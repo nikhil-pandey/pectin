@@ -107,6 +107,10 @@ impl<'a> Lower<'a> {
         false
     }
 
+    pub(crate) fn diagnostic(&self) -> (*mut u8, usize) {
+        (self.error, self.size)
+    }
+
     pub(crate) fn image_width(&self) -> u32 {
         self.image[0]
     }

@@ -1,10 +1,10 @@
 //! Pass-local handles for the locked compute variant driver. Mesa owns the
 //! control-flow list, cursors and instructions behind the store handles.
 
-use super::{Builder, Ctx, Def, Emit, apply_coarsening, hoist};
+use super::{Builder, Def, Emit, analysis::Cursor, apply_coarsening, hoist};
 use crate::compiler::prepare::{FlushResult, flushes};
 use crate::compiler::variant::{self, CleanupPass};
-use crate::compiler_ffi::Pipeline;
+use crate::compiler_ffi::{Pipeline, snprintf};
 use crate::nir_ffi;
 use crate::sampling_nir::imageblock::Input;
 use crate::sampling_nir::lower::{Inputs, Lower};
@@ -30,19 +30,57 @@ pub(crate) struct Context<'a> {
     shader: Job,
     lower: Lower<'a>,
     mask: u32,
-    workgroup: [MaybeUninit<u64>; 24],
     error: *mut u8,
     capacity: usize,
 }
 
 const _: () = {
-    assert!(size_of::<Context>() == 536 && align_of::<Context>() == 8);
+    assert!(size_of::<Context>() == 344 && align_of::<Context>() == 8);
     assert!(offset_of!(Context, cursor) == 0 && offset_of!(Context, pipeline) == 144);
     assert!(offset_of!(Context, key) == 152 && offset_of!(Context, variant) == 160);
     assert!(offset_of!(Context, shader) == 168 && offset_of!(Context, lower) == 176);
-    assert!(offset_of!(Context, mask) == 320 && offset_of!(Context, workgroup) == 328);
-    assert!(offset_of!(Context, error) == 520 && offset_of!(Context, capacity) == 528);
+    assert!(offset_of!(Context, mask) == 320);
+    assert!(offset_of!(Context, error) == 328 && offset_of!(Context, capacity) == 336);
 };
+
+impl Context<'_> {
+    /// # Safety
+    /// Keep the pipeline name and key alive with a disjoint diagnostic
+    /// span through formatting. Leave the lowering failure flag untouched.
+    pub(super) unsafe fn report_offset(&self) {
+        let (error, capacity) = self.lower.diagnostic();
+        // SAFETY: The borrowed name is terminated and the destination
+        // has the same formatting limit used for all lowering messages.
+        unsafe {
+            snprintf(
+                error.cast(),
+                capacity,
+                c"%s: a threadgroup buffer offset was not resolved".as_ptr(),
+                (*self.pipeline).name.as_ptr().cast::<core::ffi::c_char>(),
+            )
+        };
+    }
+
+    /// # Safety
+    /// Retain the live, locked pipeline and its key with the same
+    /// diagnostic span as report_offset.
+    unsafe fn report_coarsening(&self) {
+        let (error, capacity) = self.lower.diagnostic();
+        // SAFETY: The name is terminated. All three dimensions are u32.
+        unsafe {
+            let [x, y, z] = (*self.key).local;
+            snprintf(
+                error.cast(),
+                capacity,
+                c"%s: workgroup coarsening failed (local %ux%ux%u)".as_ptr(),
+                (*self.pipeline).name.as_ptr().cast::<core::ffi::c_char>(),
+                x,
+                y,
+                z,
+            )
+        };
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Store(NonNull<c_void>);
@@ -103,80 +141,52 @@ impl Store {
 }
 
 #[repr(C)]
-struct Guard<'a> {
-    builder: Builder<'a>,
-    id: Def<'a>,
-    limit: Def<'a>,
-}
-
-#[repr(C)]
 pub(crate) struct Ops {
     workgroup: *const c_void,
     hoisting: *const c_void,
-    context: unsafe extern "C" fn(Job, bool) -> NonNull<c_void>,
-    finish_hoist: unsafe extern "C" fn(Job, u32),
-    coarsen_failed: unsafe extern "C" fn(Job),
-    guard: for<'a> unsafe extern "C" fn(Job, &mut MaybeUninit<Guard<'a>>),
-    finish_guard: unsafe extern "C" fn(Job, Def<'_>),
 }
 
 const _: () = {
-    assert!(size_of::<Guard<'_>>() == 24 && align_of::<Guard<'_>>() == 8);
-    assert!(offset_of!(Guard<'_>, builder) == 0 && offset_of!(Guard<'_>, id) == 8);
-    assert!(offset_of!(Guard<'_>, limit) == 16);
-    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 16 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, workgroup) == 0 && offset_of!(Ops, hoisting) == 8);
-    assert!(offset_of!(Ops, context) == 16 && offset_of!(Ops, finish_hoist) == 24);
-    assert!(offset_of!(Ops, coarsen_failed) == 32 && offset_of!(Ops, guard) == 40);
-    assert!(offset_of!(Ops, finish_guard) == 48);
 };
 
 #[cfg(any(native_texture_test, native_coarsen_test))]
 impl Ops {
     pub(crate) fn fixture() -> &'static Self {
-        // SAFETY: The comparison adapter shares the production pass
-        // table. Its immutable operation pointers live for the process.
-        unsafe extern "C" {
-            safe fn pectin_fixture_passes() -> &'static Ops;
-        }
-        pectin_fixture_passes()
+        crate::compiler_ffi::fixture_operations().passes
     }
 
     /// # Safety
     /// Supply one private shader. No original instructions or definitions
     /// may remain borrowed across a cleanup that can replace them.
     pub(crate) unsafe fn cleanup(shader: Job, pass: CleanupPass) -> bool {
-        // SAFETY: compute_pass.h supplies these exact Mesa pass tags.
-        unsafe extern "C" {
-            fn pectin_fixture_cleanup(shader: Job, pass: CleanupPass) -> bool;
-        }
-        // SAFETY: Run synchronously during the exclusive shader borrow.
-        unsafe { pectin_fixture_cleanup(shader, pass) }
+        // SAFETY: Run the production Mesa pass under the exclusive shader borrow.
+        unsafe { (crate::compiler_ffi::fixture_operations().cleanup)(shader, pass) }
     }
 }
 
 impl Ops {
     /// # Safety
-    /// Supply a locked private variant job and the immutable native tables
+    /// Supply a private compute shader and the immutable native tables
     /// from mfcs_coarsen.h and mfcs_hoist.h. All deferred stores must retain
     /// the five live operands required by hoist::apply.
     pub(crate) unsafe fn hoist(
         &self,
-        job: Job,
+        shader: Job,
         local: &[u32; 3],
         shared: u32,
         mut cleanup: impl FnMut(CleanupPass) -> bool,
     ) {
-        // SAFETY: The native context initializes the shader and entry point.
-        // Both callback tables borrow handles only for the duration of apply.
-        let updated = unsafe {
-            let ctx = Ctx((self.context)(job, true), PhantomData);
+        // SAFETY: The stationary cursor and both native tables lend their
+        // handles only for the duration of this synchronous edit.
+        unsafe {
+            let mut cursor = Cursor::edit(shader, true);
             let ops = &*self.workgroup.cast::<super::Ops<'_>>();
             let extra = &*self.hoisting.cast::<hoist::HoistOps<'_>>();
-            hoist::apply(ops, extra, ctx, local, shared)
-        };
-        // SAFETY: Cleanup may now invalidate all original graph handles.
-        unsafe { (self.finish_hoist)(job, updated) };
+            let updated = hoist::apply(ops, extra, cursor.handle(), local, shared);
+            cursor.finish_hoist(updated);
+        }
         cleanup(CleanupPass::DeadCode);
     }
 
@@ -191,10 +201,10 @@ impl Ops {
         cleanup: impl FnMut(CleanupPass) -> bool,
     ) -> bool {
         // SAFETY: The compiler owns the whole job for this operation.
-        let ok = unsafe { self.coarsen_graph(job, local, cleanup) };
+        let ok = unsafe { self.coarsen_graph((*job.cast::<Context<'_>>()).shader, local, cleanup) };
         if !ok {
             // SAFETY: The private diagnostic buffer stays live on failure.
-            unsafe { (self.coarsen_failed)(job) };
+            unsafe { (*job.cast::<Context<'_>>()).report_coarsening() };
         }
         ok
     }
@@ -204,13 +214,14 @@ impl Ops {
     /// The graph comparison has no diagnostic output or cache entry.
     pub(crate) unsafe fn coarsen_graph(
         &self,
-        job: Job,
+        shader: Job,
         local: &[u32; 3],
         cleanup: impl FnMut(CleanupPass) -> bool,
     ) -> bool {
         // SAFETY: The context supplies a fresh shader with no live cursors.
         unsafe {
-            let ctx = Ctx((self.context)(job, false), PhantomData);
+            let mut cursor = Cursor::edit(shader, false);
+            let ctx = cursor.handle();
             let ops = &*self.workgroup.cast::<super::Ops<'_>>();
             apply_coarsening(ops, ctx, local, cleanup)
         }
@@ -222,14 +233,15 @@ impl Ops {
     /// contract as coarsen_graph. The reference edits this graph in place.
     pub(super) unsafe fn reference_coarsen(
         &self,
-        job: Job,
+        shader: Job,
         local: [u32; 3],
         cleanup: impl FnMut(CleanupPass) -> bool,
     ) -> bool {
         // SAFETY: This fresh context exclusively borrows the original
         // shader until the reference releases its final cursor.
         unsafe {
-            let ctx = Ctx((self.context)(job, false), PhantomData);
+            let mut cursor = Cursor::edit(shader, false);
+            let ctx = cursor.handle();
             let ops = &*self.workgroup.cast::<super::Ops<'_>>();
             super::reference::transform::run(ops, ctx, local, cleanup)
         }
@@ -237,43 +249,50 @@ impl Ops {
 
     #[cfg(native_variant_test)]
     /// # Safety
-    /// As for guard, retain the compute entry point while the native
-    /// builder extracts and reinserts its body.
+    /// As for guard, retain the private shader during extraction and reinsertion.
     pub(crate) unsafe fn reference_guard(&self, job: Job) {
-        let mut guard = MaybeUninit::uninit();
-        // SAFETY: guard supplies two three-component vectors and the
-        // cursor preceding the extracted body. Finish the branch once.
+        // SAFETY: The fixture owns this clone through the complete branch edit.
         unsafe {
-            (self.guard)(job, &mut guard);
-            let Guard { builder, id, limit } = guard.assume_init();
-            let b = Emit {
-                builder,
-                ops: &*self.workgroup.cast::<super::Ops<'_>>(),
-            };
-            let x = b.unsigned_lt(b.channel(id, 0), b.channel(limit, 0));
-            let y = b.unsigned_lt(b.channel(id, 1), b.channel(limit, 1));
-            let xy = b.and(x, y);
-            let z = b.unsigned_lt(b.channel(id, 2), b.channel(limit, 2));
-            (self.finish_guard)(job, b.and(xy, z));
+            self.emit_guard(job, |b, id, limit| {
+                let x = b.unsigned_lt(b.channel(id, 0), b.channel(limit, 0));
+                let y = b.unsigned_lt(b.channel(id, 1), b.channel(limit, 1));
+                let xy = b.and(x, y);
+                let z = b.unsigned_lt(b.channel(id, 2), b.channel(limit, 2));
+                b.and(xy, z)
+            });
         }
     }
 
     /// # Safety
-    /// The job exclusively owns the shader. The native guard callback
-    /// must extract the body and initialize a cursor after two live
-    /// three-component 32-bit values in the same entry point.
+    /// Retain the private compute shader exclusively through the branch edit.
     pub(crate) unsafe fn guard(&self, job: Job) {
-        let mut guard = MaybeUninit::uninit();
-        // SAFETY: The job owns the extracted list and cursor across calls.
-        unsafe { (self.guard)(job, &mut guard) };
-        // SAFETY: The callback initialized the complete record and the
-        // immutable workgroup table remains valid for this cursor.
-        let Guard { builder, id, limit } = unsafe { guard.assume_init() };
-        // SAFETY: The native wg_operations table supplies this shader's ALU.
-        let ops = unsafe { &*self.workgroup.cast::<super::Ops<'_>>() };
-        let predicate = variant::grid_guard(&Emit { ops, builder }, id, limit);
-        // SAFETY: Reinsert the body exactly once under its new predicate.
-        unsafe { (self.finish_guard)(job, predicate) };
+        // SAFETY: The grid predicate uses only the two borrowed vectors.
+        unsafe { self.emit_guard(job, variant::grid_guard) };
+    }
+
+    /// # Safety
+    /// Keep the clone live and return one scalar predicate built from
+    /// the global invocation ID and grid limit before reinserting the body.
+    unsafe fn emit_guard(
+        &self,
+        job: Job,
+        predicate: impl for<'a> FnOnce(&Emit<'a>, Def<'a>, Def<'a>) -> Def<'a>,
+    ) {
+        // SAFETY: No other handle edits the entry point during extraction.
+        // The temporary builders target the same function and remain local.
+        unsafe {
+            let shader = (*job.cast::<Context<'_>>()).shader;
+            let entry = nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader);
+            instruction::guard_body(entry, |alu| {
+                let id = alu.load_global_invocation_id(32);
+                let limit = alu.parameter(0, 3);
+                let b = Emit {
+                    builder: Builder(NonNull::new(alu.nir).expect("grid builder"), PhantomData),
+                    ops: &*self.workgroup.cast::<super::Ops<'_>>(),
+                };
+                predicate(&b, id, limit)
+            });
+        }
     }
 
     /// # Safety

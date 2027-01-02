@@ -196,13 +196,13 @@ impl Request {
                 }
                 cleanup(RemoveDeadVariables);
                 ops.passes
-                    .hoist(context, &key.local, *fields.shared, cleanup);
+                    .hoist(fields.shader, &key.local, *fields.shared, cleanup);
             }
             if key.bounded != 0 && key.coarsened == 0 {
                 ops.passes.reference_guard(context);
             }
             if key.coarsened != 0 {
-                if !ops.passes.coarsen_graph(context, &key.local, cleanup) {
+                if !ops.passes.coarsen_graph(fields.shader, &key.local, cleanup) {
                     let [x, y, z] = key.local;
                     snprintf(
                         self.error,

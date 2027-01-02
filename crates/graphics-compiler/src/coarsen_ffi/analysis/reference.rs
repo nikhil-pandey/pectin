@@ -1,16 +1,12 @@
 //! Resource and divergence checks from coarsen_reference.inc and
 //! uneven_reference.inc at 05e619e8. Inspect raw texture tags, binding
 //! sources and intrinsic names independently of Access and Usage::track.
-use super::{CleanupPass, Context, Cursor, Mode, Operand, Usage, operands};
+use super::{CleanupPass, Cursor, Mode, Operand, Usage, operands};
 use crate::coarsen_ffi::reference::flow::Barriers;
 use crate::nir_ffi;
 use crate::sampling_nir::fixture::Fixture;
 
-// SAFETY: These are the same synchronous Mesa cleanup passes used on
-// the originally separate reference and production shader clones.
-unsafe extern "C" {
-    fn pectin_fixture_cleanup(shader: Context, pass: CleanupPass) -> bool;
-}
+use crate::compiler_ffi::fixture_operations;
 
 pub(in crate::coarsen_ffi) struct Scan<'a>(&'a Fixture);
 
@@ -27,7 +23,7 @@ impl<'a> Scan<'a> {
 
     pub(in crate::coarsen_ffi) fn uneven(&self) -> bool {
         // SAFETY: The production walk makes and releases a private clone.
-        unsafe { super::divergence(self.0.shader(None), pectin_fixture_cleanup) }
+        unsafe { super::divergence(self.0.shader(None), fixture_operations().cleanup) }
     }
 
     pub(in crate::coarsen_ffi) fn reference_scan(&self) -> Usage {
@@ -122,7 +118,7 @@ impl<'a> Scan<'a> {
         // then discard the whole clone after all graph handles have expired.
         unsafe {
             let shader = nir_ffi::nir_shader_clone(core::ptr::null_mut(), self.0.shader(None));
-            let apply = |pass| pectin_fixture_cleanup(shader, pass);
+            let apply = |pass| (fixture_operations().cleanup)(shader, pass);
             apply(LowerVarsToSsa);
             loop {
                 let mut progress = false;

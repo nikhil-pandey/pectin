@@ -13,7 +13,7 @@ use crate::sampling_nir::instruction::{self, Texture};
 use crate::sampling_nir::lower::Inputs;
 use core::ffi::c_void;
 use core::marker::PhantomData;
-use core::mem::offset_of;
+use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 
 type Context = *mut c_void;
@@ -21,17 +21,18 @@ type Apply = unsafe extern "C" fn(Context, CleanupPass) -> bool;
 
 #[repr(u32)]
 enum Mode {
+    Full = 0,
     Barriers = 1,
     Divergence = 2,
 }
 
-// Only the implementation and scan mode are used by wg_next_site.
-// Keep all mutable cursors at the original zero initialization.
+// Scans use the implementation and mode. Transformations also lend the
+// shader and zeroed native cursor storage for the duration of each edit.
 #[repr(C)]
-struct Cursor {
+pub(super) struct Cursor {
     shader: Context,
     implementation: Context,
-    _cursors: [u8; 172],
+    _cursors: [MaybeUninit<u8>; 172],
     mode: Mode,
 }
 
@@ -54,11 +55,42 @@ pub(super) fn workgroup<'a>() -> Read<'a> {
 }
 
 impl Cursor {
+    /// # Safety
+    /// Supply a private compute shader, stationary through the last edit.
+    /// Hoisting starts at the entry point. Coarsening locates it later.
+    pub(super) unsafe fn edit(shader: Context, entry: bool) -> Self {
+        let implementation = if entry {
+            // SAFETY: The private shader owns this live implementation.
+            unsafe { nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader) }
+        } else {
+            core::ptr::null_mut()
+        };
+        Self {
+            shader,
+            ..Self::new(implementation, Mode::Full)
+        }
+    }
+
+    pub(super) fn handle(&mut self) -> Ctx<'_> {
+        Ctx(NonNull::from(self).cast(), PhantomData)
+    }
+
+    /// # Safety
+    /// Complete an entry-point hoist before any cleanup invalidates the
+    /// shader or cursor. The caller retains exclusive access to both.
+    pub(super) unsafe fn finish_hoist(&self, shared: u32) {
+        // SAFETY: The original shader and compute implementation remain live.
+        unsafe {
+            (*self.shader.cast::<nir_ffi::ShaderPrefix>()).shared = shared;
+            nir_ffi::nir_progress(true, self.implementation, 0);
+        }
+    }
+
     fn new(implementation: Context, mode: Mode) -> Self {
         Self {
             shader: core::ptr::null_mut(),
             implementation,
-            _cursors: [0; 172],
+            _cursors: [MaybeUninit::new(0); 172],
             mode,
         }
     }

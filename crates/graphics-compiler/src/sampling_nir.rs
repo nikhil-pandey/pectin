@@ -27,7 +27,7 @@ type Shader<'a> = PhantomData<fn(&'a ()) -> &'a ()>;
 // coordinate loads retain their input width. Option lets us check for null
 // sources and Mesa results before using a definition.
 #[repr(transparent)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Def<'a>(NonNull<c_void>, Shader<'a>);
 
 #[repr(transparent)]

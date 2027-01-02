@@ -5,17 +5,7 @@ use crate::sampling_nir::fixture::{
     pectin_fixture_device,
     workgroup::{Scenario, control},
 };
-use core::ffi::c_void;
 use pectin_graphics_v3d::compiler::OfflineDevice;
-
-type Ptr = *mut c_void;
-
-// SAFETY: Native pass storage borrows its private Mesa shader only until
-// job_free. The fixture owns the shader throughout both comparisons.
-unsafe extern "C" {
-    fn pectin_fixture_job(shader: Ptr) -> Ptr;
-    fn pectin_fixture_job_free(job: Ptr);
-}
 
 fn compare(scenario: Scenario, variant: u32, size: [u32; 3]) -> usize {
     let original = scenario.shader(variant);
@@ -42,13 +32,8 @@ fn compare(scenario: Scenario, variant: u32, size: [u32; 3]) -> usize {
     // disjoint shaders, even on rejection. Drop the cursor before copying
     // both serialized graphs, including any edits made before a failure.
     let (before, after) = unsafe {
-        let reference = pectin_fixture_job(a);
-        let before =
-            Ops::fixture().reference_coarsen(reference, size, |pass| Ops::cleanup(a, pass));
-        pectin_fixture_job_free(reference);
-        let job = pectin_fixture_job(b);
-        let after = Ops::fixture().coarsen_graph(job, &size, |pass| Ops::cleanup(b, pass));
-        pectin_fixture_job_free(job);
+        let before = Ops::fixture().reference_coarsen(a, size, |pass| Ops::cleanup(a, pass));
+        let after = Ops::fixture().coarsen_graph(b, &size, |pass| Ops::cleanup(b, pass));
         (before, after)
     };
     let expected = original.serialize(None);

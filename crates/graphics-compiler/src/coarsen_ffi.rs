@@ -32,7 +32,8 @@ macro_rules! handles {
     )*};
 }
 handles!(Ctx, Source, Builder, If, Loop);
-handles!(pub(crate) Instr, pub(crate) Flow, pub(crate) Def, pub(crate) Var);
+handles!(pub(crate) Instr, pub(crate) Flow, pub(crate) Var);
+pub(crate) use crate::sampling_nir::Def;
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -646,9 +647,8 @@ unsafe fn apply_coarsening<'a>(
 /// # Safety
 /// The builder must retain the definition and its entire source graph
 /// during these read-only walks of the same live Mesa instructions.
-pub(crate) unsafe fn check_uniform(value: NonNull<c_void>) {
+pub(crate) unsafe fn check_uniform(def: Def<'_>) {
     let read = analysis::workgroup();
-    let def = Def(value, PhantomData);
     assert_eq!(
         coarsen::uniform(&read, def, 0),
         reference::uniform(&read, def, 0),

@@ -10,7 +10,7 @@ use pectin_graphics_air::compiler::Info;
 pub(crate) struct Pipeline {
     pub(super) template: *mut c_void,
     pub(crate) info: Info,
-    pub(super) name: [u8; 128],
+    pub(crate) name: [u8; 128],
     pub(super) usage: Usage,
 }
 

@@ -185,7 +185,7 @@ const struct wg_operations *const pectin_cs_workgroup_ops = &wg_ops;
 _Static_assert(sizeof(struct wg_context) == 192 && _Alignof(struct wg_context) == 8 &&
                offsetof(struct wg_context, shader) == 0 && offsetof(struct wg_context, impl) == 8 &&
                offsetof(struct wg_context, scan) == 188 && sizeof(((struct wg_context *)0)->scan) == 4 &&
-               WG_BARRIERS == 1 && WG_DIVERGENCE == 2, "read-only workgroup context");
+               WG_FULL == 0 && WG_BARRIERS == 1 && WG_DIVERGENCE == 2, "workgroup context");
 _Static_assert(sizeof(nir_intrinsic_info) == 136 && _Alignof(nir_intrinsic_info) == 8 &&
                offsetof(nir_intrinsic_info, name) == 0 && offsetof(nir_intrinsic_info, num_srcs) == 8 &&
                sizeof(((nir_intrinsic_info *)0)->num_srcs) == 1 && nir_num_intrinsics == 965,
@@ -262,13 +262,6 @@ struct lower_ctx {
    size_t err_size;
    bool failed;
 };
-
-static nir_def *
-param(nir_builder *b, unsigned byte_off, unsigned ncomp)
-{
-   return nir_load_ubo(b, ncomp, 32, nir_imm_int(b, MFCS_PARAM_UBO), nir_imm_int(b, (int)byte_off),
-                       .align_mul = 16, .align_offset = byte_off % 16, .range_base = 0, .range = ~0u);
-}
 
 /* Render stages' mip table: after the parameter slots, per table slot 16
  * entries of 16 bytes - levels 0..14 as kernels have them (width, height, pitch, offset from
@@ -403,19 +396,29 @@ SAMPLE_INLINE(intrinsic_range);
 SAMPLE_INLINE(intrinsic_range_base);
 const uint32_t pectin_nir_control_flow = nir_metadata_control_flow;
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-SAMPLE_INLINE(load_local_invocation_id);
 SAMPLE_INLINE(load_workgroup_id);
 SAMPLE_INLINE(ine_imm);
 #endif
 SAMPLE_INLINE(shader_get_entrypoint);
 SAMPLE_INLINE(intrinsic_format);
+SAMPLE_INLINE(load_local_invocation_id);
+SAMPLE_INLINE(load_global_invocation_id);
+SAMPLE_INLINE(before_impl);
+SAMPLE_INLINE(after_impl);
+SAMPLE_INLINE(builder_at);
+_Static_assert(sizeof(nir_cf_list) == 40 && _Alignof(nir_cf_list) == 8 &&
+               sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8 &&
+               offsetof(nir_builder, cursor) == 0 && PARAM_GRID == 0, "compute grid guard");
+SAMPLE_INLINE(intrinsic_base);
+SAMPLE_INLINE(intrinsic_align_mul);
+SAMPLE_INLINE(intrinsic_align_offset);
+SAMPLE_INLINE(intrinsic_write_mask);
 #ifdef PECTIN_TEXTURE_TEST
 SAMPLE_INLINE(ieq);
 SAMPLE_INLINE(i2i16);
 SAMPLE_INLINE(i2i32);
 #endif
 #if defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-SAMPLE_INLINE(load_global_invocation_id);
 SAMPLE_INLINE(load_workgroup_size);
 SAMPLE_INLINE(load_num_workgroups);
 SAMPLE_INLINE(load_subgroup_id);
@@ -555,6 +558,8 @@ _Static_assert(sizeof(nir_intrinsic_instr) == 112 && _Alignof(nir_intrinsic_inst
                offsetof(nir_intrinsic_instr, intrinsic) == 56 && sizeof(nir_intrinsic_op) == 4 &&
                offsetof(nir_intrinsic_instr, src) == 112, "texture intrinsic");
 const uint32_t pectin_texture_load_ubo = nir_intrinsic_load_ubo;
+const uint32_t pectin_load_shared = nir_intrinsic_load_shared;
+const uint32_t pectin_store_shared_op = nir_intrinsic_store_shared;
 const uint32_t pectin_texture_load_workgroup_size = nir_intrinsic_load_workgroup_size;
 const uint32_t pectin_texture_image_store = nir_intrinsic_image_store;
 
@@ -608,21 +613,22 @@ emit_wg_shared_barrier(nir_builder *b)
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Generated Mesa operands for the independent compute probes. */
 typedef struct _nir_barrier_indices fixture_barrier;
-typedef struct _nir_store_shared_indices fixture_store;
 _Static_assert(sizeof(fixture_barrier) == 20 && _Alignof(fixture_barrier) == 4 &&
                offsetof(fixture_barrier, _) == 0 && offsetof(fixture_barrier, execution_scope) == 4 &&
                offsetof(fixture_barrier, memory_scope) == 8 && offsetof(fixture_barrier, memory_semantics) == 12 &&
                offsetof(fixture_barrier, memory_modes) == 16, "workgroup barrier");
 _Static_assert(SCOPE_NONE == 0 && SCOPE_WORKGROUP == 4 && NIR_MEMORY_ACQ_REL == 3 &&
                nir_var_mem_shared == (1u << 24), "shared-memory scope and semantics");
-_Static_assert(sizeof(fixture_store) == 24 && _Alignof(fixture_store) == 4 &&
-               offsetof(fixture_store, _) == 0 && offsetof(fixture_store, base) == 4 &&
-               offsetof(fixture_store, access) == 8 && offsetof(fixture_store, write_mask) == 12 &&
-               offsetof(fixture_store, align_mul) == 16 && offsetof(fixture_store, align_offset) == 20,
-               "shared-memory store");
 __typeof__(&_nir_build_barrier) const pectin_fixture_barrier = _nir_build_barrier;
-__typeof__(&_nir_build_store_shared) const pectin_fixture_store_shared = _nir_build_store_shared;
 #endif
+
+typedef struct _nir_store_shared_indices shared_store;
+_Static_assert(sizeof(shared_store) == 24 && _Alignof(shared_store) == 4 &&
+               offsetof(shared_store, _) == 0 && offsetof(shared_store, base) == 4 &&
+               offsetof(shared_store, access) == 8 && offsetof(shared_store, write_mask) == 12 &&
+               offsetof(shared_store, align_mul) == 16 && offsetof(shared_store, align_offset) == 20,
+               "shared-memory store");
+__typeof__(&_nir_build_store_shared) const pectin_store_shared = _nir_build_store_shared;
 
 #ifdef PECTIN_TEXTURE_TEST
 /* Native tags for the original render target and TMU comparisons. */
@@ -695,7 +701,6 @@ struct variant_context {
    nir_shader *s;
    struct lower_ctx lc;
    uint32_t tex32;
-   struct wg_context workgroup;
    char *err;
    size_t err_size;
 };
@@ -703,23 +708,67 @@ struct variant_context {
 _Static_assert(ACCESS_COHERENT == 1 && sizeof(enum pipe_format) == 4, "deferred image store");
 const struct ib_scalar_ops *const pectin_ib_scalars = &ib_scalars;
 
-#include "compute_pass.h"
+/* Mesa exposes these operations inline. The Rust flush builder owns the
+ * widening decision, pixel loop and all control flow. */
+typedef struct _nir_load_shared_indices ib_shared_indices;
+_Static_assert(sizeof(ib_shared_indices) == 20 && _Alignof(ib_shared_indices) == 4 &&
+               offsetof(ib_shared_indices, _) == 0 && offsetof(ib_shared_indices, base) == 4 &&
+               offsetof(ib_shared_indices, access) == 8 && offsetof(ib_shared_indices, align_mul) == 12 &&
+               offsetof(ib_shared_indices, align_offset) == 16, "shared load indices");
+_Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8 && offsetof(nir_builder, impl) == 32,
+               "imageblock builder");
+_Static_assert(sizeof(nir_jump_type) == 4 && nir_jump_break == 3 && nir_jump_return == 0 && sizeof(nir_op) == 4,
+               "imageblock operations");
+__typeof__(&_nir_build_load_shared) const pectin_ib_load = _nir_build_load_shared;
+#define IB_INLINE(name) __typeof__(&nir_##name) const pectin_ib_##name = nir_##name
+IB_INLINE(load_local_invocation_index);
+IB_INLINE(f2f32);
+IB_INLINE(u2u32);
+IB_INLINE(pad_vec4);
+IB_INLINE(store_var);
+IB_INLINE(load_var);
+IB_INLINE(jump);
+#undef IB_INLINE
 
-#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-/* Retain native storage for the same private workgroup passes as the
- * production compiler. The fixture owns its shader independently. */
-const struct pectin_cs_passes *
-pectin_fixture_passes(void)
+_Static_assert(CS_PARAM_TG == 4384 && MFCS_PARAM_UBO == 31 && MFCS_MAX_TG_BUFFERS == 31,
+               "threadgroup parameter layout");
+
+struct pectin_cs_passes {
+   const struct wg_operations *workgroup;
+   const struct ib_hoist_ops *hoisting;
+};
+
+_Static_assert(sizeof(struct pectin_cs_passes) == 16 && _Alignof(struct pectin_cs_passes) == 8 &&
+               offsetof(struct pectin_cs_passes, workgroup) == 0 && offsetof(struct pectin_cs_passes, hoisting) == 8,
+               "pectin_cs_passes");
+
+static const struct pectin_cs_passes cs_passes = {
+   .workgroup = &wg_ops, .hoisting = &hoist_ops,
+};
+
+/* Mesa's NIR_PASS macro owns validation, clone and debug hooks. */
+static bool
+cs_cleanup_pass(void *shader, uint8_t pass)
 {
-   return &cs_passes;
+   nir_shader *s = shader;
+   bool progress = false;
+   switch (pass) {
+   case CS_LOWER_VARS_TO_SSA: NIR_PASS(_, s, nir_lower_vars_to_ssa); break;
+   case CS_COPY_PROP: NIR_PASS(progress, s, nir_opt_copy_prop); break;
+   case CS_REMOVE_PHIS: NIR_PASS(progress, s, nir_opt_remove_phis); break;
+   case CS_CONSTANT_FOLDING: NIR_PASS(progress, s, nir_opt_constant_folding); break;
+   case CS_DEAD_CF: NIR_PASS(progress, s, nir_opt_dead_cf); break;
+   case CS_DCE: NIR_PASS(progress, s, nir_opt_dce); break;
+   case CS_ALGEBRAIC: NIR_PASS(_, s, nir_opt_algebraic); break;
+   case CS_CONVERT_TO_LCSSA: nir_convert_to_lcssa(s, true, true); break;
+   case CS_DIVERGENCE_ANALYSIS: nir_divergence_analysis(s); break;
+   case CS_REMOVE_DEAD_VARIABLES: NIR_PASS(_, s, nir_remove_dead_variables, nir_var_function_temp, NULL); break;
+   default: abort();
+   }
+   return progress;
 }
 
-bool
-pectin_fixture_cleanup(void *shader, uint8_t pass)
-{
-   return cs_cleanup_pass(shader, pass);
-}
-
+#ifdef PECTIN_TEXTURE_TEST
 void *
 pectin_fixture_job(nir_shader *s)
 {
@@ -840,11 +889,11 @@ cs_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
       PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, false, nir_metadata_none, &ctx->lc);
       break;
    case PECTIN_NIR_PARTIAL:
-      PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, true, nir_metadata_control_flow, &cs_instructions);
+      PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, true, nir_metadata_control_flow, NULL);
       break;
    case PECTIN_NIR_PLACE:
    case PECTIN_NIR_PACK:
-      PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, false, nir_metadata_control_flow, &cs_instructions);
+      PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, false, nir_metadata_control_flow, NULL);
       break;
    default: abort();
    }
@@ -897,12 +946,12 @@ const struct pectin_cs_cache_ops pectin_cs_cache_ops = {
    .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
 };
 
-_Static_assert(sizeof(struct variant_context) == 536 && _Alignof(struct variant_context) == 8 &&
+_Static_assert(sizeof(struct variant_context) == 344 && _Alignof(struct variant_context) == 8 &&
                offsetof(struct variant_context, cursor) == 0 && offsetof(struct variant_context, p) == 144 &&
                offsetof(struct variant_context, key) == 152 && offsetof(struct variant_context, v) == 160 &&
                offsetof(struct variant_context, s) == 168 && offsetof(struct variant_context, lc) == 176 &&
-               offsetof(struct variant_context, tex32) == 320 && offsetof(struct variant_context, workgroup) == 328 &&
-               offsetof(struct variant_context, err) == 520 && offsetof(struct variant_context, err_size) == 528,
+               offsetof(struct variant_context, tex32) == 320 && offsetof(struct variant_context, err) == 328 &&
+               offsetof(struct variant_context, err_size) == 336,
                "compute variant cursor");
 
 struct pectin_cs_request

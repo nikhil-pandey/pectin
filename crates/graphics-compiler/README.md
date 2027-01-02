@@ -329,10 +329,12 @@ before optimization. Separate Rust references for [outputs](src/render_ffi/varia
 and [system values and XR](src/render_ffi/variants/instructions/reference.rs) build the expected instructions.
 It compares the serialized Mesa graphs, written-output masks, discard flags and both XR state flags.
 
-[Compute instructions](src/coarsen_ffi/instructions.rs) use the same cursor to recover whole-group IDs,
+The [compute pass driver](src/coarsen_ffi/passes.rs) keeps the original body stationary while Mesa
+extracts its control flow. Rust emits the grid guard, reinserts the body and invalidates the metadata.
+[Compute instructions](src/coarsen_ffi/instructions.rs) use the pass cursor to recover whole-group IDs,
 replace threadgroup buffer offsets and pack aligned shared loads and stores. A partially covered offset
 range leaves the load intact. Rust finishes inspecting the shader before reporting an unresolved offset.
-The [Mesa accessors](native/compute_pass.h) copy the original base, address and alignment to packed accesses.
+The [shared-memory builders](src/sampling_nir/imageblock.rs) preserve the original base, address and alignment.
 
 [Texture lowering](src/sampling_nir/lower.rs) shares the same instruction visitor across compute, vertex
 and fragment programs. Rust selects formats and inline samplers, assigns each combined unit and records

@@ -75,10 +75,10 @@ impl Scenario {
         // SAFETY: Each handle is a live definition. The read-only walks
         // finish before the builder appends the next instruction.
         unsafe {
-            check_uniform(condition.0);
-            check_uniform(value.0);
+            check_uniform(Def(condition.0, core::marker::PhantomData));
+            check_uniform(value);
             for _ in 0..19 {
-                check_uniform(uniform.0);
+                check_uniform(uniform);
                 uniform = b.iadd_imm(uniform, 1);
             }
         }

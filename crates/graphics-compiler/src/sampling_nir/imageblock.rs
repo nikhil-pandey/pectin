@@ -20,6 +20,16 @@ struct SharedIndices {
     align_offset: u32,
 }
 
+#[repr(C)]
+struct SharedStore {
+    _reserved: i32,
+    base: i32,
+    access: u32,
+    mask: u32,
+    align_mul: u32,
+    align_offset: u32,
+}
+
 #[repr(u32)]
 pub(crate) enum Jump {
     #[cfg(native_texture_test)]
@@ -27,7 +37,7 @@ pub(crate) enum Jump {
     Break = 3,
 }
 
-// SAFETY: compute_pass.h verifies the live builder and indices, and exposes
+// SAFETY: compiler_abi.c verifies the live builder and indices, and exposes
 // Mesa's inline operations. Only the address of the GLSL singleton is used.
 unsafe extern "C" {
     static glsl_type_builtin_uint: u8;
@@ -50,6 +60,8 @@ unsafe extern "C" {
     safe static pectin_ib_store_var: unsafe extern "C" fn(Ptr, Ptr, Def<'_>, u32);
     safe static pectin_ib_load_var:
         unsafe extern "C" fn(Ptr, Ptr) -> Option<core::ptr::NonNull<c_void>>;
+    safe static pectin_store_shared:
+        for<'a> unsafe extern "C" fn(Alu<'a>, Def<'a>, Def<'a>, SharedStore) -> Ptr;
     static pectin_ib_scalars: *const c_void;
     safe static pectin_sample_inline_intrinsic_format: unsafe extern "C" fn(Ptr) -> u32;
     pub(crate) safe static pectin_ib_jump: unsafe extern "C" fn(Ptr, Jump);
@@ -112,8 +124,29 @@ impl<'a> Alu<'a> {
         array
     }
 
-    #[cfg(native_variant_test)]
-    pub(crate) fn fixture_load_shared(
+    pub(crate) fn store_shared(
+        self,
+        value: Def<'a>,
+        address: Def<'a>,
+        base: i32,
+        align_mul: u32,
+        align_offset: u32,
+        mask: u32,
+    ) {
+        assert!(align_mul.is_power_of_two() && align_offset < align_mul);
+        let indices = SharedStore {
+            _reserved: 0,
+            base,
+            access: 0,
+            mask,
+            align_mul,
+            align_offset,
+        };
+        // SAFETY: Both operands belong to the current compute shader.
+        unsafe { pectin_store_shared(self, value, address, indices) };
+    }
+
+    pub(crate) fn load_shared(
         self,
         count: u32,
         bits: u32,
@@ -131,9 +164,9 @@ impl<'a> Alu<'a> {
             align_mul,
             align_offset,
         };
-        // SAFETY: Retain the probe's raw lane widths, base and alignment.
+        // SAFETY: Retain the raw lane widths, base and alignment.
         unsafe { pectin_ib_load(self.nir, count, bits, address, indices) }
-            .expect("Mesa returned null for fixture shared load")
+            .expect("Mesa returned null for shared load")
     }
 
     pub(super) fn widen(self, value: Def<'a>, float: bool) -> Def<'a> {
@@ -174,6 +207,12 @@ const _: () = {
     assert!(offset_of!(SharedIndices, _reserved) == 0 && offset_of!(SharedIndices, base) == 4);
     assert!(offset_of!(SharedIndices, access) == 8 && offset_of!(SharedIndices, align_mul) == 12);
     assert!(offset_of!(SharedIndices, align_offset) == 16);
+    assert!(size_of::<SharedStore>() == 24 && align_of::<SharedStore>() == 4);
+    assert!(offset_of!(SharedStore, _reserved) == 0 && offset_of!(SharedStore, base) == 4);
+    assert!(offset_of!(SharedStore, access) == 8 && offset_of!(SharedStore, mask) == 12);
+    assert!(
+        offset_of!(SharedStore, align_mul) == 16 && offset_of!(SharedStore, align_offset) == 20
+    );
     assert!(size_of::<Jump>() == 4);
 };
 

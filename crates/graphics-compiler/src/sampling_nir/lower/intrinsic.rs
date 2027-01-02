@@ -48,6 +48,8 @@ const _: () = {
 unsafe extern "C" {
     static nir_intrinsic_infos: [Info; 965];
     safe static pectin_texture_load_ubo: u32;
+    safe static pectin_load_shared: u32;
+    safe static pectin_store_shared_op: u32;
     safe static pectin_texture_load_workgroup_size: u32;
     safe static pectin_texture_image_store: u32;
     safe static pectin_sample_inline_src_is_const: unsafe extern "C" fn(Source) -> bool;
@@ -112,6 +114,15 @@ impl<'a> Inputs<'a> {
             NonNull::new(self.source(source).value).expect("linked intrinsic operand"),
             PhantomData,
         )
+    }
+
+    pub(crate) fn shared_store(&self) -> Option<bool> {
+        // SAFETY: Inputs always borrows an initialized intrinsic.
+        match unsafe { (*self.instruction.cast::<Header>()).operation } {
+            op if op == pectin_load_shared => Some(false),
+            op if op == pectin_store_shared_op => Some(true),
+            _ => None,
+        }
     }
 
     pub(crate) fn is_flush(&self) -> bool {

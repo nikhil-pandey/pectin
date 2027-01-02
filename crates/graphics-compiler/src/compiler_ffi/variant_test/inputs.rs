@@ -73,8 +73,7 @@ impl Counts {
                                 let fixture = shader();
                                 let b = fixture.alu();
                                 let p = b.local_index();
-                                let v =
-                                    b.fixture_load_shared(count, bits, p, base, alignment, offset);
+                                let v = b.load_shared(count, bits, p, base, alignment, offset);
                                 b.store_shared(v, p, base, alignment, offset, mask);
                                 let template = fixture.shader(Some(c"before packing"));
                                 self.check(template, &mut VariantKey::fixture(LOCAL), count, false);

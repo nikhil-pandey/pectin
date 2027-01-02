@@ -1,16 +1,26 @@
 //! Texture operand access from mfcs_tmu.h and compiler_abi.c at 9c054338.
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
-//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
-use super::{Alu, Builder, Def, Key, Ptr};
+//! Control-flow list ABI from src/compiler/nir/nir_control_flow.h.
+//! Copyright © 2014 Intel Corporation. Author Connor Abbott.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
+use super::{
+    Alu, Builder, Def, Key, Pred, Ptr,
+    imageblock::{nir_pop_if, nir_push_if},
+};
 use crate::texture::tmu::{SampleInfo, SampleSources, TextureFields};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 use pectin_graphics_air::compiler::{TextureInstruction, TextureSource};
+use pectin_graphics_v3d::compiler::Builder as NirBuilder;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Cursor([MaybeUninit<u64>; 2]);
+
+#[repr(C)]
+struct Body([MaybeUninit<u64>; 5]);
 
 #[repr(C)]
 struct MesaBuilder {
@@ -21,6 +31,7 @@ struct MesaBuilder {
 }
 
 const _: () = {
+    assert!(size_of::<Body>() == 40 && align_of::<Body>() == 8);
     assert!(size_of::<Cursor>() == 16 && align_of::<Cursor>() == 8);
     assert!(size_of::<MesaBuilder>() == 40 && align_of::<MesaBuilder>() == 8);
     assert!(offset_of!(MesaBuilder, cursor) == 0 && offset_of!(MesaBuilder, shader) == 24);
@@ -32,6 +43,11 @@ const _: () = {
 unsafe extern "C" {
     fn pectin_nir_stage(shader: Ptr) -> i32;
     fn pectin_sample_component(tex: *const TextureInstruction) -> u8;
+    safe static pectin_sample_inline_before_impl: unsafe extern "C" fn(Ptr) -> Cursor;
+    safe static pectin_sample_inline_after_impl: unsafe extern "C" fn(Ptr) -> Cursor;
+    safe static pectin_sample_inline_builder_at: unsafe extern "C" fn(Cursor) -> NirBuilder;
+    fn nir_cf_extract(body: *mut Body, begin: Cursor, end: Cursor) -> Cursor;
+    fn nir_cf_reinsert(body: *mut Body, position: Cursor) -> Cursor;
     safe static pectin_sample_inline_before_instr: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(super) safe static pectin_sample_inline_src_rewrite: unsafe extern "C" fn(Ptr, Def<'_>);
     safe static pectin_sample_inline_imm_zero:
@@ -44,6 +60,35 @@ unsafe extern "C" {
     fn nir_get_texture_size<'a>(b: Alu<'a>, tex: Ptr) -> Option<Def<'a>>;
     fn nir_def_rewrite_uses(def: Ptr, value: Def<'_>);
     fn nir_instr_remove_v(instr: Ptr);
+}
+
+/// # Safety
+/// Hold the compute entry point exclusively. Emit only the guard predicate
+/// and its inputs into the temporary empty implementation.
+pub(crate) unsafe fn guard_body(
+    implementation: Ptr,
+    predicate: impl for<'a> FnOnce(Alu<'a>) -> Def<'a>,
+) {
+    let mut body = MaybeUninit::<Body>::uninit();
+    // SAFETY: Keep the extracted control-flow list at one address. Its
+    // intrusive links survive through reinsertion. Query the first block
+    // again after extraction and the builder cursor again after push_if.
+    unsafe {
+        nir_cf_extract(
+            body.as_mut_ptr(),
+            pectin_sample_inline_before_impl(implementation),
+            pectin_sample_inline_after_impl(implementation),
+        );
+        let mut builder =
+            pectin_sample_inline_builder_at(pectin_sample_inline_before_impl(implementation));
+        let alu = Alu::borrow(&mut builder);
+        let condition = predicate(alu);
+        nir_push_if(alu.nir, Pred(condition.0, PhantomData));
+        let cursor = (*alu.nir.cast::<MesaBuilder>()).cursor;
+        nir_cf_reinsert(body.as_mut_ptr(), cursor);
+        nir_pop_if(alu.nir, core::ptr::null_mut());
+        crate::nir_ffi::nir_progress(true, implementation, 0);
+    }
 }
 
 // compiler_abi.c verifies the field offset and packed tags.
@@ -60,9 +105,9 @@ pub(crate) unsafe fn tag(instr: Ptr) -> u8 {
 impl<'a> Alu<'a> {
     /// # Safety
     /// The implementation and its shader must stay live while borrowed.
-    pub(crate) unsafe fn borrow(builder: &'a mut pectin_graphics_v3d::compiler::Builder) -> Self {
+    pub(crate) unsafe fn borrow(builder: &'a mut NirBuilder) -> Self {
         Self {
-            nir: (builder as *mut pectin_graphics_v3d::compiler::Builder).cast(),
+            nir: (builder as *mut NirBuilder).cast(),
             shader: PhantomData,
         }
     }
