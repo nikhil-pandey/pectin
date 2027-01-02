@@ -11,7 +11,6 @@ use pectin_driver_storage::startup::{activity_led, charge, cooling, ports};
 pub(super) use pectin_driver_storage::startup::{
     initialize as boot, publish_boot_uuid as uuid, root_resolved as resolved,
 };
-use pectin_kernel_iokit::Mapping;
 use pectin_platform_mailbox::channel;
 use pectin_platform_mailbox_channel::{Mailbox, Reply, readings};
 
@@ -27,8 +26,6 @@ unsafe extern "C" {
     pub(super) fn mac();
     #[link_name = "_ZN6pectin3aes16register_serviceEv"]
     pub(super) fn aes() -> bool;
-    #[link_name = "_ZN6pectin4mbox4initEv"]
-    pub(super) fn mailbox() -> bool;
     #[link_name = "_ZN6pectin5sdhci16register_serviceEv"]
     pub(super) fn sd() -> bool;
     #[link_name = "_ZN6pectin4nvme13register_nvmeEv"]
@@ -53,8 +50,6 @@ unsafe extern "C" {
     pub(super) fn camera() -> bool;
     #[link_name = "_ZN6pectin3led8hardwareE"]
     static mut HARDWARE: LedHardware;
-    #[link_name = "_ZN6pectin4mbox11avs_mappingEv"]
-    fn avs() -> &'static Mapping;
     #[link_name = "_ZN6pectin3eth15get_mac_addressEPh"]
     fn address(output: *mut u8) -> bool;
     static pectin_ethernet_hooks: EthernetHooks;
@@ -77,6 +72,7 @@ unsafe extern "C" {
     // method list in .rodata from the release-specific binding profile.
     static mut pectin_kept_sites: *mut u64;
     static pectin_startup_pci: [u32; 6];
+    static pectin_startup_clock: [u32; 3];
     static pectin_startup_button: [u32; 9];
     static pectin_startup_rtc: [u32; 9];
     static pectin_startup_ean: [u32; 5];
@@ -176,6 +172,12 @@ pub(super) unsafe fn store() {
     }
 }
 
+pub(super) unsafe fn mailbox() -> bool {
+    // SAFETY: The sole discovery path owns the channel and its boot
+    // settings. The linker verifies the IOService size and report slots.
+    unsafe { pectin_driver_power::start_clocks(&pectin_startup_clock) }
+}
+
 pub(super) unsafe fn button() -> bool {
     // SAFETY: The startup thread owns registration. The linker supplies
     // the five verified HID overrides and four common table fields.
@@ -237,7 +239,12 @@ pub(super) unsafe fn fan() -> bool {
     // SAFETY: Boot device, mailbox and RP1 initialization are complete.
     // The cooling configuration and both mappings are permanent.
     unsafe {
-        pectin_driver_sensors::start_fan(cooling(), channel(), avs(), pectin_platform_rp1::base())
+        pectin_driver_sensors::start_fan(
+            cooling(),
+            channel(),
+            pectin_driver_power::avs_mapping(),
+            pectin_platform_rp1::base(),
+        )
     }
 }
 

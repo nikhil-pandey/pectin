@@ -7,7 +7,7 @@ use crate::property;
 use core::sync::atomic::{AtomicBool, Ordering::Acquire};
 pub(crate) use pectin_platform_mailbox_channel::temperature;
 use pectin_platform_mailbox_channel::{
-    ARM, MEASURED, RATE, Sender, TEMPERATURE, V3D, clock::MAX_RATE,
+    ARM, Channel, MEASURED, RATE, TEMPERATURE, V3D, clock::MAX_RATE,
 };
 
 const CORE: u32 = 4;
@@ -18,8 +18,14 @@ const MIN_RATE: u32 = 0x30007;
 const MAX_TEMPERATURE: u32 = 0x3000a;
 const THROTTLED: u32 = 0x30046;
 
+const _: () = {
+    assert!(ARM == 3 && CORE == 4 && V3D == 5 && EMMC2 == 12);
+    assert!(BOARD_REV == 0x10002 && MIN_RATE == 0x30007);
+    assert!(MAX_TEMPERATURE == 0x3000a && MEASURED == 0x30047);
+};
+
 #[repr(C)]
-pub(crate) struct Startup {
+pub struct Startup {
     pub arm: u32,
     pub measured: u32,
     pub v3d: u32,
@@ -31,7 +37,7 @@ pub(crate) struct Startup {
 }
 
 #[repr(C)]
-pub(crate) struct Telemetry {
+pub struct Telemetry {
     pub revision: u32,
     pub arm: u32,
     pub arm_measured: u32,
@@ -45,8 +51,8 @@ pub(crate) struct Telemetry {
 
 // Keep an earlier board revision or clock limit on a failed exchange.
 // Readings used only by the boot log start at zero on every probe.
-pub(crate) fn probe(
-    sender: &Sender<'_>,
+pub fn probe(
+    sender: &Channel,
     revision: &mut u32,
     arm: &mut Range,
     v3d: &mut Range,
@@ -85,7 +91,7 @@ pub(crate) fn probe(
 
 /// The watchdog alone changes the thermal flag. Read it after sampling
 /// temperature, then recheck before asking the caller to take the lock.
-pub(crate) fn transition(
+pub fn transition(
     avs: u32,
     current: &AtomicBool,
     send: impl FnMut(&mut [u32]) -> bool,

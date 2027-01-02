@@ -279,6 +279,7 @@ dependencies = [
  "pectin-kernel-iokit",
  "pectin-platform-bcm2712",
  "pectin-platform-firmware",
+ "pectin-platform-mailbox",
  "pectin-platform-mailbox-channel",
 ]
 

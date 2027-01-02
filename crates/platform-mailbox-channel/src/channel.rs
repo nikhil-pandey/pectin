@@ -4,7 +4,6 @@
 mod device;
 
 use crate::transport;
-use core::mem::{align_of, offset_of, size_of};
 pub use device::Channel;
 use device::Transfer;
 
@@ -21,24 +20,43 @@ pub enum Reply {
     Received,
 }
 
-#[repr(C)]
-pub struct Sender<'a> {
-    channel: &'a Channel,
-    locked: bool,
+/// Only ARM and V3D may be changed under the governor's shared lock.
+pub struct Clocks<'a>(&'a Channel);
+
+impl Clocks<'_> {
+    fn rate(&self, id: u32, hz: u32) -> Option<u32> {
+        let tag = if hz == 0 {
+            crate::RATE
+        } else {
+            crate::clock::SET_RATE
+        };
+        // Like clk-raspberrypi, let the firmware follow the ARM request
+        // with its turbo state. Every rate write sets skip_turbo to zero.
+        crate::clock::request(tag, id, hz, 0, |words| self.0.exchange_locked(words))
+    }
+
+    pub fn arm(&self, hz: u32) -> Option<u32> {
+        self.rate(crate::ARM, hz)
+    }
+
+    pub fn v3d(&self, hz: u32) -> Option<u32> {
+        self.rate(crate::V3D, hz)
+    }
 }
 
-const _: () = {
-    assert!(size_of::<Sender>() == 16 && align_of::<Sender>() == 8);
-    assert!(offset_of!(Sender, channel) == 0 && offset_of!(Sender, locked) == 8);
-};
-
-impl Sender<'_> {
-    pub fn send(&self, words: &mut [u32]) -> bool {
-        if self.locked {
-            self.channel.exchange_locked(words)
-        } else {
-            matches!(self.channel.exchange(words), Reply::Received)
+impl Channel {
+    /// Serialize a policy update and its associated clock requests.
+    /// The caller may issue only the supplied locked requests until return.
+    pub fn with_clocks<T>(&self, operation: impl FnOnce(&Clocks<'_>) -> T) -> Option<T> {
+        if !self.ready() {
+            return None;
         }
+        let _guard = self.acquire();
+        Some(operation(&Clocks(self)))
+    }
+
+    pub fn send(&self, words: &mut [u32]) -> bool {
+        matches!(self.exchange(words), Reply::Received)
     }
 }
 
@@ -169,7 +187,7 @@ impl Channel {
         crate::display::blank_selected(index, blank, |w| self.exchange_locked(w))
     }
 
-    // Native clock updates and the display selector already own the lock.
+    // Governor clock updates and the display selector already own the lock.
     // Those callers establish readiness and clock policy before sending.
     fn exchange_locked(&self, words: &mut [u32]) -> bool {
         let [_, _, tag, _, ..] = words else {

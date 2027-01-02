@@ -123,6 +123,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/driver-nvme/src/tests.rs",
     "crates/driver-nvme/src/tests/controller.rs",
     "crates/driver-power/src/button/tests.rs",
+    "crates/driver-power/src/dvfs_outputs.rs",
     "crates/driver-power/src/led/tests.rs",
     "crates/driver-power/src/tests.rs",
     "crates/driver-rtc/src/tests.rs",

@@ -38,7 +38,7 @@ impl Range {
 }
 
 impl Rates {
-    pub(crate) fn requested(self, arm: Range, v3d: Range, mhz: Self, boot: bool) -> Self {
+    pub fn requested(self, arm: Range, v3d: Range, mhz: Self, boot: bool) -> Self {
         Self {
             arm: arm.requested(mhz.arm, self.arm, boot),
             v3d: v3d.requested(mhz.v3d, self.v3d, boot),

@@ -172,9 +172,7 @@ unsafe fn publish(
 /// Run once before the governor thread starts. Supply the initialized rate
 /// table, actual IOService metaclass and its boot-lifetime vtable, including
 /// two prefix words and the generated slot count and report method indices.
-// SAFETY: vc_mailbox.cpp checks both slots against the current binding header.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_cpu_report_start(
+pub(crate) unsafe fn start(
     rates: &Table,
     current_hz: u32,
     meta: *const c_void,
@@ -275,9 +273,7 @@ pub unsafe extern "C" fn pectin_cpu_report_start(
     ready
 }
 
-// SAFETY: The native mailbox passes only the acknowledged scalar frequency.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_cpu_report_acknowledged(hz: u32) {
+pub(crate) fn acknowledged(hz: u32) {
     if let Some(clock) = active()
         && hz != 0
     {

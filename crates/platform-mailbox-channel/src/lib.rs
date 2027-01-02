@@ -10,7 +10,7 @@ pub mod display;
 pub mod property;
 mod transport;
 
-pub use channel::{Channel, Mailbox, Reply, Sender};
+pub use channel::{Channel, Clocks, Mailbox, Reply};
 
 #[cfg(all(feature = "simulation", not(target_os = "none")))]
 pub use channel::simulation::Simulated;

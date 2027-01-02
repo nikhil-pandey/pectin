@@ -1124,7 +1124,7 @@ void prepare_boot_mac() noexcept {
     uint8_t mac[6]{};
     uint32_t response = 0u;
     /* 1. GET_BOARD_MAC_ADDRESS via VideoCore mailbox (present on newer 2025/2026 EEPROMs). */
-    if (mbox::prepare() && mbox::get_board_mac(mac, &response) &&
+    if (mbox::pectin_mailbox_prepare() && mbox::pectin_mailbox_board_mac(mac, &response) &&
         (response & 0x80000000u) != 0u && (response & 0xFFFFu) >= 6u &&
         cache_boot_mac(mac, "VideoCore firmware")) {
         klog("[pectin:ethernet] GET_BOARD_MAC_ADDRESS response=0x%08x\n", response);

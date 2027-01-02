@@ -147,8 +147,8 @@ impl Channel {
     }
 
     fn registers(&self) -> &Mapping {
-        // SAFETY: The mapping is immutable once ready. A locked sender
-        // has already established readiness and holds the same IOLock.
+        // SAFETY: The mapping is immutable once ready. A transfer has
+        // already established readiness and holds the same IOLock.
         unsafe { &*self.registers.get() }
     }
 

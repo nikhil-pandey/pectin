@@ -1,20 +1,16 @@
 #pragma once
 /* BCM2712 VideoCore Property Mailbox driver (clocks, thermal, board info). */
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "hdr.hpp"
 #include "overscan.hpp"
 
-namespace pectin { struct IoMapping; }
-
 namespace pectin::mbox {
 
 /* Clock IDs defined by Raspberry Pi firmware Property Mailbox protocol */
-inline constexpr uint32_t kClkArm      = 3u;
-inline constexpr uint32_t kClkCore     = 4u;
 inline constexpr uint32_t kClkV3d      = 5u;
-inline constexpr uint32_t kClkEmmc2    = 12u;
 inline constexpr uint32_t kClkM2mc     = 13u; /* HDMI HSM clock */
 inline constexpr uint32_t kClkPixelBvb = 14u; /* HDMI Pixel BVB clock */
 inline constexpr uint32_t kClkDisp     = 16u; /* HVS DISP clock */
@@ -30,6 +26,13 @@ struct Telemetry {
     uint32_t temp_millic;
     uint32_t throttled;
 };
+
+static_assert(sizeof(Telemetry) == 36 && alignof(Telemetry) == 4);
+static_assert(offsetof(Telemetry, board_rev) == 0 && offsetof(Telemetry, arm_cur_hz) == 4);
+static_assert(offsetof(Telemetry, arm_meas_hz) == 8 && offsetof(Telemetry, arm_max_hz) == 12);
+static_assert(offsetof(Telemetry, v3d_cur_hz) == 16 && offsetof(Telemetry, v3d_meas_hz) == 20);
+static_assert(offsetof(Telemetry, v3d_max_hz) == 24 && offsetof(Telemetry, temp_millic) == 28);
+static_assert(offsetof(Telemetry, throttled) == 32);
 
 inline constexpr uint32_t kEdidMaxTimings = 32u;
 inline constexpr uint8_t kEdidFlagPreferred = 1u << 0;
@@ -93,43 +96,22 @@ struct EdidMode {
     EdidTiming timings[kEdidMaxTimings];
 };
 
-/* Prepare the property channel without configuring clocks or starting the watchdog. */
-bool prepare() noexcept;
-bool init() noexcept;
-bool is_ready() noexcept;
-// Switches the HEVC and ISP clocks on, once per start, after the caller has
-// validated the device tree. Then the decoder's version and registers are valid.
-extern "C" {
-[[nodiscard]] bool pectin_mailbox_hevc_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept;
-bool pectin_mailbox_hevc_live() noexcept;
-bool pectin_mailbox_hevc_owned() noexcept;  // the same without the momentary thermal limit
-}
-bool set_clock_state(uint32_t clk_id, uint32_t state) noexcept;
-bool get_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept;
-bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept;
-bool get_temperature(uint32_t *out_millic) noexcept;
-bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept;
 namespace property { struct Channel; }
-extern "C" property::Channel pectin_mailbox_channel;
-const IoMapping *avs_mapping() noexcept;
-
-uint32_t restore_v3d_clock() noexcept;
-
-/* Cortex-A76 idle <-> boost governor (crates/driver-power). init() starts it
- * unless the boot-arg pi5_dvfs=0 is set; it then owns the ARM clock and moves it between the
- * firmware's GET_MIN_CLOCK_RATE and the ceiling (pi5_arm_mhz / SET_CLOCKS, thermal guard). */
-struct CpuDvfsStatus {
-    bool governed;          /* the governor owns the ARM clock */
-    uint32_t cur_hz;        /* ARM rate the firmware acknowledged for the last SET_CLOCK_RATE */
-    uint32_t min_hz;        /* firmware GET_MIN_CLOCK_RATE (ARM) */
-    uint32_t max_hz;        /* firmware GET_MAX_CLOCK_RATE (ARM) */
-    uint32_t ceiling_hz;    /* current cap: pi5_arm_mhz / SET_CLOCKS, thermal guard */
-    uint64_t transitions;   /* ARM clock changes made by the governor */
-};
-void cpu_dvfs_start() noexcept;
-void cpu_dvfs_status(CpuDvfsStatus &out) noexcept;
-void query_telemetry(Telemetry &out) noexcept;
-void set_target_clocks(uint32_t arm_mhz, uint32_t v3d_mhz,
-                       uint32_t *actual_arm_mhz, uint32_t *actual_v3d_mhz) noexcept;
+extern "C" {
+extern property::Channel pectin_mailbox_channel;
+bool pectin_mailbox_prepare() noexcept;
+bool pectin_mailbox_ready() noexcept;
+bool pectin_mailbox_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept;
+bool pectin_mailbox_set_state(uint32_t id, uint32_t state) noexcept;
+// Switches the HEVC and ISP clocks on once, after device tree validation.
+[[nodiscard]] bool pectin_mailbox_hevc_hold(uint32_t &version, volatile uint32_t *&mapping) noexcept;
+bool pectin_mailbox_hevc_live() noexcept;
+bool pectin_mailbox_hevc_owned() noexcept;
+bool pectin_soc_temperature(uint32_t *out_millic) noexcept;
+uint32_t pectin_restore_v3d_clock() noexcept;
+void pectin_query_telemetry(Telemetry &out) noexcept;
+void pectin_set_target_clocks(uint32_t arm_mhz, uint32_t v3d_mhz,
+                              uint32_t *actual_arm_mhz, uint32_t *actual_v3d_mhz) noexcept;
+}
 
 }  // namespace pectin::mbox

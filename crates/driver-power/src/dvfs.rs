@@ -5,6 +5,7 @@
 
 use core::mem::MaybeUninit;
 
+mod layout;
 pub(crate) mod reporting;
 
 pub const MAX_LEVELS: usize = 32;
@@ -17,6 +18,7 @@ pub struct Table {
     pub hz: [u32; MAX_LEVELS],
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Params {
     pub up_permille: u32,

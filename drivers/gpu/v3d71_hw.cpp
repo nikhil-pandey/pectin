@@ -1193,8 +1193,8 @@ bool init() noexcept {
     g.next_handle = 1u;
 
     /* 1. Power & clock V3D via VideoCore Mailbox */
-    mbox::set_clock_state(mbox::kClkV3d, 1u);
-    const uint32_t v3d_actual = mbox::restore_v3d_clock();
+    mbox::pectin_mailbox_set_state(mbox::kClkV3d, 1u);
+    const uint32_t v3d_actual = mbox::pectin_restore_v3d_clock();
     udelay(2000u);
 
     /* 2. Deassert PM_V3DRSTN */
@@ -1323,7 +1323,7 @@ void query_info(DeviceInfo &out) noexcept {
     out.csd_jobs = g.csd_jobs;
 
     mbox::Telemetry tel{};
-    mbox::query_telemetry(tel);
+    mbox::pectin_query_telemetry(tel);
     out.board_rev = tel.board_rev;
     out.arm_cur_hz = tel.arm_cur_hz;
     out.arm_meas_hz = tel.arm_meas_hz;

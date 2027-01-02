@@ -7,7 +7,7 @@ this Rust library into their kernel archives. The shared startup archive and the
 one [channel record](native/channel.hpp), lock, DMA arena and late-reply counter from
 [the mailbox owner](../platform-mailbox/src/ffi.rs). The [physical interface](src/channel/device.rs)
 replaces the callback table and mailbox wait routine from
-[vc_mailbox.cpp](../../platform/bcm2712/vc_mailbox.cpp) at `cea01a68`. The 72-byte record uses spare
+`platform/bcm2712/vc_mailbox.cpp` at `cea01a68`. The 72-byte record uses spare
 bytes at offsets 3 and 68 for the atomic thermal flag and board revision. Boot discovery writes the
 revision before concurrent readers start. The watchdog changes the thermal flag under the mailbox lock.
 
@@ -33,12 +33,12 @@ first NUL and leave space for a terminator even on truncation. The decoder's clo
 different capacity and checks its returned length separately.
 
 A [channel request](src/channel.rs) acquires the mailbox lock on the calling thread, checks the decoder's
-claim on the ISP and HEVC clocks and releases the lock after the exchange. A locked sender borrows an
-already-held lock across a larger transaction such as display selection. Its caller has checked readiness and
-owns clock arbitration. The startup thread publishes the permanent lock and device windows before marking
+claim on the ISP and HEVC clocks and releases the lock after the exchange. Display selection and ARM/V3D
+rates hold one guard across the transaction. A clock caller can access only these two rates with that
+guard. The startup thread publishes the permanent lock and device windows before marking
 the channel ready. [Channel setup](src/channel/device/setup.rs) replaces the mapping and IRQ paths in
-`vc_mailbox.cpp` at `a5fffc73`. The board reader uses the same Rust preparation method as the native
-mailbox adapter. If mapping fails, preparation frees the lock and retains any successfully mapped page.
+`vc_mailbox.cpp` at `a5fffc73`. The board reader uses the same Rust preparation method as the power
+driver. If mapping fails, preparation frees the lock and retains any successfully mapped page.
 
 Governor startup registers the mailbox IOService with the permanent channel as its interrupt context.
 It enables the service before requesting the EL2 relay for GIC interrupt 65. Failure at either step

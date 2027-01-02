@@ -17,6 +17,7 @@ pectin-kernel-io-pages = { path = "../kernel-io-pages" }
 pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-platform-bcm2712 = { path = "../platform-bcm2712", default-features = false }
 pectin-platform-firmware = { path = "../platform-firmware" }
+pectin-platform-mailbox = { path = "../platform-mailbox", default-features = false }
 pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }
 
 [dev-dependencies]

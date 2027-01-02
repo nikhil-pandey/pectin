@@ -4357,8 +4357,8 @@ uint32_t hp_sleep_or_hpd(uint32_t ms) noexcept {
     klog("[pectin:hotplug] boot: %s -> GetDigitalOutState=%u (pi5_hotplug=%u)\n",
          g_primary.fb_is_firmware ? "firmware framebuffer scanned out" : "no firmware display (RAM fallback framebuffer)",
          static_cast<uint32_t>(g_primary.digital_out_state), mode_arg);
-    if (!mbox::is_ready() || !kpi_IOCreateThread(hp_thread, nullptr)) {
-        klog("[pectin:hotplug] monitor watch thread not started (mailbox ready=%u)\n", mbox::is_ready() ? 1u : 0u);
+    if (!mbox::pectin_mailbox_ready() || !kpi_IOCreateThread(hp_thread, nullptr)) {
+        klog("[pectin:hotplug] monitor watch thread not started (mailbox ready=%u)\n", mbox::pectin_mailbox_ready() ? 1u : 0u);
     }
 }
 

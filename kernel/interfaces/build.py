@@ -257,6 +257,7 @@ def gen_pwrbtn_kpi(build: Path, kc_ref: Path, synthetic: bool) -> dict[str, int]
 # Preserve the method order consumed by each startup owner. Use exactly
 # the profile checked by bindings.py for both synthetic and device links.
 STARTUP_TABLES = {
+    "clock": ("kVtableSlotsIOService", "kSlotConfigureReport", "kSlotUpdateReport"),
     "button": (
         "kVtableSlotsIOHIDEventService", "kSlotDtorD1", "kSlotDtorD0", "kSlotGetMetaClass",
         "kSlotPwrGetWorkLoop", "kSlotPwrHandleStart", "kSlotPwrGetPrimaryUsagePage",
@@ -301,7 +302,9 @@ def startup_tables(button_slots: dict[str, int]) -> str:
     if values["kSlotMdGetLength"] != 62 or values["kSlotMdGetPhysicalSegment"] != 43:
         raise ValueError("Unexpected USB descriptor method slots")
     lines = [". = ALIGN(4);"]
-    lengths = {"button": 9, "ean": 5, "pci": 6, "rtc": 9, "nvram": 7, "serial": 16, "header": 4, "header_client": 6}
+    if values["kSlotConfigureReport"] == values["kSlotUpdateReport"]:
+        raise ValueError("CPU report slots must be distinct")
+    lengths = {"clock": 3, "button": 9, "ean": 5, "pci": 6, "rtc": 9, "nvram": 7, "serial": 16, "header": 4, "header_client": 6}
     for name, fields in STARTUP_TABLES.items():
         slots = [values[field] for field in fields]
         if len(slots) != lengths[name] or any(index >= slots[0] for index in slots[1:]):
@@ -448,6 +451,7 @@ POWER_IMPORTS = frozenset({
     "kpi_IORegistryEntry_setName",
     "kpi_IORegistryEntry_setPropBool",
     "kpi_IORegistryEntry_setPropObj",
+    "kpi_IORegistryEntry_setPropStr",
     "kpi_IORegistryEntry_setPropU64",
     "kpi_IOReportLegend_addReporterLegend",
     "kpi_IOReporter_addChannel",
@@ -469,7 +473,14 @@ POWER_IMPORTS = frozenset({
     "kpi_OSDictionary_withCapacity",
     "kpi_OSNumber_withNumber",
     "kpi_OSObject_release",
+    "kpi_PE_parse_boot_argn",
+    "kpi_cpu_to_processor",
+    "kpi_gMetaClass_IOService",
+    "kpi_hz",
     "kpi_kernel_sysctlbyname",
+    "kpi_ml_get_cpu_count",
+    "kpi_processor_info",
+    "kpi_vtable_IOService",
 })
 # Fan worker and GPU reporting imports from fan_rp1.cpp and v3d_service.cpp.
 SENSOR_IMPORTS = frozenset({
@@ -841,6 +852,16 @@ MAILBOX_PREPARE_IMPORTS = frozenset({
     "kpi_IOLockFree",
     "kpi_ml_io_map",
 })
+MAILBOX_IRQ_IMPORTS = frozenset({
+    "kpi_IOBSDRegistryEntryForDeviceTree",
+    "kpi_IOService_enableInterrupt",
+    "kpi_IOService_registerInterrupt",
+    "kpi_IOService_unregisterInterrupt",
+    "kpi_IOSimpleLockAlloc",
+    "kpi_OSMetaClassBase_metaCast",
+    "kpi_OSObject_release",
+    "kpi_thread_wakeup_prim",
+})
 # USB is called by XNU before the Rust startup sequence can run.
 USB_ENTRIES = (
     {p.hook for p in apple_usb.BRANCH_PATCHES}
@@ -922,16 +943,7 @@ KERNEL_IMPORTS = {
         "kpi_gIOServicePlane",
         "kpi_uuid_parse",
     }),
-    "platform-mailbox": MAILBOX_IO_IMPORTS | MAILBOX_PREPARE_IMPORTS | frozenset({
-        "kpi_IOBSDRegistryEntryForDeviceTree",
-        "kpi_IOService_enableInterrupt",
-        "kpi_IOService_registerInterrupt",
-        "kpi_IOService_unregisterInterrupt",
-        "kpi_IOSimpleLockAlloc",
-        "kpi_OSMetaClassBase_metaCast",
-        "kpi_OSObject_release",
-        "kpi_thread_wakeup_prim",
-    }),
+    "platform-mailbox": MAILBOX_IO_IMPORTS | MAILBOX_PREPARE_IMPORTS,
     "driver-display": MAILBOX_IO_IMPORTS | frozenset({
         "kpi_IOLog",
         "kpi_IOMallocData",
@@ -1026,7 +1038,8 @@ KERNEL_IMPORTS = {
     }),
     "platform-rp1": RP1_IMPORTS,
     "driver-gpu": GPU_IMPORTS,
-    "driver-power": MAILBOX_IO_IMPORTS | POWER_IMPORTS | BUTTON_IMPORTS,
+    "driver-power": MAILBOX_IO_IMPORTS | MAILBOX_PREPARE_IMPORTS | MAILBOX_IRQ_IMPORTS
+                    | POWER_IMPORTS | BUTTON_IMPORTS,
 }
 
 

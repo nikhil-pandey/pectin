@@ -155,10 +155,7 @@ fn sample_rails(
     pmic::sample(pmic::query(channel, buffer, report), rails)
 }
 
-// SAFETY: The sole governor thread owns its initialized 1024-byte scratch
-// buffer. It enters without holding the mailbox lock.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pmic_sample(channel: &Channel, buffer: &mut [u8; 1024]) {
+pub(crate) fn sample(channel: &Channel, buffer: &mut [u8; 1024]) {
     let mut rails = [Rail::EMPTY; pmic::RAILS.len()];
     let start = now_nsec();
     sample_rails(channel, buffer, &mut rails, |status| report(start, status));

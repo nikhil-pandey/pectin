@@ -1,7 +1,24 @@
 # BCM2712 power management
 
 This crate supplies the [CPU governor](src/dvfs.rs), [PMIC telemetry](src/pmic.rs), [ACT LED](src/led.rs)
-and [power button](src/button.rs) policies. Native drivers own the hardware registers, locks and IOKit services.
+and [power button](src/button.rs). The [clock service](src/clocks.rs) and
+[governor](src/clocks/governor.rs) replace the corresponding code in `platform/bcm2712/vc_mailbox.cpp`
+at `be8add84`.
+
+## Clock requests and thermal protection
+
+The [firmware probe](../platform-mailbox/src/telemetry.rs) reads ARM and V3D ranges, temperatures and
+the board revision. Each request has its own mailbox lock interval. Updating both targets and applying
+their thermal limits then share one [clock transaction](../platform-mailbox-channel/src/channel.rs).
+Every rate write keeps the firmware's turbo setting tied to the ARM request, as in Linux's
+`clk-raspberrypi`. A turbo change can move V3D, so the governor checks that clock under a second
+lock acquisition. It never writes CORE.
+
+The watchdog thread starts before the AVS monitor is mapped. At `be8add84`, the worker slept for five
+seconds before checking the mapping, with no synchronization against the boot thread installing it.
+A delay does not exclude concurrent initialization. Rust publishes a successful map with a release store.
+An earlier watchdog read sees the same unmapped state and requests the firmware temperature. Verify the
+timing on the Pi, including the optional hardware watchdog's first five-second interval.
 
 ## CPU reporting
 
@@ -11,26 +28,26 @@ An unavailable CPU count means one CPU. A zero rail sampling period keeps rail q
 
 The [clock reporter](src/cpu_report.rs) retains the original per-boot table even if a later governor
 check reduces its operating range. It allocates the clock and IOService dispatch table together, using
-the generated slot count and two report indices from the mailbox caller. Only the attached clock service
+the [generated slot count and two report indices](../../kernel/interfaces/build.py). Only the attached clock service
 receives those methods. It publishes the reporter with release ordering after the legend and operating
 points succeed. An unsuccessful registration restores the original methods before releasing the service.
 
 After each ARM request, the governor counts failed acknowledgements separately from transitions. A nonzero
 reply updates the level even when the rate was too high. A missing reply leaves the level unchanged.
-The native thread publishes the acknowledged rate with a release store. Under the mailbox lock it checks
+The worker publishes the acknowledged rate with a release store. Under the mailbox lock it checks
 V3D against the latest target and attempts restoration only after a successful read of a different rate.
 The [governor cases](src/tests.rs) exercise startup, the load window and both clock replies. They
 check two million seeded transitions against the stock 100 MHz frequency steps and simulate steady
-workloads from 0 through 2600 MHz. The [output cases](src/dvfs_ffi.rs) check the operating points
+workloads from 0 through 2600 MHz. The [output cases](src/dvfs_outputs.rs) check the operating points
 copied to OSData, the little-endian bytes of the highest rate and the residency string at each
 truncation boundary. Verify boot overrides, repeated clock failures and V3D restoration on the Pi.
 
-The [governor thread](../../platform/bcm2712/vc_mailbox.cpp) owns the [report schedule](src/dvfs/reporting.rs)
+The [governor thread](src/clocks/governor.rs) owns the [report schedule](src/dvfs/reporting.rs)
 and uses the timestamp sampled immediately after waking for all deadlines. A rail sample requests publication
 on the same wakeup. The thread samples the rails first, publishes to IORegistry next and logs the summary
 last when all three are due. A disabled governor continues to wake every two seconds.
 
-The [reporting interface](native/dvfs_policy.hpp) lends a fixed residency buffer and the current load window
+The [worker](src/clocks/governor.rs) lends a fixed residency buffer and the current load window
 for one synchronous summary. Rust calls the same time-in-state formatter used for IORegistry. The native
 logger borrows the text and readings until it returns. Only then does Rust clear the load totals and peak.
 Firmware reads, sleep timing and the resulting reports still need verification on the Pi.

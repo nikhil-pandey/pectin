@@ -1,4 +1,4 @@
-//! Native mailbox interface in native/mailbox.hpp and native/clock_policy.hpp.
+//! Native channel and Ethernet requests in platform/bcm2712/vc_mailbox.hpp.
 #![allow(unsafe_code, reason = "C linkage and caller-owned property buffers")]
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -6,8 +6,8 @@ use core::sync::atomic::AtomicBool;
 
 use crate::clock::{Range, Rates};
 use crate::decoder::Report;
-use crate::telemetry::{self, Startup, Telemetry};
-use pectin_platform_mailbox_channel::{Channel, Sender, clock};
+use crate::telemetry::{Startup, Telemetry};
+use pectin_platform_mailbox_channel::{Channel, clock};
 
 mod hevc;
 
@@ -17,8 +17,8 @@ struct Shared(Channel);
 // SAFETY: The boot thread publishes the permanent lock and mappings with
 // ready, and the interrupt lock with irq_enabled. It alone writes the board
 // revision before concurrent readers. The IOLock serializes DMA and counters,
-// and all later flag access is atomic. Channel and Sender stay thread-local
-// so a locked sender cannot migrate to a different thread.
+// and all later flag access is atomic. A locked clock operation never
+// lends the guard or the underlying lock to another thread.
 unsafe impl Sync for Shared {}
 
 // SAFETY: The startup archive owns this sole boot-lifetime record. Native
@@ -38,15 +38,14 @@ unsafe extern "C" fn pectin_mailbox_prepare() -> bool {
     unsafe { channel().prepare() }
 }
 
-// SAFETY: The native governor starts on the boot thread after the clock
-// probe. It installs the interrupt only on this permanent channel.
+// SAFETY: The display and GPU services sample readiness without taking a lock.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_mailbox_interrupts() {
-    // SAFETY: Initialization completed before the governor call.
-    unsafe { channel().enable_interrupts() }
+extern "C" fn pectin_mailbox_ready() -> bool {
+    channel().ready()
 }
 
 const _: () = {
+    assert!(clock::SET_STATE == 0x38001 && clock::SET_RATE == 0x38002);
     assert!(size_of::<AtomicBool>() == 1 && align_of::<AtomicBool>() == 1);
     assert!(size_of::<Startup>() == 32 && align_of::<Startup>() == 4);
     assert!(offset_of!(Startup, arm) == 0 && offset_of!(Startup, measured) == 4);
@@ -70,48 +69,6 @@ const _: () = {
     assert!(offset_of!(Rates, arm) == 0 && offset_of!(Rates, v3d) == 4);
 };
 
-/// # Safety
-/// The boot thread lends its initialized, disjoint firmware limits and
-/// revision exclusively. Supply a ready, unlocked sender for all reads.
-// SAFETY: The board completes this probe before publishing its drivers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_probe(
-    sender: Sender<'_>,
-    revision: &mut u32,
-    arm: &mut Range,
-    v3d: &mut Range,
-    core_max: &mut u32,
-) -> Startup {
-    telemetry::probe(&sender, revision, arm, v3d, core_max)
-}
-
-/// # Safety
-/// Supply a live, unlocked sender. The exclusive output may be uninitialized
-/// and must stay disjoint from the channel throughout all six exchanges.
-// SAFETY: The native caller lends a separate Telemetry record.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_telemetry(
-    sender: Sender<'_>,
-    ready: bool,
-    revision: u32,
-    arm_max: u32,
-    v3d_max: u32,
-    out: &mut MaybeUninit<Telemetry>,
-) {
-    let live = pectin_platform_mailbox_channel::readings(|words| sender.send(words), ready);
-    out.write(Telemetry {
-        revision,
-        arm: live.arm,
-        arm_measured: live.arm_measured,
-        arm_max,
-        v3d: live.v3d,
-        v3d_measured: live.v3d_measured,
-        v3d_max,
-        temperature: live.temperature,
-        throttled: live.throttled,
-    });
-}
-
 pub(crate) fn publish<T>(result: Option<T>, out: Option<&mut MaybeUninit<T>>) -> bool {
     let Some(value) = result else { return false };
     if let Some(out) = out {
@@ -120,100 +77,39 @@ pub(crate) fn publish<T>(result: Option<T>, out: Option<&mut MaybeUninit<T>>) ->
     true
 }
 
-/// # Safety
-/// Lend a synchronous sender under the same conditions as exchange. A
-/// non-null output must be exclusively writable and disjoint from it.
-// SAFETY: Caller supplies a clock request and an optional output word.
+// SAFETY: V3D initialization supplies two integer clock request fields.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_clock(
-    sender: Sender<'_>,
-    tag: u32,
-    id: u32,
-    value: u32,
-    skip_turbo: u32,
-    out: Option<&mut MaybeUninit<u32>>,
-) -> bool {
+extern "C" fn pectin_mailbox_set_state(id: u32, state: u32) -> bool {
     publish(
-        clock::request(tag, id, value, skip_turbo, |w| sender.send(w)),
-        out,
+        clock::request(clock::SET_STATE, id, state, 0, |w| channel().send(w)),
+        None,
     )
 }
 
 /// # Safety
-/// Lend an unlocked sender and a null or separate exclusive output word.
-// SAFETY: The native adapter samples the AVS register before entry.
+/// Lend six writable address bytes and optionally a writable status word,
+/// disjoint for the duration of this call.
+// SAFETY: The native board caller supplies separate storage for both outputs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_temperature(
-    sender: Sender<'_>,
-    avs: u32,
-    out: Option<&mut MaybeUninit<u32>>,
+unsafe extern "C" fn pectin_mailbox_board_mac(
+    output: Option<&mut MaybeUninit<[u8; 6]>>,
+    mut response: Option<&mut MaybeUninit<u32>>,
 ) -> bool {
-    publish(telemetry::temperature(avs, |w| sender.send(w)), out)
-}
-
-/// # Safety
-/// Supply an unlocked sender and two disjoint exclusively writable outputs.
-// SAFETY: Only the watchdog owns both outputs and changes the thermal flag.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_thermal_transition(
-    sender: Sender<'_>,
-    avs: u32,
-    temperature: &mut MaybeUninit<u32>,
-    hot: &mut MaybeUninit<bool>,
-) -> bool {
-    let current = channel().thermal_throttled();
-    let Some((temp, next)) = telemetry::transition(avs, current, |w| sender.send(w)) else {
+    if let Some(out) = response.as_mut() {
+        out.write(0);
+    }
+    if !channel().ready() {
         return false;
-    };
-    temperature.write(temp);
-    hot.write(next);
-    true
-}
-
-/// # Safety
-/// Lend an unlocked sender, six writable address bytes, and optionally
-/// a writable status word, all disjoint for the duration of this call.
-// SAFETY: The board caller supplies the full address and separate diagnostics.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_board_mac(
-    sender: Sender<'_>,
-    output: &mut MaybeUninit<[u8; 6]>,
-    response: Option<&mut MaybeUninit<u32>>,
-) -> bool {
+    }
+    let Some(output) = output else { return false };
     let (status, address) =
-        pectin_platform_mailbox_channel::property::board_mac(|words| sender.send(words));
+        pectin_platform_mailbox_channel::property::board_mac(|words| channel().send(words));
     if let Some(response) = response {
         response.write(status);
     }
-    let Some(address) = address else {
-        return false;
-    };
+    let Some(address) = address else { return false };
     output.write(address);
     address != [0; 6]
-}
-
-// SAFETY: Both ranges and the two rate pairs are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_mailbox_requested(
-    arm: Range,
-    v3d: Range,
-    current: Rates,
-    mhz: Rates,
-    boot: bool,
-) -> Rates {
-    current.requested(arm, v3d, mhz, boot)
-}
-
-// SAFETY: Rates and the four flags cross by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_mailbox_rates(
-    rates: Rates,
-    hot: bool,
-    governed: bool,
-    arm: bool,
-    v3d: bool,
-) -> Rates {
-    rates.writes(hot, governed, arm, v3d)
 }
 
 #[cfg(all(target_os = "none", feature = "native"))]

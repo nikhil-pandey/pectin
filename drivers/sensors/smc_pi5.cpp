@@ -109,7 +109,7 @@ int32_t pectin_smc_reading(SmcKeyData *, Action, uint32_t millic, bool available
 // command or HID query returns. Only HID passes a null output record.
 int32_t live_temperature(Action action, SmcKeyData *out) noexcept {
     uint32_t mc = 0;
-    const bool available = action == Action::ReadSoc ? mbox::get_temperature(&mc)
+    const bool available = action == Action::ReadSoc ? mbox::pectin_soc_temperature(&mc)
                                                      : nvme::read_temperature_millic(&mc);
     return pectin_smc_reading(out, action, mc, available);
 }

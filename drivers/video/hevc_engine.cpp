@@ -227,12 +227,12 @@ bool usable() noexcept {
 }
 bool suitable() noexcept {
     mbox::Telemetry t;
-    mbox::query_telemetry(t);
+    mbox::pectin_query_telemetry(t);
     return pectin_hevc_telemetry(t.board_rev,t.temp_millic,t.throttled).suitable;
 }
 bool healthy() noexcept {
     mbox::Telemetry t;
-    mbox::query_telemetry(t);
+    mbox::pectin_query_telemetry(t);
     return pectin_hevc_telemetry(t.board_rev,t.temp_millic,t.throttled).healthy;
 }
 bool start() noexcept {

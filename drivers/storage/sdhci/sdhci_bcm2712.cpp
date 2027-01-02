@@ -655,7 +655,7 @@ bool pass_budget_ok(const char *stage) noexcept {
 bool configure_cd_pin() noexcept {
     if (!g_ctl.pinctrl_aon.valid()) return false;
     pectin::mbox::Telemetry tel{};
-    pectin::mbox::query_telemetry(tel);
+    pectin::mbox::pectin_query_telemetry(tel);
     const uint32_t rev = tel.board_rev;
     const bool new_style = (rev & (1u << 23)) != 0u;
     const uint32_t type = (rev >> 4) & 0xFFu;
@@ -1194,7 +1194,7 @@ static void ensure_reader_nodes() noexcept {
     /* SPCardReaderController reads vendor-id/device-id/revision-id as 64-bit values from NSData
      * (`ldr x9, [x0]`, formatted "0x%04lx"), so 8-byte OSData avoids upper-32-bit garbage. */
     pectin::mbox::Telemetry tel{};
-    pectin::mbox::query_telemetry(tel);
+    pectin::mbox::pectin_query_telemetry(tel);
     set_u64_data_prop(ctrl, "vendor-id", 0x14e4ULL);                     /* Broadcom */
     set_u64_data_prop(ctrl, "device-id", 0x2712ULL);                     /* BCM2712 */
     set_u64_data_prop(ctrl, "revision-id", static_cast<uint64_t>(tel.board_rev & 0xFu));

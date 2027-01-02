@@ -6,10 +6,12 @@ POWER_SRCS = [
     "src/button.rs",
     "src/button_service.rs",
     "src/button_service/sys.rs",
+    "src/clocks.rs",
+    "src/clocks/governor.rs",
     "src/cpu_report.rs",
     "src/dvfs.rs",
+    "src/dvfs/layout.rs",
     "src/dvfs/reporting.rs",
-    "src/dvfs_ffi.rs",
     "src/led.rs",
     "src/led_ffi.rs",
     "src/lib.rs",
@@ -20,6 +22,7 @@ POWER_SRCS = [
 POWER_DEPS = [
     "//crates/kernel-io-pages",
     "//crates/platform-firmware",
+    "//crates/platform-mailbox:startup",
     "//crates/platform-mailbox-channel",
 ]
 
@@ -57,6 +60,7 @@ rust_test(
     size = "small",
     srcs = POWER_SRCS + [
         "src/button/tests.rs",
+        "src/dvfs_outputs.rs",
         "src/led/tests.rs",
         "src/tests.rs",
     ],
@@ -67,6 +71,7 @@ rust_test(
         "//crates/kernel-iokit:registration",
         "//crates/platform-bcm2712:aon",
         "//crates/platform-firmware",
+        "//crates/platform-mailbox:for_tests",
         "//crates/platform-mailbox-channel:for_tests",
     ],
 )

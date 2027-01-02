@@ -3,11 +3,11 @@
 [Property encoding](../platform-mailbox-channel/src/property.rs),
 [display validation](../platform-mailbox-channel/src/display.rs)
 and [clock policy](src/clock.rs)
-serve the [native mailbox adapter](../../platform/bcm2712/vc_mailbox.cpp). Single tags, framebuffer negotiation,
+serve the [power driver](../driver-power/src/clocks.rs) and display clients. Single tags, framebuffer negotiation,
 display selection and caller-built frames use the same [Rust property channel](../platform-mailbox-channel/README.md)
 as the RTC driver. The [startup archive](../kernel-runtime/README.md) contains the sole [channel](src/ffi.rs).
-The native caller passes that channel and specifies whether this thread already owns its lock. The standalone
-archive remains available for independent builds.
+Rust holds the channel lock across each clock policy update. The standalone archive remains available
+for independent builds.
 
 Display count and ID queries require a complete reply with exactly one payload word. Clock and EDID replies
 have separate length and identity rules. Ordinary single tags and framebuffer attempts still expose partial
@@ -23,10 +23,9 @@ use the [shared channel](../platform-mailbox-channel/README.md).
 The [startup probe and telemetry snapshot](src/telemetry.rs) take the lock separately for each property.
 A failed boot read leaves an existing revision or frequency limit intact. Missing live readings stay zero.
 The fan, sensors and thermal watchdog use a valid AVS monitor sample first, while startup and telemetry
-always request the firmware temperature. Only the native watchdog thread publishes thermal changes under
+always request the firmware temperature. Only the watchdog thread publishes thermal changes under
 the mailbox lock. The [clock request](../platform-mailbox-channel/src/clock.rs) also handles locked governor
-calls. It checks display
-clock identities and replies before returning an acknowledged rate to the caller.
+calls. It checks display clock identities and replies before returning an acknowledged rate to the caller.
 
 The [decoder handoff](src/ffi/hevc.rs) replaces the HEVC path in `vc_mailbox.cpp` and the APB constants in
 `identity_guard.hpp` at `0e48919d`. It claims both clocks under the mailbox lock before checking the board and
@@ -41,6 +40,6 @@ transitions still need verification on the Pi.
 The [Rust workloads](src/tests.rs) exercise the same fixed encoders, firmware reply checks, clock requests and
 temperature transitions used by the driver. They replace the [mailbox and display property fixtures at
 7c4949aa](https://github.com/nikhil-pandey/pectin/tree/7c4949aa/tests/drivers). Scripted replies enter through
-Rust closures. The production channel still owns DMA synchronization, interrupts and timeouts. The driver supplies
-the output addresses and the channel lock state. Firmware behavior remains open for the
+Rust closures. The production channel still owns DMA synchronization, interrupts and timeouts.
+Firmware behavior remains open for the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

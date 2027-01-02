@@ -240,7 +240,7 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
         case PECTIN_SET_CLOCKS: {  /* SET_CLOCKS */
             if (args->scalarInputCount < 2u || !args->scalarInput) return kIOReturnBadArgument;
             uint32_t actual_arm = 0, actual_v3d = 0;
-            mbox::set_target_clocks(static_cast<uint32_t>(args->scalarInput[0]),
+            mbox::pectin_set_target_clocks(static_cast<uint32_t>(args->scalarInput[0]),
                                     static_cast<uint32_t>(args->scalarInput[1]),
                                     &actual_arm, &actual_v3d);
             if (args->scalarOutput && args->scalarOutputCount >= 2u) {
@@ -653,7 +653,7 @@ bool register_service() noexcept {
 #if PECTIN_EL2_DIAGNOSTICS
     sources.classes = publish_entry_classes;
 #endif
-    sources.ready = mbox::is_ready();
+    sources.ready = mbox::pectin_mailbox_ready();
     pectin_sensor_start_gpu(&sources);
     return true;
 }

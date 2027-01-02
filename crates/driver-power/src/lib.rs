@@ -13,9 +13,11 @@ mod button;
 mod button_service;
 #[cfg(target_os = "none")]
 pub use button_service::start_button;
+mod clocks;
 mod cpu_report;
 mod dvfs;
-mod dvfs_ffi;
+#[cfg(test)]
+mod dvfs_outputs;
 mod led;
 mod led_ffi;
 mod pmic;
@@ -32,6 +34,7 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     unsafe { core::arch::asm!("2: brk #0", "b 2b", options(noreturn, nostack)) }
 }
 
+pub use clocks::{avs_mapping, soc_temperature, start_clocks};
 pub use led::{Config as LedConfig, discover as discover_led};
 pub use led_ffi::{Hardware as LedHardware, Startup as LedStartup, start_led};
 pub use pmic_ffi::latest_pmic;
