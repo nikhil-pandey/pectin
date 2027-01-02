@@ -160,6 +160,13 @@ The two forms can yield different codes at half steps. The RGB9E5 conversion sti
 
 ## Native consumers
 
+The [packed byte-dot workload](src/byte_dot.rs) builds the 28 selection cases and checks the three
+scheduled signedness modes against the uploaded instructions. It calls the Rust offline device and
+compiler directly. The [interval workload](src/register_intervals.rs) compares the patched register
+allocator with an independent pairwise overlap check. Both use separate configurations of the
+[Mesa fixture](../../tests/graphics/device_mesa.c) for inline builders, private records and file-local
+allocator functions. Neither configuration is linked into the driver.
+
 The hosted renderer omits the standalone C calls for buffer destruction, compute submission, opening
 and closing the IOKit client, depth-only setup, single depth attachment and 3D compilation. The
 diagnostic uses the Rust operations. The standalone and comparison targets retain their native interfaces.

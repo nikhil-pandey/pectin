@@ -27,7 +27,7 @@ metal_headers=(
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
         //crates/graphics-metal:device_unit //crates/graphics-metal:fixed_test \
-        //crates/graphics-v3d:prepared_test //crates/graphics-v3d:register_intervals \
+        //crates/graphics-v3d:byte_dot //crates/graphics-v3d:prepared_test //crates/graphics-v3d:register_intervals \
         //crates/tools-gpu-test:reference
 )
 
@@ -258,7 +258,14 @@ xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -DPEC
     libmfv3d_standalone.a libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./register_intervals
 
-for name in byte_dot v3d71_cl mfws; do
+# The selection reference and scheduler share the Rust offline device.
+xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -DPECTIN_BYTE_DOT_TEST \
+    "$root/tests/graphics/device_mesa.c" -o byte_dot \
+    bazel-bin/crates/graphics-v3d/libpectin_graphics_byte_dot.a "${v3d_native[@]}" \
+    libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+./byte_dot
+
+for name in v3d71_cl mfws; do
     v3d=(libmfv3d_standalone.a)
     if [[ $name == v3d71_cl ]]; then v3d=("${v3d_comparison[@]}"); fi
     xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_$name.c" -o "$name" \

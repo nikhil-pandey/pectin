@@ -24,6 +24,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 mod abi;
+#[cfg(native_byte_dot)]
+mod byte_dot;
 #[cfg(not(test))]
 pub mod compiler {
     //! Rust interfaces for the Metal render compiler.
