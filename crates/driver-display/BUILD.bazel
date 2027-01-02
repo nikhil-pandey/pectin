@@ -20,6 +20,7 @@ DISPLAY_SRCS = [
     "src/edid_ffi.rs",
     "src/hdr.rs",
     "src/hotplug.rs",
+    "src/hotplug/notify.rs",
     "src/hotplug/watch.rs",
     "src/lib.rs",
     "src/link.rs",
@@ -87,6 +88,5 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//tests/drivers:hdmi_kms_notify_rust",
-        "//tests/drivers:hotplug_host_rust",
     ],
 )

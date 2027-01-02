@@ -457,41 +457,6 @@ cc_binary(
     ],
 )
 
-_DISPLAY_EDID = "//crates/driver-display:native/edid.hpp"
-
-_DISPLAY_SCANOUT = "//crates/driver-display:native/scanout_policy.hpp"
-
-_DISPLAY_HOST_COPTS = [
-    "-std=c++20",
-    "-UNDEBUG",
-    "-Idrivers/display",
-    "-Iplatform/bcm2712",
-]
-
-cc_test(
-    name = "hotplug_host_rust",
-    size = "small",
-    srcs = [
-        "hotplug_host_test.cpp",
-        "//:drivers/display/display_bcm2712.hpp",
-        "//:drivers/display/display_firmware_scanout.hpp",
-        "//:drivers/display/display_hotplug.hpp",
-        "//:drivers/display/hdr.hpp",
-        "//:drivers/display/overscan.hpp",
-        "//:drivers/display/scanout.hpp",
-        "//:drivers/display/tint.hpp",
-        "//:drivers/display/transfer.hpp",
-        "//:platform/bcm2712/vc_mailbox.hpp",
-        _DISPLAY_EDID,
-        _DISPLAY_SCANOUT,
-        "//crates/driver-display:native/edid_modes.hpp",
-        "//crates/driver-display:native/monitor.hpp",
-    ],
-    copts = _DISPLAY_HOST_COPTS,
-    visibility = ["//crates/driver-display:__pkg__"],
-    deps = ["//crates/driver-display"],
-)
-
 # The rejection cases include the mode setter to inject one failed stage.
 cc_library(
     name = "hdmi_kms_source",
@@ -512,6 +477,7 @@ _HDMI_KMS_HEADERS = [
     "//:drivers/display/core_positions.hpp",
     "//:drivers/display/descriptor_setup.hpp",
     "//:drivers/display/display_apertures.hpp",
+    "//:drivers/display/display_hotplug.hpp",
     "//:drivers/display/display_session.hpp",
     "//:drivers/display/hdmi_clock_bcm2712.hpp",
     "//:drivers/display/hdmi_kms_bcm2712.hpp",
@@ -541,9 +507,11 @@ _HDMI_KMS_HEADERS = [
     "//:platform/bcm2712/io_sync.hpp",
     "//:platform/bcm2712/lifetime_mutex.hpp",
     "//:platform/bcm2712/vc_mailbox.hpp",
-    _DISPLAY_EDID,
-    _DISPLAY_SCANOUT,
+    "//crates/driver-display:native/edid.hpp",
+    "//crates/driver-display:native/edid_modes.hpp",
     "//crates/driver-display:native/link_policy.hpp",
+    "//crates/driver-display:native/monitor.hpp",
+    "//crates/driver-display:native/scanout_policy.hpp",
     "//crates/driver-display:native/sink.hpp",
 ]
 

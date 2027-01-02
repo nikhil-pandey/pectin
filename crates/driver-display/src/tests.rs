@@ -6,7 +6,7 @@ mod hotplug;
 mod kms;
 
 use crate::hotplug::{Identity, candidates, frame_ticks};
-use crate::modes::{Mode, Plane, Settings, disjoint, firmware_size};
+use crate::modes::{Mode, Plane, Settings, disjoint, firmware_scanout};
 
 #[test]
 fn monitor_identity() {
@@ -69,12 +69,40 @@ fn firmware_scanouts() {
         mode,
         pitch: 7680,
     };
-    let first = firmware_size(&settings, &hdmi0, page);
-    let second = firmware_size(&settings, &hdmi1, page);
-    assert_eq!(first, 8_294_400);
-    assert_ne!(second, 0);
-    assert!(disjoint(hdmi0.address, first, hdmi1.address, second, page));
-    assert!(!disjoint(hdmi0.address, first, hdmi0.address, first, page));
+    let first = firmware_scanout(&settings, &hdmi0, page).unwrap();
+    let second = firmware_scanout(&settings, &hdmi1, page).unwrap();
+    assert_eq!(first.physical, hdmi0.address);
+    assert_eq!(first.stride, 7680);
+    assert_eq!(first.size, 8_294_400);
+    assert_eq!(second.physical, hdmi1.address);
+    assert_ne!(second.size, 0);
+    assert!(disjoint(
+        first.physical,
+        first.size,
+        second.physical,
+        second.size,
+        page
+    ));
+    assert!(!disjoint(
+        first.physical,
+        first.size,
+        first.physical,
+        first.size,
+        page
+    ));
+
+    // native_display_swap in display_firmware_scanout.hpp at e004004e
+    // was used only by the fixture. Preserve the TFU rectangle cases here.
+    let native =
+        |fb: &crate::scanout::direct::Framebuffer, source: [u32; 4], destination: [u32; 4]| {
+            let output = [0, 0, fb.width, fb.height];
+            source == output && destination == output
+        };
+    let full = [0, 0, 1920, 1080];
+    assert!(native(&first, full, full));
+    assert!(native(&second, full, full));
+    assert!(!native(&second, [1, 0, 1920, 1080], full));
+    assert!(!native(&second, full, [0, 0, 1280, 720]));
 
     for bad in [
         Plane {
@@ -90,10 +118,16 @@ fn firmware_scanouts() {
             ..hdmi1
         },
     ] {
-        assert_eq!(firmware_size(&settings, &bad, page), 0);
+        assert!(firmware_scanout(&settings, &bad, page).is_none());
     }
-    let overlapping = hdmi0.address + u64::from(page);
-    assert!(!disjoint(hdmi0.address, first, overlapping, second, page));
+    let overlapping = first.physical + u64::from(page);
+    assert!(!disjoint(
+        first.physical,
+        first.size,
+        overlapping,
+        second.size,
+        page
+    ));
 }
 
 #[test]

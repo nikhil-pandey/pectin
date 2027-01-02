@@ -11,10 +11,26 @@
 #include "board_clock.hpp"
 #include "bcm2712_resources.hpp"
 #include "core_positions.hpp"
+// Preserve the native EDID, DDC and monitor layout checks from hotplug_host_test.cpp.
+#include "../../crates/driver-display/native/edid_modes.hpp"
+#include "display_hotplug.hpp"
+#include "scanout.hpp"
 
 using namespace pectin;
 namespace banks = pectin::bcm2712_resources;
 namespace {
+// The Rust workload checks every destination pixel. Check the actual native
+// row callbacks against its boot markers at both transfer widths.
+static_assert([] {
+    constexpr uint32_t pixel = 0xff123456;
+    constexpr uint64_t pair = 0xffabcdef'ff000000ULL;
+    uint32_t single{};
+    uint64_t aligned{};
+    display::scanout::rows.copy32(&single, &pixel, 1, 0xff000000);
+    display::scanout::rows.copy64(&aligned, &pair, 1, 0xff000000'ff000000ULL);
+    return single == 0xff123456 && aligned == 0xffabcdef'ff000000ULL;
+}());
+
 IOLock engine;
 unsigned chip, port;
 uint32_t clock_ceiling = 700'000'000;

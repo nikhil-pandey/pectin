@@ -10,7 +10,13 @@ struct EdidMode;
 }
 
 namespace pectin::display {
-struct HvsPlane;
+struct FramebufferDesc;
+struct HvsPlane {
+    uint64_t address;
+    uint32_t width, height, pitch;
+};
+static_assert(sizeof(HvsPlane) == 24 && offsetof(HvsPlane, width) == 8 && offsetof(HvsPlane, pitch) == 16);
+
 namespace overscan { struct Sink; }
 namespace hotplug {
 struct EdidId {
@@ -103,16 +109,8 @@ static_assert(sizeof(Publication) == 20 && alignof(Publication) == 4);
 static_assert(offsetof(Publication, reset) == 1 && offsetof(Publication, secondary) == 2);
 static_assert(offsetof(Publication, before) == 4 && offsetof(Publication, after) == 12);
 
-enum class Notification : uint8_t { reject, ignore, disarm, not_ready, arm };
-enum class ClientRequest : uint8_t { find, find_or_add, register_port, remove };
-enum class ClientAction : uint8_t { missing, found, add, reject, disarm_hotplug, disarm_vsync };
-struct ClientPlan {
-    uint8_t slot;
-    ClientAction action;
-    uint16_t release;
-};
-static_assert(sizeof(ClientPlan) == 4 && alignof(ClientPlan) == 2);
-static_assert(offsetof(ClientPlan, action) == 1 && offsetof(ClientPlan, release) == 2);
+struct NotifyTable;
+using SetAsyncReference = void (*)(uint64_t *, void *, uint64_t, uint64_t, void *);
 extern "C" {
 int32_t pectin_display_port(uint32_t) noexcept;
 bool pectin_display_connected_at_boot(bool, uint32_t) noexcept;
@@ -133,9 +131,11 @@ Plan pectin_display_scanout_plan(const Scanout *, const mbox::EdidMode *) noexce
 bool pectin_display_changed(Record previous, Record incoming) noexcept;
 uint32_t pectin_display_rebuild(const Publication *, uint32_t base, uint32_t *generation) noexcept;
 uint64_t pectin_display_frame_ticks(uint64_t, uint32_t, uint32_t) noexcept;
-ClientPlan pectin_display_client(const void *clients, const void *user, ClientRequest request,
-                                 uint32_t type = 0, const void *port = nullptr) noexcept;
-Notification pectin_display_notify(uint32_t, uint64_t, bool) noexcept;
+int32_t pectin_display_register_port(NotifyTable *, void *, uint32_t, void *, void **) noexcept;
+uint32_t pectin_display_remove_client(NotifyTable *, void *, void *drop[12]) noexcept;
+int32_t pectin_display_set_notify(NotifyTable *, void *, void *, uint64_t, uint64_t, uint32_t,
+                                  SetAsyncReference) noexcept;
+uint16_t pectin_display_armed(const NotifyTable *, uint32_t) noexcept;
 }
 } // namespace hotplug
 
@@ -191,7 +191,8 @@ static_assert(offsetof(DisplayModeEntry, h_blank) == 16 && offsetof(DisplayModeE
 static_assert(offsetof(DisplayModeEntry, flags) == 32 && offsetof(DisplayModeEntry, preferred) == 34);
 static_assert(sizeof(ModeLimits) == 8 && offsetof(ModeLimits, max_tmds) == 4 && offsetof(ModeLimits, scdc) == 7);
 extern "C" {
-uint32_t pectin_display_firmware_size(const mbox::DisplaySettings *, const HvsPlane *, uint32_t) noexcept;
+bool pectin_display_firmware_scanout(const mbox::DisplaySettings *, const HvsPlane *, uint32_t,
+                                     FramebufferDesc *) noexcept;
 bool pectin_display_disjoint(uint64_t, uint32_t, uint64_t, uint32_t, uint32_t) noexcept;
 uint32_t pectin_display_dpi(uint32_t, uint32_t) noexcept;
 uint32_t pectin_display_float_bits(uint32_t) noexcept;

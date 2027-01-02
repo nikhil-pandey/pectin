@@ -14,12 +14,17 @@ It also checks the CTA metadata and the scan setting in IOAV word 19 from the HD
 
 The [hot-plug cases](src/tests/hotplug.rs) cover delayed detection, interrupted probes, monitor and port changes,
 failed first EDID reads, add-on displays, unplugging and framebuffer retries. They use the monitor's own poll
-interval and check the expected events and retry counts. The [native fixture](../../tests/drivers/hotplug_host_test.cpp)
-checks boot image copies, firmware framebuffer descriptors, native swaps, mode and EDID records, and notification
-rights. It also repeats the failed-read sequence on both connectors through the native monitor interface.
+interval and check the expected events and retry counts. Both connectors repeat the failed-read sequence.
+The [mode and EDID cases](src/tests.rs) preserve the firmware framebuffer descriptors and full-frame swap
+rectangles from `tests/drivers/hotplug_host_test.cpp` at `e004004e`.
+
+The [notification table](src/hotplug/notify.rs) tracks the twelve send rights for each of sixteen clients.
+The [driver](../../drivers/display/display_bcm2712.cpp) locks the table, passes the calling task and XNU's
+async-reference routine to Rust and delivers notifications in slot order. It releases replaced or closed
+rights after unlocking. The hot-plug cases check registration, disarming, release order and slot reuse.
 
 The [color checks](src/scanout/tests/hdr.rs) preserve the matrix, filter, contrast, InfoFrame and cursor cases
-from `tests/drivers/hdr_test.cpp` at `064a5345`. The native hot-plug fixture compiles the
+from `tests/drivers/hdr_test.cpp` at `064a5345`. The native HDMI fixture compiles the
 [EDID and DDC layout assertions](native/edid_modes.hpp) against the mailbox records. The HDMI mode setter
 uses the same [HDR packet builder](src/hdr.rs) as the color checks.
 
@@ -42,8 +47,9 @@ The [software-frame cases](src/scanout/tests/frame.rs) preserve the final canvas
 `tests/drivers/scanout_host_test.cpp` at `bffb5666`. [Rust](src/scanout/frame.rs) selects aligned pixel spans,
 blends layers, clears odd-width frames and centers the boot image. The
 [native accessors](../../drivers/display/scanout.hpp) read and write shared mappings for each validated span.
-The [hot-plug fixture](../../tests/drivers/hotplug_host_test.cpp) checks their pitched boot copies and
-rejection of a short mapping.
+The boot cases at `e004004e` check every pixel in five pitched destinations and reject a short mapping
+before writing. The [HDMI fixture](../../tests/drivers/hdmi_kms_notify_test.cpp) checks both native row
+callbacks against the boot markers at compile time.
 
 [Presentation history](src/scanout/stats.rs) keeps the damage flags under the presentation lock. The sensor
 thread reads the 19 independent counters with relaxed atomic loads. The [timing cases](src/scanout/tests/stats.rs)

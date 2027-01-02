@@ -1,7 +1,7 @@
 #pragma once
 /* HDMI monitor presence tracking and IOMobileFramebuffer hot-plug notification bookkeeping for the
- * Raspberry Pi 5 display driver (display_bcm2712.cpp). Rust tracks the monitor and plans
- * notification changes. This adapter keeps the native port rights and async references.
+ * Raspberry Pi 5 display driver (display_bcm2712.cpp). Rust tracks the monitor, port rights
+ * and async references. The native owner holds the lock and delivers the notifications.
  *
  * Presence: the display driver polls the HDMI DDC bus (I2C address 0x50) of both HDMI ports. A
  * monitor that is attached and powered answers with the EDID block-0 header. HPD is not used: the
@@ -144,7 +144,7 @@ inline uint32_t scanout_candidates(uint32_t boot_w, uint32_t boot_h, uint32_t ed
 /* --------------------------------------------------------------------------------------------
  * Notification registrations of the IOMobileFramebuffer user clients.
  * Port is the kernel send right handed to registerNotificationPort (owned by the table once
- * accepted); release(port) drops it.
+ * accepted). The owner releases returned rights after dropping the lock.
  * ------------------------------------------------------------------------------------------ */
 inline constexpr uint32_t kNotifyTypes = 12u;       /* IOMobileFramebufferUserClient: types 0..11 */
 /* The types are those IOMobileFramebuffer.framework passes to SetNotify: 0 hot plug, 1 power, 4 CRC,
@@ -159,16 +159,9 @@ inline uint64_t frame_ticks(uint64_t timer_hz, uint32_t running_mhz, uint32_t pr
 
 inline constexpr uint32_t kMaxNotifyClients = 16u;   /* bss of the kext is small (24 KiB) */
 
-/* IOReturn values used by the table (iokit/IOKit/IOReturn.h) */
-inline constexpr int32_t kRetSuccess = 0;
-inline constexpr int32_t kRetBadArgument = static_cast<int32_t>(0xe00002c2u);
-inline constexpr int32_t kRetNoResources = static_cast<int32_t>(0xe00002beu);
-inline constexpr int32_t kRetNotReady = static_cast<int32_t>(0xe00002d8u);
-
-template <typename Port>
 struct NotifyClient {
-    const void *uc;                  /* user client, nullptr = free slot */
-    Port *ports[kNotifyTypes];
+    void *uc;                        /* user client, nullptr = free slot */
+    void *ports[kNotifyTypes];
     uint64_t hotplug_callback;       /* userland callout (IOMobileFramebuffer.framework) */
     uint64_t hotplug_refcon;
     uint64_t hotplug_ref[8];         /* OSAsyncReference64 built in the client's own SetNotify call */
@@ -177,121 +170,25 @@ struct NotifyClient {
     bool vsync_armed;
 };
 
-template <typename Port>
 struct NotifyTable {
-    NotifyClient<Port> c[kMaxNotifyClients]{};
+    NotifyClient clients[kMaxNotifyClients];
 
-    using Client = NotifyClient<Port>;
-    static_assert(kMaxNotifyClients == 16 && kNotifyTypes == 12);
-    static_assert(sizeof(Client) == 256 && alignof(Client) == 8);
-    static_assert(offsetof(Client, uc) == 0 && offsetof(Client, ports) == 8);
-    static_assert(offsetof(Client, hotplug_callback) == 104 && offsetof(Client, hotplug_refcon) == 112);
-    static_assert(offsetof(Client, hotplug_ref) == 120 && offsetof(Client, vsync_ref) == 184);
-    static_assert(offsetof(Client, hotplug_armed) == 248 && offsetof(Client, vsync_armed) == 249);
-
-    Client *entry(const void *uc, ClientPlan plan) noexcept {
-        if (plan.action == ClientAction::missing || plan.action == ClientAction::reject) return nullptr;
-        auto &e = c[plan.slot];
-        if (plan.action == ClientAction::add) {
-            e = Client{};
-            e.uc = uc;
-        }
-        return &e;
-    }
-
-    Client *find(const void *uc) noexcept {
-        return entry(uc, pectin_display_client(c, uc, ClientRequest::find));
-    }
-
-    /* registerNotificationPort(port, type, refcon). On success the table owns `port`; a port
-     * registered before for the same type is handed back in *old (to release after unlocking).
-     * On failure the caller keeps `port` (MIG releases it). */
-    template <typename Release>
-    int32_t register_port(const void *uc, uint32_t type, Port *port, Release release) noexcept {
-        const auto plan = pectin_display_client(c, uc, ClientRequest::register_port, type, port);
-        if (plan.action == ClientAction::reject) return kRetBadArgument;
-        Client *e = entry(uc, plan);
-        if (!e) return kRetNoResources;
-        if (plan.release) release(e->ports[type]);
-        if (plan.action == ClientAction::disarm_hotplug) e->hotplug_armed = false;
-        if (plan.action == ClientAction::disarm_vsync) e->vsync_armed = false;
-        e->ports[type] = port;
-        return kRetSuccess;
-    }
-
-    /* SetNotify(callback, refcon, type, mask). callback == 0 removes the callout.
-     * Supports hot-plug (type 0) and VSync/VBL (type 5); other types are accepted and ignored.
-     * Unlike Apple: a client that asks for power changes (type 1) is never told of one.
-     * make_ref(port, callback, refcon, ref[8]) builds the async reference (in the kernel:
-     * IOUserClient::setAsyncReference64 with the calling task). */
-    template <typename MakeRef>
-    int32_t set_notify(const void *uc, uint64_t callback, uint64_t refcon, uint32_t type,
-                       MakeRef make_ref) noexcept {
-        NotifyClient<Port> *e = find(uc);
-        const bool registered = type < kNotifyTypes && e && e->ports[type];
-        switch (pectin_display_notify(type, callback, registered)) {
-            case Notification::reject: return kRetBadArgument;
-            case Notification::ignore: return kRetSuccess;
-            case Notification::disarm:
-                if (e) {
-                    if (type == kNotifyHotPlug) e->hotplug_armed = false;
-                    else e->vsync_armed = false;
-                }
-                return kRetSuccess;
-            case Notification::not_ready: return kRetNotReady;
-            case Notification::arm: break;
-        }
-        if (type == kNotifyHotPlug) {
-            e->hotplug_callback = callback;
-            e->hotplug_refcon = refcon;
-            for (uint32_t i = 0; i < 8u; ++i) e->hotplug_ref[i] = 0u;
-            make_ref(e->ports[kNotifyHotPlug], callback, refcon, e->hotplug_ref);
-            e->hotplug_armed = true;
-        } else {
-            for (uint32_t i = 0; i < 8u; ++i) e->vsync_ref[i] = 0u;
-            make_ref(e->ports[kNotifyVSync], callback, refcon, e->vsync_ref);
-            e->vsync_armed = true;
-        }
-        return kRetSuccess;
-    }
-
-    /* Client closed or freed: drop every port it registered. */
-    template <typename Release>
-    void remove(const void *uc, Release release) noexcept {
-        const auto plan = pectin_display_client(c, uc, ClientRequest::remove);
-        Client *e = entry(uc, plan);
-        if (!e) return;
-        for (uint32_t t = 0; t < kNotifyTypes; ++t) {
-            if (plan.release & (1u << t)) release(e->ports[t]);
-        }
-        *e = NotifyClient<Port>{};
-    }
-
-    /* Calls send(client) for every armed hot-plug callout; returns how many. */
+    // The caller holds g_notify_lock through the last IOKit call.
     template <typename Send>
-    uint32_t for_each_hotplug(Send send) noexcept {
-        uint32_t n = 0u;
-        for (auto &e : c) {
-            if (e.uc && e.hotplug_armed && e.ports[kNotifyHotPlug]) {
-                send(e);
-                ++n;
-            }
+    void for_each_armed(uint32_t type, Send send) noexcept {
+        const uint16_t mask = pectin_display_armed(this, type);
+        for (uint32_t i = 0; i < kMaxNotifyClients; ++i) {
+            if (mask & (1u << i)) send(clients[i]);
         }
-        return n;
-    }
-
-    /* Calls send(client) for every armed VSync/VBL callout; returns how many. */
-    template <typename Send>
-    uint32_t for_each_vsync(Send send) noexcept {
-        uint32_t n = 0u;
-        for (auto &e : c) {
-            if (e.uc && e.vsync_armed && e.ports[kNotifyVSync]) {
-                send(e);
-                ++n;
-            }
-        }
-        return n;
     }
 };
+
+static_assert(kMaxNotifyClients == 16 && kNotifyTypes == 12);
+static_assert(sizeof(NotifyTable) == 4096 && alignof(NotifyTable) == 8);
+static_assert(sizeof(NotifyClient) == 256 && alignof(NotifyClient) == 8);
+static_assert(offsetof(NotifyClient, uc) == 0 && offsetof(NotifyClient, ports) == 8);
+static_assert(offsetof(NotifyClient, hotplug_callback) == 104 && offsetof(NotifyClient, hotplug_refcon) == 112);
+static_assert(offsetof(NotifyClient, hotplug_ref) == 120 && offsetof(NotifyClient, vsync_ref) == 184);
+static_assert(offsetof(NotifyClient, hotplug_armed) == 248 && offsetof(NotifyClient, vsync_armed) == 249);
 
 }  // namespace pectin::display::hotplug

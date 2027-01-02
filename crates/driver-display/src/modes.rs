@@ -67,7 +67,13 @@ pub struct Plane {
     pub pitch: u32,
 }
 
-pub fn firmware_size(settings: &Settings, plane: &Plane, page_size: u32) -> u32 {
+// Firmware may leave the HVS pitch field zero. The returned scanout uses
+// the validated firmware pitch in either case. Keep the output untouched on failure.
+pub fn firmware_scanout(
+    settings: &Settings,
+    plane: &Plane,
+    page_size: u32,
+) -> Option<crate::scanout::direct::Framebuffer> {
     const LIMIT: u64 = 0x4000_0000;
     let mask = u64::from(page_size).wrapping_sub(1);
     if !settings.mode.fits_output()
@@ -82,15 +88,21 @@ pub fn firmware_size(settings: &Settings, plane: &Plane, page_size: u32) -> u32 
         || plane.address >= LIMIT
         || plane.address & mask != 0
     {
-        return 0;
+        return None;
     }
     let size = settings.pitch * settings.mode.height;
     let mapped = (u64::from(size) + mask) & !mask;
     if mapped > LIMIT - plane.address {
-        0
-    } else {
-        size
+        return None;
     }
+    Some(crate::scanout::direct::Framebuffer {
+        physical: plane.address,
+        width: settings.mode.width,
+        height: settings.mode.height,
+        stride: settings.pitch,
+        size,
+        hdr_white: 0,
+    })
 }
 
 pub fn disjoint(a: u64, a_size: u32, b: u64, b_size: u32, page_size: u32) -> bool {

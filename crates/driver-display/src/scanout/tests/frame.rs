@@ -189,3 +189,76 @@ fn canvas() {
         assert_eq!(out.pixel(i), pixel | 0xff00_0000);
     }
 }
+
+// Pitched firmware boot buffers from hotplug_host_test.cpp at e004004e.
+// The mapping is ordinary word storage here. Apply the selected 32- or
+// 64-bit alpha mask to the corresponding number of pixels.
+#[test]
+fn boot_frame() {
+    use std::vec;
+
+    const PITCH: usize = 1936;
+    let mut pixels = vec![0xff00_0000u32; PITCH * 1080];
+    for row in pixels.as_chunks_mut::<PITCH>().0 {
+        row[1920] = 0xffff_ffff;
+    }
+    pixels[539 * PITCH + 959] = 0xff12_3456;
+    pixels[540 * PITCH + 960] = 0xffab_cdef;
+    let copy = |target: Raster, out: &mut [u32], bytes| {
+        let canvas = Canvas {
+            input: pixels.as_ptr().addr(),
+            output: out.as_ptr().addr(),
+            source: raster(1920, 1080, PITCH as u32 * 4),
+            target,
+            bytes,
+        };
+        canvas.copy_boot_frame(&mut |op| {
+            let (from, to, count, mask) = match op {
+                Access::Copy32 {
+                    from,
+                    to,
+                    count,
+                    alpha,
+                } => (from, to, count, [alpha; 2]),
+                Access::Copy64 {
+                    from,
+                    to,
+                    count,
+                    alpha,
+                } => (from, to, count * 2, [alpha as u32, (alpha >> 32) as u32]),
+                _ => panic!("expected an opaque boot copy"),
+            };
+            let src = from as usize / 4;
+            let dst = to as usize / 4;
+            for i in 0..count as usize {
+                out[dst + i] = pixels[src + i] | mask[i & 1];
+            }
+            0
+        })
+    };
+    let bytes = pixels.len() as u64 * 4;
+    for (width, height) in [
+        (1920, 1080),
+        (1280, 720),
+        (2560, 1080),
+        (3840, 2160),
+        (1365, 1200),
+    ] {
+        let pitch = (width + 15) & !15;
+        let mut out = vec![0; (pitch * height) as usize];
+        assert!(copy(raster(width, height, pitch * 4), &mut out, bytes));
+        let center = ((height / 2) * pitch + width / 2) as usize;
+        for (i, &pixel) in out.iter().enumerate() {
+            if i == center {
+                assert_eq!(pixel, 0xffab_cdef);
+            } else if i == center - pitch as usize - 1 {
+                assert_eq!(pixel, 0xff12_3456);
+            } else {
+                assert_eq!(pixel & 0xff_ffff, 0);
+            }
+        }
+    }
+    let mut sentinel = [0x1234_5678];
+    assert!(!copy(raster(1, 1, 4), &mut sentinel, bytes - 1));
+    assert_eq!(sentinel, [0x1234_5678]);
+}

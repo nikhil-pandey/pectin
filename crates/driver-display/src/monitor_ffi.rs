@@ -5,18 +5,20 @@
 )]
 
 use crate::hotplug::watch::{Connector, Observation, Schedule};
-use crate::hotplug::{
-    self, ClientAction, ClientPlan, ClientRequest, Event, Identity, Monitor, Notification, State,
-};
+use crate::hotplug::{self, Event, Identity, Monitor, State, notify};
 use crate::modes::edid::{self, EdidMode, Preference, Timings};
 use crate::modes::reconnect::{Plan, Publication, Record, Scanout, Search, Stage};
 use crate::modes::selection::{Admission, Boot, Hdr, Request, Selection, Status};
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
 use crate::scanout::Overscan;
+use crate::scanout::direct::Framebuffer;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-type NotifyClient = hotplug::NotifyClient<*const c_void>;
+type Handle = *mut c_void;
+type NotifyClient = notify::Client<Handle>;
+type NotifyTable = notify::Table<Handle>;
+type MakeRef = unsafe extern "C" fn(*mut u64, Handle, u64, u64, Handle);
 
 const _: () = {
     assert!(size_of::<NotifyClient>() == 256 && align_of::<NotifyClient>() == 8);
@@ -29,13 +31,7 @@ const _: () = {
         offset_of!(NotifyClient, hotplug_armed) == 248
             && offset_of!(NotifyClient, vsync_armed) == 249
     );
-    assert!(size_of::<ClientPlan>() == 4 && align_of::<ClientPlan>() == 2);
-    assert!(offset_of!(ClientPlan, action) == 1 && offset_of!(ClientPlan, release) == 2);
-    assert!(ClientRequest::Find as u8 == 0 && ClientRequest::FindOrAdd as u8 == 1);
-    assert!(ClientRequest::Register as u8 == 2 && ClientRequest::Remove as u8 == 3);
-    assert!(ClientAction::Missing as u8 == 0 && ClientAction::Found as u8 == 1);
-    assert!(ClientAction::Add as u8 == 2 && ClientAction::Reject as u8 == 3);
-    assert!(ClientAction::DisarmHotplug as u8 == 4 && ClientAction::DisarmVsync as u8 == 5);
+    assert!(size_of::<NotifyTable>() == 4096 && align_of::<NotifyTable>() == 8);
     assert!(size_of::<Identity>() == 12 && align_of::<Identity>() == 1);
     assert!(offset_of!(Identity, valid) == 10 && offset_of!(Identity, port) == 11);
     assert!(size_of::<Schedule>() == 8 && align_of::<Schedule>() == 4);
@@ -299,37 +295,80 @@ pub extern "C" fn pectin_display_frame_ticks(hz: u64, running: u32, preferred: u
 }
 
 /// # Safety
-/// Lend 16 initialized NotifyClient records under the notification lock and pass a valid request.
-// SAFETY: Handles are compared only. The borrow ends before any release or change to a slot.
+/// Lend the initialized table exclusively under g_notify_lock and a distinct,
+/// null-initialized output. Keep accepted rights live until their return.
+// SAFETY: The driver releases a replaced right after unlocking.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_client(
-    clients: &[NotifyClient; 16],
-    user: *const c_void,
-    request: ClientRequest,
+pub unsafe extern "C" fn pectin_display_register_port(
+    table: &mut NotifyTable,
+    user: Handle,
     kind: u32,
-    port: *const c_void,
-) -> ClientPlan {
-    hotplug::client_plan(clients, user, request, kind, port)
+    port: Handle,
+    old: &mut Handle,
+) -> i32 {
+    table.register(user, kind, port, old)
 }
 
-// SAFETY: The native client table retains all references and port rights.
+/// # Safety
+/// Hold g_notify_lock throughout. Lend the initialized table exclusively
+/// and a separate initialized array for the returned rights.
+// SAFETY: The driver releases every returned right after unlocking.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_notify(
-    kind: u32,
+pub unsafe extern "C" fn pectin_display_remove_client(
+    table: &mut NotifyTable,
+    user: Handle,
+    drop: &mut [Handle; 12],
+) -> u32 {
+    table.remove(user, drop)
+}
+
+/// # Safety
+/// Lend the table exclusively under g_notify_lock. Supply the calling task,
+/// live registered rights and XNU's synchronous setAsyncReference64. It must
+/// only access the eight words lent to it and cannot retain the pointer.
+// SAFETY: The native caller keeps the table locked through reference creation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_set_notify(
+    table: &mut NotifyTable,
+    user: Handle,
+    task: Handle,
     callback: u64,
-    registered: bool,
-) -> Notification {
-    hotplug::notification(kind, callback, registered)
+    refcon: u64,
+    kind: u32,
+    make_ref: MakeRef,
+) -> i32 {
+    table.set_notify(user, callback, refcon, kind, |reference, port, cb, rf| {
+        // SAFETY: The slot owns this right and lends its eight initialized words
+        // exclusively for one XNU call in the client's task.
+        unsafe { make_ref(reference.as_mut_ptr(), port, cb, rf, task) }
+    })
 }
 
-// SAFETY: The native caller holds both fixed-size records and passes a power-of-two page size.
+/// # Safety
+/// Lend the initialized table under g_notify_lock and keep the lock while
+/// consuming the mask and sending the selected notifications.
+// SAFETY: Only handles and armed flags are inspected. No references escape.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_firmware_size(
+pub unsafe extern "C" fn pectin_display_armed(table: &NotifyTable, kind: u32) -> u16 {
+    table.armed(kind)
+}
+
+/// # Safety
+/// Lend both initialized firmware records and independent writable storage
+/// for one FramebufferDesc. Pass a nonzero power-of-two page size.
+// SAFETY: The native caller passes local records and a distinct scanout slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_firmware_scanout(
     settings: &Settings,
     plane: &Plane,
     page_size: u32,
-) -> u32 {
-    modes::firmware_size(settings, plane, page_size)
+    output: &mut MaybeUninit<Framebuffer>,
+) -> bool {
+    let Some(framebuffer) = modes::firmware_scanout(settings, plane, page_size) else {
+        return false;
+    };
+    output.write(framebuffer);
+    true
 }
 
 // SAFETY: Physical addresses are only numbers here and never dereferenced.

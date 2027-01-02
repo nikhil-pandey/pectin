@@ -53,7 +53,7 @@ static_assert(offsetof(SoftwareFrame, painted) == 128);
 // The IOSurface and framebuffer may still be mapped by their owners.
 // Rust selects bounded spans and the native access width for each row.
 template<class Word>
-inline void copy_opaque(Word *dst, const Word *src, uint32_t count, Word alpha) noexcept {
+inline constexpr void copy_opaque(Word *dst, const Word *src, uint32_t count, Word alpha) noexcept {
     for (uint32_t i = 0; i < count; ++i) dst[i] = src[i] | alpha;
 }
 

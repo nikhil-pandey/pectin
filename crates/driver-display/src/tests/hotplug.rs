@@ -253,3 +253,84 @@ fn boot_edid_but_no_fb() {
     }
     assert_eq!(retries, 1);
 }
+
+// Port lifetime and callout cases from hotplug_host_test.cpp at e004004e.
+// The fixture's three send rights have IDs 1, 2 and 3. Zero denotes null.
+#[test]
+fn notify_table() {
+    use crate::hotplug::notify::Table;
+    use core::cell::Cell;
+
+    let mut table = Table::<u64>::default();
+    let (u1, u2) = (100, 101);
+    let (p1, p2, p3) = (1, 2, 3);
+    let made = Cell::new(0);
+    let make_ref = |reference: &mut [u64; 8], port, callback, refcon| {
+        made.set(made.get() + 1);
+        reference[0] = port | 1;
+        reference[1] = callback;
+        reference[2] = refcon;
+    };
+    let mut old = 0;
+    assert_eq!(
+        table.set_notify(u1, 0x1000, 7, 0, make_ref) as u32,
+        0xe000_02d8
+    );
+    assert_eq!(table.register(u1, 12, p1, &mut old) as u32, 0xe000_02c2);
+    assert_eq!(
+        table.set_notify(u1, 0x1000, 7, 12, make_ref) as u32,
+        0xe000_02c2
+    );
+    assert_eq!(table.register(u1, 0, p1, &mut old), 0);
+    assert_eq!(old, 0);
+    assert_eq!(table.register(u1, 5, p2, &mut old), 0);
+    for kind in [2, 1] {
+        assert_eq!(table.set_notify(u1, 0x2000, 8, kind, make_ref), 0);
+        assert_eq!(made.get(), 0);
+    }
+    assert_eq!(table.armed(5), 0);
+    assert_eq!(table.set_notify(u1, 0x2000, 8, 5, make_ref), 0);
+    assert_eq!(made.get(), 1);
+    assert_eq!(table.armed(5).count_ones(), 1);
+    assert_eq!(table.set_notify(u1, 0, 0, 5, make_ref), 0);
+    assert_eq!(table.armed(5), 0);
+
+    assert_eq!(table.set_notify(u1, 0x1000, 7, 0, make_ref), 0);
+    assert_eq!(made.get(), 2);
+    assert_eq!(table.find(u1).unwrap().hotplug_ref[..3], [1, 0x1000, 7]);
+    assert_eq!(table.armed(0).count_ones(), 1);
+    assert_eq!(table.register(u1, 0, p1, &mut old), 0);
+    assert_eq!(old, 0);
+    assert!(table.find(u1).unwrap().hotplug_armed);
+    assert_eq!(table.register(u1, 0, p3, &mut old), 0);
+    assert_eq!(old, 1);
+    assert!(!table.find(u1).unwrap().hotplug_armed);
+    assert_eq!(table.armed(0), 0);
+    assert_eq!(table.set_notify(u1, 0x1000, 7, 0, make_ref), 0);
+    assert_eq!(table.find(u1).unwrap().hotplug_ref[0], 3);
+    assert_eq!(table.set_notify(u1, 0, 0, 0, make_ref), 0);
+    assert!(!table.find(u1).unwrap().hotplug_armed);
+
+    old = 0;
+    table.set_notify(u1, 0x1000, 7, 0, make_ref);
+    table.register(u2, 0, p2, &mut old);
+    table.set_notify(u2, 0x3000, 9, 0, make_ref);
+    assert_eq!(table.armed(0).count_ones(), 2);
+    let mut released = [0; 12];
+    assert_eq!(table.remove(u1, &mut released), 2);
+    assert_eq!(released[..2], [p3, p2]);
+    assert!(table.find(u1).is_none());
+    assert_eq!(table.armed(0).count_ones(), 1);
+    assert_eq!(table.remove(u1, &mut released), 0);
+    table.remove(u2, &mut released);
+
+    old = 0;
+    for user in 1..=16 {
+        assert_eq!(table.register(user, 0, p1, &mut old), 0);
+    }
+    assert_eq!(table.register(17, 0, p2, &mut old) as u32, 0xe000_02be);
+    assert_eq!(old, 0);
+    table.remove(4, &mut released);
+    assert_eq!(table.register(17, 0, p2, &mut old), 0);
+    assert_eq!(table.register(0, 0, p1, &mut old) as u32, 0xe000_02c2);
+}

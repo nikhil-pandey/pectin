@@ -15,7 +15,7 @@
 #include "board_planes.hpp"
 #include "../../crates/driver-display/native/edid.hpp"
 #include "../../crates/driver-display/native/storage.hpp"
-#include "display_firmware_scanout.hpp"
+#include "scanout.hpp"
 #include "hdmi_kms_bcm2712.hpp"
 #include "receiver_gate.hpp"
 #include "bcm2712_resources.hpp"
@@ -30,6 +30,15 @@ namespace pectin::display {
 
 namespace {
 
+static_assert(kHostPageSize > 0u && (kHostPageSize & (kHostPageSize - 1u)) == 0u);
+static_assert(sizeof(mbox::DisplaySettings) == 24 && offsetof(mbox::DisplaySettings, virtual_width) == 16);
+static_assert(sizeof(FramebufferDesc) == 32 && alignof(FramebufferDesc) == 8);
+static_assert(offsetof(FramebufferDesc, phys_addr) == 0 && offsetof(FramebufferDesc, width) == 8);
+static_assert(offsetof(FramebufferDesc, height) == 12 && offsetof(FramebufferDesc, stride) == 16);
+static_assert(offsetof(FramebufferDesc, size) == 20 && offsetof(FramebufferDesc, hdr_white) == 24);
+
+inline constexpr uint64_t kFirmwareLimit = 0x40000000ULL;
+inline constexpr uint32_t kScanoutPitchMask = 0x1ffffu;
 inline constexpr uint32_t kPEGraphicsMode = 1u;
 inline constexpr uint32_t kProvInstanceSize = 0x180u;
 inline constexpr uint32_t kMfbInstanceSize  = 0x2000u;
@@ -578,7 +587,10 @@ inline MfbUcState *uc_state(void *self) noexcept {
 
 /* Notification ports and hot-plug callouts of the IOMobileFramebuffer user clients
  * (display_hotplug.hpp). Lock order: a client's st->lock, then g_notify_lock. */
-hotplug::NotifyTable<void> g_notify{};
+static_assert(kIOReturnSuccess == 0 && static_cast<uint32_t>(kIOReturnNoResources) == 0xe00002beu);
+static_assert(static_cast<uint32_t>(kIOReturnBadArgument) == 0xe00002c2u);
+static_assert(static_cast<uint32_t>(kIOReturnNotReady) == 0xe00002d8u);
+hotplug::NotifyTable g_notify{};
 IOLock *g_notify_lock = nullptr;
 uint32_t g_notify_logs = 0u;
 
@@ -597,8 +609,8 @@ void send_vsync(DisplayState &d, uint64_t ts_ticks, uint64_t vbl_seq) noexcept {
         vbl_seq & 0xffffffffULL, vbl_seq >> 32,
     };
     kpi_IOLockLock(g_notify_lock);
-    (void)g_notify.for_each_vsync([&](hotplug::NotifyClient<void> &e) {
-        if (uc_state(const_cast<void *>(e.uc))->display != &d) return;
+    g_notify.for_each_armed(hotplug::kNotifyVSync, [&](hotplug::NotifyClient &e) {
+        if (uc_state(e.uc)->display != &d) return;
         (void)kpi_IOUserClient_sendAsyncResult64WithOptions(e.vsync_ref, kIOReturnSuccess, a, 6u,
                                                             1u /* kIOUserNotifyOptionCanDrop */);
     });
@@ -635,8 +647,8 @@ void vsync_notify_thread(void *) {
 
 void sync_vsync_irq_mask_locked() noexcept {
     uint32_t mask = 0u;
-    (void)g_notify.for_each_vsync([&](hotplug::NotifyClient<void> &e) {
-        if (auto *disp = uc_state(const_cast<void *>(e.uc))->display) {
+    g_notify.for_each_armed(hotplug::kNotifyVSync, [&](hotplug::NotifyClient &e) {
+        if (auto *disp = uc_state(e.uc)->display) {
             if (disp->secondary && disp->hvs_ch == g_primary.hvs_ch) return;
             mask |= hvs_eof_bit(disp->hvs_ch);
         }
@@ -661,9 +673,8 @@ void sync_vsync_irq_mask_locked() noexcept {
 void notify_forget(void *uc) noexcept {
     if (!g_notify_lock) return;
     void *drop[hotplug::kNotifyTypes]{};
-    uint32_t n = 0u;
     kpi_IOLockLock(g_notify_lock);
-    g_notify.remove(uc, [&](void *p) { if (n < hotplug::kNotifyTypes) drop[n++] = p; });
+    const uint32_t n = hotplug::pectin_display_remove_client(&g_notify, uc, drop);
     sync_vsync_irq_mask_locked();
     kpi_IOLockUnlock(g_notify_lock);
     for (uint32_t i = 0; i < n; ++i) release_port(drop[i]);
@@ -677,7 +688,7 @@ IOReturn mfb_uc_registerNotificationPort(void *self, void *port, uint32_t type, 
     if (!g_notify_lock) return kIOReturnNotReady;
     void *old = nullptr;
     kpi_IOLockLock(g_notify_lock);
-    const IOReturn rc = g_notify.register_port(self, type, port, [&](void *p) { old = p; });
+    const IOReturn rc = hotplug::pectin_display_register_port(&g_notify, self, type, port, &old);
     if (type == hotplug::kNotifyVSync) sync_vsync_irq_mask_locked();
     const bool log = g_notify_logs < 24u;
     if (log) ++g_notify_logs;
@@ -698,10 +709,8 @@ void resend_hotplug_locked() noexcept;
 IOReturn mfb_uc_set_notify(void *self, task_t task, uint64_t callback, uint64_t refcon, uint32_t type) noexcept {
     if (!g_notify_lock) return kIOReturnNotReady;
     kpi_IOLockLock(g_notify_lock);
-    const IOReturn rc = g_notify.set_notify(
-        self, callback, refcon, type, [&](void *port, uint64_t cb, uint64_t rf, uint64_t ref[8]) {
-            kpi_IOUserClient_setAsyncReference64(ref, port, cb, rf, task);
-        });
+    const IOReturn rc = hotplug::pectin_display_set_notify(
+        &g_notify, self, task, callback, refcon, type, kpi_IOUserClient_setAsyncReference64);
     if (type == hotplug::kNotifyVSync) sync_vsync_irq_mask_locked();
     const bool log = (type == hotplug::kNotifyHotPlug || type == hotplug::kNotifyVSync) && g_notify_logs < 24u;
     if (log) ++g_notify_logs;
@@ -720,12 +729,12 @@ IOReturn mfb_uc_set_notify(void *self, task_t task, uint64_t callback, uint64_t 
  * async result kIOReturnSuccess with two 32-bit arguments (state low, high), may be dropped if
  * the client's queue is full (kIOUserNotifyOptionCanDrop). QuartzCore's
  * IOMFBServer::hotplug_callback then re-reads the display modes. */
-[[gnu::noinline]] IOReturn tell_hotplug(hotplug::NotifyClient<void> &e, uint64_t state) noexcept {
+[[gnu::noinline]] IOReturn tell_hotplug(hotplug::NotifyClient &e, uint64_t state) noexcept {
     uint64_t a[2] = {state & 0xffffffffULL, state >> 32};
     const IOReturn r = kpi_IOUserClient_sendAsyncResult64WithOptions(e.hotplug_ref, kIOReturnSuccess, a, 2u,
                                                                      1u /* kIOUserNotifyOptionCanDrop */);
     if (r == kIOReturnSuccess)
-        __atomic_store_n(&uc_state(const_cast<void *>(e.uc))->told, uint32_t(state) + 1u, __ATOMIC_RELEASE);
+        __atomic_store_n(&uc_state(e.uc)->told, uint32_t(state) + 1u, __ATOMIC_RELEASE);
     return r;
 }
 
@@ -733,8 +742,8 @@ IOReturn mfb_uc_set_notify(void *self, task_t task, uint64_t callback, uint64_t 
 // it; nor does one whose message was dropped. WindowServer then stays on a virtual display.
 // Unlike Apple: IOMobileGraphicsFamily sends a change only once.
 [[gnu::cold, clang::minsize]] void resend_hotplug_locked() noexcept {
-    (void)g_notify.for_each_hotplug([](hotplug::NotifyClient<void> &e) {
-        const auto *st = uc_state(const_cast<void *>(e.uc));
+    g_notify.for_each_armed(hotplug::kNotifyHotPlug, [](hotplug::NotifyClient &e) {
+        const auto *st = uc_state(e.uc);
         const uint64_t state = __atomic_load_n(&st->display->digital_out_state, __ATOMIC_ACQUIRE);
         const uint32_t told = __atomic_load_n(&st->told, __ATOMIC_ACQUIRE);
         if (told == 0u || told == uint32_t(state) + 1u) return;
@@ -750,8 +759,8 @@ void send_hotplug(DisplayState &d, uint64_t state) noexcept {
     IOReturn last_err = kIOReturnSuccess;
     kpi_IOLockLock(g_notify_lock);
     uint32_t sent = 0;
-    (void)g_notify.for_each_hotplug([&](hotplug::NotifyClient<void> &e) {
-        if (uc_state(const_cast<void *>(e.uc))->display != &d) return;
+    g_notify.for_each_armed(hotplug::kNotifyHotPlug, [&](hotplug::NotifyClient &e) {
+        if (uc_state(e.uc)->display != &d) return;
         ++sent;
         const IOReturn r = tell_hotplug(e, state);
         if (r != kIOReturnSuccess) {
@@ -946,7 +955,8 @@ bool prepare_boot_frame(const DisplayState &d, scanout::Canvas target) noexcept 
     auto *map = kpi_IOMemoryDescriptor_map(d.fb_md, 0u);
     if (!map) return false;
     const auto *pixels = reinterpret_cast<const uint8_t *>(kpi_IOMemoryMap_getVirtualAddress(map));
-    const bool copied = copy_boot_frame({pixels, fb.width, fb.height, fb.stride, bytes}, target);
+    const scanout::Image source{pixels, fb.width, fb.height, fb.stride, bytes};
+    const bool copied = pectin_scanout_boot_frame(&target, &source, &scanout::rows);
     kpi_OSObject_release(reinterpret_cast<const OSObject *>(map));
     return copied;
 }
@@ -2398,7 +2408,7 @@ bool g_boot_scanouts_valid = false;
         HvsPlane plane{};
         uint32_t ctl0 = 0;
         if (!snapshot.running() || !read_c0_linear_plane(channel, snapshot.list, plane, ctl0) ||
-            !firmware_scanout_desc<kHostPageSize>(mode, plane, scanouts[port].fb)) {
+            !pectin_display_firmware_scanout(&mode, &plane, kHostPageSize, &scanouts[port].fb)) {
             klog("[pectin:disp] Boot scanout HDMI%u: no matching linear plane (status=0x%x, ctl0=0x%x)\n",
                  channel, snapshot.status, ctl0);
             return;
@@ -2413,7 +2423,9 @@ bool g_boot_scanouts_valid = false;
         klog("[pectin:disp] Boot scanout HDMI%u does not match the boot console buffer\n", primary_port);
         return;
     }
-    if (!firmware_scanouts_disjoint<kHostPageSize>(scanouts[0].fb, scanouts[1].fb)) {
+    const auto &first = scanouts[0].fb;
+    const auto &second = scanouts[1].fb;
+    if (!pectin_display_disjoint(first.phys_addr, first.size, second.phys_addr, second.size, kHostPageSize)) {
         klog("[pectin:disp] Boot scanout HDMI0 and HDMI1 overlap\n");
         return;
     }
