@@ -54,12 +54,6 @@ struct NativeStation {
     StationEndpoint endpoint;
 };
 
-// The stock gate copies each event before the next use of station.scan_event.
-void post_scan(StationEndpoint &station, bool &completed, const ScanBss *bss, uint32_t status) noexcept {
-    const auto event = pectin_wifi_scan_event(&completed, bss, status, station.scan_event);
-    if (event.bytes) post_stock_scan_event(&station.wcl, event.kind, {station.scan_event, event.bytes});
-}
-
 struct ScanDelivery {
     StationEndpoint &station;
     bool &completed;
@@ -69,58 +63,6 @@ struct ScanDelivery {
     unsigned seen;
     unsigned reported;
 };
-
-void post_assoc_failure(StationEndpoint &endpoint, uint16_t status, uint16_t reason, const uint8_t *bssid) noexcept {
-    uint8_t assoc[kAssocEventBytes];
-    write_assoc_event(assoc, status, reason, true, bssid);
-    post_stock_scan_event(&endpoint.wcl, kMessageAssocComplete, {assoc, sizeof(assoc)});
-    uint8_t set_ssid[kSetSsidEventBytes];
-    write_set_ssid_event(set_ssid, status, reason, bssid);
-    post_stock_scan_event(&endpoint.wcl, kMessageSetSsidComplete, {set_ssid, sizeof(set_ssid)});
-    uint8_t connect[kConnectCompleteBytes];
-    write_connect_complete_event(connect, status, reason, bssid);
-    post_stock_scan_event(&endpoint.wcl, kMessageConnectComplete, {connect, sizeof(connect)});
-}
-
-void post_link_status(StationEndpoint &endpoint, const uint8_t *bssid, bool link_up, uint32_t reason) noexcept {
-    uint8_t link[kLinkStatusIndBytes];
-    write_link_status_ind(link, bssid, link_up, reason);
-    post_stock_scan_event(&endpoint.wcl, kMessageLinkStatusInd, {link, sizeof(link)});
-}
-
-void post_link_quality(StationEndpoint &endpoint, const LinkQuality &link) noexcept {
-    uint8_t report[kLinkQualityBytes];
-    if (write_link_quality(report, link))
-        post_stock_scan_event(&endpoint.wcl, kMessageLinkQuality, {report, sizeof(report)});
-}
-
-void post_assoc_success(StationEndpoint &endpoint, const uint8_t *bssid, bool send_connect_complete) noexcept {
-    uint8_t assoc[kAssocEventBytes];
-    write_assoc_event(assoc, 0, 0, true, bssid);
-    post_stock_scan_event(&endpoint.wcl, kMessageAssocComplete, {assoc, sizeof(assoc)});
-    uint8_t set_ssid[kSetSsidEventBytes];
-    write_set_ssid_event(set_ssid, 0, 0, bssid);
-    post_stock_scan_event(&endpoint.wcl, kMessageSetSsidComplete, {set_ssid, sizeof(set_ssid)});
-    post_link_status(endpoint, bssid, true, 0);
-    if (send_connect_complete) {
-        uint8_t connect[kConnectCompleteBytes];
-        write_connect_complete_event(connect, 0, 0, bssid);
-        post_stock_scan_event(&endpoint.wcl, kMessageConnectComplete, {connect, sizeof(connect)});
-    }
-}
-
-void post_connect_complete(StationEndpoint &endpoint, const uint8_t *bssid) noexcept {
-    uint8_t connect[kConnectCompleteBytes];
-    write_connect_complete_event(connect, 0, 0, bssid);
-    post_stock_scan_event(&endpoint.wcl, kMessageConnectComplete, {connect, sizeof(connect)});
-}
-
-void post_deauth(StationEndpoint &endpoint, uint16_t reason, const uint8_t *bssid, bool is_deauth) noexcept {
-    uint8_t deauth[kDeauthDisassocBytes];
-    write_deauth_disassoc_event(deauth, reason, bssid, is_deauth);
-    post_stock_scan_event(&endpoint.wcl, kMessageDeauthDisassoc, {deauth, sizeof(deauth)});
-    post_link_status(endpoint, bssid, false, reason);
-}
 
 [[gnu::cold, clang::minsize]] void read_firmware_channels(ControlLink &radio, FirmwareScanChannels &channels) noexcept {
     uint8_t country[12];
@@ -366,7 +308,7 @@ void service_roam(NativeStation &station, ControlLink::Station &prev_state) noex
     endpoint.active_beacon_len = 0;
     endpoint.active_rsn_len = 0;
     kpi_IOLockUnlock(endpoint.lock);
-    post_deauth(endpoint, 1, old_bssid, true);
+    pectin_wifi_notify(&endpoint.wcl, WclNotice::Deauthenticated, old_bssid, 1);
     prev_state = ControlLink::Station::Idle;
 }
 
@@ -404,8 +346,8 @@ void service_leave_and_abort(NativeStation &station, ControlLink::Station &prev_
     mem_zero(&endpoint.active_bss, sizeof(endpoint.active_bss));
     kpi_IOLockUnlock(endpoint.lock);
     prev_state = ControlLink::Station::Idle;
-    if (abort && was_joining) post_assoc_failure(endpoint, 1, 1, bssid);
-    else if (leave && was_up) post_link_status(endpoint, bssid, false, 0);
+    if (abort && was_joining) pectin_wifi_notify(&endpoint.wcl, WclNotice::AssociationFailed, bssid, 1);
+    else if (leave && was_up) pectin_wifi_notify(&endpoint.wcl, WclNotice::LinkDown, bssid, 0);
     klog("[pectin:wifi] native station disconnected (leave=%u abort=%u)\n", leave, abort);
 }
 
@@ -455,7 +397,7 @@ void service_country(NativeStation &station) noexcept {
     kpi_IOLockLock(endpoint.lock);
     mem_copy(&endpoint.channels, &updated, sizeof(updated));
     kpi_IOLockUnlock(endpoint.lock);
-    post_stock_scan_event(&endpoint.wcl, kMessageCountryChanged, {});
+    pectin_wifi_notify(&endpoint.wcl, WclNotice::CountryChanged, nullptr, 0);
 }
 
 void service_mac_address(NativeStation &station) noexcept {
@@ -523,7 +465,7 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
         endpoint.active_beacon_len = 0;
         endpoint.active_rsn_len = 0;
         kpi_IOLockUnlock(endpoint.lock);
-        post_link_status(endpoint, old_bssid, false, 0);
+        pectin_wifi_notify(&endpoint.wcl, WclNotice::LinkDown, old_bssid, 0);
     }
     StationBss selected{};
     uint8_t beacon[kWclBeaconBytesMax];
@@ -550,7 +492,7 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
         erase_secret(station.last_join_request, sizeof(station.last_join_request));
         station.have_last_join = false;
         station.join_retries = 0;
-        post_assoc_failure(endpoint, 1, 1, fail_bssid);
+        pectin_wifi_notify(&endpoint.wcl, WclNotice::AssociationFailed, fail_bssid, 1);
         prev_state = ControlLink::Station::Idle;
         return;
     }
@@ -609,7 +551,7 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         kpi_IOLockUnlock(endpoint.lock);
         klog("[pectin:wifi] native WCL posting assoc complete (bssid=%012llx host_rsn=%u)\n",
              static_cast<unsigned long long>(mac_number(bssid)), host_rsn);
-        post_assoc_success(endpoint, bssid, host_rsn);
+        pectin_wifi_notify(&endpoint.wcl, host_rsn ? WclNotice::AssociatedAndConnected : WclNotice::Associated, bssid, 0);
     } else if (cur == ControlLink::Station::Connected) {
         erase_secret(station.last_join_request, sizeof(station.last_join_request));
         station.have_last_join = false;
@@ -651,11 +593,12 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         if (need_assoc) {
             klog("[pectin:wifi] native WCL posting assoc+connect complete (bssid=%012llx)\n",
                  static_cast<unsigned long long>(mac_number(bssid)));
-            post_assoc_success(endpoint, bssid, need_connect);
+            const auto notice = need_connect ? WclNotice::AssociatedAndConnected : WclNotice::Associated;
+            pectin_wifi_notify(&endpoint.wcl, notice, bssid, 0);
         } else if (need_connect) {
             klog("[pectin:wifi] native WCL posting connect complete (bssid=%012llx)\n",
                  static_cast<unsigned long long>(mac_number(bssid)));
-            post_connect_complete(endpoint, bssid);
+            pectin_wifi_notify(&endpoint.wcl, WclNotice::Connected, bssid, 0);
         }
     } else if (cur == ControlLink::Station::Failed) {
         const uint16_t reason = station.radio.last_disconnect_reason() ? station.radio.last_disconnect_reason() : 1u;
@@ -693,18 +636,16 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         if (failure == JoinFailure::Handshake) {
             klog("[pectin:wifi] native WCL handshake failed reason=%u bssid=%012llx\n",
                  reason, static_cast<unsigned long long>(mac_number(bssid)));
-            uint8_t connect[kConnectCompleteBytes];
-            write_connect_complete_event(connect, 1, reason, bssid);
-            post_stock_scan_event(&endpoint.wcl, kMessageConnectComplete, {connect, sizeof(connect)});
-            post_link_status(endpoint, bssid, false, reason);
+            pectin_wifi_notify(&endpoint.wcl, WclNotice::HandshakeFailed, bssid, reason);
         } else if (failure == JoinFailure::Association) {
             klog("[pectin:wifi] native WCL join failed reason=%u bssid=%012llx\n",
                  reason, static_cast<unsigned long long>(mac_number(bssid)));
-            post_assoc_failure(endpoint, 1, reason, bssid);
+            pectin_wifi_notify(&endpoint.wcl, WclNotice::AssociationFailed, bssid, reason);
         } else {
             klog("[pectin:wifi] native WCL link lost reason=%u deauth=%u bssid=%012llx\n",
                  reason, is_deauth, static_cast<unsigned long long>(mac_number(bssid)));
-            post_deauth(endpoint, reason, bssid, is_deauth);
+            const auto notice = is_deauth ? WclNotice::Deauthenticated : WclNotice::Disassociated;
+            pectin_wifi_notify(&endpoint.wcl, notice, bssid, reason);
         }
         station.wpa2.reset();
         (void)station.radio.disconnect();
@@ -757,8 +698,9 @@ void service_link_quality(NativeStation &station, int16_t rssi, uint64_t now) no
     kpi_IOLockLock(endpoint.lock);
     const int16_t noise = endpoint.cached_noise;
     kpi_IOLockUnlock(endpoint.lock);
-    post_link_quality(endpoint, {rssi, noise, static_cast<uint32_t>(station.tx_ok - station.reported_tx),
-                                 static_cast<uint32_t>(station.rx_ok - station.reported_rx)});
+    const LinkQuality link{rssi, noise, static_cast<uint32_t>(station.tx_ok - station.reported_tx),
+                           static_cast<uint32_t>(station.rx_ok - station.reported_rx)};
+    pectin_wifi_post_quality(&endpoint.wcl, &link);
     station.reported_us = now;
     station.reported_tx = station.tx_ok;
     station.reported_rx = station.rx_ok;
@@ -823,8 +765,8 @@ bool restart_firmware(NativeStation &station, bool irq_ok, ControlLink::Station 
     station.join_retries = 0;
     station.roam_pending = false;
     prev_state = ControlLink::Station::Idle;
-    if (was_up) post_deauth(endpoint, 1, bssid, true);
-    else if (joining) post_assoc_failure(endpoint, 1, 1, bssid);
+    if (was_up) pectin_wifi_notify(&endpoint.wcl, WclNotice::Deauthenticated, bssid, 1);
+    else if (joining) pectin_wifi_notify(&endpoint.wcl, WclNotice::AssociationFailed, bssid, 1);
     (void)publish_mac80211_availability(false);
 
     station.irq.pause();
@@ -991,9 +933,9 @@ void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1) 
                     ScanBss copy = bss;
                     copy.phy_noise = state.fallback_noise;
                     copy.snr = static_cast<int16_t>(copy.rssi > copy.phy_noise ? copy.rssi - copy.phy_noise : 0);
-                    post_scan(state.station, state.completed, &copy, 0);
+                    pectin_wifi_post_scan(&state.station.wcl, &state.completed, &copy, 0, state.station.scan_event);
                 } else {
-                    post_scan(state.station, state.completed, &bss, 0);
+                    pectin_wifi_post_scan(&state.station.wcl, &state.completed, &bss, 0, state.station.scan_event);
                 }
             }
         };
@@ -1006,13 +948,14 @@ void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1) 
         }
         const auto status = ok ? 0u : (completion.received && completion.firmware_status
             ? pectin_wifi_wcl_scan_status(completion.firmware_status) : static_cast<uint32_t>(kIOReturnError));
-        post_scan(station, completed, nullptr, status);
+        pectin_wifi_post_scan(&station.wcl, &completed, nullptr, status, station.scan_event);
         klog("[pectin:wifi] native WCL scan complete status=0x%x seen=%u reported=%u\n",
              status, delivery.seen, delivery.reported);
     } else {
         klog("[pectin:wifi] native WCL scan has no eligible channels (requested=%u active=%u)\n",
              request.channel_count, request.scan_type == 1);
-        post_scan(station, completed, nullptr, static_cast<uint32_t>(kIOReturnBadArgument));
+        pectin_wifi_post_scan(&station.wcl, &completed, nullptr, static_cast<uint32_t>(kIOReturnBadArgument),
+                              station.scan_event);
     }
     kpi_IOLockLock(station.lock);
     station.scan_running = false;
@@ -1027,7 +970,7 @@ void stop_mac80211_requests(StationEndpoint &station) noexcept {
     kpi_IOLockUnlock(station.lock);
     if (queued) {
         bool completed = false;
-        post_scan(station, completed, nullptr, static_cast<uint32_t>(kIOReturnOffline));
+        pectin_wifi_post_scan(&station.wcl, &completed, nullptr, static_cast<uint32_t>(kIOReturnOffline), station.scan_event);
     }
 }
 

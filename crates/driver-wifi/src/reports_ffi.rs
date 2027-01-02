@@ -121,72 +121,6 @@ pub unsafe extern "C" fn pectin_wifi_card_capabilities(
 }
 
 /// # Safety
-/// Exclusively lend an association record and any separate six-byte peer read-only.
-// SAFETY: The boot adapter passes a stack event and a nullable station BSSID.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_assoc_event(
-    out: &mut MaybeUninit<[u8; 28]>,
-    status: u16,
-    reason: u16,
-    assoc: bool,
-    peer: Option<&[u8; 6]>,
-) {
-    reports::association(zero(out), status, reason, assoc, peer.unwrap_or(&[0; 6]));
-}
-
-/// # Safety
-/// Exclusively lend an SSID event and any separate six-byte peer read-only.
-// SAFETY: The boot adapter supplies a stack event and a nullable station BSSID.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_set_ssid_event(
-    out: &mut MaybeUninit<[u8; 20]>,
-    status: u16,
-    reason: u16,
-    peer: Option<&[u8; 6]>,
-) {
-    reports::set_ssid(zero(out), status, reason, peer.unwrap_or(&[0; 6]));
-}
-
-/// # Safety
-/// Exclusively lend a connection record and any separate six-byte peer read-only.
-// SAFETY: The boot adapter passes a stack event and a nullable station BSSID.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_connect_event(
-    out: &mut MaybeUninit<[u8; 164]>,
-    status: u16,
-    reason: u16,
-    peer: Option<&[u8; 6]>,
-) {
-    reports::connect(zero(out), status, reason, peer.unwrap_or(&[0; 6]));
-}
-
-/// # Safety
-/// Exclusively lend a link record and any separate six-byte peer read-only.
-// SAFETY: The boot adapter supplies a stack event and a nullable station BSSID.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_link_status(
-    out: &mut MaybeUninit<[u8; 16]>,
-    peer: Option<&[u8; 6]>,
-    up: bool,
-    reason: u32,
-) {
-    reports::link_status(zero(out), peer.unwrap_or(&[0; 6]), up, reason);
-}
-
-/// # Safety
-/// Exclusively lend a deauthentication event and any separate six-byte peer read-only.
-// SAFETY: The boot adapter supplies a stack event and a nullable station BSSID.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_deauth_event(
-    out: &mut MaybeUninit<[u8; 20]>,
-    reason: u16,
-    peer: Option<&[u8; 6]>,
-    deauth: bool,
-) {
-    reports::deauth(zero(out), reason, peer.unwrap_or(&[0; 6]), deauth);
-}
-
-/// # Safety
 /// Exclusively lend a complete channel record.
 // SAFETY: The adapter checks non-null and capacity.
 #[unsafe(no_mangle)]
@@ -255,15 +189,4 @@ pub unsafe extern "C" fn pectin_wifi_rssi(
 ) -> bool {
     // SAFETY: Only the reported prefix of the reply is borrowed.
     reports::rssi(unsafe { output(out, capacity, 52) }, dbm)
-}
-
-/// # Safety
-/// Exclusively lend a complete report and a separate, aligned, initialized link read-only.
-// SAFETY: The boot adapter retains both records until this call returns.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_link_quality(
-    out: &mut MaybeUninit<[u8; 592]>,
-    link: &Quality,
-) -> bool {
-    reports::quality(out, link)
 }

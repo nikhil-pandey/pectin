@@ -2,6 +2,8 @@
 
 #include "apple_channels.hpp"
 
+struct IO80211CommandGate;
+
 namespace pectin::wifi {
 class ControlLink;
 struct StationBss;
@@ -57,12 +59,25 @@ struct WclScanRequest {
 static_assert(kWclScanRequestBytes == 0x1550 && kWclAssociateBytes == 0x6fc);
 static_assert(kWclBeaconHeaderBytes == 0x44 && kWclBeaconIeMax == 2048);
 static_assert(kEscanMaxSsids == 10 && kEscanMaxChannels == 400);
-struct WclScanEvent {
-    uint32_t kind;
-    uint32_t bytes;
+struct IO80211Controller;
+struct IO80211SkywalkInterface;
+struct LinkQuality;
+
+struct WclKernelTarget {
+    IO80211Controller *controller;
+    IO80211SkywalkInterface *station;
+    IO80211CommandGate *gate;
 };
-static_assert(sizeof(WclScanEvent) == 8 && alignof(WclScanEvent) == 4);
-static_assert(offsetof(WclScanEvent, kind) == 0 && offsetof(WclScanEvent, bytes) == 4);
+
+enum class WclNotice : uint32_t {
+    CountryChanged = 0, AssociationFailed = 1, Associated = 2, AssociatedAndConnected = 3,
+    Connected = 4, HandshakeFailed = 5, Deauthenticated = 6, Disassociated = 7, LinkDown = 8,
+};
+
+static_assert(sizeof(WclKernelTarget) == 24 && alignof(WclKernelTarget) == 8);
+static_assert(offsetof(WclKernelTarget, controller) == 0 && offsetof(WclKernelTarget, station) == 8);
+static_assert(offsetof(WclKernelTarget, gate) == 16);
+static_assert(sizeof(WclNotice) == 4 && alignof(WclNotice) == 4);
 static_assert(sizeof(WclScanRequest) == 72 && alignof(WclScanRequest) == 8);
 static_assert(offsetof(WclScanRequest, private_address) == 0 && offsetof(WclScanRequest, scan_type) == 4);
 static_assert(offsetof(WclScanRequest, bssid) == 8 && offsetof(WclScanRequest, channel_count) == 16);
@@ -92,7 +107,9 @@ bool pectin_wifi_build_scan_target(const WclScanRequest *, const FirmwareScanCha
 bool pectin_wifi_matches_scan(const uint8_t *, ByteView, const EscanTarget *, const ScanBss *) noexcept;
 size_t pectin_wifi_write_wcl_beacon(const ScanBss *, uint8_t *, size_t) noexcept;
 uint32_t pectin_wifi_wcl_scan_status(uint32_t) noexcept;
-WclScanEvent pectin_wifi_scan_event(bool *, const ScanBss *, uint32_t, uint8_t *) noexcept;
+void pectin_wifi_post_scan(const WclKernelTarget *, bool *, const ScanBss *, uint32_t, uint8_t *) noexcept;
+void pectin_wifi_notify(const WclKernelTarget *, WclNotice, const uint8_t *, uint16_t) noexcept;
+void pectin_wifi_post_quality(const WclKernelTarget *, const LinkQuality *) noexcept;
 bool pectin_wifi_wcl_candidate(ByteView, unsigned, WclJoinCandidate *) noexcept;
 unsigned pectin_wifi_candidate_channels(ByteView, uint16_t (*)[10]) noexcept;
 uint32_t pectin_wifi_wcl_candidate_rank(ByteView, unsigned, const uint8_t *, uint16_t) noexcept;

@@ -93,7 +93,6 @@ SOURCES = [
 NATIVE_WIFI_SOURCES = (
     "wifi_native_registry.cpp",
     "wifi_native_boot.cpp",
-    "wifi_native_wcl_kernel.cpp",
     "wifi_native_join_worker.cpp",
     "wifi_native_wpa2.cpp",
 )
@@ -505,6 +504,11 @@ WIFI_BOOT_IMPORTS = frozenset({
     "kpi_OSObject_release",
     "kpi_ml_io_map",
 })
+# Native 26B131 Wi-Fi uses the stock WCL work-loop gate to post messages.
+WCL_IMPORTS = frozenset({
+    "kpi_IO80211Controller_postMessage",
+    "native_CommandGate_runAction",
+})
 # Only native 26B131 Wi-Fi callers select Skywalk queue operations.
 SKYWALK_IMPORTS = frozenset({
     "kpi_SkywalkBuffer_getBufferSize",
@@ -588,7 +592,7 @@ def build_rust_objects(
         ], check=True)
         expected = KERNEL_IMPORTS.get(crate, frozenset())
         if crate == "driver-wifi" and native_wifi:
-            expected |= SKYWALK_IMPORTS
+            expected |= SKYWALK_IMPORTS | WCL_IMPORTS
         check_rust_object(obj, expected)
         objects.append(obj)
         if synthetic and crate == "driver-wifi":
@@ -598,7 +602,7 @@ def build_rust_objects(
             wifi_exports = sorted({symbol for symbol in defined if re.fullmatch(r"pectin_[A-Za-z0-9_]+", symbol)})
             inspection = build / "driver_wifi_abi.o"
             link_rust_object(archive, wifi_exports, inspection)
-            check_rust_object(inspection, WIFI_BOOT_IMPORTS | SKYWALK_IMPORTS)
+            check_rust_object(inspection, WIFI_BOOT_IMPORTS | SKYWALK_IMPORTS | WCL_IMPORTS)
     return objects
 
 

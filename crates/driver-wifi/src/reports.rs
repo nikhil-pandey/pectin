@@ -43,12 +43,14 @@ pub fn capabilities(out: Option<&mut [MaybeUninit<u8>]>) -> bool {
     true
 }
 
+#[cfg(target_os = "none")]
 fn result(status: u16, reason: u16) -> [u8; 4] {
     let [a, b] = status.to_le_bytes();
     let [c, d] = reason.to_le_bytes();
     [a, b, c, d]
 }
 
+#[cfg(target_os = "none")]
 fn errors(status: u16, reason: u16) -> [u8; 8] {
     let mut data = [0; 8];
     if status != 0 {
@@ -60,6 +62,7 @@ fn errors(status: u16, reason: u16) -> [u8; 8] {
     data
 }
 
+#[cfg(target_os = "none")]
 pub fn association(data: &mut [u8; 28], status: u16, reason: u16, assoc: bool, peer: &[u8; 6]) {
     data[..4].copy_from_slice(&result(status, reason));
     data[4] = u8::from(assoc);
@@ -67,17 +70,20 @@ pub fn association(data: &mut [u8; 28], status: u16, reason: u16, assoc: bool, p
     data[20..].copy_from_slice(&errors(status, reason));
 }
 
+#[cfg(target_os = "none")]
 pub fn set_ssid(data: &mut [u8; 20], status: u16, reason: u16, peer: &[u8; 6]) {
     data[..4].copy_from_slice(&result(status, reason));
     crate::station::write_field(&mut data[4..10], peer);
     data[12..].copy_from_slice(&errors(status, reason));
 }
 
+#[cfg(target_os = "none")]
 pub fn connect(data: &mut [u8; 164], status: u16, reason: u16, peer: &[u8; 6]) {
     data[..4].copy_from_slice(&result(status, reason));
     crate::station::write_field(&mut data[4..10], peer);
 }
 
+#[cfg(target_os = "none")]
 pub fn link_status(data: &mut [u8; 16], peer: &[u8; 6], up: bool, reason: u32) {
     crate::station::write_field(&mut data[..6], peer);
     data[6] = u8::from(up);
@@ -88,6 +94,7 @@ pub fn link_status(data: &mut [u8; 16], peer: &[u8; 6], up: bool, reason: u32) {
     };
 }
 
+#[cfg(target_os = "none")]
 pub fn deauth(data: &mut [u8; 20], reason: u16, peer: &[u8; 6], deauth: bool) {
     data[8..10].copy_from_slice(&reason.to_le_bytes());
     crate::station::write_field(&mut data[10..16], peer);
@@ -240,6 +247,7 @@ pub fn rssi(out: Option<&mut [MaybeUninit<u8>]>, dbm: i16) -> bool {
 }
 
 // WCLNetManager requires both the beacon and traffic indications.
+#[cfg(any(test, target_os = "none"))]
 pub fn quality(out: &mut MaybeUninit<[u8; 592]>, link: &Quality) -> bool {
     let data = out.write([0; 592]);
     if !valid_dbm(link.rssi) {

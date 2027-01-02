@@ -9,7 +9,7 @@ use core::slice;
 
 use crate::apple::{
     self, Authentication, Candidate, FIRMWARE_CHANNELS, FirmwareChannel, Inventory, JoinResult,
-    SUPPORTED_BYTES, ScanEvent,
+    SUPPORTED_BYTES,
 };
 use crate::skywalk::{self, Cursor};
 use crate::station::{MAX_SSIDS, copy_field};
@@ -60,8 +60,6 @@ const _: () = {
     assert!(size_of::<Inventory>() == 1072 && align_of::<Inventory>() == 4);
     assert!(offset_of!(Inventory, count) == 0 && offset_of!(Inventory, country) == 4);
     assert!(offset_of!(Inventory, entries) == 8);
-    assert!(size_of::<ScanEvent>() == 8 && align_of::<ScanEvent>() == 4);
-    assert!(offset_of!(ScanEvent, kind) == 0 && offset_of!(ScanEvent, bytes) == 4);
     assert!(size_of::<ScanRequest>() == 72 && align_of::<ScanRequest>() == 8);
     assert!(
         offset_of!(ScanRequest, private_address) == 0 && offset_of!(ScanRequest, scan_type) == 4
@@ -296,29 +294,6 @@ pub unsafe extern "C" fn pectin_wifi_write_wcl_beacon(
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_wifi_wcl_scan_status(status: u32) -> u32 {
     apple::scan_status(status)
-}
-
-/// # Safety
-/// Exclusively lend the scan flag and full event storage. Keep any BSS and its
-/// byte ranges immutable and disjoint from both until the worker posts the result.
-// SAFETY: The radio worker owns each scan and uses its buffer synchronously.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_scan_event(
-    completed: &mut bool,
-    bss: Option<&ScanBss>,
-    status: u32,
-    storage: &mut [MaybeUninit<u8>; apple::BEACON_HEADER + apple::BEACON_IE_MAX],
-) -> ScanEvent {
-    let record = if let Some(bss) = bss {
-        // SAFETY: The callback holds this BSS through event encoding.
-        let Some(record) = (unsafe { bss.as_bss() }) else {
-            return ScanEvent::default();
-        };
-        Some(record)
-    } else {
-        None
-    };
-    apple::scan_event(completed, record.as_ref(), status, storage)
 }
 
 /// # Safety

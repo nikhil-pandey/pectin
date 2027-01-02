@@ -2,7 +2,7 @@
 
 #include "cyw43455_link.hpp"
 #include "wifi_native_skywalk.hpp"
-#include "wifi_native_wcl_kernel.hpp"
+#include "apple_wcl.hpp"
 
 namespace pectin::wifi::native {
 

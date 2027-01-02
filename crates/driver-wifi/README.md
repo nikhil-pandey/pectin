@@ -22,7 +22,7 @@ The [boot adapter](src/boot_ffi.rs) borrows each property under `/chosen` until 
 The Wi-Fi reservation ends at the Bluetooth HCD. Firmware CRC32 excludes the last word's padding, and the
 firmware tree is copied to RAM before parsing. [Mapping](../kernel-iokit/src/mmio.rs) performs aligned
 volatile loads with the same post-load barrier as the Bluetooth driver. Both Wi-Fi builds use ten XNU
-imports for this handoff, with the native station adding the Skywalk imports.
+imports for this handoff. The native station adds fifteen Skywalk and two WCL imports.
 
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
 [Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing
@@ -37,7 +37,11 @@ the request bytes and channel array until the final synchronous callback returns
 The [schedule](src/worker.rs) selects the telemetry interval and the next wait. With DAT1 enabled, queued
 receive work, more transmit work or a pending join retry takes another pass before interrupt rearming.
 Blocked transmit waits 1 ms. The existing polling intervals apply if interrupts are unavailable or rearming
-fails. Native code owns the clock, interrupt operations, packet and key storage, and WCL event delivery.
+fails. Native code owns the clock, interrupt operations and packet and key storage.
+[Notifications](src/notifications.rs) preserve the association, SSID, link and connection event order.
+The [WCL gate](src/wcl_ffi.rs) keeps each message live until the work loop copies the payload. Both
+the gate action and message post require the 26B131 kernel bindings. A failed gate logs the event and
+return code, then proceeds with the next notification as before.
 
 The [packet path](src/skywalk_packet.rs) returns failed RX allocations to their pool and assembles up to eight
 TX fragments. The [kernel adapter](src/skywalk_ffi.rs) accesses the packet buffers on the owning worker.

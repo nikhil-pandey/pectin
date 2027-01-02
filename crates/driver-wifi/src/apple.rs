@@ -429,13 +429,14 @@ pub fn scan_status(status: u32) -> u32 {
 
 // A zero byte count suppresses the post. The worker lends one buffer for
 // the entire scan and WCL copies each published prefix synchronously.
-#[repr(C)]
+#[cfg(any(test, target_os = "none"))]
 #[derive(Default)]
 pub struct ScanEvent {
     pub kind: u32,
     pub bytes: u32,
 }
 
+#[cfg(any(test, target_os = "none"))]
 pub fn scan_event(
     completed: &mut bool,
     bss: Option<&ScanBss<'_>>,

@@ -14,6 +14,8 @@ mod boot_ffi;
 mod control;
 mod ffi;
 mod firmware;
+#[cfg(target_os = "none")]
+mod notifications;
 mod reports;
 mod reports_ffi;
 mod sdio;
@@ -24,6 +26,8 @@ mod skywalk_ffi;
 mod skywalk_packet;
 mod station;
 mod station_ffi;
+#[cfg(target_os = "none")]
+mod wcl_ffi;
 mod worker;
 
 #[cfg(test)]
