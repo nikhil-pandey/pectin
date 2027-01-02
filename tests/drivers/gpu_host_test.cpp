@@ -3,71 +3,19 @@
 #include "submission.hpp"
 #include "display_mapping.hpp"
 #include "conversion.hpp"
-#include "diagnostics.hpp"
 #include "address_index.hpp"
-#include "buffer_use.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
 
-using namespace pectin::v3d::diagnostics;
-
-static void timing() {
-    for (unsigned fail = 0; fail <= 9; ++fail) {
-        unsigned calls = 0, stamps = 0;
-        auto submit = [&](uint64_t *dt) {
-            assert((dt != nullptr) == (calls == 0));
-            if (dt) *dt = 31;
-            return calls++ != fail;
-        };
-        auto clock = [&] { return ++stamps * 32u; };
-        auto t = measure(submit, clock, true);
-        assert(t.started == (fail > 0) && t.complete == (fail == 9));
-        assert(t.first_us == 31 && t.series_us == (fail ? 32 : 0));
-        assert(calls == (fail < 9 ? fail + 1 : 9) && stamps == (fail ? 2 : 0));
-        auto zero = [](uint64_t *) { return true; };
-        assert(!measure(zero, clock, true).started);
-        assert(measure(zero, clock, false).complete);
-    }
-}
-
-static void transfer() {
-    static uint32_t src[copy::pixels], dst[copy::pixels];
-    copy::prepare(src, dst);
-    for (unsigned i = 0; i < copy::pixels; ++i) {
-        assert(src[i] == (0xff000000u ^ (i * 2654435761u)));
-        assert(dst[i] == 0xdeadbeefu);
-    }
-    memcpy(dst, src, sizeof src);
-    assert(!copy::mismatches(src, dst));
-    ++dst[1];
-    ++dst[copy::pixels - 1];
-    assert(copy::mismatches(src, dst) == 2);
-    constexpr auto job = copy::request(0x10000, 0x20000);
-    constexpr uint32_t expected[] = {0x650000, 65536, 1024, 0, 0, 131072, 0x03000400, 0x4000000, 0, 0, 0, 0};
-    assert(!memcmp(expected, &job, sizeof job));
-    static_assert(copy::megabytes_per_second(1024) == 49152);
-}
-
-static void dispatch() {
-    uint64_t program[compute::words]{};
-    compute::prepare(program);
-    const uint64_t banks[] = {0x5400008005083001, 0x5400018405187105,
-                              0x540002880528b209, 0x5400038c0538f30d};
-    for (unsigned i = 0; i < 512; ++i) assert(program[i] == banks[i % 4]);
-    for (unsigned i = 512; i < 518; ++i)
-        assert(program[i] == (i < 514 ? 0x38200000bb03f000ull : 0x38000000bb03f000ull));
-    constexpr auto old = compute::request(5, 0, 0);
-    static_assert(old.cfg[4] == 16383);
-    constexpr auto job = compute::request(7, 0x10000, 0x20000);
-    constexpr uint32_t expected[] = {0x4000000, 65536, 65536, 0x4f0f100, 16384, 65542, 131072, 0};
-    assert(!memcmp(expected, &job, sizeof job));
-    static_assert(compute::rate(0, 16, 0).measured == 0);
-    static_assert(compute::rate(32768, 16, 800000000).measured == 655);
-    static_assert(compute::rate(32768, 16, 800000000).peak == 1024);
-    static_assert(!compute::rate(1, 16, 800000000).plausible());
-    static_assert(compute::rate(1, 16, 0).plausible());
-}
+// The Rust diagnostic cases emit the complete word arrays. Keep verifying
+// the native TFU and CSD wire layouts against those offsets.
+static_assert(offsetof(PectinTfuJob, icfg) == 0 && offsetof(PectinTfuJob, iia) == 4);
+static_assert(offsetof(PectinTfuJob, iis) == 8 && offsetof(PectinTfuJob, ica) == 12);
+static_assert(offsetof(PectinTfuJob, iua) == 16 && offsetof(PectinTfuJob, ioa) == 20);
+static_assert(offsetof(PectinTfuJob, ios) == 24 && offsetof(PectinTfuJob, ioc) == 28);
+static_assert(offsetof(PectinTfuJob, coef) == 32 && sizeof(PectinTfuJob) == 48);
+static_assert(offsetof(PectinCsdJob, cfg) == 0 && offsetof(PectinCsdJob, cfg7) == 28 && sizeof(PectinCsdJob) == 32);
 
 static void page_table() {
     using namespace pectin::v3d;
@@ -130,9 +78,6 @@ static void addresses() {
     arena.reset(holes);
     const auto first = arena.take(19), last = arena.take(16);
     const uint32_t a = first.first << 12, b = last.first << 12;
-#ifdef PECTIN_CPP_REFERENCE
-    auto find = [&](uint64_t va, uint64_t bytes) { return index.resolve(buffers, va, bytes); };
-#else
     const auto table = index.table(buffers);
     // Use a single bin span to observe the actual slot delivered to the
     // production authorization callback as the native index changes.
@@ -148,7 +93,6 @@ static void addresses() {
             }, nullptr, nullptr);
         return found ? selected : nullptr;
     };
-#endif
     assert(!find(a, 1));
     buffers[0] = {true, a, 73729, 1};
     buffers[8191] = {true, b, 65536, 2};
@@ -158,26 +102,16 @@ static void addresses() {
     assert(find(a + 73728, 1) == buffers && !find(a + 73728, 2));
     assert(!find(a + 73729, 1) && !find(b - 1, 1));
     assert(find(b, 65536) == buffers + 8191 && !find(b, 65537));
-#ifdef PECTIN_CPP_REFERENCE
-    // Empty and out-of-range requests run directly against the Rust resolver
-    // in driver-gpu/src/tests.rs, before narrowing to a command span.
-    assert(!find(0, 1) && !find(a, 0) && !find(a, UINT64_MAX));
-    assert(!find(UINT32_MAX, 2) && !find(UINT64_MAX, 2) && !find((1ULL << 32) + a, 1));
-#endif
     const auto owns = [&](uint32_t va, uint32_t bytes) {
         auto *entry = find(va, bytes);
         return entry && entry->owner == 1;
     };
     const auto valid = [&](const PectinClJob &job) {
-#ifdef PECTIN_CPP_REFERENCE
-        return command_spans(job, owns);
-#else
         const Endpoints endpoints(job);
         return pectin_gpu_endpoints(&table, &endpoints, 1,
             [](uintptr_t owner, uint16_t slot, bool, uint32_t *) noexcept {
                 return buffers[slot].owner == owner;
             }, nullptr, nullptr);
-#endif
     };
     assert(valid({a, a + 256, a + 256, a + 272, a + 65536, 8193, 0}));
     assert(!valid({a, a + 1, 0, 0, b, 1, 0}));
@@ -534,33 +468,31 @@ static void converted_sources() {
 
 static void independence() {
     constexpr unsigned n = PECTIN_JOB_BUFFERS;
-#ifndef PECTIN_CPP_REFERENCE
     // Exercise the production pair decision for two private jobs from one owner.
-    const auto pectin_disjoint_jobs = [](const uint32_t (&a)[n], uint32_t na,
-                                         const uint32_t (&b)[n], uint32_t nb) {
+    const auto can_pair = [](const uint32_t (&a)[n], uint32_t na,
+                             const uint32_t (&b)[n], uint32_t nb) {
         using namespace pectin::v3d;
         const PectinClJob commands{};
         const QueueWork render{&commands, &a, 1, na, true, false, false, false};
         const QueueWork compute{nullptr, &b, 1, nb, true, true, false, false};
         return pectin_gpu_overlap(&render, &compute) == Overlap::Compute;
     };
-#endif
     uint32_t a[n], b[n];
     for (unsigned i = 0; i < n; ++i) {
         a[i] = i + 1;
         b[i] = n + i + 1;
     }
-    assert(!pectin_disjoint_jobs(a, 0, b, n));
-    assert(!pectin_disjoint_jobs(a, n, b, 0));
-    assert(!pectin_disjoint_jobs(a, n + 1, b, n));
-    assert(!pectin_disjoint_jobs(a, n, b, n + 1));
-    assert(pectin_disjoint_jobs(a, n, b, n));
+    assert(!can_pair(a, 0, b, n));
+    assert(!can_pair(a, n, b, 0));
+    assert(!can_pair(a, n + 1, b, n));
+    assert(!can_pair(a, n, b, n + 1));
+    assert(can_pair(a, n, b, n));
     a[0] = b[n-1];
-    assert(!pectin_disjoint_jobs(a, n, b, n));
-    assert(!pectin_disjoint_jobs(b, n, a, n));
-    assert(pectin_disjoint_jobs(a, n, b, n - 1));
+    assert(!can_pair(a, n, b, n));
+    assert(!can_pair(b, n, a, n));
+    assert(can_pair(a, n, b, n - 1));
     a[n-1] = b[0];
-    assert(!pectin_disjoint_jobs(a, n, b, 1));
+    assert(!can_pair(a, n, b, 1));
 }
 
 static void releases() {
@@ -580,11 +512,13 @@ static void releases() {
 }
 
 int main() {
+    using pectin::v3d::pectin_gpu_queue_room;
     releases();
     // A full desktop leaves clients their slots, and the other way round.
-    assert(pectin_queue_room(256, 0, 0) && pectin_queue_room(256 + 63, 63, 0));
-    assert(!pectin_queue_room(64, 64, 0) && !pectin_queue_room(256 + 64, 64, 0));
-    assert(pectin_queue_room(64, 64, 1) && pectin_queue_room(255 + 64, 64, 1) && !pectin_queue_room(256, 0, 1));
+    assert(pectin_gpu_queue_room(256, 0, 0) && pectin_gpu_queue_room(256 + 63, 63, 0));
+    assert(!pectin_gpu_queue_room(64, 64, 0) && !pectin_gpu_queue_room(256 + 64, 64, 0));
+    assert(pectin_gpu_queue_room(64, 64, 1) && pectin_gpu_queue_room(255 + 64, 64, 1));
+    assert(!pectin_gpu_queue_room(256, 0, 1));
     independence();
     converted_sources();
     completions();
@@ -595,8 +529,5 @@ int main() {
     page_table();
     pages();
     addresses();
-    timing();
-    transfer();
-    dispatch();
-    puts("PASS GPU reset, tile retirement, job replies, display mappings, page reuse, copy, QPU instruction stream, job layouts and timing");
+    puts("PASS GPU reset, tile retirement, job replies, display mappings, page reuse and job layouts");
 }

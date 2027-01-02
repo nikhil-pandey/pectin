@@ -1,7 +1,13 @@
-//! Memory, queue and recovery cases from tests/drivers/gpu_host_test.cpp.
+//! Memory, queue and recovery cases from tests/drivers/gpu_host_test.cpp at ed9a47f7.
+#![forbid(unsafe_code)]
+
+mod allocation;
+mod diagnostics;
+
 use crate::memory::{Bounds, BufferUse, PageRange, PhysicalRun, TOKENS, populate, resolve};
-use crate::queue::{Exception, History, MAX_BUFFERS, Outcome, disjoint, room};
+use crate::queue::{Exception, History, MAX_BUFFERS, Outcome, Overlap, Work, disjoint, room};
 use crate::recovery::{Overflow, Reserve, State, finish_writes, retry_due, transition};
+use crate::submission::Commands;
 
 #[test]
 fn page_table() {
@@ -113,6 +119,28 @@ fn addresses() {
     assert_eq!(find(u64::from(u32::MAX), 2), None);
     assert_eq!(find(u64::MAX, 2), None);
     assert_eq!(find((1 << 32) + a, 1), None);
+
+    // Only slot zero belongs to client 1. A render-only job ignores the tile span.
+    let valid = |[bin, bin_end, render, render_end, tiles, bytes, state]: [u32; 7]| {
+        let commands = Commands {
+            bin,
+            bin_end,
+            render,
+            render_end,
+            tiles,
+            bytes,
+            state,
+        };
+        commands.spans(|address, length| find(u64::from(address), u64::from(length)) == Some(0))
+    };
+    let a = a as u32;
+    let b = b as u32;
+    assert!(valid([a, a + 256, a + 256, a + 272, a + 65536, 8193, 0]));
+    assert!(!valid([a, a + 1, 0, 0, b, 1, 0]));
+    assert!(valid([0, 0, a, a + 1, b, 1, 0]));
+    assert!(!valid([a, a + 1, b, b + 1, 0, 0, 0]));
+    assert!(!valid([a, a - 1, 0, 0, 0, 0, 0]));
+    assert!(!valid([a, a, a, a, 0, 0, 0]));
 }
 
 #[test]
@@ -160,12 +188,51 @@ fn independence() {
     const N: usize = MAX_BUFFERS as usize;
     let mut a: [u32; N] = core::array::from_fn(|i| i as u32 + 1);
     let b: [u32; N] = core::array::from_fn(|i| MAX_BUFFERS + i as u32 + 1);
+    let commands = Commands {
+        bin: 0,
+        bin_end: 0,
+        render: 0,
+        render_end: 0,
+        tiles: 0,
+        bytes: 0,
+        state: 0,
+    };
+    let pair = |a: &[u32; N], na, b: &[u32; N], nb| {
+        let render = Work {
+            commands: Some(&commands),
+            handles: a,
+            owner: 1,
+            count: na,
+            private_memory: true,
+            compute: false,
+            cancelled: false,
+            cache_sync: false,
+        };
+        let compute = Work {
+            commands: None,
+            handles: b,
+            count: nb,
+            compute: true,
+            ..render
+        };
+        matches!(render.overlap(&compute), Overlap::Compute)
+    };
+    let n = MAX_BUFFERS;
+    assert!(!pair(&a, 0, &b, n));
+    assert!(!pair(&a, n, &b, 0));
+    assert!(!pair(&a, n + 1, &b, n));
+    assert!(!pair(&a, n, &b, n + 1));
+    assert!(pair(&a, n, &b, n));
     assert!(disjoint(&a, &b));
     a[0] = b[N - 1];
+    assert!(!pair(&a, n, &b, n));
+    assert!(!pair(&b, n, &a, n));
+    assert!(pair(&a, n, &b, n - 1));
     assert!(!disjoint(&a, &b));
     assert!(!disjoint(&b, &a));
     assert!(disjoint(&a, &b[..N - 1]));
     a[N - 1] = b[0];
+    assert!(!pair(&a, n, &b, 1));
     assert!(!disjoint(&a, &b[..1]));
 }
 

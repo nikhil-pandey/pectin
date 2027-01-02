@@ -78,6 +78,7 @@ struct Endpoints {
         : commands(nullptr), method(PECTIN_SUBMIT_CSD), first(job.cfg[5]), second(job.cfg[6]) {}
 };
 
+static_assert(PECTIN_DESKTOP_JOBS == 256 && PECTIN_CLIENT_JOBS == 64 && PECTIN_JOB_BUFFERS == 64);
 static_assert(sizeof(PageRange) == 8 && alignof(PageRange) == 4 && offsetof(PageRange, end) == 4);
 static_assert(sizeof(ArenaState) == 12 && alignof(ArenaState) == 4);
 static_assert(offsetof(ArenaState, frontier) == 4 && offsetof(ArenaState, lost) == 8);
@@ -118,6 +119,7 @@ bool pectin_gpu_endpoints(const BufferTable *, const Endpoints *, uintptr_t owne
                           bool (*authorize)(uintptr_t, uint16_t, bool, uint32_t *) noexcept,
                           uint32_t *handles, uint32_t *count) noexcept;
 CachePlan pectin_gpu_cache_plan(SyncSpan *, uint32_t count, const PectinClJob *, bool d4) noexcept;
+int pectin_gpu_queue_room(uint32_t queued, uint32_t clients, int desktop) noexcept;
 Overlap pectin_gpu_overlap(const QueueWork *, const QueueWork *) noexcept;
 bool pectin_gpu_pin(UseState *) noexcept;
 bool pectin_gpu_unpin(UseState *) noexcept;

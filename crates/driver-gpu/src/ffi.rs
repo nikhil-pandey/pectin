@@ -203,7 +203,7 @@ pub unsafe extern "C" fn pectin_gpu_release(buffer: &mut BufferUse) -> bool {
     buffer.release()
 }
 
-// SAFETY: jobs.h passes queue counts and client classification by value.
+// SAFETY: memory.hpp passes queue counts and client classification by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_gpu_queue_room(queued: u32, clients: u32, desktop: i32) -> i32 {
     i32::from(queue::room(queued, clients, desktop != 0))

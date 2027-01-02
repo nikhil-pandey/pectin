@@ -14,6 +14,5 @@ check_gpu() {
         -Ikernel/runtime -I"$objects" -Idrivers/gpu "$here/${name}_test.cpp" "$@" -o "$tmp/$name"
     "$tmp/$name"
 }
-check_gpu gpu_host -DPECTIN_CPP_REFERENCE
 check_gpu gpu_host "$tmp/bazel-bin/crates/driver-gpu/libpectin_driver_gpu.a"
 check_gpu gpu_service

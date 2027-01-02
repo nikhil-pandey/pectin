@@ -294,40 +294,32 @@ cc_test(
     deps = ["//crates/driver-camera"],
 )
 
-[
-    cc_test(
-        name = "gpu_host_" + implementation,
-        size = "small",
-        srcs = [
-            "gpu_host_test.cpp",
-            "//:drivers/display/transfer.hpp",
-            "//drivers/gpu:address_index.hpp",
-            "//drivers/gpu:buffer_use.hpp",
-            "//drivers/gpu:completion.hpp",
-            "//drivers/gpu:conversion.hpp",
-            "//drivers/gpu:diagnostics.hpp",
-            "//drivers/gpu:display_mapping.hpp",
-            "//drivers/gpu:page_arena.hpp",
-            "//drivers/gpu:page_table.hpp",
-            "//drivers/gpu:recovery.hpp",
-            "//drivers/gpu:submission.hpp",
-            "//drivers/gpu:v3d71_hw.hpp",
-        ] + _KPI_HEADERS + adapters,
-        copts = _KPI_COPTS + ["-Idrivers/gpu"],
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        target_compatible_with = _APPLE_SILICON,
-        visibility = ["//crates/driver-gpu:__pkg__"],
-        deps = ["//drivers/gpu:jobs"] + (["//crates/driver-gpu"] if implementation == "rust" else []),
-    )
-    for implementation, adapters in [
-        ("cpp", []),
-        ("rust", [
-            "//crates/driver-gpu:native/memory.hpp",
-            "//crates/driver-gpu:native/recovery.hpp",
-            "//crates/driver-gpu:native/submission.hpp",
-        ]),
-    ]
-]
+# The native GPU probes include the Clang-specific KPI definitions.
+cc_test(
+    name = "gpu_host_native",
+    size = "small",
+    srcs = [
+        "gpu_host_test.cpp",
+        "//:drivers/display/transfer.hpp",
+        "//crates/driver-gpu:native/memory.hpp",
+        "//crates/driver-gpu:native/recovery.hpp",
+        "//crates/driver-gpu:native/submission.hpp",
+        "//drivers/gpu:address_index.hpp",
+        "//drivers/gpu:completion.hpp",
+        "//drivers/gpu:conversion.hpp",
+        "//drivers/gpu:display_mapping.hpp",
+        "//drivers/gpu:recovery.hpp",
+        "//drivers/gpu:submission.hpp",
+        "//drivers/gpu:v3d71_hw.hpp",
+    ] + _KPI_HEADERS,
+    copts = _KPI_COPTS + ["-Idrivers/gpu"],
+    target_compatible_with = _APPLE_SILICON,
+    visibility = ["//crates/driver-gpu:__pkg__"],
+    deps = [
+        "//crates/driver-gpu",
+        "//drivers/gpu:jobs",
+    ],
+)
 
 # IOKit object construction and publication remain entirely native.
 cc_test(

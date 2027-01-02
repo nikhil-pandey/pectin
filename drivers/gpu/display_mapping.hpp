@@ -1,8 +1,6 @@
 #pragma once
 #include "v3d71_hw.hpp"
-#ifndef PECTIN_CPP_REFERENCE
 #include "../../crates/driver-gpu/native/submission.hpp"
-#endif
 
 namespace pectin::v3d {
 
@@ -23,14 +21,9 @@ struct DisplayMapping {
 
     template<class Map>
     bool resolve(uint64_t base, size_t bytes, BoCreateResult &out, Map map) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-        if (!base || !bytes) return false;
-        if (!buffer.handle || physical != base || bytes > buffer.aligned_size) {
-#else
         const auto action = pectin_gpu_mapping(base, bytes, physical, buffer.handle, buffer.aligned_size);
         if (action == Mapping::Invalid) return false;
         if (action == Mapping::Map) {
-#endif
             const auto *bo = map(base, bytes);
             if (!bo) return false;
             physical = base;

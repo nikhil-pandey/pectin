@@ -1,11 +1,9 @@
 /* Broadcom VideoCore VII (V3D 7.1.7) hardware driver implementation. */
 
 #include "v3d71_hw.hpp"
-#include "diagnostics.hpp"
 #include "display_mapping.hpp"
 #include "conversion.hpp"
 #include "address_index.hpp"
-#include "buffer_use.hpp"
 #include "recovery.hpp"
 #include "platform.hpp"
 #include "vc_mailbox.hpp"
@@ -2437,7 +2435,7 @@ V2Result queue_job(QueuedJob &job, uint64_t *seqno, const uint32_t *written = nu
     /* 2. enqueue */
     job.desktop = display::owns_dual_presentation(job.owner);
     kpi_IOLockLock(q.lock);
-    const bool room = pectin_queue_room(q.count, q.clients, job.desktop);
+    const bool room = pectin_gpu_queue_room(q.count, q.clients, job.desktop);
     if (room) {
         if (!job.desktop) ++q.clients;
         job.seqno = ++q.submitted;

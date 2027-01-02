@@ -47,28 +47,6 @@ enum { PECTIN_JOB_BUFFERS = 64, PECTIN_JOB_CACHE_SYNC = 1, PECTIN_JOB_SYNC_WRITT
 // desktop and all other clients each have their own, so neither can fill the
 // queue for the other.
 enum { PECTIN_DESKTOP_JOBS = 256, PECTIN_CLIENT_JOBS = 64, PECTIN_QUEUE_JOBS = PECTIN_DESKTOP_JOBS + PECTIN_CLIENT_JOBS };
-#if defined(__cplusplus) && !defined(PECTIN_CPP_REFERENCE)
-static_assert(PECTIN_DESKTOP_JOBS == 256 && PECTIN_CLIENT_JOBS == 64 && PECTIN_JOB_BUFFERS == 64);
-extern "C" int pectin_gpu_queue_room(uint32_t queued, uint32_t clients, int desktop) noexcept;
-static inline int pectin_queue_room(uint32_t queued, uint32_t clients, int desktop) {
-    return pectin_gpu_queue_room(queued, clients, desktop);
-}
-#else
-static inline int pectin_queue_room(uint32_t queued, uint32_t clients, int desktop) {
-    return desktop ? queued - clients < PECTIN_DESKTOP_JOBS : clients < PECTIN_CLIENT_JOBS;
-}
-
-// Handles uniquely identify driver allocations. Imported surfaces must first
-// be excluded by the kernel, since two handles can refer to the same storage.
-static inline int pectin_disjoint_jobs(const uint32_t *a, uint32_t na,
-                                       const uint32_t *b, uint32_t nb) {
-    if (!na || !nb || na > PECTIN_JOB_BUFFERS || nb > PECTIN_JOB_BUFFERS) return 0;
-    for (uint32_t i = 0; i < na; ++i)
-        for (uint32_t j = 0; j < nb; ++j)
-            if (a[i] == b[j]) return 0;
-    return 1;
-}
-#endif
 
 // GET_INFO returns 26 words followed by four 64-bit counters.
 typedef struct {

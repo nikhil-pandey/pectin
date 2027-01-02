@@ -1,6 +1,5 @@
 #pragma once
-#include "page_table.hpp"
-#include "jobs.h"
+#include "../../crates/driver-gpu/native/memory.hpp"
 
 namespace pectin::v3d {
 
@@ -25,7 +24,6 @@ struct AddressIndex {
 
     void retire(PageRange range) noexcept { fill(range, 0); }
 
-#ifndef PECTIN_CPP_REFERENCE
     template<class Buffer>
     BufferTable table(const Buffer *buffers) const noexcept {
         static_assert(stride == 65536 && sizeof(entries) == 128 * 1024);
@@ -35,21 +33,6 @@ struct AddressIndex {
             return {buffer.size_bytes, buffer.gpu_va, true};
         }, Slots};
     }
-#else
-    template<class Buffer>
-    Buffer *resolve(Buffer *buffers, uint64_t address, uint64_t bytes) const noexcept {
-        if (address < PageTable::unit || address >= extent || !bytes || bytes > extent - address)
-            return nullptr;
-        const auto token = entries[address / stride];
-        if (!token || token > Slots) return nullptr;
-
-        auto &buffer = buffers[token - 1];
-        if (!buffer.used || address < buffer.gpu_va || bytes > buffer.size_bytes ||
-            address - buffer.gpu_va > buffer.size_bytes - bytes)
-            return nullptr;
-        return &buffer;
-    }
-#endif
 
 private:
     void fill(PageRange range, uint16_t value) noexcept {
@@ -57,21 +40,5 @@ private:
             entries[i] = value;
     }
 };
-
-#ifdef PECTIN_CPP_REFERENCE
-// Endpoints are exclusive. A render-only job does not use a tile
-// allocation, and an empty stream has no address to look up.
-template<class Contains>
-bool command_spans(const PectinClJob &commands, Contains contains) noexcept {
-    const auto &[bin, bin_end, render, render_end, tiles, bytes, state] = commands;
-    if (bin > bin_end || render > render_end) return false;
-    if (bin != bin_end) {
-        if (!contains(bin, bin_end - bin) || (bytes && !contains(tiles, bytes))) return false;
-    } else if (render == render_end) {
-        return false;
-    }
-    return render == render_end || contains(render, render_end - render);
-}
-#endif
 
 } // namespace pectin::v3d

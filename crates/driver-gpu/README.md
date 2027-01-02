@@ -35,7 +35,13 @@ the requested prefix of the seven status words, with the wait result taken from 
 any mapping or wait. The [native adapter](../driver-display/native/direct.hpp) owns the task references,
 mapping, rollback and calls into the display. Rust packs the returned buffer and tint records.
 
-Run `bazelisk test //crates/driver-gpu:tests //tests/graphics:queue_c //tests/graphics:queue_rust`.
-The [native GPU fixtures](../../tests/drivers/run_gpu_tests.sh) use the Apple silicon host. Buffer reuse,
-cache visibility, live statistics and [recovery](src/recovery.rs) await the
+The [Rust host workloads](src/tests.rs) cover memory, job validation, queue pairing and recovery.
+[Allocation and submission](src/tests/allocation.rs) exercise fragmented arenas, mapping and input checks.
+[Diagnostics](src/tests/diagnostics.rs) build the copy and compute requests and check timing, data patterns
+and QPU instructions. The production driver does not run these diagnostics.
+
+Run `bazelisk test //crates/driver-gpu:tests` on Apple silicon. The [native host fixture](../../tests/drivers/gpu_host_test.cpp)
+checks volatile page writes, pointer identity, callbacks and job layouts. The
+[service fixture](../../tests/drivers/gpu_service_test.cpp) checks IOKit construction, release and publication.
+Both use synthetic KPI slots. Buffer reuse, cache visibility, live statistics and [recovery](src/recovery.rs) await the
 [final Pi pass](../../docs/rust-retirement.md#display-gpu-and-media).

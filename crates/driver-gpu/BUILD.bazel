@@ -31,7 +31,11 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = GPU_SRCS + ["src/tests.rs"],
+    srcs = GPU_SRCS + [
+        "src/tests.rs",
+        "src/tests/allocation.rs",
+        "src/tests/diagnostics.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
 )
@@ -52,8 +56,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:gpu_host_cpp",
-        "//tests/drivers:gpu_host_rust",
+        "//tests/drivers:gpu_host_native",
         "//tests/drivers:gpu_service",
     ],
 )
