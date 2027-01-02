@@ -14,3 +14,6 @@ path = "src/assemble.rs"
 
 [dependencies]
 pectin-graphics-v3d = { path = "../graphics-v3d", features = ["diagnostic"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_gpu_reference)'] }

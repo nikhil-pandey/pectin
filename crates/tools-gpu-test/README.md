@@ -30,7 +30,13 @@ V3D takes ownership of the completed roots. The [build](native/build.sh) links t
 block sizes with each submission. Native callers retain the `mf_validate_submit` interface for the same decoder.
 
 After the build, `make test-graphics` [compares the offline output and CLIF files](../../tests/graphics.sh) with the
-[C reference](../../tools/graphics/gpu_test/gpu_test.c). The [Rust unit tests](BUILD.bazel) cover
+[offline reference](src/reference.rs). The comparison translates `tools/graphics/gpu_test/gpu_test.c`
+at `4d922388` into separate [job inputs](src/reference/jobs.rs), [depth and stencil passes](src/reference/depth.rs),
+[compute submissions](src/reference/compute.rs) and [shader programs](src/ffi/nir/reference.rs). Both executables
+use the same device interface, Mesa primitives, signal recovery and decoder. The reference accepts only offline
+operation. Hardware readback and pixel checks remain in the installed diagnostic.
+
+The [Rust unit tests](BUILD.bazel) cover
 arguments and pixel calculations. See the [verification record](../../docs/rust-migration.md#gpu-diagnostic-verification-evidence)
 for pending Pi checks. Keep stdout writable. The [failed write](../../docs/issues/open/002-gpu-output-failure.md)
 aborted the Rust diagnostic on Linux ARM64 and a file size limit reproduced the panic on Apple silicon.

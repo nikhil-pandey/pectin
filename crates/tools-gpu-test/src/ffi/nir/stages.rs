@@ -1,4 +1,4 @@
-//! Diagnostic shader programs from tools/graphics/gpu_test/gpu_test.c.
+//! Diagnostic shader programs from tools/graphics/gpu_test/gpu_test.c at 4d922388.
 #![forbid(unsafe_code)]
 
 use super::{Builder, Slot};

@@ -1,6 +1,7 @@
 //! Scoped Mesa builder and SSA handles for the diagnostic shaders.
 //! The caller transfers each completed root to the V3D pipeline compiler.
 
+#[cfg_attr(native_gpu_reference, path = "nir/reference.rs")]
 mod stages;
 
 use super::device::Handle;

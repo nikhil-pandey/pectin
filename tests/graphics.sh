@@ -29,7 +29,7 @@ done
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
         //crates/graphics-metal:comparison //crates/graphics-metal:device_unit \
-        //crates/graphics-v3d:prepared_test
+        //crates/graphics-v3d:prepared_test //crates/tools-gpu-test:reference
 )
 air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
 
@@ -66,13 +66,14 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 (
     capture="$(mktemp -d "$tests/gpu-parity.XXXXXX")"
     trap 'rm -rf "$capture"' EXIT
-    xcrun clang $CFLAGS -Wl,-dead_strip "$root/tools/graphics/gpu_test/gpu_test.c" \
-        "${v3d_comparison[@]}" libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
+    xcrun clang $CFLAGS -Wl,-dead_strip "$root"/crates/tools-gpu-test/native/gpu_{test,nir}_abi.c \
+        bazel-bin/crates/tools-gpu-test/libpectin_gpu_reference.a "${v3d_native[@]}" \
+        libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
         -framework IOKit -o "$capture/reference"
-    "$capture/reference" --offline --dump "$capture/native" > "$capture/native.log"
+    "$capture/reference" --offline --dump "$capture/expected" > "$capture/expected.log"
     "$out/bin/pectin-gpu-test" --offline --dump "$capture/rust" | tee "$capture/rust.log"
-    diff -u "$capture/native.log" "$capture/rust.log"
-    diff -rq "$capture/native" "$capture/rust"
+    diff -u "$capture/expected.log" "$capture/rust.log"
+    diff -rq "$capture/expected" "$capture/rust"
 )
 
 # Exercise the portable heap, layer, fragment, pixel, raster and transfer workloads.

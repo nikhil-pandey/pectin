@@ -253,6 +253,7 @@ impl Job<'_> {
         ok
     }
 
+    #[cfg(not(native_gpu_reference))]
     pub fn tiles(&self, state: bool) -> Option<(u32, u32, impl Fn(usize) -> u32 + '_)> {
         self.encoded.tiles(state)
     }
