@@ -1,7 +1,6 @@
 #pragma once
 #include "firmware_tree.hpp"
 #include "rp1_targets.hpp"
-#include "rp1_interrupts.hpp"
 
 namespace pectin::header {
 constexpr uint32_t i2cPins = 3u << 2, spiPins = 31u << 7;
@@ -33,9 +32,9 @@ constexpr unsigned source(unsigned vector) {
 }
 static_assert(source(kI2cVector) == 8 && source(kSpiVector) == 19);
 
-inline Config discover(firmware::Tree t, bool headerConsole,Target *targets=nullptr) {
+inline Config discover(firmware::Tree t, Target *targets) {
     Config config{};
-    pectin_rp1_header_discover(t, headerConsole, targets, &config);
+    pectin_rp1_header_discover(t, targets, &config);
     return config;
 }
 } // namespace pectin::header

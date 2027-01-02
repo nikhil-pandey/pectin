@@ -12,8 +12,7 @@ bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOL
 bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
     --symlink_prefix=build/tests/header-bazel- --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
     --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
-    //tests/drivers:header_tree_native //crates/platform-rp1:unit //crates/driver-power:unit
-drivers=build/tests/header-bazel-bin/tests/drivers
+    //crates/platform-rp1:unit //crates/driver-power:unit
 firmware=${2:-inputs/firmware/bcm2712-rpi-5-b.dtb}
 # Pass the private tree directly to the Rust workload outside the build graph.
 check_act_led() {
@@ -58,7 +57,6 @@ for source in "${firmware%/*}"/bcm2712*.dtb; do
     for target in on debug disabled; do
         fdtput -t s "$work/$target" /chosen bootargs "console=serial0,115200 quiet root=PARTUUID=11111111-2222-3333-4444-555555555555"
     done
-    "$drivers/header_tree_native" "$source" "$work/on" "$work/debug" "$work/conflict" "$work/miswired" "$work/disabled"
     PECTIN_HEADER_DTB="$source" PECTIN_HEADER_FIXTURES="$work" \
         build/tests/header-bazel-bin/crates/platform-rp1/unit --ignored --exact firmware::header::tests::firmware_tree
     echo "PASS ${source##*/} header configuration"

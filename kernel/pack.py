@@ -101,6 +101,26 @@ def build_el2() -> bytes:
     return binary.read_bytes()
 
 
+def build_stage1(source: str, splash_blob: bytes) -> bytes:
+    """Link the boot assembly and the pre-MMU Rust helpers at the firmware load address."""
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "splash.bin").write_bytes(splash_blob or bytes(8))
+        s_file = Path(td) / "stage1.S"
+        elf_file = Path(td) / "stage1.elf"
+        bin_file = Path(td) / "stage1.bin"
+        s_file.write_text(source)
+        ld_s1 = Path(td) / "s1.ld"
+        ld_s1.write_text("ENTRY(_start) SECTIONS { . = 0x80000; .text : { *(.text.boot) *(.text*) *(.rodata*) } }")
+        archive = build_archive("platform-rp1", target="stage1")
+        subprocess.run([
+            "aarch64-elf-gcc", "-ffreestanding", "-nostdlib", "-static", "-no-pie",
+            "-Wl,--build-id=none,--gc-sections", "-Wl,-T," + str(ld_s1),
+            str(s_file), archive, "-o", str(elf_file),
+        ], cwd=td, check=True)
+        subprocess.run(["aarch64-elf-objcopy", "-O", "binary", str(elf_file), str(bin_file)], check=True)
+        return bin_file.read_bytes()
+
+
 def serial_device_offset(dt_blob: bytes, location: tuple[int, int]) -> int:
     """Comparison helper for tests/test_tree.py and crates/tools-device-tree/reference.py."""
     # A property's 32-byte name and its size precede the value.
@@ -430,31 +450,7 @@ def main():
         wifi=(wifi_payload, WIFI_FW_PA, BT_HCD_PA, True),
         bluetooth=(hcd_payload, BT_HCD_PA, RADIO_FW_LIMIT, True),
     )
-    with tempfile.TemporaryDirectory() as td:
-        (Path(td) / "splash.bin").write_bytes(splash_blob or bytes(8))
-        s_file = Path(td) / "stage1.S"
-        elf_file = Path(td) / "stage1.elf"
-        bin_file = Path(td) / "stage1.bin"
-        s_file.write_text(layout.source)
-        ld_s1 = Path(td) / "s1.ld"
-        ld_s1.write_text("ENTRY(_start) SECTIONS { . = 0x80000; .text : { *(.text.boot) *(.text*) *(.rodata*) } }")
-        root = SRC.parents[1]
-        helpers = []
-        for name in ("console", "usb_bridge"):
-            helper = Path(td) / f"{name}.o"
-            subprocess.run(["clang++", "--target=aarch64-none-elf", "-std=c++20", "-Oz",
-                            "-ffreestanding", "-nostdinc++", "-fno-exceptions", "-fno-rtti",
-                            "-mstrict-align", "-mgeneral-regs-only", "-fno-stack-protector",
-                            "-I", root / "drivers/wifi", "-I", root / "drivers/usb",
-                            "-I", root / "platform/bcm2712",
-                            "-c", SRC / f"{name}.cpp", "-o", helper], check=True)
-            helpers.append(helper)
-        subprocess.run([
-            "aarch64-elf-gcc", "-ffreestanding", "-nostdlib",
-            "-Wl,-T," + str(ld_s1), str(s_file), *helpers, "-o", str(elf_file)
-        ], cwd=td, check=True)
-        subprocess.run(["aarch64-elf-objcopy", "-O", "binary", str(elf_file), str(bin_file)], check=True)
-        stage1_blob = bin_file.read_bytes()
+    stage1_blob = build_stage1(layout.source, splash_blob)
 
     layout.write(args.out, stage1_blob)
     ram_desc = "dynamic 2/4/8/16 GB from OTP at boot" if (args.pi5_identity and args.dynamic_ram) else (

@@ -93,6 +93,11 @@ pub fn eth_interrupt(tree: &impl Properties) -> bool {
         && tree.cells(node, c"interrupts", &[6, 4])
 }
 
+pub const USB_NODES: [&CStr; 2] = [
+    c"/axi/pcie@1000120000/rp1/usb@200000",
+    c"/axi/pcie@1000120000/rp1/usb@300000",
+];
+
 pub fn usb_interrupts(tree: &impl Properties) -> u32 {
     if !supports_msi(tree) || !tree.enabled(PCIE2) || !interrupt_parent(tree) {
         return 0;
@@ -104,7 +109,7 @@ pub fn usb_interrupts(tree: &impl Properties) -> u32 {
             && tree.cells(node, c"reg", &[0xc0, address, 0, 0x100000])
             && tree.cells(node, c"interrupts", &[line, 1])
     };
-    let first = host(c"/axi/pcie@1000120000/rp1/usb@200000", 0x40200000, 31);
-    let second = host(c"/axi/pcie@1000120000/rp1/usb@300000", 0x40300000, 36);
+    let first = host(USB_NODES[0], 0x40200000, 31);
+    let second = host(USB_NODES[1], 0x40300000, 36);
     u32::from(first) | (u32::from(second) << 1)
 }

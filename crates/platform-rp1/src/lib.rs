@@ -9,6 +9,9 @@ extern crate std;
 
 use pectin_platform_pcie as pcie;
 
+#[cfg(test)]
+mod boot;
+mod console;
 mod endpoint;
 mod ffi;
 mod firmware;

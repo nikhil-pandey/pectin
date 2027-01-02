@@ -21,7 +21,7 @@ pub const TABLE_OFFSET: u32 = 0x410000;
 #[repr(C)]
 #[derive(Default)]
 pub struct Endpoint {
-    base: u64,
+    pub(crate) base: u64,
     id: u32,
     class_revision: u32,
     subsystem: u32,

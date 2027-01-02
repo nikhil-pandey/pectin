@@ -9,6 +9,7 @@ use core::ffi::CStr;
 mod fdt;
 mod ffi;
 pub mod radio;
+pub mod usb;
 pub use fdt::{FDT_MAX, property};
 pub use ffi::Tree;
 

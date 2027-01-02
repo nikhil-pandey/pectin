@@ -1,6 +1,6 @@
 //! RP1 cases from tests/drivers/header_tree_test.cpp at 92d42049.
 //! The local runner supplies each board's private firmware alongside the portable fixtures.
-//! Its native probe checks console routes, boot arguments and DWC3 tuning.
+//! These same trees also supply the console, boot argument and DWC3 cases.
 
 use super::Config;
 use crate::firmware::{eth_interrupt, pcie1_msi, usb_interrupts};
@@ -313,7 +313,16 @@ fn firmware_tree() {
         assert_eq!(usb_interrupts(&tree), 3, "{path:?}");
         assert!(eth_interrupt(&tree) && pcie1_msi(&tree), "{path:?}");
 
-        // The native console probe verifies the route for these same inputs.
+        for node in crate::firmware::USB_NODES {
+            let tuning = pectin_platform_firmware::usb::Tuning::read(&tree, node);
+            assert_eq!(
+                (tuning.pipe_limit, tuning.tx_burst, tuning.tx_packets),
+                (8, 8, 2)
+            );
+            assert!(tuning.rx_detect_p3_off && tuning.nak_fs && tuning.park_ss);
+            assert!(!tuning.park_hs && tuning.park_fsls);
+        }
+        crate::boot::tests::check_console(&bytes, case);
         match case {
             "default" => {
                 check_invalid_interrupts(&mut bytes);

@@ -10,6 +10,7 @@ exports_files(
 )
 
 RP1_SRCS = [
+    "src/console.rs",
     "src/endpoint.rs",
     "src/ffi.rs",
     "src/firmware.rs",
@@ -33,10 +34,35 @@ rust_static_library(
     deps = RP1_DEPS,
 )
 
+# No driver objects, KPI imports or post-MMU services enter the boot image.
+rust_static_library(
+    name = "stage1",
+    srcs = [
+        "src/boot.rs",
+        "src/console.rs",
+        "src/endpoint.rs",
+        "src/stage1.rs",
+    ],
+    crate_name = "stage1",
+    crate_root = "src/stage1.rs",
+    edition = "2024",
+    rustc_flags = ["-Ccodegen-units=1"],
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:none",
+    ],
+    deps = [
+        "//crates/platform-firmware",
+        "//crates/platform-pcie",
+    ],
+)
+
 rust_test(
     name = "unit",
     size = "small",
     srcs = RP1_SRCS + [
+        "src/boot.rs",
+        "src/boot/tests.rs",
         "src/endpoint/tests.rs",
         "src/firmware/header/tests.rs",
         "src/msi/tests.rs",

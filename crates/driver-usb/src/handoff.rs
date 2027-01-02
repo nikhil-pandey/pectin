@@ -1,6 +1,8 @@
 //! Probe and bounded controller handoff from drivers/usb/xhci_handoff.hpp at 0f46335.
 #![forbid(unsafe_code)]
 
+use pectin_platform_firmware::usb::Tuning;
+
 #[cfg(test)]
 mod tests;
 
@@ -63,19 +65,6 @@ pub fn valid(operational: u32, version: u32) -> bool {
 
 pub fn dwc3(synopsys: u32) -> bool {
     matches!(synopsys >> 16, 0x5533 | 0x3331)
-}
-
-// RP1 device tree snps,* properties. Absent fields leave the reset values intact.
-#[repr(C)]
-pub struct Tuning {
-    pub pipe_limit: u8,
-    pub tx_burst: u8,
-    pub tx_packets: u8,
-    pub rx_detect_p3_off: bool,
-    pub nak_fs: bool,
-    pub park_ss: bool,
-    pub park_hs: bool,
-    pub park_fsls: bool,
 }
 
 pub fn probe(io: &impl Registers, tuning: Tuning) -> Capabilities {

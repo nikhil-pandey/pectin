@@ -7,9 +7,7 @@
 #include "cooling.hpp"
 #include "../../crates/driver-power/native/led_policy.hpp"
 #include "header_config.hpp"
-#include "rp1_interrupts.hpp"
-#include "dwc3_tree.hpp"
-#include "console.hpp"
+#include "../../crates/driver-usb/native/usb.hpp"
 #include "pcie.hpp"
 namespace pectin::hevc { uint32_t identity_valid=0u; }
 
@@ -166,7 +164,7 @@ const char *read_firmware_fdt() noexcept {
         const auto charge = tree.get(rtc, "trickle-charge-microvolt");
         g.have_rtc_charge = charge.size == 4 && firmware::text(tree.get(rtc, "compatible"), "raspberrypi,rpi-rtc");
         if (g.have_rtc_charge) g.rtc_charge_uv = firmware::load_be32(charge.bytes);
-        g.ports=header::discover(tree,console::select(tree)==console::Route::header,targets);
+        g.ports = header::discover(tree, targets);
     }
     if (!g.ports.valid) while (targets) {
         auto *d=targets;
@@ -249,8 +247,7 @@ unsigned usb_interrupts(xhci::host::Tuning (&tuning)[2]) noexcept {
     uint32_t size;
     if (copy_firmware_fdt(copy, size)) return 0;
     const firmware::Tree tree{copy, size};
-    const auto mask = rp1::usbInterrupts(tree);
-    for (unsigned i = 0; i < 2; ++i) tuning[i] = xhci::tuning(tree, rp1::usbNodes[i]);
+    const auto mask = rp1::pectin_rp1_usb_interrupts(tree, tuning);
     release_firmware_fdt(copy, size);
     return mask;
 }

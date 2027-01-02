@@ -11,7 +11,9 @@ callbacks pass PCI fields by value. The [driver](src/ffi.rs) shares the two 256-
 writes, interrupt routing and startup. It visits bytes in increasing address order using relaxed `AtomicU8` loads
 and stores. A masked update or multi-byte transfer can still interleave with another callback.
 
-The [shared window constants](../../drivers/usb/apple_usb_bridge.hpp) still serve both Stage 1 and the driver.
+The [window constants](../../drivers/usb/apple_usb_bridge.hpp) match the
+[pre-MMU bridge](../platform-rp1/src/stage1.rs). The [DWC3 properties](../platform-firmware/src/usb.rs)
+are read for both firmware nodes during interrupt discovery and passed to the controller probe.
 See `drivers/usb/apple_usb_bridge.hpp` at `d70ea55f` for the previous configuration and mask initializers,
 adapted from Cam396's Project Malum under the [MIT license](../../third_party/licenses/cam396.txt).
 

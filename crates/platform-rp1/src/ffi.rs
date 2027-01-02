@@ -7,7 +7,7 @@
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 use pectin_kernel_io_pages::IoPages;
-use pectin_platform_firmware::Tree;
+use pectin_platform_firmware::{Tree, usb::Tuning};
 
 use crate::endpoint::{self, Endpoint};
 use crate::firmware;
@@ -167,11 +167,17 @@ pub unsafe extern "C" fn pectin_rp1_eth_interrupt(tree: Tree<'_>) -> bool {
 }
 
 /// # Safety
-/// Lend the initialized, immutable firmware copy for the entire call.
-// SAFETY: native/firmware.hpp creates a synchronous view of the native tree.
+/// Supply the immutable firmware copy and both initialized, disjoint output records.
+// SAFETY: boot_device.cpp owns both records for the synchronous lookup.
+// driver-usb/src/ffi.rs and native/usb.hpp check their shared layout.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_usb_interrupts(tree: Tree<'_>) -> u32 {
-    firmware::usb_interrupts(&tree)
+pub unsafe extern "C" fn pectin_rp1_usb_interrupts(
+    tree: Tree<'_>,
+    tuning: &mut [Tuning; 2],
+) -> u32 {
+    let mask = firmware::usb_interrupts(&tree);
+    *tuning = firmware::USB_NODES.map(|node| Tuning::read(&tree, node));
+    mask
 }
 
 #[repr(C)]
@@ -211,7 +217,6 @@ const _: () = {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rp1_header_discover(
     tree: Tree<'_>,
-    console: bool,
     targets: *mut Target,
     out: &mut Header,
 ) {
@@ -224,6 +229,7 @@ pub unsafe extern "C" fn pectin_rp1_header_discover(
     })
     .filter(|target| target.spi)
     .map(|target| (target.address, target.hz));
+    let console = crate::console::route(&tree) == crate::console::Route::Header;
     out.config.discover(&tree, console, spi);
     if out.config.valid {
         out.targets = targets;

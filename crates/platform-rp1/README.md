@@ -10,5 +10,14 @@ exercise bus selection and restoration. The [interrupt workloads](src/msi/tests.
 busy windows and MSI-X routing across both MIP banks. Native DMA lifetime and malformed property checks stay
 in the [platform fixture](../../tests/drivers/platform_host_test.cpp).
 The [local header suite](../../tests/drivers/run_header_tests.sh) supplies the same Rust checks with each board's
-firmware and five modified trees. It also exercises the [boot console and USB tuning](../../tests/drivers/header_tree_native.cpp)
-with those trees. Private firmware stays outside the Bazel inputs.
+firmware and five modified trees. It exercises the [boot console](src/boot/tests.rs) and
+[USB tuning](../platform-firmware/src/usb.rs) with those trees. Private firmware stays outside the Bazel inputs.
+
+## Early boot
+
+The [Stage 1 archive](src/stage1.rs) links directly to the [boot assembly](../tools-image-builder/native/stage1.S.in)
+before the MMU and kernel services are available. It shares the driver’s PCIe endpoint discovery and
+[console selection](src/console.rs). The assembly receives the console route and request bits in separate
+registers. Only the [early command-line parser](src/boot.rs) interprets console requests. The driver reserves
+the header UART based on the firmware alias alone. See [USB bridge provenance](../../docs/apple-usb.md#source-and-credit)
+and `1d1bf1e6` for the original C++ helpers.

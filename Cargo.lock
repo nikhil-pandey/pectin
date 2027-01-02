@@ -295,6 +295,9 @@ dependencies = [
 [[package]]
 name = "pectin-driver-usb"
 version = "0.1.0"
+dependencies = [
+ "pectin-platform-firmware",
+]
 
 [[package]]
 name = "pectin-driver-wifi"

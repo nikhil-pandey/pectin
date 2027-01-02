@@ -22,34 +22,6 @@ cc_test(
     deps = ["//crates/driver-gpio"],
 )
 
-# The local suite supplies each board's private tree to the native console and DWC3 probes.
-cc_binary(
-    name = "header_tree_native",
-    testonly = True,
-    srcs = [
-        "header_tree_native.cpp",
-        "//:drivers/usb/dwc3_tree.hpp",
-        "//:drivers/wifi/wifi_board_fdt.hpp",
-        "//:platform/bcm2712/console.hpp",
-        "//:platform/bcm2712/firmware_tree.hpp",
-        "//:platform/bcm2712/pcie.hpp",
-        "//:platform/bcm2712/rp1_interrupts.hpp",
-        "//:platform/bcm2712/rp1_msi.hpp",
-        "//crates/driver-usb:native/usb.hpp",
-        "//crates/platform-firmware:native/tree.hpp",
-        "//crates/platform-rp1:native/firmware.hpp",
-        "//crates/platform-rp1:native/registers.hpp",
-        "//kernel/shim:console.cpp",
-    ],
-    copts = [
-        "-std=c++20",
-        "-UNDEBUG",
-        "-Idrivers/usb",
-        "-Idrivers/wifi",
-        "-Iplatform/bcm2712",
-    ],
-)
-
 # The host workloads need the release's slot constants, never its kernel
 # addresses. Generate them from the checked-in profile without a kernel image.
 genrule(
@@ -554,15 +526,11 @@ cc_binary(
         "//:drivers/audio/hdmi_dma_route.hpp",
         "//:drivers/storage/boot_device.cpp",
         "//:drivers/storage/boot_device.hpp",
-        "//:drivers/usb/dwc3_tree.hpp",
         "//:drivers/wifi/wifi_board_fdt.hpp",
-        "//:platform/bcm2712/console.hpp",
         "//:platform/bcm2712/cooling.hpp",
         "//:platform/bcm2712/firmware_tree.hpp",
         "//:platform/bcm2712/header_config.hpp",
         "//:platform/bcm2712/pcie.hpp",
-        "//:platform/bcm2712/rp1_interrupts.hpp",
-        "//:platform/bcm2712/rp1_msi.hpp",
         "//:platform/bcm2712/rp1_targets.hpp",
         "//crates/driver-hevc:native/identity.hpp",
         "//crates/driver-power:native/led_policy.hpp",

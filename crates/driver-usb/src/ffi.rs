@@ -6,7 +6,8 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::bridge::Bridge;
 use crate::dma::{self, Pages, Transfer};
-use crate::handoff::{self, Capabilities, Register, Registers, Tuning};
+use crate::handoff::{self, Capabilities, Register, Registers};
+use pectin_platform_firmware::usb::Tuning;
 
 // The native caller lends the register mapping for one probe or reset.
 // Only the reset accesses registers relative to the operational base.

@@ -44,7 +44,9 @@ The address fields date to `0f46335` and configuration access to `fa7c578`. The 
 mask also moved from that header at `d70ea55f`. The Rust port retains Cam396’s
 [Project Malum credit and license](docs/apple-usb.md#source-and-credit). The same credit applies to the
 [Rust device tree builder](crates/tools-device-tree/src/usb.rs), which translates the PCI bridge properties
-from [Pectin’s Python builder](platform/device-tree/usb_bridge.py) at `78de17a`. The [Rust DMA range planner](crates/driver-usb/src/dma.rs)
+from [Pectin’s Python builder](platform/device-tree/usb_bridge.py) at `78de17a`. The [Stage 1 bridge](crates/platform-rp1/src/stage1.rs)
+translates `kernel/shim/usb_bridge.cpp` at `1d1bf1e6` and retains the USB window layout and Cam396’s
+[Project Malum attribution](docs/apple-usb.md#source-and-credit). The [Rust DMA range planner](crates/driver-usb/src/dma.rs)
 translates segment clipping, page splitting and allocation rounding from [the USB adapter](drivers/usb/apple_usb_dma.cpp)
 at `0fdb947d` under the same credit and license.
 

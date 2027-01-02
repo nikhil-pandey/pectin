@@ -16,6 +16,7 @@ rust_static_library(
     srcs = USB_SRCS,
     crate_name = "pectin_driver_usb",
     edition = "2024",
+    deps = ["//crates/platform-firmware"],
     visibility = ["//tests/drivers:__pkg__"],
 )
 
@@ -28,6 +29,7 @@ rust_test(
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
+    deps = ["//crates/platform-firmware"],
 )
 
 rust_clippy_test(

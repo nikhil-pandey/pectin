@@ -9,8 +9,8 @@ in CPU address space. A fixed CPU address let the handoff reach the controllers 
 unrelated memory on a [4 GB Pi 5](issues/fixed/059-usb-capability-read.md).
 
 The [Rust packer](../crates/tools-device-tree/src/usb.rs) reserves the PCI child address with an empty parent range.
-Before IOKit enumerates PCI, [Stage 1](../kernel/shim/usb_bridge.cpp) uses the same
-[WIN0 and BAR1 translation](../platform/bcm2712/rp1_endpoint.hpp) as the driver. It writes the first controller's
+Before IOKit enumerates PCI, [Stage 1](../crates/platform-rp1/src/stage1.rs) uses the same
+[WIN0 and BAR1 translation](../crates/platform-rp1/src/endpoint.rs) as the driver. It writes the first controller's
 address relative to `arm-io` and the length covering both controllers. Failed discovery or a window outside
 `arm-io` leaves the length zero. This keeps the PCI layout stable across firmware configurations without
 assuming that RAM size determines the address or changing Apple's capability traversal.
@@ -38,8 +38,9 @@ Copyright (c) 2026 cam396. See [Project Malum’s MIT license and scope note](..
 The [Rust translation](../crates/driver-usb/src/bridge.rs) retains the address fields and BAR routing from
 [Pectin’s PCI bridge](https://github.com/nikhil-pandey/pectin/blob/d70ea55fd96680104d2bfbef311228091fd5493d/drivers/usb/apple_usb_bridge.hpp).
 The address logic dates to `0f46335` and the access rules to `fa7c578`. Rust now owns the initial contents
-and mask from `d70ea55f`. The [native header](../drivers/usb/apple_usb_bridge.hpp) still shares the window
-offsets between Stage 1 and the driver.
+and mask from `d70ea55f`. The [pre-MMU helper](../crates/platform-rp1/src/stage1.rs) translates
+`kernel/shim/usb_bridge.cpp` at `1d1bf1e6`, including the two adjacent BARs and the four-byte alignment
+of the parent cells. The driver retains the corresponding [window constants](../drivers/usb/apple_usb_bridge.hpp).
 The [DMA planner](../crates/driver-usb/src/dma.rs) translates the segment, page and capacity decisions from
 [the C++ adapter](../drivers/usb/apple_usb_dma.cpp) at `0fdb947d`. The adapter retains descriptor calls,
 address translation, cache maintenance and barriers.
