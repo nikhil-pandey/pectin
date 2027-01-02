@@ -1,60 +1,9 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
 cc_library(
-    name = "pace_header",
-    hdrs = ["pace.h"],
-    visibility = ["//tests/hevc:__pkg__"],
-)
-
-cc_library(
-    name = "pace_reference",
-    testonly = True,
-    srcs = ["pace.c"],
-    visibility = ["//tests/hevc:__pkg__"],
-    deps = [":pace_header"],
-)
-
-# Only the differential test links both implementations into one process.
-cc_library(
-    name = "pace_comparison_reference",
-    testonly = True,
-    srcs = ["pace.c"],
-    local_defines = [
-        "pace_seen=reference_seen",
-        "pace_took=reference_took",
-        "pace_wants=reference_wants",
-    ],
-    visibility = ["//tests/hevc:__pkg__"],
-    deps = [":pace_header"],
-)
-
-cc_library(
     name = "kept_header",
     hdrs = ["kept.h"],
     visibility = ["//tests/hevc:__pkg__"],
-)
-
-cc_library(
-    name = "kept_reference",
-    testonly = True,
-    srcs = ["kept.c"],
-    local_defines = [
-        "kept_add=reference_kept_add",
-        "kept_clear=reference_kept_clear",
-        "kept_lose=reference_kept_lose",
-        "kept_new=reference_kept_new",
-        "kept_next=reference_kept_next",
-        "kept_release=reference_kept_release",
-        "kept_retain=reference_kept_retain",
-        "kept_set_id=reference_kept_set_id",
-        "kept_sets_add=reference_kept_sets_add",
-        "kept_sets_release=reference_kept_sets_release",
-    ],
-    visibility = ["//tests/hevc:__pkg__"],
-    deps = [
-        ":kept_header",
-        "//tests/hevc:kept_image_release",
-    ],
 )
 
 cc_library(
@@ -133,17 +82,6 @@ cc_library(
         ":kept_header",
         ":kern_header",
         ":sand_header",
-    ],
-)
-
-cc_library(
-    name = "engine_source",
-    testonly = True,
-    textual_hdrs = ["engine.c"],
-    visibility = ["//tests/hevc:__pkg__"],
-    deps = [
-        ":engine_header",
-        ":pace_header",
     ],
 )
 

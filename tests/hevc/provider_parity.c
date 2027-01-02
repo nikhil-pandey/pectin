@@ -8,6 +8,23 @@
 #include <stdio.h>
 #include <string.h>
 
+_Static_assert(sizeof(struct mhe_client) == 64 && _Alignof(struct mhe_client) == 8, "callback table");
+_Static_assert(sizeof(struct mhe_info) == 16 && offsetof(struct mhe_info, full_range) == 12, "format");
+_Static_assert(sizeof(enum mhe_status) == 4 && MHE_OK == 0 && MHE_SKIPPED == 1 && MHE_LEADING == 2 &&
+    MHE_DAMAGED == 3 && MHE_NO_REFERENCE == 4 && MHE_UNSUPPORTED == 5 && MHE_DEAD == 6 && MHE_TAKEN_OVER == 7,
+    "decode status");
+#define OFFSET(field, offset) _Static_assert(offsetof(struct mhe_client, field) == offset, #field)
+OFFSET(context, 0);
+OFFSET(take, 8);
+OFFSET(emit, 16);
+OFFSET(software_open, 24);
+OFFSET(software_give, 32);
+OFFSET(software_take, 40);
+OFFSET(software_close, 48);
+OFFSET(note, 56);
+
+#undef OFFSET
+
 extern void reference_start(void);
 typedef OSStatus (*Factory)(FourCharCode, CFAllocatorRef, VTVideoDecoderRef *);
 static Factory factories[5];

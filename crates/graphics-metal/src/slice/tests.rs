@@ -1,4 +1,4 @@
-//! tests/metal/test_slice.cpp checks these words with the SDK bitfields.
+//! Chained fixup words recorded from the SDK bitfields in tests/metal/test_slice.cpp at 8b9bac3b.
 use super::{Segment, adapt_page, adapt_segment, prepare_slice};
 use std::ops::Range;
 
@@ -26,7 +26,33 @@ fn segment_offsets_bindings_rebases_and_invalid_records() {
         no_chain,
         multiple_chains,
         odd_stride,
-    ) = include!("../../../../tests/metal/slice_words.inc");
+    ) = (
+        0x0002400000000018, // size, page size and DYLD_CHAINED_PTR_64
+        0x0000000100000020, // segment offset
+        0x0000000100000000, // one page, starting at zero
+        0x8020000010010203, // bind ordinal 0x10203, addend 16, next 4
+        0x00000ab123456789, // rebase target 0x123456789, high8 0xab
+        0x000c400000000018, // converted starts with DYLD_CHAINED_PTR_ARM64E_USERLAND24
+        0x4010001000010203, // arm64e bind with next 2
+        0x0005580123456789, // arm64e rebase
+        0xffff000100000000, // DYLD_CHAINED_PTR_START_NONE
+        0x8000000100000000, // DYLD_CHAINED_PTR_START_MULTI
+        0x8008000010010203, // bind with next 1
+    );
+
+    // Check the recorded layouts independently of the converter's field helpers.
+    assert_eq!(header, 24 | (16384 << 32) | (2 << 48));
+    assert_eq!(offset, DATA.vmaddr);
+    assert_eq!(pages, 1 << 32);
+    let bind = (1_u64 << 63) | (16 << 24) | 0x10203;
+    assert_eq!(symbol, bind | (4 << 51));
+    assert_eq!(address, 0x123456789 | (0xab << 36));
+    assert_eq!(converted_header, 24 | (16384 << 32) | (12 << 48));
+    assert_eq!(bound, (1 << 62) | (2 << 51) | (16 << 32) | 0x10203);
+    assert_eq!(target, 0x123456789 | (0xab << 43));
+    assert_eq!(no_chain, pages | (0xffff << 48));
+    assert_eq!(multiple_chains, pages | (0x8000 << 48));
+    assert_eq!(odd_stride, bind | (1 << 51));
 
     // As in the CLI, keep the starts record and file-backed segment in one buffer.
     let mut image = [0; FILE_SIZE + 24];

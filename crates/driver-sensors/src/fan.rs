@@ -12,6 +12,7 @@ mod tests;
 
 // Shared with platform/bcm2712/cooling.hpp and drivers/sensors/fan_rp1.hpp.
 #[repr(C)]
+#[cfg_attr(test, derive(Debug, Default, PartialEq, Eq))]
 pub(crate) struct Step {
     pub(crate) enter: u32,
     pub(crate) hysteresis: u32,
@@ -19,6 +20,7 @@ pub(crate) struct Step {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Config {
     pub(crate) route: u8,
     pub(crate) tach: bool,
@@ -492,6 +494,7 @@ pub(crate) struct PollSample {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct PollState {
     filtered: u32,
     current: u32,

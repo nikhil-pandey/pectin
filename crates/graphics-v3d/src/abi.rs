@@ -163,7 +163,7 @@ pub(crate) struct Device {
     pub csd_shared_bo: *mut Buffer,
 }
 
-// Match the assertions in tests/graphics/{offline,device}_parity.c.
+// Match the assertions in native/mfv3d_device_abi.c and tests/graphics/device_parity.c.
 const _: () = {
     assert!(size_of::<SubmitCl>() == 568 && align_of::<SubmitCl>() == 8);
     assert!(size_of::<SubmitCsd>() == 312 && align_of::<SubmitCsd>() == 8);

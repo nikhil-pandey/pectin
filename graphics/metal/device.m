@@ -119,7 +119,8 @@ extern uint32_t IOSurfaceGetPixelFormat(void *buffer);
 #include "texture_choice.h"
 #include "desktop.h"
 #include "../../kernel/runtime/addon_slot.h"
-#include "raster.h"
+#include "encoder/mesh.h"
+#include "../../crates/graphics-metal/native/raster.h"
 #include "arguments.h"
 #include "transfer.h"
 #include "bc67.h"
@@ -624,9 +625,7 @@ _Static_assert(RV_MAX_LEVELS == MFCS_MAX_LEVELS &&
      * (rv_tex_texels). _rvStale: the root's images, level by level, whose blocks are newer. */
     PectinV3DTexture *_rvTexels;
     uint8_t *_rvStale;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     size_t _depthBufBytes;  // capacity of the separate CPU depth allocation
-#endif
 }
 - (NSUInteger)width;
 - (NSUInteger)height;
@@ -2023,13 +2022,13 @@ static NSUInteger pectin_sample_nz(PectinV3DTexture *tex) {
 
 static void composite_texture(PectinBitmap target, PectinV3DTexture *texture,
                               PectinLayer layer, PectinClip bounds, bool blend) {
-    pectin_blit(target, texture_bitmap(texture), texture_coverage(texture), layer, bounds, blend);
+    pectin_metal_composite(target, texture_bitmap(texture), texture_coverage(texture), layer, bounds, blend);
 }
 
 static void dump_texture_rgb(const char *path, PectinV3DTexture *texture, uint32_t width, uint32_t height) {
     if (!path || !texture || !width || !height) return;
     PectinBitmap source = texture_bitmap(texture);
-    if (!pectin_bitmap_bounds(&source)) return;
+    if (!pectin_metal_bitmap_bounds(&source)) return;
     const PectinCoverage alpha = texture_coverage(texture);
     if (width > 1920) width = 1920;
     if (height > 1080) height = 1080;
@@ -2040,7 +2039,7 @@ static void dump_texture_rgb(const char *path, PectinV3DTexture *texture, uint32
     if (bytes > 0) (void)write(fd, header, (size_t)bytes);
     uint8_t rgb[1920 * 3];
     for (unsigned y = 0; y < height; ++y) {
-        pectin_rgb_row(rgb, source, alpha, width, height, y);
+        pectin_metal_rgb_row(rgb, source, alpha, width, height, y);
         (void)write(fd, rgb, 3 * width);
     }
     close(fd);
@@ -2049,7 +2048,7 @@ static void dump_texture_rgb(const char *path, PectinV3DTexture *texture, uint32
 static void fill_texture(PectinV3DTexture *dst, NSUInteger x, NSUInteger y, NSUInteger w, NSUInteger h,
                          uint32_t bgra, BOOL blend) {
     if (!dst || dst->_ioLockOpts == 1) return;
-    pectin_fill(texture_bitmap(dst), (PectinLayer){x, y, w, h}, bgra, blend);
+    pectin_metal_fill(texture_bitmap(dst), (PectinLayer){x, y, w, h}, bgra, blend);
 }
 
 /* =========================================================================
@@ -2298,7 +2297,7 @@ static inline uint32_t rv_texel(const RvTex *t, int x, int y) {
         size_t aoff = (size_t)y * t->alphaPitch;
         if (aoff + (size_t)x + 1 <= t->alphaLen) aRow = t->alpha + aoff;
     }
-    return pectin_read_alpha(row, aRow, (NSUInteger)x, t->pf);
+    return pectin_metal_read_pixel(row, aRow, (NSUInteger)x, t->pf);
 }
 
 static inline uint32_t rv_lerp_swar(uint32_t a, uint32_t b, uint32_t f) {
@@ -2332,8 +2331,8 @@ static inline uint32_t rv_sample(const RvTex *t, float s, float tt) {
             const uint32_t *r1 = (const uint32_t *)((const uint8_t *)r0 + t->pitch);
             c = rv_bilerp_swar(r0[0], r0[1], r1[0], r1[1], fx, fy);
         } else {
-            c = pectin_bilerp(rv_texel(t, x0, y0), rv_texel(t, x0 + 1, y0),
-                                  rv_texel(t, x0, y0 + 1), rv_texel(t, x0 + 1, y0 + 1), fx, fy);
+            c = pectin_metal_bilerp(rv_texel(t, x0, y0), rv_texel(t, x0 + 1, y0),
+                                    rv_texel(t, x0, y0 + 1), rv_texel(t, x0 + 1, y0 + 1), fx, fy);
         }
     }
     if (t->alphaOnly) { uint32_t a = c >> 24; c = (a << 24) | (a << 16) | (a << 8) | a; }
@@ -2634,7 +2633,7 @@ static inline uint32_t rv_dst_read(const RvRaster *R, uint8_t *row, int x, int y
         size_t aoff = (size_t)y * R->dstAlphaPitch;
         if (aoff + (size_t)x + 1 <= R->dstAlphaLen) aRow = R->dstAlpha + aoff;
     }
-    return pectin_read_alpha(row, aRow, (NSUInteger)x, R->dstPf);
+    return pectin_metal_read_pixel(row, aRow, (NSUInteger)x, R->dstPf);
 }
 
 static inline void rv_dst_write(const RvRaster *R, uint8_t *row, int x, int y, uint32_t c) {
@@ -2647,7 +2646,7 @@ static inline void rv_dst_write(const RvRaster *R, uint8_t *row, int x, int y, u
             return;
         }
     }
-    pectin_write(row, (NSUInteger)x, R->dstPf, c);
+    pectin_metal_write_pixel(row, (NSUInteger)x, R->dstPf, c);
 }
 
 static inline uint32_t rv_cov_bgra(float c) {
@@ -9777,7 +9776,7 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         return YES;
     }
     {
-        /* The CPU rasteriser decodes only the formats pectin_read_alpha / rv_sample_h4 know; any
+        /* The CPU rasteriser decodes only the formats pectin_metal_read_pixel / rv_sample_h4 know; any
          * other texture would be read as BGRA (a 1-byte-per-pixel plane came out as four side-by-side
          * copies): skip and count the draw instead of guessing a layout */
         const NSUInteger badPf = (R.hasT0 && !pectin_can_read(R.t0.pf)) ? R.t0.pf
@@ -10291,11 +10290,6 @@ static int gPectinPresentSeq = 0;
 - (void)drawPrimitives:(NSUInteger)primType vertexStart:(NSUInteger)vstart vertexCount:(NSUInteger)vcount {
     if (!_colorTex || !_colorTex->_contents) return;
     if (gIsWindowServer && [self _rvDraw:primType start:vstart count:vcount indexed:NO indexBuf:nil indexOffset:0 indexType:0 baseVertex:0]) return;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
-    int W = (int)_colorTex->_width, H = (int)_colorTex->_height;
-    int stridePx = (int)(_colorTex->_pitch >> 2);
-    uint32_t *fb = (uint32_t *)_colorTex->_contents;
-#endif
 
     /* =========================================================================
      * REAL HARDWARE VIDEOCORE VII (V3D 7.1.7) 16-QPU RENDERING PATH
@@ -10339,7 +10333,6 @@ static int gPectinPresentSeq = 0;
     }
 
     if (!_vbufs[0] || !_vbufs[0]->_contents) return;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
     const bool fresh = !_colorTex->_depthBuf;
     if (fresh) {
         const size_t bytes = pectin_metal_raster_depth_bytes(_colorTex->_width, _colorTex->_height);
@@ -10361,28 +10354,6 @@ static int gPectinPresentSeq = 0;
         vstart, vcount, !!_cullBack, _vertexData[1].length || _vbufs[1], fresh
     };
     pectin_metal_raster_draw(target, draw);
-#else
-    if (!_colorTex->_depthBuf) {
-        _colorTex->_depthBuf = (float *)malloc((size_t)W * (size_t)H * sizeof(float));
-        if (!_colorTex->_depthBuf) return;
-        for (int i = 0; i < W * H; ++i) _colorTex->_depthBuf[i] = 1e9f;
-    }
-
-    const PectinLighting *u = _vertexData[1].length ? (const PectinLighting *)pectin_inline_bytes(&_vertexData[1]) :
-        (_vbufs[1] ? (const PectinLighting *)((const uint8_t *)_vbufs[1]->_contents + _voffs[1]) : NULL);
-    PectinLighting ident;
-    if (!u) {
-        memset(&ident, 0, sizeof(ident));
-        ident.mvp[0] = ident.mvp[5] = ident.mvp[10] = ident.mvp[15] = 1.0f;
-        ident.lightDir[1] = 1.0f; ident.lightDir[3] = 0.35f;
-        u = &ident;
-    }
-
-    const PectinVertex *verts = (const PectinVertex *)((const uint8_t *)_vbufs[0]->_contents + _voffs[0]);
-    for (NSUInteger i = vstart; i + 2 < vstart + vcount; i += 3) {
-        pectin_triangle((PectinCanvas){fb, _colorTex->_depthBuf, W, H, stridePx}, verts + i, u, _cullBack);
-    }
-#endif
 }
 - (void)drawPrimitives:(NSUInteger)primType vertexStart:(NSUInteger)vstart vertexCount:(NSUInteger)vcount instanceCount:(NSUInteger)icount {
     (void)icount; [self drawPrimitives:primType vertexStart:vstart vertexCount:vcount];
@@ -13411,15 +13382,8 @@ static int gPectinCommitLog = 0;
                 tex->_srcKind |= 8;
                 NSUInteger loadAct = start->load;
                 MTLClearColor cc = start->clear;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
                 uint32_t bgra = pectin_metal_raster_clear((float)cc.red, (float)cc.green,
                                                           (float)cc.blue, (float)cc.alpha);
-#else
-                uint32_t bgra = ((uint32_t)(clamp01((float)cc.alpha) * 255.0f) << 24) |
-                                ((uint32_t)(clamp01((float)cc.red)   * 255.0f) << 16) |
-                                ((uint32_t)(clamp01((float)cc.green) * 255.0f) << 8)  |
-                                ((uint32_t)(clamp01((float)cc.blue)  * 255.0f));
-#endif
                 NSUInteger bpp = pectin_bpp(tex->_pixelFormat);
                 /* Client 3D Metal apps (PECTIN_METAL_APP): open a real batched Hardware V3D 7.1.7 3D pass! */
                 static int sMetalApp = -1;

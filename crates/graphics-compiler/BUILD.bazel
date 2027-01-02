@@ -159,7 +159,6 @@ test_suite(
         ":clippy",
         ":rustfmt",
         "//tests/graphics:texture_access",
-        "//tests/graphics:zstd_parity",
         "//tests/graphics/dispatch:parity",
         "//tests/graphics/pass:parity",
         "//tests/graphics/render:parity",

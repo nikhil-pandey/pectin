@@ -15,7 +15,12 @@ Run `python3 tools/hevc/contexts.py PATH/TO/ContextTables.h` from the repository
 The [launcher](../../tools/hevc/contexts.py) builds `//crates/hevc-bitstream:generate-contexts` and sends
 the source bytes on standard input. The generator runs separately from the runtime build.
 
-Run `bazel test //crates/hevc-bitstream:tests //crates/hevc-decoder:tests`. The existing
+Run `bazel test //crates/hevc-bitstream:tests //crates/hevc-decoder:tests`. The [pacing workload](src/pace/tests.rs)
+checks all state fields after each operation in the original playback sequences and 4,096 additional pictures.
+It counts affordable layers directly from each measurement window. See `media/hevc/src/pace.c` at `8b9bac3b`
+for the original implementation.
+
+The
 [CABAC workload](../hevc-decoder/src/contexts.rs) uses the same Rust emitter and
 [HM reference table](../../media/hevc/lib/cabac.h). The [comparison](../../tests/hevc/contexts_parity.sh)
 checks all 1,536 slice type, initialization and signed quantization parameter combinations.

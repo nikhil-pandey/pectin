@@ -3,6 +3,9 @@
 
 use crate::math_ffi::affine;
 
+#[cfg(test)]
+mod tests;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Vertex {
@@ -28,7 +31,6 @@ impl Lighting {
     };
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Projected {
     pub x: f32,

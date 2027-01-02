@@ -1,6 +1,6 @@
 // uint32_t user_read(uint64_t address, uint64_t value[2], uint32_t pair)
 // uint32_t user_swap(uint64_t address, uint64_t old[2], const uint64_t value[2], uint32_t pair)
-// See unaligned.h. The caller clears PSTATE.PAN around them.
+// The caller in kernel-el1/src/user_access.rs clears PSTATE.PAN around them.
 //
 // Between user_access_start and user_access_end a fault is allowed (el1.py). XNU brings in the page and repeats
 // the instruction, or returns EFAULT from here with the frame in x29.

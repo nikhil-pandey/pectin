@@ -3,11 +3,10 @@
 #include "complex_float.h"
 #include "context.h"
 void before_swap(void);
-#ifdef PECTIN_RUST_EL1
 int platform_alignment_fault(arm_saved_state64_t *ss, int *result);
 
-// The race starts on a writable page. Wrap the assembly call to change it at the same point
-// as BEFORE_SWAP in the C reference, with PAN set while the test edits the page table.
+// Change the writable page immediately before the assembly swap, with PAN set
+// while the test edits the page table.
 uint32_t __real_user_swap(uint64_t address, uint64_t old[2], const uint64_t value[2], uint32_t pair);
 uint32_t __wrap_user_swap(uint64_t address, uint64_t old[2], const uint64_t value[2], uint32_t pair) {
     uint64_t pan;
@@ -16,10 +15,6 @@ uint32_t __wrap_user_swap(uint64_t address, uint64_t old[2], const uint64_t valu
     __asm__ volatile("msr pan, %0" :: "r"(pan) : "memory");
     return __real_user_swap(address, old, value, pair);
 }
-#else
-#define BEFORE_SWAP before_swap
-#include "unaligned.c"
-#endif
 
 #define PAGE 4096ULL
 #define USER 0x10000000ULL  // page n of the program is at USER + n * PAGE

@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(["native/provider_spi.c"], visibility = ["//media/hevc/src:__pkg__"])
 
@@ -9,19 +9,22 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
-SESSION_SRCS = [
+ENGINE_SRCS = [
     "src/engine.rs",
-    "src/engine_client.rs",
     "src/engine_ffi.rs",
     "src/engine_kernel.rs",
-    "src/engine_samples.rs",
     "src/engine_worker.rs",
+    "src/lib.rs",
+]
+
+SESSION_SRCS = [
+    "src/engine_client.rs",
+    "src/engine_samples.rs",
     "src/ffi.rs",
     "src/framework.rs",
     "src/kept.rs",
     "src/kern_ffi.rs",
     "src/kern_v3d.rs",
-    "src/lib.rs",
     "src/neon.rs",
     "src/sample_abi.rs",
     "src/sand.rs",
@@ -33,8 +36,9 @@ SESSION_SRCS = [
 
 rust_static_library(
     name = "hevc-videotoolbox",
-    srcs = SESSION_SRCS + [
+    srcs = SESSION_SRCS + ENGINE_SRCS + [
         "src/hook.rs",
+        "src/platform.rs",
         "src/provider.rs",
         "src/provider_ffi.rs",
     ],
@@ -49,7 +53,7 @@ rust_static_library(
         "//conditions:default": [],
     }),
     visibility = ["//tests/hevc:__pkg__"],
-    # Only ARM64 includes the provider. The session comparisons below
+    # Only ARM64 includes the provider. The engine tests below
     # also exercise the decoder and layout code on Intel.
     deps = select({
         "@platforms//cpu:aarch64": [
@@ -60,23 +64,40 @@ rust_static_library(
     }),
 )
 
-# The provider test supplies a scripted engine. Session tests supply a scripted
-# client and never load the SDK class records or the plug-in constructor.
+COMPARISON_SRCS = [
+    "src/comparison/kept.rs",
+    "src/comparison/kernel.rs",
+    "src/ffi/tests.rs",
+]
+
+# The remaining C clients use only the session operations.
 rust_static_library(
     name = "sessions",
     testonly = True,
-    srcs = SESSION_SRCS + [
-        "src/comparison/client.rs",
-        "src/comparison/kept.rs",
-        "src/comparison/kernel.rs",
+    srcs = SESSION_SRCS + COMPARISON_SRCS + [
+        "src/platform.rs",
+        "src/sessions.rs",
     ],
     crate_name = "pectin_hevc_sessions",
+    crate_root = "src/sessions.rs",
     edition = "2024",
     rustc_flags = ["--cfg=test"] + select({
         ":metal": ["-Cpanic=abort"],
         "//conditions:default": [],
     }),
     visibility = ["//tests/hevc:__pkg__"],
+)
+
+rust_test(
+    name = "engine_test",
+    size = "small",
+    srcs = SESSION_SRCS + ENGINE_SRCS + COMPARISON_SRCS + [
+        "src/engine/tests.rs",
+        "src/engine/tests/iokit.rs",
+    ],
+    compile_data = ["//tests/hevc:decoder_samples.h"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
     deps = [
         "//crates/hevc-decoder:decoder",
         "//crates/hevc-layout",
@@ -85,21 +106,20 @@ rust_static_library(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":hevc-videotoolbox", ":provider_test", ":sessions"],
+    targets = [":engine_test", ":hevc-videotoolbox", ":provider_test", ":sessions"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":hevc-videotoolbox", ":provider_test", ":sessions"],
+    targets = [":engine_test", ":hevc-videotoolbox", ":provider_test", ":sessions"],
 )
 
 test_suite(
     name = "tests",
     tests = [
         ":clippy",
+        ":engine_test",
         ":rustfmt",
-        "//tests/hevc:engine_parity",
-        "//tests/hevc:kept_parity",
         "//tests/hevc:kern_parity",
         "//tests/hevc:provider_parity",
         "//tests/hevc:sand_c",

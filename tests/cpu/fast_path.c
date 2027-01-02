@@ -5,7 +5,13 @@
 #include "kept_sites.h"
 #include "rounding.h"
 #include "x86_float.h"
+#include <stddef.h>
 
+_Static_assert(KEPT_SITES == 16384u, "FlagM table size in kept_sites.rs and fast_path.S");
+_Static_assert(sizeof(struct float_operands) == 48 && _Alignof(struct float_operands) == 8 &&
+               offsetof(struct float_operands, vn) == 16 && offsetof(struct float_operands, vm) == 32 &&
+               ROUNDED_NONE == 0 && ROUNDED_TO_VREG == 1 && ROUNDED_TO_WREG == 2,
+               "float operands in fast_path.S and float.rs");
 struct user { uint64_t x[31], elr, spsr, esr, fpsr, fpcr, v[32][2]; };
 _Static_assert(sizeof(struct user) == 800, "frame of fast_path_entry.S");
 void run_user(const struct user *user);
@@ -23,12 +29,6 @@ uint64_t user_cpacr = FP_ON;
 static volatile uint32_t code[2] __attribute__((aligned(4096)));
 static struct user after;
 static unsigned slow, cases, failures;
-
-#ifndef PECTIN_RUST_EL1
-uint32_t platform_float(uint32_t w, struct float_operands *operands, uint32_t fpcr) {
-    return float_registers(w, operands, fpcr, TRANSLATED);
-}
-#endif
 
 void *memcpy(void *to, const void *from, unsigned long size) {
     for (unsigned long i = 0; i < size; ++i) ((volatile char *)to)[i] = ((const char *)from)[i];
@@ -191,7 +191,7 @@ void test(void) {
     check_rounding(Xnu, 1);
     user_cpacr = FP_ON;
 
-    // A translated thread first has to be bound by the C shim.
+    // A translated thread first has to be bound by the EL1 shim.
     TRANSLATED = 1;
     check_flags(Xnu);
     check_rounding(Xnu, 1);
@@ -202,7 +202,7 @@ void test(void) {
     check_x86(Fast, 10);
     TRANSLATED = BOUND = 0;
 
-    // With the driver's table, flag instructions are analyzed by the C shim before they are fast.
+    // With the driver's table, the EL1 shim analyzes flag instructions before the fast path can handle them.
     const uint64_t pa = (uintptr_t)code;
     pectin_kept_sites = kept;
     check_flags(Xnu);

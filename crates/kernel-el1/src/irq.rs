@@ -4,6 +4,7 @@
 pub const ID_MASK: u32 = 1023;
 pub const VIRTUAL_TIMER: u32 = 27;
 const LAST_NORMAL: u32 = 1019;
+const _: () = assert!(ID_MASK == 1023 && VIRTUAL_TIMER == 27 && LAST_NORMAL == 1019);
 
 #[derive(PartialEq, Eq)]
 pub enum Owner {

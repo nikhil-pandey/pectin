@@ -4,8 +4,8 @@
 use core::marker::PhantomData;
 use core::mem::{align_of, offset_of, size_of};
 
-/// Only the native caller constructs this view. Any non-null, in-range
-/// copy must stay initialized and immutable throughout the discovery call.
+/// Native callers must keep any non-null, in-range copy initialized
+/// and immutable throughout the discovery call.
 #[repr(C)]
 pub struct Tree<'tree> {
     data: *const u8,
@@ -18,7 +18,19 @@ const _: () = {
     assert!(offset_of!(Tree, data) == 0 && offset_of!(Tree, size) == 8);
 };
 
-impl Tree<'_> {
+impl<'tree> Tree<'tree> {
+    /// Borrow a Rust slice under the same size limits as a native firmware copy.
+    pub fn from_bytes(bytes: &'tree [u8]) -> Option<Self> {
+        if !crate::fdt::FDT_SIZE.contains(&bytes.len()) {
+            return None;
+        }
+        Some(Self {
+            data: bytes.as_ptr(),
+            size: bytes.len() as u32,
+            borrow: PhantomData,
+        })
+    }
+
     /// Check the copy bounds before borrowing the bytes. Readers validate
     /// the header and individual FDT blocks before interpreting them.
     #[inline(always)]

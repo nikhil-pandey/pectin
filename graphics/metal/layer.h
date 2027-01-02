@@ -1,5 +1,6 @@
 #pragma once
-#include "blit.h"
+#include "../../crates/graphics-metal/native/bitmap.h"
+#include <string.h>
 
 typedef struct {
     const uint8_t *base;
@@ -56,7 +57,8 @@ static inline bool pectin_layer_color(PectinBytes bytes, uint32_t *bgra) {
         }
         // Skip unit vectors, usually rows of a transform.
         if (valid && !(full == 1 && dark == 2)) {
-            *bgra = pectin_bgra(channel[2], channel[1], channel[0], channel[3]);
+            *bgra = ((uint32_t)channel[3] << 24) | ((uint32_t)channel[0] << 16) |
+                    ((uint32_t)channel[1] << 8) | channel[2];
             return true;
         }
     }

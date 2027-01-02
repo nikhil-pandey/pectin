@@ -976,7 +976,7 @@ struct mf_perf_counters {
    uint32_t sync_calls;
    uint32_t sync_skipped;
 
-   /* kernel calls (mfv3d_iokit.c), wall time in the call; gpu_us as the kernel reports it
+   /* kernel calls (graphics-v3d/src/iokit.rs), wall time in the call; gpu_us as the kernel reports it
     * (synchronous v1 submits only). The synchronous CL path of the v2 uAPI is also counted
     * in k_cl_submit and k_wait. */
    uint64_t k_cl_submit_ns;   uint32_t k_cl_submits;   /* SUBMIT_CL2 (asynchronous) */

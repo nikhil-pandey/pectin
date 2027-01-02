@@ -23,6 +23,8 @@ and returns the HDMI samples in macOS channel order. The native writer publishes
 [encoded subframes](src/transport.rs) to the DMA ring. [Packet ownership checks](src/loan.rs) protect the
 firmware's original InfoFrame during teardown.
 
-Run `bazelisk test //crates/driver-audio:tests` for the C++ and Rust format, packet, loan and volume checks.
+Run `bazelisk test //crates/driver-audio:tests` for the paired format, packet and loan checks and the
+[direct volume workload](src/volume/tests.rs). It compares integer PCM conversion with an independent
+floating-point calculation across all three depths.
 The slot fixture simulates hardware. Check live rate changes and teardown during the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

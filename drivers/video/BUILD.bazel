@@ -12,26 +12,15 @@ cc_library(
 )
 
 cc_library(
-    name = "layout_reference",
-    testonly = True,
-    srcs = ["hevc_layout.c"],
-    visibility = ["//tests/hevc:__pkg__"],
-    deps = [":commands_headers"],
-)
-
-cc_library(
     name = "commands_reference",
     testonly = True,
     srcs = [
         "hevc_check.c",
-        "hevc_layout.c",
         "hevc_regs.c",
     ],
     local_defines = [
         "hfe_check_fifo=driver_check_fifo",
         "hfe_registers=driver_registers",
-        # Leave the struct hfe_sizes tag intact.
-        "hfe_sizes(...)=driver_sizes(__VA_ARGS__)",
     ],
     visibility = ["//tests/hevc:__pkg__"],
     deps = [":commands_headers"],

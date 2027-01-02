@@ -8,7 +8,7 @@ publish.workspace = true
 [lib]
 crate-type = ["staticlib"]
 
-# The Intel slice omits the provider. Session comparisons build on both hosts.
+# The Intel slice omits the provider. Engine tests build on both hosts.
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 pectin-hevc-bitstream = { path = "../hevc-bitstream" }
 pectin-hevc-layout = { path = "../hevc-layout" }

@@ -9,6 +9,19 @@ const volatile uint64_t gphys_base = RAM, real_phys_size = BYTES;
 uint64_t *volatile pectin_kept_sites;
 char test_stack[0x4000] __attribute__((aligned(16)));
 
+// The 26B131 AppleARMGICv2 receiver passed to the two EL1 initialization entries.
+struct controller {
+    uint8_t reserved[168];
+    uint32_t lines;
+    uint8_t gap[36];
+    volatile uint32_t *distributor, *cpu;
+};
+_Static_assert(offsetof(struct controller, lines) == 168, "interrupt line count");
+_Static_assert(offsetof(struct controller, distributor) == 208, "distributor address");
+_Static_assert(offsetof(struct controller, cpu) == 216, "CPU interface address");
+void gic_configure_shared(const struct controller *controller);
+void gic_configure_banked(const struct controller *controller);
+
 static unsigned panics;
 uint64_t xnu_phystokv(uint64_t pa) {
     static uint64_t nowhere[2];
@@ -29,6 +42,11 @@ static int emulate(arm_saved_state64_t *state, uint32_t instruction, uint64_t ad
 }
 
 static const char *test(void) {
+    // The absent-bank probes from platform.c must return without accessing MMIO.
+    static const struct controller unmapped = {.lines = 64};
+    gic_configure_banked(&unmapped);
+    gic_configure_shared(&unmapped);
+
     static struct context context;
     arm_saved_state64_t *state = &context.ss;
     static const uint64_t devices[] = {0x09000000, RAM - 8, RAM + BYTES, 0xa80c3010, 0x1b80000000};

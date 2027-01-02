@@ -1,4 +1,4 @@
-/* Internal NIR builders shared by air2nir.c and the compiler tests. */
+/* Internal NIR builders shared by the Rust AIR translator and the compiler tests. */
 #ifndef MF_AIR_LOWER_H
 #define MF_AIR_LOWER_H
 

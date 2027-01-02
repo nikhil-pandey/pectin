@@ -19,7 +19,8 @@ inline constexpr uint32_t kPwrGpioLine = 20;
 inline constexpr uint32_t kPwrGpioBank = kPwrGpioLine / 32;
 inline constexpr uint32_t kPwrGpioBit = 1u << (kPwrGpioLine % 32);
 
-// Read-only pinctrl diagnostics. GPIO_REGS for GPIO20 differs between C0 and D0.
+// Read-only pinctrl diagnostics. drivers/pinctrl/bcm/pinctrl-bcm2712.c gives
+// GPIO_REGS(20, 2, 4, 8, 12) on C0 and GPIO_REGS(20, 1, 4, 5, 2) on D0.
 inline constexpr uint64_t kPinctrlBase = 0x107d504100ULL;
 inline constexpr uint32_t kPinctrlSize = 0x30;
 struct PinFields {
@@ -32,7 +33,6 @@ inline constexpr PinFields kPin20D0{0x04, 16, 0x14, 4};
 inline constexpr uint32_t kHidPageConsumer = 0x0c;
 inline constexpr uint32_t kHidUsageConsumerControl = 0x01;
 inline constexpr uint32_t kHidUsagePower = 0x30;
-inline constexpr uint32_t kHidEventTypeKeyboard = 3;
 inline constexpr uint32_t kHidFieldKeyboardUsagePage = 0x30000;
 inline constexpr uint32_t kHidFieldKeyboardUsage = 0x30001;
 struct HidKeyEvent {
@@ -42,11 +42,6 @@ struct HidKeyEvent {
 
 enum class Mode : uint32_t { Off = 0, On = 1, Observe = 2 };
 inline constexpr uint32_t kDefaultDebounceMs = 50;
-inline constexpr uint32_t kMinDebounceMs = 10;
-inline constexpr uint32_t kMaxDebounceMs = 200;
-inline constexpr uint32_t kDefaultPollMs = 20;
-inline constexpr uint32_t kMinPollMs = 5;
-inline constexpr uint32_t kMaxPollMs = 25;
 
 enum class Edge : uint8_t { None = 0, Press = 1, Release = 2 };
 struct Samples {
@@ -85,8 +80,6 @@ Timing pectin_button_configure(Samples *, bool has_debounce, int debounce, bool 
 Poll pectin_button_poll(Samples *, PressStats *, uint32_t data, uint64_t now_us, bool reported, Mode mode) noexcept;
 }
 
-inline Mode parse_mode(bool present, int value) noexcept { return pectin_button_parse_mode(present, value); }
-
 struct Debouncer {
     // The work loop lends samples and counters exclusively to Rust. Concurrent
     // copyEvent calls read this separate flag, which publishes no other data.
@@ -108,7 +101,18 @@ struct Debouncer {
     }
 };
 
+// Native register and IOHID constants from the original power button fixture.
+static_assert(kGioBase == 0x107d508500ULL && kGioRegData == 0x04 && kGioRegIodir == 0x08);
+static_assert(kGioBankStride + kGioRegData == 0x24);
 static_assert(kPwrGpioBank == 0 && kPwrGpioBit == (1u << 20));
+static_assert(kPin20C0.mux_off == 0x08 && kPin20C0.mux_shift == 16);
+static_assert(kPin20C0.pull_off == 0x20 && kPin20C0.pull_shift == 24);
+static_assert(kPin20D0.mux_off == 0x04 && kPin20D0.mux_shift == 16);
+static_assert(kPin20D0.pull_off == 0x14 && kPin20D0.pull_shift == 4);
+static_assert(kHidPageConsumer == 0x0c && kHidUsageConsumerControl == 0x01 && kHidUsagePower == 0x30);
+static_assert(kHidFieldKeyboardUsagePage == 0x30000 && kHidFieldKeyboardUsage == 0x30001);
+static_assert(kDefaultDebounceMs == 50);
+
 static_assert(sizeof(Pin) == 8 && alignof(Pin) == 4 && offsetof(Pin, pull) == 4);
 static_assert(sizeof(LineState) == 3 && alignof(LineState) == 1);
 static_assert(offsetof(LineState, input) == 1 && offsetof(LineState, pressed) == 2);

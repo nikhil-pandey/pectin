@@ -44,7 +44,8 @@ pub unsafe extern "C" fn platform_float(word: u32, operands: &mut Operands, fpcr
 }
 
 /// # Safety
-/// XNU supplies a published 26B131 controller and live distributor mapping.
+/// Supply a published 26B131 controller. A non-null distributor must
+/// remain mapped for the duration of the call.
 // SAFETY: el1.py redirects initSharedInterface with the original receiver.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gic_configure_shared(this: *const Controller) {
@@ -54,7 +55,8 @@ pub unsafe extern "C" fn gic_configure_shared(this: *const Controller) {
 }
 
 /// # Safety
-/// XNU supplies a published controller and live per-CPU register mappings.
+/// Supply a published controller. Each non-null bank must remain mapped
+/// for the duration of the call.
 // SAFETY: el1.py redirects initBankedInterface with the original receiver.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gic_configure_banked(this: *const Controller) {

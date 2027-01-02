@@ -1,5 +1,5 @@
 #pragma once
-#include "pixels.h"
+#include "../../crates/graphics-metal/native/pixels.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>

@@ -5,6 +5,15 @@
 #include <stddef.h>
 #include <time.h>
 
+/* The scripted Rust kernel decodes the same selectors and fault words. */
+_Static_assert(PECTIN_SUBMIT_TFU == 4 && PECTIN_SYNC_BUFFER == 7 &&
+               PECTIN_SUBMIT_CL2 == 12 && PECTIN_SUBMIT_TFU2 == 13 &&
+               PECTIN_WAIT_SEQNO == 14 && PECTIN_QUERY_QUEUE == 15, "queue selectors");
+_Static_assert(PECTIN_JOB_SYNC_WRITTEN == 2 && PECTIN_QUEUE_FAULT == 6 &&
+               PECTIN_FAULT_PAGE == 2 && PECTIN_FAULT_OTHER == 4, "queue flags and faults");
+_Static_assert(offsetof(PectinTfuJob, iia) == 4 && offsetof(PectinTfuJob, ioa) == 20,
+               "TFU addresses");
+
 pthread_mutex_t pectin_v3d_writes_lock = PTHREAD_MUTEX_INITIALIZER;
 const int pectin_v3d_monotonic = CLOCK_MONOTONIC;
 

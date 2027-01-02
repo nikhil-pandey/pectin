@@ -3,130 +3,34 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-cc_test(
-    name = "pace_c",
-    size = "small",
-    srcs = ["pace.c"],
-    visibility = ["//crates/hevc-decoder:__pkg__"],
-    deps = [
-        "//media/hevc/src:pace_header",
-        "//media/hevc/src:pace_reference",
-    ],
-)
-
-cc_test(
-    name = "pace_rust",
-    size = "small",
-    srcs = [
-        "pace.c",
-        "pace_layout.c",
-    ],
-    visibility = ["//crates/hevc-decoder:__pkg__"],
-    deps = [
-        "//crates/hevc-decoder",
-        "//media/hevc/src:pace_header",
-    ],
-)
-
-cc_library(
-    name = "pace_workload",
-    testonly = True,
-    srcs = ["pace.c"],
-    local_defines = [
-        "main=original_workload",
-        "pace_seen=checked_seen",
-        "pace_took=checked_took",
-        "pace_wants=checked_wants",
-    ],
-    deps = ["//media/hevc/src:pace_header"],
-)
-
-cc_test(
-    name = "pace_parity",
-    size = "small",
-    srcs = ["pace_parity.c"],
-    visibility = ["//crates/hevc-decoder:__pkg__"],
-    deps = [
-        ":pace_workload",
-        "//crates/hevc-decoder",
-        "//media/hevc/src:pace_comparison_reference",
-        "//media/hevc/src:pace_header",
-    ],
-)
-
-cc_test(
-    name = "layout_c",
-    size = "small",
-    srcs = ["layout.c"],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/hevc-commands:__pkg__"],
-    deps = [
-        "//drivers/video:commands_headers",
-        "//drivers/video:layout_reference",
-    ],
-)
-
-cc_test(
-    name = "layout_rust",
-    size = "small",
-    srcs = [
-        "commands_layout.c",
-        "layout.c",
-    ],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/hevc-commands:__pkg__"],
-    deps = [
-        "//crates/hevc-commands",
-        "//drivers/video:commands_headers",
-    ],
-)
-
-cc_library(
-    name = "layout_workload",
-    testonly = True,
-    srcs = ["layout.c"],
-    copts = ["-UNDEBUG"],
-    local_defines = [
-        "hfe_sizes(...)=checked_sizes(__VA_ARGS__)",
-    ],
-    deps = ["//drivers/video:commands_headers"],
-)
-
-cc_test(
-    name = "layout_parity",
-    size = "small",
-    timeout = "moderate",  # The native sanitizer run takes about 50 s on ARM64.
-    srcs = ["layout_parity.c"],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/hevc-commands:__pkg__"],
-    deps = [
-        ":layout_workload",
-        "//crates/hevc-commands",
-        "//drivers/video:commands_headers",
-        "//drivers/video:commands_reference",
-    ],
+exports_files(
+    ["decoder_samples.h"],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
 )
 
 cc_test(
     name = "commands_parity",
     size = "small",
-    srcs = ["commands_parity.c"],
+    srcs = [
+        "commands_layout.c",
+        "commands_parity.c",
+    ],
     copts = ["-UNDEBUG"],
     visibility = ["//crates/hevc-commands:__pkg__"],
     deps = [
         "//crates/hevc-commands",
+        "//drivers/video:commands_headers",
         "//drivers/video:commands_reference",
         "//media/hevc/lib:commands_reference",
         "//media/hevc/lib:frontend_header",
     ],
 )
 
-# Supply a counted release for test image tokens on hosts without VideoToolbox.
+# No CoreFoundation objects should escape the session archive in kernel or SAND tests.
 cc_library(
     name = "kept_image_release",
     testonly = True,
     srcs = ["kept_image_release.c"],
-    visibility = ["//media/hevc/src:__pkg__"],
     deps = [":software_headers"],
 )
 
@@ -167,25 +71,6 @@ cc_test(
         "//crates/hevc-videotoolbox:sessions",
         "//media/hevc/src:kern_header",
         "//media/hevc/src:kern_reference",
-    ],
-)
-
-cc_test(
-    name = "kept_parity",
-    size = "small",
-    srcs = [
-        "kept_parity.c",
-        "video_layout.c",
-    ],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
-    deps = [
-        ":kept_image_release",
-        ":kern_iokit",
-        "//crates/hevc-videotoolbox:sessions",
-        "//media/hevc/src:kept_header",
-        "//media/hevc/src:kept_reference",
-        "//media/hevc/src:sand_header",
     ],
 )
 
@@ -305,34 +190,6 @@ cc_test(
     ],
 )
 
-cc_test(
-    name = "engine_parity",
-    size = "small",
-    srcs = [
-        "decoder_samples.h",
-        "engine_parity.c",
-        "engine_reference.c",
-    ] + select({
-        "@platforms//os:macos": [],
-        "//conditions:default": ["IOKit/IOKitLib.h"],
-    }),
-    copts = ["-UNDEBUG"],
-    linkopts = select({
-        "@platforms//os:macos": [],
-        "//conditions:default": ["-pthread", "-ldl"],
-    }),
-    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
-    deps = [
-        ":kept_image_release",
-        "//crates/hevc-videotoolbox:sessions",
-        "//drivers/video:layout_reference",  # Only the C engine calls hfe_sizes.
-        "//media/hevc/lib:decoder_reference",
-        "//media/hevc/lib:frontend_header",
-        "//media/hevc/src:engine_source",
-        "//media/hevc/src:pace_reference",
-    ],
-)
-
 cc_library(
     name = "provider_headers",
     testonly = True,
@@ -352,6 +209,7 @@ cc_test(
     srcs = [
         "provider_parity.c",
         "provider_reference.c",
+        "video_layout.c",
     ],
     copts = [
         "-UNDEBUG",

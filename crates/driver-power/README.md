@@ -36,6 +36,11 @@ The existing parser workload uses the [simulated FIFO](../../tests/drivers/mailb
 
 ## Power button
 
+The Pi 5 firmware trees `bcm2712-rpi-5-b.dtb` and `bcm2712d0-rpi-5-b.dtb` describe the button as
+`gpio-keys` on active-low GIO line 20 with a 50 ms debounce interval. The DA9091 PMIC reflects the
+button level on that line and handles a long hold for hard power-off. The bootloader handles wake
+from halt. The driver leaves the pin function and pull configuration intact.
+
 The [HID service](../../drivers/power/pwrbtn_bcm2712.cpp) reads the boot mode before touching hardware.
 It supplies the debounce and polling arguments together, then checks the sampled GPIO level and direction.
 The [native interface](native/button_policy.hpp) verifies bank zero and pin 20 at compile time. This permits
@@ -49,9 +54,11 @@ without dispatching an event. The native timer continues when interrupts are una
 the reported state with a relaxed atomic store before updating the registry or calling IOKit. A concurrent
 `copyEvent` passes an atomic snapshot with its query and never borrows the work-loop state.
 
-The [existing contact histories](../../tests/drivers/pwrbtn_host_test.cpp) use the production poll operation.
-`PECTIN_CPP_REFERENCE` retains the original C++ driver for comparison. Live interrupt and HID behavior still
-need verification on the Pi.
+The [12 button cases](src/button/tests.rs) exercise the production policy directly. They preserve the
+original contact histories, polling phases and hold times around loginwindow’s 0.35 s and 1.5 s thresholds.
+The native interface checks the GPIO register layout and the 26B131 AppleVirtualPlatformButtons field IDs
+at compile time. Run just the button cases with [run_pwrbtn_tests.sh](../../tests/drivers/run_pwrbtn_tests.sh).
+Live interrupt and HID behavior still need verification on the Pi.
 
 ## Activity LED
 

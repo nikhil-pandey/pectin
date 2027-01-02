@@ -43,7 +43,7 @@ mod reflect;
 mod stitch;
 #[cfg(not(test))]
 mod storage;
-#[cfg(not(test))]
+#[cfg(any(not(test), feature = "hosted"))]
 mod zstd_stubs;
 
 #[cfg(not(test))]

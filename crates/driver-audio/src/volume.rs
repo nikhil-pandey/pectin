@@ -46,7 +46,7 @@ pub fn gain(level: i32) -> u32 {
     ((value + (1 << 15)) >> 16) as u32
 }
 
-pub fn approach(from: u32, to: u32) -> u32 {
+fn approach(from: u32, to: u32) -> u32 {
     if from < to {
         from + (to - from).min(RAMP_STEP)
     } else {
@@ -56,7 +56,7 @@ pub fn approach(from: u32, to: u32) -> u32 {
 
 /// Scale the binary32 significand once in integers. Keep NaNs silent,
 /// clamp infinities and round halfway samples away from zero.
-pub fn to_pcm(word: u32, gain: u32, bits: u32) -> i32 {
+fn to_pcm(word: u32, gain: u32, bits: u32) -> i32 {
     let exponent = (word >> 23) & 255;
     let fraction = word & 0x7f_ffff;
     let negative = word >> 31 != 0;
@@ -82,3 +82,6 @@ pub fn to_pcm(word: u32, gain: u32, bits: u32) -> i32 {
         magnitude as i32
     }
 }
+
+#[cfg(test)]
+mod tests;

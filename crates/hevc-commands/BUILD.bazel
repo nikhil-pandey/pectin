@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 config_setting(
     name = "metal",
@@ -7,13 +7,20 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
+COMMAND_SRCS = [
+    "src/ffi.rs",
+    "src/lib.rs",
+]
+
+COMMAND_DEPS = [
+    "//crates/hevc-layout",
+    "//crates/hevc-registers",
+]
+
 rust_static_library(
     name = "hevc-commands",
     testonly = True,
-    srcs = [
-        "src/ffi.rs",
-        "src/lib.rs",
-    ],
+    srcs = COMMAND_SRCS,
     crate_name = "pectin_hevc_commands",
     edition = "2024",
     rustc_flags = select({
@@ -21,38 +28,45 @@ rust_static_library(
         "//conditions:default": [],
     }),
     visibility = ["//tests/hevc:__pkg__"],
-    deps = [
-        "//crates/hevc-layout",
-        "//crates/hevc-registers",
-    ],
+    deps = COMMAND_DEPS,
+)
+
+rust_test(
+    name = "layout",
+    size = "small",
+    srcs = COMMAND_SRCS + ["src/ffi/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    deps = COMMAND_DEPS,
 )
 
 # Keep the existing focused Make and Bazel checks on the shared implementation.
 test_suite(
     name = "unit",
-    tests = ["//crates/hevc-layout:unit"],
+    tests = [
+        ":layout",
+        "//crates/hevc-layout:unit",
+    ],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":hevc-commands"],
+    targets = [":hevc-commands", ":layout"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":hevc-commands"],
+    targets = [":layout"],
 )
 
 test_suite(
     name = "tests",
     tests = [
         ":clippy",
+        ":layout",
         ":rustfmt",
         "//crates/hevc-layout:tests",
         "//crates/hevc-registers:tests",
         "//tests/hevc:commands_parity",
-        "//tests/hevc:layout_c",
-        "//tests/hevc:layout_parity",
-        "//tests/hevc:layout_rust",
     ],
 )

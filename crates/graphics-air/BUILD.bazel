@@ -1,6 +1,6 @@
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     ["native/air_nir_abi.c"],
@@ -168,14 +168,27 @@ rust_static_library(
     visibility = ["//tests/graphics/bc:__pkg__"],
 )
 
+rust_test(
+    name = "zstd_unit",
+    size = "small",
+    srcs = [
+        "src/lib.rs",
+        "src/zstd_stubs.rs",
+        "src/zstd_stubs/tests.rs",
+    ],
+    crate_features = ["hosted"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":bc_test", ":graphics-air", ":comparison", ":reflect_test", ":renderer", ":renderer_comparison"],
+    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":reflect_test", ":renderer", ":renderer_comparison"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":bc_test", ":graphics-air", ":comparison", ":reflect_test"],
+    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":reflect_test"],
 )
 
 test_suite(
@@ -183,6 +196,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":zstd_unit",
         "//tests/graphics/bc:bc_parity",
         "//tests/graphics/reflect:reflect_parity",
         "//tests/graphics/reflect:stitch_parity",

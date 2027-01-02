@@ -100,7 +100,7 @@ pub(super) struct Entry<'a> {
 }
 
 // Merge immutable parameter sets in key order. A duplicate preserves the original
-// allocation, since engine.c uses pointer identity to decide when to reopen a session.
+// allocation, since the engine uses pointer identity to decide when to reopen a session.
 pub(super) fn update<'a>(
     entries: &mut [Entry<'a>; MAX_SETS],
     mut incoming: Entry<'a>,

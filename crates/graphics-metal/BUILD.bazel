@@ -129,7 +129,6 @@ rust_static_library(
     testonly = True,
     srcs = DEVICE_SRCS + [
         "src/draw_ffi/comparison.rs",
-        "src/pixels_ffi/comparison.rs",
         "src/transfer_ffi/comparison.rs",
         "src/vertex_ffi/comparison.rs",
     ],
@@ -184,7 +183,6 @@ rust_test(
     name = "unit",
     size = "small",
     srcs = SLICE_SRCS + ["src/slice/tests.rs"],
-    compile_data = ["//tests/metal:slice_words.inc"],
     crate_root = "src/main.rs",
     edition = "2024",
 )
@@ -192,7 +190,12 @@ rust_test(
 rust_test(
     name = "device_unit",
     size = "small",
-    srcs = DEVICE_SRCS + ["src/integral/tests.rs"],
+    srcs = DEVICE_SRCS + [
+        "src/bitmap_ffi/tests.rs",
+        "src/integral/tests.rs",
+        "src/pixels_ffi/tests.rs",
+        "src/raster/tests.rs",
+    ],
     crate_root = "src/device.rs",
     edition = "2024",
     deps = ["//crates/graphics-layout"],
@@ -237,6 +240,5 @@ test_suite(
         "//tests/graphics:geometry_rust",
         "//tests/graphics:transfer_c",
         "//tests/graphics:transfer_rust",
-        "//tests/metal:slice_cpp",
     ],
 )

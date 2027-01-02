@@ -1,5 +1,8 @@
-//! BCM2712 power button policy from drivers/power/pwrbtn_bcm2712.hpp.
+//! BCM2712 power button policy from drivers/power/pwrbtn_bcm2712.hpp at 390e8d6c.
 #![forbid(unsafe_code)]
+
+#[cfg(test)]
+mod tests;
 
 const PWR_GPIO_BIT: u32 = 1 << 20;
 
@@ -81,6 +84,7 @@ fn power_key_event(down: bool, send: bool) -> HidKeyEvent {
 }
 
 #[repr(u32)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub enum Mode {
     Off = 0,
     On = 1,
@@ -109,6 +113,7 @@ fn clamp_u32(present: bool, value: i32, default: u32, lo: u32, hi: u32) -> u32 {
 
 #[repr(u8)]
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub enum Edge {
     None = 0,
     Press = 1,
@@ -219,6 +224,7 @@ impl Samples {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct PressStats {
     pub presses: u32,
     pub press_start_us: u64,

@@ -13,8 +13,8 @@ then the worker updates V3D statistics on every second regular poll. The first p
 Startup saves the active flag before handing off the controller. Only a failed launch can change the program
 or controller afterward without the lock.
 
-The [key directory](src/smc.rs) preserves the 13 AppleSMC keys and their order from the
-[C++ comparison](../../drivers/sensors/smc_keys.hpp). The [SMC service](../../drivers/sensors/smc_pi5.cpp)
+The [key directory](src/smc.rs) preserves the 13 AppleSMC keys and their order from
+`drivers/sensors/smc_keys.hpp` at `d5f88acc`. The [SMC service](../../drivers/sensors/smc_pi5.cpp)
 supplies a locked fan snapshot for key lookup. A SoC temperature request takes a second snapshot, just as
 the native implementation does. The PMIC callback only reads published rail samples.
 
@@ -23,5 +23,7 @@ request before either read starts, then finishes the reply from its result. Appl
 unavailable temperature. HID suppresses the event. Native code owns IOKit buffers, fan locking and client
 lifetime. The fan client identity is opaque to Rust. Closing or destroying a client releases its manual control.
 
-The [native fixture](../../tests/drivers/fan_test.cpp) compares the original C++ controller with the Rust driver.
-The [Rust unit](src/fan/tests.rs) also checks the four PWM rounding cases directly.
+The [Rust tests](src/fan/tests.rs) check the stock curve, PWM rounding, controller behavior and SMC directory
+without firmware. The [local runner](../../tests/drivers/run_fan_tests.sh) also runs the controller checks on
+each installed Pi 5 firmware tree. It modifies temporary copies to check alternate trips, missing tachometers,
+invalid curves and routing. Only this runner supplies the private tree and case to the ignored firmware test.

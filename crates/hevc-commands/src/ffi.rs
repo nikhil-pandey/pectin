@@ -5,13 +5,24 @@ use core::mem::MaybeUninit;
 use pectin_hevc_layout::{Buffers, Sizes, Status};
 use pectin_hevc_registers::{PHASE1_WRITES, PHASE2_WRITES, Picture, Write, check_fifo, registers};
 
+#[cfg(test)]
+mod tests;
+
 /// # Safety
 /// If non-null, `output` must point to aligned, exclusively writable storage for
 /// one hfe_sizes for the duration of this call. No initialization is required.
 // SAFETY: The nullable output and status match hfe_sizes in both hevcfe.h copies.
-// The C references are built separately or renamed for host comparisons.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hfe_sizes(
+    width: u32,
+    height: u32,
+    depth: u32,
+    output: Option<&mut MaybeUninit<Sizes>>,
+) -> Status {
+    write_sizes(width, height, depth, output)
+}
+
+fn write_sizes(
     width: u32,
     height: u32,
     depth: u32,

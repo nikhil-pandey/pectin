@@ -20,12 +20,14 @@ const LATE: i64 = 400_000;
 const RISE: u64 = 80; // Percent of available time allowed when restoring a layer.
 
 #[repr(C)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq, Eq))]
 struct Picture {
     at: i64,
     level: u8,
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq, Eq))]
 pub struct Pace {
     seen: [Picture; WINDOW as usize],
     count: u32,
@@ -37,8 +39,9 @@ pub struct Pace {
     dropped: u8,
 }
 
-// Match the C layout in media/hevc/src/pace.h on all supported hosts.
+// Preserve the original state layout and history stride on all supported hosts.
 const _: () = {
+    assert!(LEVELS == 8 && ALL == 7 && WINDOW == 64);
     assert!(size_of::<Picture>() == 16);
     assert!(align_of::<Picture>() == 8);
     assert!(offset_of!(Picture, at) == 0);
@@ -93,7 +96,7 @@ impl Pace {
             self.newest = at;
         }
 
-        // Keep the ring and layer bounds visible to the compiler across FFI calls.
+        // Keep the ring and layer bounds visible to the compiler.
         // Otherwise the Metal bundle pulls in Rust's bounds-panic runtime.
         self.seen[(self.next % WINDOW) as usize] = Picture {
             at,
@@ -109,7 +112,7 @@ impl Pace {
         self.cost = if self.costs == 0 {
             us
         } else {
-            // Round each term separately, as in pace.c.
+            // Round each term separately.
             self.cost - self.cost / 8 + us / 8
         };
         self.costs = (self.costs + 1).min(COSTS);

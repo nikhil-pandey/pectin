@@ -5,7 +5,7 @@
 )]
 
 use crate::kern_v3d::{self as v3d, Submission};
-use core::ffi::{c_char, c_void};
+use crate::platform::*;
 use core::mem::{align_of, offset_of, size_of};
 use core::ptr::{null, null_mut};
 
@@ -120,55 +120,6 @@ const _: () = {
     assert!(offset_of!(Job, ref_frame) == 44);
     assert!(offset_of!(Job, ref_poc) == 60);
 };
-
-// SAFETY: IOKit/IOKitLib.h on LP64 uses 32-bit name ports, options and
-// kern_return_t, 64-bit Mach VM addresses and sizes. mach/mach_init.h defines
-// mach_task_self() as the process's libSystem task port.
-unsafe extern "C" {
-    static mut mach_task_self_: u32;
-    fn IOServiceMatching(name: *const c_char) -> *mut c_void;
-    fn IOServiceGetMatchingService(port: u32, matching: *mut c_void) -> u32;
-    fn IOServiceOpen(service: u32, task: u32, kind: u32, conn: *mut u32) -> i32;
-    fn IOObjectRelease(service: u32) -> i32;
-    fn IOServiceClose(conn: u32) -> i32;
-    fn IOConnectCallScalarMethod(
-        conn: u32,
-        selector: u32,
-        input: *const u64,
-        inputs: u32,
-        output: *mut u64,
-        outputs: *mut u32,
-    ) -> i32;
-    fn IOConnectCallStructMethod(
-        conn: u32,
-        selector: u32,
-        input: *const c_void,
-        bytes: usize,
-        output: *mut c_void,
-        capacity: *mut usize,
-    ) -> i32;
-    fn IOConnectCallMethod(
-        conn: u32,
-        selector: u32,
-        input: *const u64,
-        inputs: u32,
-        message: *const c_void,
-        bytes: usize,
-        output: *mut u64,
-        outputs: *mut u32,
-        reply: *mut c_void,
-        capacity: *mut usize,
-    ) -> i32;
-    fn IOConnectMapMemory64(
-        conn: u32,
-        handle: u32,
-        task: u32,
-        address: *mut u64,
-        size: *mut u64,
-        options: u32,
-    ) -> i32;
-    fn IOConnectUnmapMemory64(conn: u32, handle: u32, task: u32, address: u64) -> i32;
-}
 
 #[cfg(test)]
 #[path = "comparison/kernel.rs"]

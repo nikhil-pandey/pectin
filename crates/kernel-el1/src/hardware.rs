@@ -6,6 +6,16 @@ use core::arch::asm;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
 
+const GICC_IAR: usize = 0x0c / 4;
+const GICC_EOIR: usize = 0x10 / 4;
+const GICC_HPPIR: usize = 0x18 / 4;
+
+// Word indices checked by the original EL1 bindings.
+const _: () = {
+    assert!(gic::PRIORITY_MASK == 1 && GICC_IAR == 3 && GICC_EOIR == 4 && GICC_HPPIR == 6);
+    assert!(gic::ENABLE == 0x100 / 4);
+};
+
 // Only native entry points can establish this calling context.
 pub struct El1(());
 pub struct Masked(());
@@ -43,8 +53,9 @@ unsafe extern "C" {
 
 impl Controller {
     /// # Safety
-    /// XNU supplies an aligned, published AppleARMGICv2 receiver and keeps
-    /// its mappings live for the duration of the initSharedInterface call.
+    /// Supply an aligned, published AppleARMGICv2 receiver with initialized
+    /// line count and distributor fields. Null indicates an absent bank.
+    /// Keep any mapping live for the duration of initSharedInterface.
     pub unsafe fn shared(this: *const Self) -> (Option<Distributor>, u32) {
         // SAFETY: Both fields are initialized before publication. Volatile
         // reads avoid borrowing the rest of the kernel-owned receiver.
@@ -58,8 +69,8 @@ impl Controller {
     }
 
     /// # Safety
-    /// Same publication and lifetime requirements as shared, for the
-    /// initBankedInterface entry and both mapped register banks.
+    /// Supply an aligned, published receiver with both bank pointers
+    /// initialized. Each bank is either null or mapped through initBankedInterface.
     pub unsafe fn banked(this: *const Self) -> (Option<Distributor>, Option<Cpu>) {
         // SAFETY: Only the two aligned bank fields are read during this call.
         let (bank, cpu) = unsafe {
@@ -109,7 +120,7 @@ impl Distributor {
     }
 
     pub fn distributor_status(self) -> u64 {
-        // SAFETY: CTLR and ISENABLER0 are aligned GICD words (gic.h).
+        // SAFETY: CTLR and ISENABLER0 are aligned GICD words.
         let control = unsafe { ptr::read_volatile(self.0) };
         // SAFETY: The enable register starts at byte 0x100 in this mapping.
         let enable = unsafe { ptr::read_volatile(self.0.wrapping_add(gic::ENABLE)) };
@@ -139,24 +150,24 @@ impl Cpu {
 
     pub fn interface_status(self) -> u64 {
         let control = self.control();
-        // SAFETY: gic.h places the CPU priority mask at word one.
+        // SAFETY: The mapped GICC priority mask is at word one.
         let mask = unsafe { ptr::read_volatile(self.0.wrapping_add(gic::PRIORITY_MASK)) };
         u64::from(control) << 32 | u64::from(mask)
     }
 
     pub fn peek(self) -> u32 {
         // SAFETY: GICC_HPPIR is at word six of this mapped CPU bank.
-        unsafe { ptr::read_volatile(self.0.wrapping_add(6)) }
+        unsafe { ptr::read_volatile(self.0.wrapping_add(GICC_HPPIR)) }
     }
 
     pub fn acknowledge(self) -> u32 {
         // SAFETY: GICC_IAR is at word three. This read claims the interrupt.
-        unsafe { ptr::read_volatile(self.0.wrapping_add(3)) }
+        unsafe { ptr::read_volatile(self.0.wrapping_add(GICC_IAR)) }
     }
 
     pub fn complete(self, token: u32) {
         // SAFETY: GICC_EOIR is word four. Return the full acknowledged token.
-        unsafe { ptr::write_volatile(self.0.wrapping_add(4), token) };
+        unsafe { ptr::write_volatile(self.0.wrapping_add(GICC_EOIR), token) };
         El1::commit();
     }
 }

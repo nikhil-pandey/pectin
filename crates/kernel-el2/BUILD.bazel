@@ -41,6 +41,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/cpu:platform_c",
     ],
 )

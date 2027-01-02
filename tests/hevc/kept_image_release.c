@@ -1,13 +1,13 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdlib.h>
 
-// The parity test assigns an independent counter to each implementation's image.
+// These tests never create a software session. Fail if the archive attempts
+// a framework operation. software_parity provides its own objects.
 void CFRelease(const void *image) {
-    ++*(unsigned *)image;
+    (void)image;
+    abort();
 }
 
-// These tests never create a software session. Fail if the archive attempts
-// any other framework operation. software_parity provides its own objects.
 const CFTypeRef kCFBooleanFalse = NULL, kCFBooleanTrue = NULL;
 const unsigned char kCFTypeDictionaryKeyCallBacks = 0, kCFTypeDictionaryValueCallBacks = 0;
 

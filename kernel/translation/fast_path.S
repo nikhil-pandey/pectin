@@ -3,11 +3,11 @@
 //   FEAT_FlagM and FlagM2, which Rosetta 2 puts after most flag-setting x86 instructions (flagm.h)
 //   FJCVTZS and FRINT32/64, which JavaScript engines use to convert numbers (rounding.h)
 //   scalar SSE instructions of x86_64 programs (x86_float.h)
-// Everything else continues in XNU with all registers and SP_EL1 as they were. The C shim emulates the
+// Everything else continues in XNU with all registers and SP_EL1 as they were. The EL1 shim emulates the
 // same instructions when this path leaves them to it. From Project Malum (Cam396).
 //
 // All exceptions stay masked. The FP registers still hold EL0's values, so they are read and written in
-// place. x0 to x7 are saved below SP_EL1, and before the call into C also the other registers it may use.
+// place. x0 to x7 are saved below SP_EL1, and before the call into Rust also the other registers it may use.
 
 .equ THREAD_TRANSLATED_OFF, 0x120
 .equ THREAD_BOUND_PROCESSOR_OFF, 0x270
@@ -31,7 +31,7 @@ platform_el0_sync:
     ldr     x2, [x1, #THREAD_TRANSLATED_OFF]
     tbz     x2, #0, 1f
     ldr     x2, [x1, #THREAD_BOUND_PROCESSOR_OFF]
-    cbz     x2, .Lxnu                   // the C shim has to bind it to its CPU first
+    cbz     x2, .Lxnu                   // the EL1 shim has to bind it to its CPU first
 1:  mrs     x1, spsr_el1
     tbnz    x1, #21, .Lxnu              // single step
     tst     x1, #0x1f
@@ -87,7 +87,7 @@ platform_el0_sync:
     cmp     w5, w7
     b.eq    .Lfloat
 
-    // Flag instructions the C shim has not seen yet go there, because it can turn many of them into a NOP.
+    // Flag instructions the EL1 shim has not seen yet go there, because it can turn many of them into a NOP.
     adrp    x0, pectin_kept_sites
     ldr     x7, [x0, #:lo12:pectin_kept_sites]
     cbz     x7, 6f

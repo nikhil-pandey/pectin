@@ -1,5 +1,5 @@
-//! Stripe and row transitions from tests/hevc/layout.c. The C workload also
-//! checks the nullable output and compares all eleven words through the ABI.
+//! Stripe and row transitions. The host command tests also exercise the
+//! nullable sizing entry point and compare all eleven output words.
 
 use super::{MAX_SIDE, Status, sizes};
 

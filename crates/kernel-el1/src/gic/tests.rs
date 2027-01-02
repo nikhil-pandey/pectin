@@ -1,5 +1,5 @@
 //! Register assertions from interrupts() in tests/cpu/platform.c at 15eaedfa.
-//! The native fixture retains the absent-bank probes.
+//! tests/cpu/device_memory.c probes absent banks through the EL1 entry points.
 
 use super::{interface, local, redeliver, shared};
 use crate::irq::{Owner, claim_locally, owner_of};

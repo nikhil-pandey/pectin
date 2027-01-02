@@ -15,7 +15,7 @@
  *
  * The probe is opt-in via pi5_hb=1, independent of console verbosity.
  *
- * GIC-400 on BCM2712: GICD 0x107fff9000, GICC 0x107fffa000 (same addresses as el2.c).
+ * The BCM2712 GIC-400 bases match crates/kernel-el2/src/hardware.rs (GICD 0x107fff9000, GICC 0x107fffa000).
  * Register offsets from the ARM GICv2 architecture specification (IHI 0048B): GICC_CTLR 0x00,
  * PMR 0x04, RPR 0x14, HPPIR 0x18, APR0 0xD0; GICD_ISENABLER0 0x100, ISPENDR0 0x200,
  * ISACTIVER0 0x300. All of them are side-effect free to read. GICC_IAR is never read here.
@@ -68,7 +68,7 @@ void sample_this_cpu(Sample &s) noexcept {
 
     uint64_t mpidr = 0, ctl = 0, cval = 0, now = 0, freq = 0;
     __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
-    /* At EL1 this reads VMPIDR_EL2, which el2.c sets to 0x80000000 | cpu_id. */
+    /* At EL1 this reads VMPIDR_EL2, which the EL2 shim sets to 0x80000000 | cpu_id. */
     s.cpu = static_cast<uint32_t>(mpidr & 0xffu);
 
     bool stuck = true;

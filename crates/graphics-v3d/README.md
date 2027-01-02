@@ -5,6 +5,31 @@ The Metal compiler and the [GPU diagnostic](../tools-gpu-test/README.md) use the
 Each executable links one copy of the backend. The [Bazel targets](BUILD.bazel) also provide the C interfaces
 needed by the retained [native workloads](../../tests/graphics.sh).
 
+## Offline backend
+
+The [offline workload](src/offline_ffi/tests.rs) in `//crates/graphics-v3d:offline_unit` follows the
+[original fixture](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/offline_parity.c).
+It initializes the [backend](src/offline_ffi.rs) in place, checks callback registration and calls the
+Rust operations for both simulated revisions. It checks 1,024 live buffer slots, counter wraparound, mapping alignment,
+zeroed allocations and removal order. Each submission queue accepts 2,048 records and rejects one more.
+
+The test compares complete records including padding. A typed copy of `MaybeUninit<T>` only guarantees
+preservation of the non-padding bytes of `T`. The log therefore copies opaque byte arrays while retaining
+the native field types, alignment and stride. The [device adapter](native/mfv3d_device_abi.c) checks the
+native layouts and Mesa parameter IDs at compile time.
+
+## Queue ordering
+
+The [queue workload](src/iokit/sys/tests.rs) in `//crates/graphics-v3d:iokit_test` ports the
+[scripted kernel](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_queue.c).
+The test calls the [Rust client](src/iokit.rs) directly and intercepts the two IOKit methods after
+the client selects a method and packs its arguments. It retains the native locks, clock and performance
+counters. The [IOKit adapter](native/mfv3d_iokit_abi.c) checks the selectors, fault codes and native layouts.
+
+The script checks render and copy ordering, CPU synchronization, writer eviction, queue retries, timeouts
+and fault reporting. A second thread completes a display timeout during a writer's fault lookup. The
+writer still reports the original page fault. The test needs no GPU or IOKit framework.
+
 ## Shader diagnostics
 
 The [reporter](src/shader/mesa/report.rs) follows the Pectin

@@ -16,7 +16,7 @@ use crate::software_session::{self, Session};
 #[cfg(not(test))]
 type Destination = *mut provider_ffi::Provider;
 #[cfg(test)]
-use crate::native_client::Client as Destination;
+type Destination = Object;
 #[cfg(test)]
 type Session = c_void;
 use crate::ffi::engine_samples::{Held, Snapshot};
@@ -46,7 +46,7 @@ impl Image {
 
 // Only create() may turn the provider's address into callable operations.
 // The provider owns the engine and lives through its last nested emission.
-// The comparison replaces this address with a copy of the engine.h table.
+// The workload passes its scripted context in place of the provider.
 #[derive(Clone, Copy)]
 pub(super) struct Client(Destination);
 
@@ -185,7 +185,7 @@ struct Time {
 }
 
 // SAFETY: LP64 pthread.h, unistd.h and time.h. The native layout checks in
-// engine_parity.c and software_layout.c cover these opaque storage bounds.
+// software_layout.c cover these opaque storage bounds.
 unsafe extern "C" {
     fn calloc(count: usize, bytes: usize) -> Object;
     fn free(p: Object);
@@ -214,7 +214,7 @@ unsafe extern "C" {
 
 pub(super) fn now() -> u64 {
     #[cfg(target_vendor = "apple")]
-    // SAFETY: CLOCK_UPTIME_RAW is the engine.c uptime clock.
+    // SAFETY: CLOCK_UPTIME_RAW is the decoder uptime clock.
     unsafe {
         clock_gettime_nsec_np(8) / 1000
     }
@@ -541,190 +541,54 @@ pub(crate) unsafe fn destroy(raw: NonNull<Engine>) {
     Handle(raw).destroy();
 }
 
-// The session comparison supplies an engine.h client in place of the provider.
+// The engine workload substitutes a scripted client for the provider.
 #[cfg(test)]
-mod comparison {
+mod callbacks {
     use super::*;
-    use crate::ffi::input;
-    use crate::native_client::Client as NativeClient;
+    use crate::engine::tests;
 
     impl Client {
         pub(in crate::engine) fn note(&self, what: &CStr, value: i32) {
-            // SAFETY: engine.h permits notes on either thread, even under lock.
-            unsafe { (self.0.note)(what.as_ptr(), value) }
+            tests::note(what.as_ptr(), value);
         }
 
         pub(super) unsafe fn start_software(&self, first: *const Kept) -> *mut Session {
             // SAFETY: The caller lends the header and snapshot throughout open.
-            unsafe { (self.0.software_open)(self.0.context, first) }
+            unsafe { tests::software_open(self.0, first) }
         }
 
         pub(super) unsafe fn copy_frame(&self, token: &Token, picture: &Sand, range: u32) -> Image {
-            // SAFETY: The worker holds both token and completed frame until return.
-            Image(unsafe { (self.0.take)(self.0.context, token.0, picture, range) })
+            Image(tests::take(self.0, token.0, picture, range))
         }
 
         pub(in crate::engine) fn emit(&self, job: Job) {
-            // SAFETY: The job transfers its one token and owned image after unlocking.
-            unsafe {
-                (self.0.emit)(
-                    self.0.context,
-                    job.token.0,
-                    job.status,
-                    job.taken.0,
-                    job.asynchronous,
-                )
-            };
+            tests::emit(
+                self.0,
+                job.token.0,
+                job.status,
+                job.taken.0,
+                job.asynchronous,
+            );
         }
     }
 
     impl Software {
         pub fn give(&mut self, k: &Held, hidden: bool, reset: bool) {
-            let client = &self.client.0;
             // SAFETY: The worker lends this session and retained sample to the script.
-            unsafe { (client.software_give)(self.session.as_ptr(), k.address(), hidden, reset) };
+            unsafe { tests::software_give(self.session.as_ptr(), k.address(), hidden, reset) };
         }
 
         pub fn take(&mut self, k: &Held, status: &mut Status) -> Image {
-            let client = &self.client.0;
-            // SAFETY: The callback returns a valid status and transfers the image.
+            // SAFETY: The worker retains the live sample during this call.
             Image(unsafe {
-                (client.software_take)(client.context, self.session.as_ptr(), k.address(), status)
+                tests::software_take(self.client.0, self.session.as_ptr(), k.address(), status)
             })
         }
     }
 
     impl Drop for Software {
         fn drop(&mut self) {
-            // SAFETY: The scripted session belongs exclusively to this worker.
-            unsafe { (self.client.0.software_close)(self.session.as_ptr()) }
+            tests::software_close(self.session.as_ptr());
         }
-    }
-
-    /// # Safety
-    /// Lend the hvcC bytes immutably and a disjoint writable result on success.
-    // SAFETY: engine.h leaves the result untouched when no usable SPS exists.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhe_probe(data: *const u8, size: usize, info: *mut Info) -> Status {
-        // SAFETY: The header is live until the probe returns.
-        let Some(found) = (unsafe { input(data, size) }).and_then(probe) else {
-            return Status::Unsupported;
-        };
-        // SAFETY: The client provides this exclusive output slot on success.
-        unsafe { info.write(found) };
-        Status::Ok
-    }
-
-    // SAFETY: engine.h takes no arguments and opens a temporary owned connection.
-    #[unsafe(no_mangle)]
-    extern "C" fn mhe_available() -> bool {
-        available()
-    }
-
-    /// # Safety
-    /// Supply an immutable header, exclusive output and callbacks as for create.
-    unsafe fn start(
-        data: *const u8,
-        size: usize,
-        client: &NativeClient,
-        out: *mut *mut Engine,
-        software: bool,
-    ) -> Status {
-        // SAFETY: The caller lends the header and keeps the copied client live
-        // through destroy. Only success transfers the new owner to the caller.
-        unsafe {
-            let Some(data) = input(data, size) else {
-                return Status::Unsupported;
-            };
-            let Some(owner) = create(data, *client, software) else {
-                return Status::Unsupported;
-            };
-            out.write(owner.as_ptr());
-        }
-        Status::Ok
-    }
-
-    /// # Safety
-    /// The engine.h caller satisfies start's header, callback and output contract.
-    // SAFETY: This matches the engine.h hardware constructor.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhe_create(
-        data: *const u8,
-        size: usize,
-        client: &NativeClient,
-        out: *mut *mut Engine,
-    ) -> Status {
-        // SAFETY: Forward the header, client and output unchanged.
-        unsafe { start(data, size, client, out, false) }
-    }
-
-    /// # Safety
-    /// As for mhe_create, including the synchronous test open in this call.
-    // SAFETY: This matches the engine.h software-only constructor.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhe_create_software(
-        data: *const u8,
-        size: usize,
-        client: &NativeClient,
-        out: *mut *mut Engine,
-    ) -> Status {
-        // SAFETY: Forward the header, client and output unchanged.
-        unsafe { start(data, size, client, out, true) }
-    }
-
-    /// # Safety
-    /// Lend the compressed bytes and a live engine. Transfer the token on MHE_OK.
-    // SAFETY: This matches engine.h, including nested calls from emit.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhe_decode(
-        raw: NonNull<Engine>,
-        data: *const u8,
-        size: usize,
-        token: Object,
-        shown: i64,
-        flags: u32,
-    ) -> Status {
-        // SAFETY: The caller lends the bytes for this call and keeps the engine live on entry.
-        unsafe { decode(raw, input(data, size), token, shown, flags) }
-    }
-
-    /// # Safety
-    /// Enter with a live engine and lend an immutable hvcC header.
-    // SAFETY: The engine.h parameter update borrows no input after return.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhe_parameters(
-        raw: NonNull<Engine>,
-        data: *const u8,
-        size: usize,
-    ) -> Status {
-        // SAFETY: Both input lifetimes are guaranteed by the caller.
-        unsafe { input(data, size).map_or(Status::Unsupported, |data| parameters(raw, data)) }
-    }
-
-    /// # Safety
-    /// Supply a live engine through entry.
-    // SAFETY: This is the engine.h drain operation, including nested emit.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhe_finish(raw: NonNull<Engine>) {
-        // SAFETY: The caller keeps the engine live through entry.
-        unsafe { finish(raw) };
-    }
-
-    /// # Safety
-    /// Supply a live engine through entry.
-    // SAFETY: This is the current engine.h mode query.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhe_in_software(raw: NonNull<Engine>) -> bool {
-        // SAFETY: The caller keeps the engine live through entry.
-        unsafe { in_software(raw) }
-    }
-
-    /// # Safety
-    /// Transfer the sole owner of a previously created engine.
-    // SAFETY: This matches the engine.h destructor.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mhe_destroy(raw: NonNull<Engine>) {
-        // SAFETY: The caller transfers the live reference returned by create.
-        unsafe { destroy(raw) };
     }
 }

@@ -1,7 +1,15 @@
 #pragma once
 
-// The including header defines PectinBlock. Keep the format facts together
-// so a native caller can inspect storage without borrowing the texture.
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// Texels per stored element: the block of a compressed texture, else 1 x 1.
+typedef struct {
+    uint8_t width, height;
+} PectinBlock;
+
+// A native caller can inspect the storage format without borrowing the texture.
 typedef struct {
     PectinBlock block;
     uint8_t bytes;
@@ -33,22 +41,3 @@ static inline size_t pectin_decoded_format(size_t format) { return pectin_metal_
 static inline size_t pectin_texel_format(size_t format) { return pectin_metal_pixel_format(format).texel; }
 static inline size_t pectin_bpp(size_t format) { return pectin_metal_pixel_format(format).bytes; }
 static inline bool pectin_can_read(size_t format) { return pectin_metal_pixel_format(format).readable; }
-static inline uint32_t pectin_read_alpha(const uint8_t *row, const uint8_t *alpha, size_t x, size_t format) {
-    return pectin_metal_read_pixel(row, alpha, x, format);
-}
-static inline uint32_t pectin_read(const uint8_t *row, size_t x, size_t format) {
-    return pectin_metal_read_pixel(row, NULL, x, format);
-}
-static inline void pectin_write(uint8_t *row, size_t x, size_t format, uint32_t color) {
-    pectin_metal_write_pixel(row, x, format, color);
-}
-static inline uint32_t pectin_bilerp(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t x, uint32_t y) {
-    return pectin_metal_bilerp(a, b, c, d, x, y);
-}
-
-#ifdef PECTIN_METAL_PIXEL_COMPARISON
-uint32_t pectin_half_byte(uint16_t value);
-uint16_t pectin_byte_half(uint8_t value);
-uint32_t pectin_xr_byte(uint32_t bits);
-uint32_t pectin_byte_xr(uint32_t bits);
-#endif

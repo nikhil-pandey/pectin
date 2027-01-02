@@ -33,22 +33,6 @@ config_setting(
     ]
 ]
 
-cc_test(
-    name = "platform_c",
-    size = "small",
-    srcs = ["platform.c"],
-    copts = ["-UNDEBUG"],
-    visibility = [
-        "//crates/kernel-a76:__pkg__",
-        "//crates/kernel-el1:__pkg__",
-        "//crates/kernel-el2:__pkg__",
-    ],
-    deps = [
-        "//kernel/shim:firmware_headers",
-        "//kernel/translation:platform_headers",
-    ],
-)
-
 [
     cc_test(
         name = "rosetta_hook_" + implementation,

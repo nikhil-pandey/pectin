@@ -28,118 +28,6 @@ namespace pectin::sysinfo {
 
 namespace {
 
-#ifdef PECTIN_CPP_REFERENCE
-struct JedecVendor {
-    uint8_t id;
-    const char *name;
-};
-
-/* JEDEC LPDDR manufacturer IDs (MR5) of SDRAM makers; values per JESD209 / vendor datasheets.
- * An ID not listed here is published as dram-vendor-id only, never as a guessed name. */
-constexpr JedecVendor kVendors[] = {
-    {0x01u, "Samsung"},
-    {0x05u, "Nanya"},
-    {0x06u, "SK hynix"},
-    {0x08u, "Winbond"},
-    {0x09u, "ESMT"},
-    {0xFFu, "Micron"},
-};
-
-bool str_eq_prefix(const char *s, const char *prefix) noexcept {
-    for (; *prefix; ++s, ++prefix)
-        if (*s != *prefix) return false;
-    return true;
-}
-
-/* Value after the last "data:" in a readmr response; decimal or 0x-hex. */
-bool parse_readmr(const char *resp, uint32_t *out) noexcept {
-    const char *data = nullptr;
-    for (const char *p = resp; *p; ++p)
-        if (str_eq_prefix(p, "data:")) data = p + 5;
-    if (!data) return false;
-    while (*data == ' ') ++data;
-    uint32_t base = 10u;
-    if (data[0] == '0' && (data[1] == 'x' || data[1] == 'X')) {
-        base = 16u;
-        data += 2;
-    }
-    uint32_t v = 0;
-    bool any = false;
-    for (;; ++data) {
-        uint32_t d;
-        const char c = *data;
-        if (c >= '0' && c <= '9') d = static_cast<uint32_t>(c - '0');
-        else if (base == 16u && c >= 'a' && c <= 'f') d = static_cast<uint32_t>(c - 'a' + 10);
-        else if (base == 16u && c >= 'A' && c <= 'F') d = static_cast<uint32_t>(c - 'A' + 10);
-        else break;
-        v = v * base + d;
-        any = true;
-        if (v > 0xFFFFu) return false;
-    }
-    if (!any) return false;
-    *out = v;
-    return true;
-}
-
-bool read_mr(uint32_t mr, uint32_t *out) noexcept {
-    char cmd[] = "readmr 0";
-    cmd[7] = static_cast<char>('0' + mr);
-    char resp[160];
-    uint32_t status = 1u;
-    if (!mbox::gencmd(cmd, resp, sizeof(resp), &status) || status != 0u) return false;
-    uint32_t v = 0;
-    const bool valid = parse_readmr(resp, &v) && v <= 0xFFu;
-    if (!valid) {
-        klog("[pectin:sysinfo] unexpected '%s' response: %s\n", cmd, resp);
-        return false;
-    }
-    *out = v;
-    return true;
-}
-
-/* Multi-line gencmd output -> one line: drop the "Copyright ..." line, collapse whitespace. */
-void one_line(const char *in, char *out, uint32_t out_len) noexcept {
-    uint32_t o = 0;
-    bool space = false;
-    const char *line = in;
-    while (*line && o + 1u < out_len) {
-        const char *end = line;
-        while (*end && *end != '\n') ++end;
-        if (!str_eq_prefix(line, "Copyright")) {
-            for (const char *p = line; p < end && o + 1u < out_len; ++p) {
-                const char c = (*p == '\t' || *p == '\r') ? ' ' : *p;
-                if (c == ' ') {
-                    space = (o != 0u);
-                    continue;
-                }
-                if (space && o + 2u < out_len) out[o++] = ' ';
-                space = false;
-                out[o++] = c;
-            }
-            space = (o != 0u);
-        }
-        line = *end ? end + 1 : end;
-    }
-    out[o] = '\0';
-}
-
-/* The first `lines` lines of a gencmd response (e.g. date + "version <hash> ..."), one line. */
-bool gencmd_line(const char *cmd, uint32_t lines, char *out, uint32_t out_len) noexcept {
-    char resp[512];
-    uint32_t status = 1u;
-    if (!mbox::gencmd(cmd, resp, sizeof(resp), &status) || status != 0u) return false;
-    if (!resp[0] || str_eq_prefix(resp, "error=")) return false;
-    uint32_t n = 0;
-    for (char *p = resp; *p; ++p) {
-        if (*p == '\n' && ++n == lines) {
-            *p = '\0';
-            break;
-        }
-    }
-    one_line(resp, out, out_len);
-    return out[0] != '\0';
-}
-#else
 Register read_mr(uint8_t number) noexcept {
     char reply[160]{};
     const auto result = pectin_board_register(mbox::board_channel(), number, reply);
@@ -147,7 +35,6 @@ Register read_mr(uint8_t number) noexcept {
         klog("[pectin:sysinfo] unexpected 'readmr %u' response: %s\n", static_cast<unsigned>(number), reply);
     return result;
 }
-#endif
 
 void set_data(IOService *entry, const char *key, const void *bytes, uint32_t len) noexcept {
     if (OSData *d = kpi_OSData_withBytes(bytes, len)) {
@@ -203,7 +90,7 @@ void publish_chip_revision(const IORegistryPlane *dt_plane) noexcept {
     if (!dt_plane || !reg.map(kProductIdPhys, sizeof(uint32_t))) return;
     const uint32_t id = reg.rd32(0u);
     uint32_t revision = 0u;
-    const bool known = decode_chip_revision(id, revision);
+    const bool known = pectin_board_decode_chip_revision(id, &revision);
     klog("[pectin:sysinfo] chip product ID 0x%08x%s\n", id, known ? "" : " is not a BCM2712");
     if (!known) return;
     IOService *arm_io = kpi_IORegistryEntry_fromPath("/arm-io", dt_plane, nullptr, nullptr, nullptr);
@@ -214,19 +101,14 @@ void publish_chip_revision(const IORegistryPlane *dt_plane) noexcept {
 
 void publish_housing_color(IOService *chosen, uint32_t board_rev) noexcept {
     uint32_t color[4];
-    if (format_housing_color(board_rev, color)) set_data(chosen, "housing-color", color, sizeof(color));
+    if (pectin_board_format_housing_color(board_rev, color)) set_data(chosen, "housing-color", color, sizeof(color));
 }
 
 void publish_product_name(const IORegistryPlane *dt_plane, uint32_t board_rev) noexcept {
     if (!dt_plane) return;
     char name[96]{};
-#ifdef PECTIN_CPP_REFERENCE
-    const bool have_name = format_product_name(board_rev, name, sizeof(name));
-    const char *soc = decode_soc_name(board_rev);
-#else
     const char *soc = nullptr;
     const bool have_name = pectin_board_product(board_rev, name, sizeof(name), &soc);
-#endif
     if (!have_name && !soc) return;
 
     IOService *product = kpi_IORegistryEntry_fromPath("/product", dt_plane, nullptr, nullptr, nullptr);
@@ -277,31 +159,6 @@ void publish() noexcept {
     /* SDRAM: MR5 manufacturer, MR6/MR7 revision IDs, MR8 type/density/width (logged). */
     uint32_t serial = 0;
     const bool verbose = kpi_PE_parse_boot_argn("serial", &serial, sizeof(serial)) && serial == 3;
-#ifdef PECTIN_CPP_REFERENCE
-    uint32_t mr5 = 0, mr6 = 0, mr7 = 0, mr8 = 0;
-    const char *dram_vendor = nullptr;
-    const bool have_mr5 = read_mr(5u, &mr5);
-    if (have_mr5) {
-        const char *vendor = nullptr;
-        for (const JedecVendor &v : kVendors)
-            if (v.id == mr5) vendor = v.name;
-        dram_vendor = vendor;
-        const uint32_t vendor_id = mr5;
-        set_data(chosen, "dram-vendor-id", &vendor_id, sizeof(vendor_id));
-        if (vendor) set_cstr(chosen, "dram-vendor", vendor, 16u);
-        if (verbose) {
-            /* MR6/MR7 revision IDs, MR8: OP[1:0] type, OP[5:2] density per die/channel (0=4Gb
-             * 1=6Gb 2=8Gb 3=12Gb 4=16Gb 5=24Gb 6=32Gb), OP[7:6] I/O width (0=x16, 1=x8). */
-            const bool have_rev = read_mr(6u, &mr6) && read_mr(7u, &mr7);
-            const bool have_cfg = read_mr(8u, &mr8);
-            static constexpr uint32_t kDensityGb[] = {4u, 6u, 8u, 12u, 16u, 24u, 32u};
-            const uint32_t dens = (mr8 >> 2) & 0xFu;
-            klog("[pectin:sysinfo] SDRAM MR6=0x%02x MR7=0x%02x MR8=0x%02x (%u Gb/channel, x%u)%s\n",
-                 mr6, mr7, mr8, (have_cfg && dens < 7u) ? kDensityGb[dens] : 0u,
-                 ((mr8 >> 6) & 3u) == 1u ? 8u : 16u, have_rev ? "" : " (MR6/7 unread)");
-        }
-    }
-#else
     const auto manufacturer = read_mr(5);
     const bool have_mr5 = manufacturer.valid;
     const uint32_t mr5 = manufacturer.value;
@@ -318,14 +175,9 @@ void publish() noexcept {
                  mr7.valid ? "" : " (MR6/7 unread)");
         }
     }
-#endif
 
     char ver[128];
-#ifdef PECTIN_CPP_REFERENCE
-    if (gencmd_line("bootloader_version", 2u, ver, sizeof(ver))) {
-#else
     if (pectin_board_version(mbox::board_channel(), true, ver)) {
-#endif
         set_cstr(chosen, "system-firmware-version", ver, 0u);
     } else {
         ver[0] = '\0';
@@ -333,27 +185,13 @@ void publish() noexcept {
     /* One line even on a quiet boot (the vendor/firmware a System Information check expects). */
     klog("[pectin:sysinfo] dram-vendor-id=%u (%s) system-firmware-version=\"%s\"\n", mr5,
          dram_vendor ? dram_vendor : (have_mr5 ? "unlisted JEDEC ID" : "readmr unavailable"), ver);
-#ifdef PECTIN_CPP_REFERENCE
-    if (verbose && gencmd_line("version", 3u, ver, sizeof(ver)))
-#else
     if (verbose && pectin_board_version(mbox::board_channel(), false, ver))
-#endif
         klog("[pectin:sysinfo] VideoCore firmware: %s\n", ver);
 
     /* An EEPROM update replaces the settings too, so rpi-eeprom needs the current ones. */
-#ifdef PECTIN_CPP_REFERENCE
-    char config[1024];
-    uint32_t status = 1u;
-    if (mbox::gencmd("bootloader_config", config, sizeof(config), &status) && status == 0u) {
-        uint32_t len = 0;
-        while (config[len]) ++len;
-        set_data(chosen, "bootloader-config", config, len + 1u);
-    }
-#else
     char config[1024]{};
     const uint32_t bytes = pectin_board_config(mbox::board_channel(), config);
     if (bytes) set_data(chosen, "bootloader-config", config, bytes);
-#endif
 
     publish_production_status(chosen);
     mbox::Telemetry tel{};

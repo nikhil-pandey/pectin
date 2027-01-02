@@ -4,7 +4,7 @@
     reason = "native/raster.h exports and borrowed buffer storage"
 )]
 
-use crate::raster::{self, Canvas, Lighting, Projected, Vertex};
+use crate::raster::{self, Canvas, Lighting, Vertex};
 use core::{
     mem::{MaybeUninit, offset_of},
     slice,
@@ -40,10 +40,6 @@ const _: () = {
     assert!(offset_of!(Vertex, rgba) == 24);
     assert!(size_of::<Lighting>() == 80 && align_of::<Lighting>() == 4);
     assert!(offset_of!(Lighting, mvp) == 0 && offset_of!(Lighting, direction) == 64);
-    assert!(size_of::<Projected>() == 28 && align_of::<Projected>() == 4);
-    assert!(offset_of!(Projected, x) == 0 && offset_of!(Projected, y) == 4);
-    assert!(offset_of!(Projected, z) == 8 && offset_of!(Projected, bgr) == 12);
-    assert!(offset_of!(Projected, alpha) == 24);
     assert!(size_of::<Target>() == 56 && align_of::<Target>() == 8);
     assert!(offset_of!(Target, color) == 0 && offset_of!(Target, color_bytes) == 8);
     assert!(offset_of!(Target, depth) == 16 && offset_of!(Target, depth_bytes) == 24);
@@ -132,24 +128,4 @@ unsafe extern "C" fn pectin_metal_raster_draw(target: Target, draw: Draw) {
             unsafe { target.color.cast::<u32>().add(index).write_unaligned(color) }
         });
     }
-}
-
-/// # Safety
-/// The comparison fixture supplies aligned initialized inputs and a
-/// separate aligned, writable projection record.
-// SAFETY: Sole PECTIN_METAL_PIXEL_COMPARISON entry for direct projection.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_raster_project(
-    out: &mut MaybeUninit<Projected>,
-    vertex: &Vertex,
-    light: &Lighting,
-    width: i32,
-    height: i32,
-) -> bool {
-    let Some(point) = vertex.project(light, width, height) else {
-        return false;
-    };
-    out.write(point);
-    true
 }

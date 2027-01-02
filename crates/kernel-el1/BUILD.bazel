@@ -76,7 +76,6 @@ test_suite(
         "//tests/cpu:arithmetic_rust",
         "//tests/cpu:complex_float_c",
         "//tests/cpu:complex_float_rust",
-        "//tests/cpu:platform_c",
         "//tests/cpu:x86_float_c",
         "//tests/cpu:x86_float_rust",
     ],

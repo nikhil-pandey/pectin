@@ -9,15 +9,13 @@ trap 'rm -rf "$work"' EXIT
     mkdir -p build/tests
     bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
         --symlink_prefix=build/tests/fan-bazel- //crates/driver-sensors:unit
-    # The local tree checks need both executables even on a test cache hit.
+    # Materialize the test binary even on a cache hit. Private DTBs stay outside Bazel.
     bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
-        --symlink_prefix=build/tests/fan-bazel- --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
-        --cxxopt=-O1 --cxxopt=-g --features=asan --features=ubsan \
-        //tests/drivers:fan_cpp //tests/drivers:fan_rust
+        --symlink_prefix=build/tests/fan-bazel- //crates/driver-sensors:unit
 )
 check_fan() {
-    "$root/build/tests/fan-bazel-bin/tests/drivers/fan_cpp" "$@"
-    "$root/build/tests/fan-bazel-bin/tests/drivers/fan_rust" "$@"
+    PECTIN_FAN_DTB="$1" PECTIN_FAN_CASE="$2" \
+        "$root/build/tests/fan-bazel-bin/crates/driver-sensors/unit" --ignored --exact fan::tests::firmware_tree
 }
 pwm=/axi/pcie@1000120000/rp1/pwm@9c000
 trip=/thermal-zones/cpu-thermal/trips/cpu-tepid

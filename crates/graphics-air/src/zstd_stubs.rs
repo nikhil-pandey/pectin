@@ -1,20 +1,34 @@
 //! LLVM Support expects these zstd symbols even though AIR has no zstd
 //! sections. Preserve the original failure values without touching buffers.
-#![allow(unsafe_code, reason = "Export the eight C names used by static LLVM")]
+#![cfg_attr(
+    not(test),
+    allow(unsafe_code, reason = "Export the eight C names used by static LLVM")
+)]
+#![cfg_attr(test, forbid(unsafe_code))]
+
+#[cfg(test)]
+mod tests;
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::ptr::null_mut;
 
+static ERROR_NAME: &core::ffi::CStr = c"zstd not available (Metal plug-in build)";
 const FAILURE: usize = usize::MAX;
 
-// SAFETY: These declarations match graphics/compiler/mfcs_zstd_stubs.c.
-// The native link replaces that object with this archive. None of the
-// caller's pointers are dereferenced, freed or retained.
+// Keep a single definition per stub. The host workload calls the same bodies
+// with the Rust ABI and cannot interpose on the test runner's own LLVM.
 macro_rules! zstd_exports {
     ($($name:ident($($arg:tt : $ty:ty),*) -> $result:ty $body:block)*) => {
         $(
+            // SAFETY: Signatures match mfcs_zstd_stubs.c at 8b9bac3b. Static LLVM
+            // is the only native caller. No buffer is accessed or retained.
+            #[cfg(not(test))]
             #[unsafe(no_mangle)]
             pub extern "C" fn $name($($arg: $ty),*) -> $result $body
+
+            #[cfg(test)]
+            #[allow(non_snake_case, reason = "Preserve the LLVM interface names")]
+            fn $name($($arg: $ty),*) -> $result $body
         )*
     };
 }
@@ -32,6 +46,6 @@ zstd_exports! {
     ZSTD_decompress(_: *mut c_void, _: usize, _: *const c_void, _: usize) -> usize { FAILURE }
     ZSTD_isError(code: usize) -> c_uint { c_uint::from(code > 0usize.wrapping_sub(120)) }
     ZSTD_getErrorName(_: usize) -> *const c_char {
-        c"zstd not available (Metal plug-in build)".as_ptr()
+        ERROR_NAME.as_ptr()
     }
 }

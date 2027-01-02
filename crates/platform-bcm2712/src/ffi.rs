@@ -85,13 +85,13 @@ pub unsafe extern "C" fn pectin_board_config(channel: &Channel, output: &mut [u8
 
 /// # Safety
 /// For a supported revision and capacity, a non-null output must be exclusively
-/// writable for `cap` bytes in one allocation. Supply a disjoint writable pointer
+/// borrowed and initialized for `cap` bytes in one allocation. Supply a disjoint writable pointer
 /// for the static, immutable SoC label or null result.
-// SAFETY: The native wrapper forwards the caller's name buffer and byte capacity.
+// SAFETY: publish_product_name supplies a zeroed name array and a separate SoC pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_board_product(
     revision: u32,
-    out: *mut MaybeUninit<u8>,
+    out: *mut u8,
     cap: u32,
     soc: &mut MaybeUninit<*const c_char>,
 ) -> bool {
@@ -106,8 +106,8 @@ pub unsafe extern "C" fn pectin_board_product(
     {
         return false;
     }
-    // SAFETY: Bytes have alignment one and need no initialization. The caller
-    // supplies the exclusive range, bounded above by the slice size limit.
+    // SAFETY: The caller supplies an initialized, exclusive byte range. Its
+    // length is bounded above by the slice size limit.
     let output = unsafe { core::slice::from_raw_parts_mut(out, cap as usize) };
     board.format_product_name(output);
     true
@@ -115,7 +115,7 @@ pub unsafe extern "C" fn pectin_board_product(
 
 /// # Safety
 /// Supply exclusive, aligned storage for one possibly uninitialized word.
-// SAFETY: The C++ wrapper takes a reference to the destination word.
+// SAFETY: publish_chip_revision lends its local revision word.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_board_decode_chip_revision(
     product_id: u32,
@@ -130,7 +130,7 @@ pub unsafe extern "C" fn pectin_board_decode_chip_revision(
 
 /// # Safety
 /// Supply exclusive, aligned storage for four possibly uninitialized words.
-// SAFETY: The C++ wrapper takes a reference to the complete four-word array.
+// SAFETY: publish_housing_color lends its four-word color array.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_board_format_housing_color(
     revision: u32,

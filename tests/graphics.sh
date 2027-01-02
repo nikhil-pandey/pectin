@@ -75,22 +75,21 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
     diff -rq "$capture/native" "$capture/rust"
 )
 
-# The Metal unit binary checks the argument sampler cases and each half.
-# Geometry reads a single record and its point diameter. The integral
-# fixture uses the device table builder. The display fixture replaces IOKit
-# with the same changing framebuffer snapshots in both implementations.
-# The existing C workloads also cover desktop layers, pixel conversions,
-# clipped blits, rasterization, fixed draws and pass resources in both modes.
+# The unit binary checks half components, pixel conversion, clipped blits,
+# triangle coverage and depth directly in Rust. Both layer planners use
+# the device archive to sample the same bounded texture mappings.
 bazel-bin/crates/graphics-metal/device_unit
-for name in arguments geometry integral display layers desktop draw resources pixels blit raster; do
+for name in arguments geometry integral display layers desktop draw resources; do
+    reference=(-DPECTIN_METAL_RENDER_REFERENCE)
+    if [[ $name == layers ]]; then
+        reference+=(-Wl,-dead_strip "$out/lib/libpectin_graphics_metal_device.a")
+    fi
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
-        -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
+        "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" "${reference[@]}" -o "$name"
     "./$name"
     encoder=("$out/lib/libpectin_graphics_metal_device.a")
     if [[ $name == arguments ]]; then
         encoder=(-DPECTIN_METAL_ARGUMENT_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
-    elif [[ $name == pixels || $name == blit || $name == raster ]]; then
-        encoder=(-DPECTIN_METAL_PIXEL_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
     elif [[ $name == draw || $name == resources ]]; then
         encoder=(-DPECTIN_METAL_PASS_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
     elif [[ $name == geometry ]]; then
@@ -112,17 +111,17 @@ for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     "./$name"
 done
 
-# The queue test reads the backend's private writer count. Only the test
-# archive exposes it. Run the same simulated kernel against C and Rust.
+# Exercise the writer table and queue ordering against scripted IOKit replies.
 (
     cd "$root"
     bazelisk test --lockfile_mode=error --config=release --config=sanitize \
-        //tests/graphics:queue_c //tests/graphics:queue_rust
+        //crates/graphics-v3d:iokit_test
 )
 
-# Check compressed blocks and strided boxes with both planners, including direct block bounds checks.
-xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
-    -DPECTIN_METAL_TEXTURE_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" -o transfer
+# Both transfer planners use the same Rust pixel formats and block dimensions.
+xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
+    -DPECTIN_METAL_TEXTURE_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" \
+    "$out/lib/libpectin_graphics_metal_device.a" -o transfer
 ./transfer
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_METAL_TRANSFER_COMPARISON "${metal_headers[@]}" "$root/tests/graphics/test_transfer.c" \

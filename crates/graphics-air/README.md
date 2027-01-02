@@ -2,7 +2,8 @@
 
 [The graphics build](../../graphics/build.sh) embeds AIR in the Rust renderer in `libmfv3d.a` and keeps the
 native LLVM, Mesa and pipeline adapters in `libair2nir.a`. It links the [LLVM zstd stubs](src/zstd_stubs.rs)
-once with AIR, including in standalone reflection comparisons. Rebuild the Rust renderer,
+once with AIR. The [Rust stub workload](src/zstd_stubs/tests.rs) checks all eight operations with both
+null and non-null inputs, including the wraparound and error ranges. Rebuild the Rust renderer,
 [entry adapter](native/air_entry_abi.c),
 [math adapter](native/air_math_abi.c) and [NIR adapter](native/air_nir_abi.c) together after changing a shared
 record or callback signature. An old object can link successfully even when it uses the wrong argument layout.
@@ -11,8 +12,8 @@ The [public entry points](src/llvm/translate.rs) clear the output record and res
 parsing. The [entry owner](src/llvm/ir/entry.rs) creates the target layout and lends an aligned stack buffer to
 Mesa. The adapter checks its size, alignment and builder offset against the compiled headers. The shader and
 translation arena have independent lifetimes. On failure, discard the shader before releasing the arena and
-the LLVM layout. On success, return the validated shader to the caller. The original
-[translator](../../graphics/compiler/air2nir.c) remains available for upstream changes.
+the LLVM layout. On success, return the validated shader to the caller. The last C
+[translator](../../graphics/compiler/air2nir.c) is recorded at `8b9bac3b`.
 
 ## Following a shader
 

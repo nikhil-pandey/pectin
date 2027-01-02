@@ -72,9 +72,10 @@ test-graphics:
 test-hevc:
 	mkdir -p build/tests/hevc
 	cmp drivers/video/hevcfe.h media/hevc/lib/hevcfe.h
-	bazelisk test --lockfile_mode=error --config=sanitize //tests/hevc:pace_parity
+	bazelisk test --lockfile_mode=error --config=sanitize //crates/hevc-bitstream:unit
 	bazelisk test --lockfile_mode=error --config=release \
-		//crates/hevc-commands:unit //crates/hevc-decoder:unit //tests/hevc:layout_parity //tests/hevc:contexts_parity
+		//crates/hevc-commands:unit //crates/hevc-decoder:unit \
+		//crates/hevc-videotoolbox:engine_test //tests/hevc:contexts_parity
 	bazelisk run --lockfile_mode=error --config=release //crates/hevc-decoder:contexts > build/tests/hevc/commands.bin
 	echo "54275254834fd5f567a91b9a421090b597b3dc8b226cddf354bf04d9a8e46d1d  build/tests/hevc/commands.bin" | shasum -c
 	xcrun clang -O2 -fobjc-arc tests/hevc/sand.m media/hevc/src/sand.c -o build/tests/hevc/sand -framework Foundation -framework CoreVideo -framework CoreFoundation -framework QuartzCore
@@ -88,7 +89,7 @@ test-wifi:
 
 .PHONY: test-slice
 test-slice:
-	bazelisk test --lockfile_mode=error //tests/metal:slice_cpp //crates/graphics-metal:unit
+	bazelisk test --lockfile_mode=error //crates/graphics-metal:unit
 
 test-metal: test-slice
 	bash tests/metal.sh "$(BUNDLE)/Contents/MacOS/PectinMetal"

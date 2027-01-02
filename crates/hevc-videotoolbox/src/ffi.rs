@@ -11,8 +11,11 @@ mod comparison;
 pub(crate) mod engine_samples;
 #[path = "software_ffi.rs"]
 pub(crate) mod software_ffi;
+#[cfg(test)]
+pub(crate) mod tests;
 
 use crate::kept::{self, Entry, MAX_SETS};
+use crate::platform::CFRelease;
 use crate::sample_abi::{Kept, Sets};
 use core::ffi::c_void;
 use core::mem::{ManuallyDrop, align_of, offset_of, size_of};
@@ -32,7 +35,6 @@ fn retain_reference(refs: &AtomicU32) {
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
-    fn CFRelease(image: *const c_void);
 }
 
 #[repr(C)]
@@ -45,7 +47,7 @@ pub(super) struct List {
     pub lost: bool,
 }
 
-// Match the C assertions in tests/hevc/video_layout.c.
+// Preserve the original list layout and replay accounting.
 const _: () = {
     assert!(size_of::<List>() == 40 && align_of::<List>() == 8);
     assert!(offset_of!(List, first) == 0);

@@ -90,9 +90,6 @@ static inline uint32_t float_registers(uint32_t w, struct float_operands *operan
     return translated ? x86_float(w, operands, fpcr) : ROUNDED_NONE;
 }
 
-// float_registers for the current thread (float_path.c).
-uint32_t platform_float(uint32_t w, struct float_operands *operands, uint32_t fpcr);
-
 // UCOMISD reports a NaN in the parity flag, which Rosetta keeps in an NZCV bit that only Apple cores have.
 // tools/rosetta makes it read V instead, so AXFLAG, which follows each FCMP, must not clear V.
 static inline uint32_t translated_flagm_result(uint32_t w, uint32_t nzcv, uint64_t x, int translated) {

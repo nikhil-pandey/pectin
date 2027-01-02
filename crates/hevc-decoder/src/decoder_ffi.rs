@@ -2,7 +2,7 @@
 //! The native reference is linked separately or renamed for host comparisons.
 #![allow(
     unsafe_code,
-    reason = "Bind hevcfe.h and borrow engine.c buffers for one call"
+    reason = "Bind hevcfe.h and borrow caller-owned buffers for one call"
 )]
 
 use core::ffi::{CStr, c_char};

@@ -1,5 +1,4 @@
-//! engine.h table shared by the two scripted clients. The provider test supplies
-//! a C engine, and the session test supplies a C provider.
+//! The engine.h callback table copied by the native provider fixture.
 
 use crate::engine_client::{Sand, Status};
 use crate::sample_abi::Kept;

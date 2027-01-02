@@ -89,14 +89,3 @@ cc_library(
         "//drivers/gpu:jobs",
     ],
 )
-
-cc_library(
-    name = "iokit_source",
-    testonly = True,
-    textual_hdrs = ["mfv3d_iokit.c"],
-    visibility = ["//tests/graphics:__pkg__"],
-    deps = [
-        ":iokit_headers",
-        "@mesa//:drm_headers",
-    ],
-)

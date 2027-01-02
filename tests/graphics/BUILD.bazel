@@ -11,8 +11,8 @@ METAL_HEADERS = {
     "arguments": ["//graphics/metal:arguments.h"],
     "geometry": ["//graphics/metal:encoder/geometry.h"],
     "transfer": [
+        "//crates/graphics-metal:native/pixels.h",
         "//crates/graphics-metal:native/transfer.h",
-        "//graphics/metal:pixels.h",
         "//graphics/metal:transfer.h",
     ],
 }
@@ -23,7 +23,7 @@ METAL_RUST_HEADERS = {
         "//crates/graphics-metal:native/sampler.h",
     ],
     "geometry": ["//crates/graphics-metal:native/encoder.h"],
-    "transfer": ["//crates/graphics-metal:native/pixels.h"],
+    "transfer": [],
 }
 
 METAL_TEST_DEFINES = {
@@ -57,7 +57,9 @@ METAL_TEST_DEFINES = {
             [],
         ),
         visibility = ["//crates/graphics-metal:__pkg__"],
-        deps = ["//crates/graphics-metal:comparison"] if implementation == "rust" else [],
+        deps = ["//crates/graphics-metal:comparison"] if implementation == "rust" else (
+            ["//crates/graphics-metal:device"] if component == "transfer" else []
+        ),
     )
     for component in METAL_HEADERS
     for implementation in [
@@ -65,21 +67,6 @@ METAL_TEST_DEFINES = {
         "rust",
     ]
 ]
-
-cc_test(
-    name = "offline_parity",
-    size = "small",
-    srcs = ["offline_parity.c"],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/graphics-v3d:__pkg__"],
-    deps = [
-        ":device_mesa",
-        "//crates/graphics-v3d:backend_test",
-        "//crates/graphics-v3d:device_abi",
-        "//graphics/v3d:offline_headers",
-        "@mesa//:drm_headers",
-    ],
-)
 
 # Standalone compiler fixtures link the reachable operations from the full
 # renderer. Unused Mesa and SDK entry points may share a debug codegen unit.
@@ -108,19 +95,6 @@ cc_test(
     deps = [
         ":compiler_link",
         "//crates/graphics-compiler:comparison",
-    ],
-)
-
-cc_test(
-    name = "zstd_parity",
-    size = "small",
-    srcs = ["zstd_parity.c"],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/graphics-compiler:__pkg__"],
-    deps = [
-        ":compiler_link",
-        "//crates/graphics-compiler",
-        "//graphics/compiler:zstd_reference",
     ],
 )
 
@@ -296,50 +270,6 @@ cc_test(
         "//graphics/v3d:shader_headers",
         "@mesa//:shader_headers",
     ],
-)
-
-cc_library(
-    name = "queue_iokit",
-    testonly = True,
-    srcs = ["queue_iokit.c"],
-    hdrs = ["iokit/mach/mach.h"],
-    strip_include_prefix = "iokit",
-    deps = ["//tests/hevc:iokit_headers"],
-)
-
-# Run the same scripted kernel and assertions against each implementation.
-QUEUE_DEPS = [
-    ":device_mesa",
-    "//crates/graphics-v3d:device_abi",
-    "//crates/graphics-v3d:iokit_abi",
-    "//crates/graphics-v3d:iokit_test",
-] + select({
-    "@platforms//os:macos": [],
-    "//conditions:default": [":queue_iokit"],
-})
-
-QUEUE_LINKOPTS = select({
-    "@platforms//os:macos": ["-framework", "IOKit"],
-    "//conditions:default": ["-pthread"],
-})
-
-cc_test(
-    name = "queue_c",
-    size = "small",
-    srcs = ["test_queue.c"],
-    linkopts = QUEUE_LINKOPTS,
-    local_defines = ["PECTIN_QUEUE_REFERENCE"],
-    visibility = ["//crates/graphics-v3d:__pkg__"],
-    deps = QUEUE_DEPS + ["//graphics/v3d:iokit_source"],
-)
-
-cc_test(
-    name = "queue_rust",
-    size = "small",
-    srcs = ["test_queue.c"],
-    linkopts = QUEUE_LINKOPTS,
-    visibility = ["//crates/graphics-v3d:__pkg__"],
-    deps = QUEUE_DEPS,
 )
 
 [

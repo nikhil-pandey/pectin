@@ -120,7 +120,6 @@ pub(crate) fn over(src: u32, dst: u32) -> u32 {
     }
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Sample {
     pub first: usize,

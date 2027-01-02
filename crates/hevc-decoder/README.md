@@ -15,7 +15,8 @@ The sanitizer profile instruments native callers and references.
 bazelisk test //crates/hevc-commands:tests //crates/hevc-decoder:tests //crates/hevc-videotoolbox:tests
 ```
 
-The standalone `//crates/hevc-decoder` archive supplies the native decoder and pacing comparisons only.
+The standalone `//crates/hevc-decoder` archive supplies the native decoder comparison. The
+[direct pacing workload](../hevc-bitstream/src/pace/tests.rs) checks state after every operation.
 The [CABAC workload](src/contexts.rs) calls the Rust writer directly. [Parity](../../tests/hevc/contexts_parity.sh)
 compares its output with the original [C writer workload](../../tests/hevc/contexts.c) for all 1,536 combinations
 of slice type, initialization flag and signed quantization parameter. Both writers use [the HM context table](../../media/hevc/lib/cabac.h).

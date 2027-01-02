@@ -1,33 +1,38 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/board_identity.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
+SRCS = [
+    "src/ffi.rs",
+    "src/firmware.rs",
+    "src/identity.rs",
+    "src/lib.rs",
+]
 
 rust_static_library(
     name = "platform-bcm2712",
-    srcs = [
-        "src/ffi.rs",
-        "src/firmware.rs",
-        "src/identity.rs",
-        "src/lib.rs",
-    ],
+    srcs = SRCS,
     crate_name = "pectin_platform_bcm2712",
     edition = "2024",
     deps = ["//crates/platform-mailbox-channel"],
-    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = SRCS + ["src/identity/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    deps = ["//crates/platform-mailbox-channel"],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":platform-bcm2712"],
+    targets = [":platform-bcm2712", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":platform-bcm2712"],
+    targets = [":platform-bcm2712", ":unit"],
 )
 
 test_suite(
@@ -35,7 +40,6 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        "//tests/drivers:product_name_cpp",
-        "//tests/drivers:product_name_rust",
+        ":unit",
     ],
 )

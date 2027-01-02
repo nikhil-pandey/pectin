@@ -7,6 +7,6 @@ bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOL
     --features=asan --features=ubsan \
     //tests/drivers:audio_slot_cpp //tests/drivers:audio_slot_rust \
     //tests/drivers:audio_loan_cpp //tests/drivers:audio_loan_rust \
-    //tests/drivers:audio_volume_cpp //tests/drivers:audio_volume_rust \
+    //crates/driver-audio:unit \
     //tests/drivers:audio_formats_cpp //tests/drivers:audio_formats_rust
 echo "PASS record loan, partial writes and owner changes"

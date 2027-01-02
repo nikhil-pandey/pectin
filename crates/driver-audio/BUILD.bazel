@@ -1,40 +1,49 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     [
         "native/format.hpp",
         "native/record_loan.hpp",
-        "native/volume.hpp",
     ],
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+SRCS = [
+    "src/ffi.rs",
+    "src/format.rs",
+    "src/lib.rs",
+    "src/loan.rs",
+    "src/sink.rs",
+    "src/stream.rs",
+    "src/transport.rs",
+    "src/volume.rs",
+]
+
 rust_static_library(
     name = "driver-audio",
-    srcs = [
-        "src/ffi.rs",
-        "src/format.rs",
-        "src/lib.rs",
-        "src/loan.rs",
-        "src/sink.rs",
-        "src/stream.rs",
-        "src/transport.rs",
-        "src/volume.rs",
-    ],
+    srcs = SRCS,
     crate_name = "pectin_driver_audio",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+rust_test(
+    name = "unit",
+    size = "medium",
+    srcs = SRCS + ["src/volume/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-audio"],
+    targets = [":driver-audio", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-audio"],
+    targets = [":driver-audio", ":unit"],
 )
 
 test_suite(
@@ -42,13 +51,12 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:audio_formats_cpp",
         "//tests/drivers:audio_formats_rust",
         "//tests/drivers:audio_loan_cpp",
         "//tests/drivers:audio_loan_rust",
         "//tests/drivers:audio_slot_cpp",
         "//tests/drivers:audio_slot_rust",
-        "//tests/drivers:audio_volume_cpp",
-        "//tests/drivers:audio_volume_rust",
     ],
 )

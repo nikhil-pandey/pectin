@@ -3,45 +3,6 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-# The same assertions run without private firmware in CI. The local driver
-# suite also runs both executables on each firmware tree and modified fixture.
-[
-    cc_test(
-        name = "fan_" + implementation,
-        size = "small",
-        srcs = [
-            "fan_test.cpp",
-            "//:drivers/sensors/fan_rp1.hpp",
-            "//:drivers/wifi/wifi_board_fdt.hpp",
-            "//:platform/bcm2712/cooling.hpp",
-            "//:platform/bcm2712/firmware_tree.hpp",
-        ] + headers,
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/sensors",
-            "-Idrivers/wifi",
-            "-Iplatform/bcm2712",
-        ],
-        local_defines = ["PECTIN_RUST_BOARD"] if implementation == "rust" else [],
-        visibility = ["//crates/driver-sensors:__pkg__"],
-        deps = ["//crates/driver-sensors"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        ("cpp", [
-            "//:drivers/sensors/fan_control.hpp",
-            "//:drivers/sensors/smc_keys.hpp",
-            "//:platform/bcm2712/clock_policy.hpp",
-        ]),
-        ("rust", [
-            "//crates/driver-sensors:native/cooling_policy.hpp",
-            "//crates/driver-sensors:native/fan_policy.hpp",
-            "//crates/driver-sensors:native/smc_policy.hpp",
-            "//crates/platform-firmware:native/tree.hpp",
-        ]),
-    ]
-]
-
 [
     cc_test(
         name = "rtc_" + implementation,
@@ -69,9 +30,9 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 [
     cc_test(
-        name = suite + "_" + implementation,
+        name = "cpu_dvfs_" + implementation,
         size = "small",
-        srcs = [suite + "_host_test.cpp"] + headers,
+        srcs = ["cpu_dvfs_host_test.cpp"] + headers,
         copts = [
             "-std=c++20",
             "-UNDEBUG",
@@ -81,43 +42,19 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
         visibility = ["//crates/driver-power:__pkg__"],
         deps = ["//crates/driver-power"] if implementation == "rust" else [],
     )
-    for suite, implementation, headers in [
-        ("cpu_dvfs", "cpp", [
+    for implementation, headers in [
+        ("cpp", [
             "//:drivers/power/cpu_dvfs_governor.hpp",
             "//:drivers/power/cpu_report.hpp",
             "//:drivers/power/pmic.hpp",
         ]),
-        ("cpu_dvfs", "rust", [
+        ("rust", [
             "mailbox_fixture.hpp",
             "//:drivers/power/pmic.hpp",
             "//crates/platform-mailbox-channel:native/channel.hpp",
             "//crates/driver-power:native/dvfs_policy.hpp",
             "//crates/driver-power:native/pmic_policy.hpp",
         ]),
-        ("pwrbtn", "cpp", ["//:drivers/power/pwrbtn_bcm2712.hpp"]),
-        ("pwrbtn", "rust", ["//crates/driver-power:native/button_policy.hpp"]),
-    ]
-]
-
-[
-    cc_test(
-        name = "product_name_" + implementation,
-        size = "small",
-        srcs = [
-            "product_name_test.cpp",
-            header,
-        ],
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-I" + include_dir,
-        ],
-        visibility = ["//crates/platform-bcm2712:__pkg__"],
-        deps = ["//crates/platform-bcm2712"] if implementation == "rust" else [],
-    )
-    for implementation, include_dir, header in [
-        ("cpp", "platform/bcm2712", "//:platform/bcm2712/board_identity.hpp"),
-        ("rust", "crates/platform-bcm2712/native", "//crates/platform-bcm2712:native/board_identity.hpp"),
     ]
 ]
 
@@ -937,13 +874,6 @@ _AUDIO_SLOT_HEADERS = [
             [],
             ["//:drivers/audio/record_loan.hpp"],
             ["//crates/driver-audio:native/record_loan.hpp"],
-        ),
-        (
-            "volume",
-            "volume_test.cpp",
-            [],
-            ["//:drivers/audio/volume.hpp"],
-            ["//crates/driver-audio:native/volume.hpp"],
         ),
     ]
     for implementation in ["cpp", "rust"]

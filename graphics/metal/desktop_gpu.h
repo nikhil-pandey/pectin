@@ -1,5 +1,5 @@
 #pragma once
-#include "blit.h"
+#include "../../crates/graphics-metal/native/bitmap.h"
 #include "renderer/geometry.h"
 #include "renderer/pass.h"
 

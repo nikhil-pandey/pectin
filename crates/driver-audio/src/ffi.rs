@@ -339,18 +339,6 @@ pub extern "C" fn pectin_audio_gain(level: i32) -> u32 {
     volume::gain(level)
 }
 
-// SAFETY: Both Q16 gains are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_approach(from: u32, to: u32) -> u32 {
-    volume::approach(from, to)
-}
-
-// SAFETY: The mixer passes the binary32 word and scale by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_to_pcm(word: u32, gain: u32, bits: u32) -> i32 {
-    volume::to_pcm(word, gain, bits)
-}
-
 // SAFETY: RecordLoan supplies a copy of its checked-layout metadata.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_audio_pending(loan: Loan) -> bool {

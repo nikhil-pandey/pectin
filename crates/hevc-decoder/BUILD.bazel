@@ -19,7 +19,6 @@ rust_static_library(
     testonly = True,
     srcs = [
         "src/decoder_ffi.rs",
-        "src/ffi.rs",
         "src/lib.rs",
     ],
     crate_name = "pectin_hevc_decoder",
@@ -76,8 +75,5 @@ test_suite(
         "//crates/hevc-bitstream:tests",
         "//tests/hevc:contexts_parity",
         "//tests/hevc:decoder_parity",
-        "//tests/hevc:pace_c",
-        "//tests/hevc:pace_parity",
-        "//tests/hevc:pace_rust",
     ],
 )

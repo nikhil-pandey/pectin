@@ -39,7 +39,10 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = POWER_SRCS + ["src/tests.rs"],
+    srcs = POWER_SRCS + [
+        "src/button/tests.rs",
+        "src/tests.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = [
@@ -66,7 +69,5 @@ test_suite(
         ":unit",
         "//tests/drivers:cpu_dvfs_cpp",
         "//tests/drivers:cpu_dvfs_rust",
-        "//tests/drivers:pwrbtn_cpp",
-        "//tests/drivers:pwrbtn_rust",
     ],
 )

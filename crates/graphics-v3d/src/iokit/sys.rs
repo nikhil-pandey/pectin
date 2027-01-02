@@ -8,6 +8,11 @@ use super::{Client, GpuInfo, QUEUE_WORDS, Request, Writes};
 use core::ffi::{c_int, c_long, c_void};
 use core::ptr::{null, null_mut};
 
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+use tests::{call_method as IOConnectCallMethod, call_scalar_method as IOConnectCallScalarMethod};
+
 // drivers/gpu/jobs.h, enum PectinV3DMethod and the optional WAIT_SEQNO argument.
 const GPU_INFO: u32 = 0;
 const CREATE_BUFFER: u32 = 2;
@@ -30,6 +35,7 @@ unsafe extern "C" {
     static mut mach_task_self_: u32;
     fn IOObjectRelease(service: u32) -> i32;
     fn IOServiceClose(conn: u32) -> i32;
+    #[cfg(not(test))]
     fn IOConnectCallScalarMethod(
         conn: u32,
         method: u32,
@@ -46,6 +52,7 @@ unsafe extern "C" {
         output: *mut c_void,
         capacity: *mut usize,
     ) -> i32;
+    #[cfg(not(test))]
     fn IOConnectCallMethod(
         conn: u32,
         method: u32,
@@ -58,6 +65,7 @@ unsafe extern "C" {
         reply: *mut c_void,
         capacity: *mut usize,
     ) -> i32;
+    #[cfg(not(test))]
     fn IOConnectMapMemory64(
         conn: u32,
         handle: u32,
@@ -66,6 +74,7 @@ unsafe extern "C" {
         size: *mut u64,
         options: u32,
     ) -> i32;
+    #[cfg(not(test))]
     fn IOConnectUnmapMemory64(conn: u32, handle: u32, task: u32, address: u64) -> i32;
 }
 
@@ -200,6 +209,7 @@ impl Client {
     /// # Safety
     /// Map a freshly allocated buffer on its originating connection. Take
     /// ownership of the returned mapping and unmap after the last GPU use.
+    #[cfg(not(test))]
     pub(super) unsafe fn map(&self, handle: u32, bytes: u32) -> Result<*mut c_void, u32> {
         let mut address = 0;
         let mut size = 0;
@@ -230,6 +240,7 @@ impl Client {
     /// # Safety
     /// Consume one outstanding mapping of this handle on the same connection
     /// in this task. No references to the mapping may remain live.
+    #[cfg(not(test))]
     pub(super) unsafe fn unmap(&self, handle: u32, map: *mut c_void) {
         // SAFETY: The caller transfers this task's original live mapping.
         unsafe { IOConnectUnmapMemory64(self.conn, handle, mach_task_self_, map as u64) };

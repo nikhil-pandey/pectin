@@ -1,7 +1,7 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 cc_library(
     name = "device_abi",
@@ -18,7 +18,6 @@ cc_library(
     name = "iokit_abi",
     srcs = ["native/mfv3d_iokit_abi.c"],
     copts = ["-Igraphics/v3d"],
-    visibility = ["//tests/graphics:__pkg__"],
     deps = ["//graphics/v3d:iokit_headers"],
 )
 
@@ -36,6 +35,11 @@ config_setting(
     name = "metal",
     constraint_values = ["@platforms//os:macos"],
     values = {"compilation_mode": "opt"},
+)
+
+config_setting(
+    name = "native_sanitize",
+    values = {"copt": "-fsanitize=address,undefined"},
 )
 
 DEVICE_SRCS = [
@@ -190,6 +194,15 @@ rust_static_library(
     rustc_flags = V3D_FLAGS,
 )
 
+rust_test(
+    name = "offline_unit",
+    size = "small",
+    srcs = BACKEND_SRCS + ["src/offline_ffi/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    deps = ["//crates/graphics-layout"],
+)
+
 # The host fixtures supply compiler and shader cache lifetimes. Exercise the
 # real fragment keys without linking the SDK or Mesa's generated NIR builders.
 rust_static_library(
@@ -203,40 +216,49 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
-rust_static_library(
+rust_test(
     name = "iokit_test",
-    testonly = True,
-    srcs = DEVICE_SRCS + IOKIT_SRCS + ["src/iokit_test.rs"],
-    crate_name = "pectin_graphics_iokit_test",
+    size = "small",
+    srcs = DEVICE_SRCS + IOKIT_SRCS + [
+        "src/iokit/sys/tests.rs",
+        "src/iokit_test.rs",
+    ],
     crate_root = "src/iokit_test.rs",
     edition = "2024",
-    deps = ["//crates/graphics-layout"],
-    rustc_flags = ["--cfg=test"],
-    visibility = ["//tests/graphics:__pkg__"],
+    # The instrumented native clock and lock objects need the C compiler
+    # driver's sanitizer runtimes. rustc otherwise passes -nodefaultlibs.
+    rustc_flags = select({
+        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":device_abi",
+        ":iokit_abi",
+        "//crates/graphics-layout",
+    ],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":backend_test", ":comparison_backend", ":diagnostic", ":graphics-v3d", ":iokit_test", ":prepared_test", ":renderer", ":renderer_comparison"],
+    targets = [":backend", ":backend_test", ":comparison_backend", ":diagnostic", ":graphics-v3d", ":iokit_test", ":offline_unit", ":prepared_test", ":renderer", ":renderer_comparison"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":diagnostic", ":graphics-v3d", ":iokit_test", ":prepared_test"],
+    targets = [":diagnostic", ":graphics-v3d", ":iokit_test", ":offline_unit", ":prepared_test"],
 )
 
 test_suite(
     name = "tests",
     tests = [
         ":clippy",
+        ":iokit_test",
+        ":offline_unit",
         ":rustfmt",
         "//tests/graphics:compute_parity",
         "//tests/graphics:device_parity",
         "//tests/graphics:draw_parity",
         "//tests/graphics:job_parity",
-        "//tests/graphics:offline_parity",
-        "//tests/graphics:queue_c",
-        "//tests/graphics:queue_rust",
         "//tests/graphics:shader_parity",
     ],
 )

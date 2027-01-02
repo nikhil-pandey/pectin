@@ -1,13 +1,7 @@
 exports_files(
-    ["packaging/slice.hpp"],
-    visibility = ["//tests/metal:__pkg__"],
-)
-
-exports_files(
     [
         "arguments.h",
         "encoder/geometry.h",
-        "pixels.h",
         "transfer.h",
     ],
     visibility = ["//tests/graphics:__pkg__"],

@@ -76,6 +76,21 @@ unsafe extern "C" fn pectin_metal_rgb_row(
     height: usize,
     y: usize,
 ) {
+    // SAFETY: The native caller lends the input mappings and complete RGB row.
+    unsafe { rgb_row(output, src, alpha, width, height, y) }
+}
+
+/// # Safety
+/// Supply initialized source and coverage mappings and a writable row of
+/// at least `width` RGB triples.
+unsafe fn rgb_row(
+    output: *mut u8,
+    src: Bitmap,
+    alpha: Coverage,
+    width: usize,
+    height: usize,
+    y: usize,
+) {
     let Some(scale) = Scale::new(src, width, height) else {
         return;
     };
@@ -113,6 +128,13 @@ unsafe extern "C" fn pectin_metal_rgb_row(
 // SAFETY: Unique native/bitmap.h fill entry.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_fill(dst: Bitmap, area: Layer, value: u32, blend: bool) {
+    // SAFETY: The native caller lends the bounded, writable mapping.
+    unsafe { fill(dst, area, value, blend) }
+}
+
+/// # Safety
+/// Supply a writable destination, initialized where blending reads it.
+unsafe fn fill(dst: Bitmap, area: Layer, value: u32, blend: bool) {
     if blend && value >> 24 == 0 {
         return;
     }
@@ -135,6 +157,21 @@ unsafe extern "C" fn pectin_metal_fill(dst: Bitmap, area: Layer, value: u32, ble
 // SAFETY: Unique native/bitmap.h compositor entry.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_composite(
+    dst: Bitmap,
+    src: Bitmap,
+    alpha: Coverage,
+    layer: Layer,
+    clip: Clip,
+    blend: bool,
+) {
+    // SAFETY: The native caller keeps the inputs and writable destination live.
+    unsafe { composite(dst, src, alpha, layer, clip, blend) }
+}
+
+/// # Safety
+/// All mappings must cover their declared sizes. Supply initialized samples,
+/// masks and any blended background and allow writes to the destination.
+unsafe fn composite(
     mut dst: Bitmap,
     mut src: Bitmap,
     alpha: Coverage,
@@ -185,34 +222,5 @@ unsafe extern "C" fn pectin_metal_composite(
     }
 }
 
-#[cfg(feature = "comparison")]
-mod comparison {
-    use super::*;
-    use crate::bitmap::Sample;
-
-    const _: () = {
-        assert!(size_of::<Sample>() == 24 && align_of::<Sample>() == 8);
-        assert!(offset_of!(Sample, first) == 0 && offset_of!(Sample, second) == 8);
-        assert!(offset_of!(Sample, fraction) == 16);
-    };
-
-    // SAFETY: Unique comparison symbol, only computes an address.
-    #[unsafe(no_mangle)]
-    extern "C" fn pectin_coverage_row(alpha: Coverage, y: usize, end: usize) -> *const u8 {
-        alpha
-            .row(y, end)
-            .map_or(core::ptr::null(), |row| alpha.base.wrapping_add(row))
-    }
-
-    // SAFETY: Unique comparison symbol, copied values only.
-    #[unsafe(no_mangle)]
-    extern "C" fn pectin_sample_pair(center: u64, limit: usize) -> Sample {
-        Sample::new(center, limit)
-    }
-
-    // SAFETY: Unique comparison symbol, copied values only.
-    #[unsafe(no_mangle)]
-    extern "C" fn pectin_over(src: u32, dst: u32) -> u32 {
-        over(src, dst)
-    }
-}
+#[cfg(test)]
+mod tests;

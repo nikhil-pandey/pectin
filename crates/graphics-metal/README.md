@@ -45,19 +45,21 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 
 ### Pixel conversion and CPU drawing
 
-[Pixel formats](src/pixels.rs) reproduce [pixels.h](../../graphics/metal/pixels.h) at `1082000a`.
+[Pixel formats](src/pixels.rs) reproduce [pixels.h](https://github.com/nikhil-pandey/pectin/blob/1082000a74cef8009ee25251be881f7df33f4fa4/graphics/metal/pixels.h).
 The format record reports texel or block size and the formats used for conversion. The
 [accessors](src/pixels_ffi.rs) load and store single unaligned pixels. Texture choice, blits and
 diagnostic rows use the same Rust decoder. XR coverage is optional and only applies to the two
 planar formats. Conversion preserves the original half-float mantissa truncation and XR black threshold.
 
-[Composition](src/bitmap.rs) follows [blit.h](../../graphics/metal/blit.h). A source blit requires
+[Composition](src/bitmap.rs) follows [blit.h](https://github.com/nikhil-pandey/pectin/blob/1082000a74cef8009ee25251be881f7df33f4fa4/graphics/metal/blit.h).
+A source blit requires
 complete rows. A fill can include the final partial row when its full clipped span fits. Filtering
 keeps 16.16 pixel centers and truncates each weight separately even when both taps use one edge texel.
 A missing coverage row leaves the pixel reader without a mask. The [adapter](src/bitmap_ffi.rs) avoids
 overlapping Rust slice borrows when two views share a mapping. The direct BGRA path copies one row at a time.
 
-The [rasterizer](src/raster.rs) follows [raster.h](../../graphics/metal/raster.h). ARM64 uses the original
+The [rasterizer](src/raster.rs) follows [raster.h](https://github.com/nikhil-pandey/pectin/blob/1082000a74cef8009ee25251be881f7df33f4fa4/graphics/metal/raster.h).
+ARM64 uses the original
 multiply-add contractions and Intel uses separate products. The flat-color check compares both red
 differences, one green and one blue. Depth uses a strict less-than comparison and an unpadded stride.
 Color uses the texture pitch. Only an absent lighting binding selects the identity transform.
@@ -65,7 +67,14 @@ Color uses the texture pitch. Only an absent lighting binding selects the identi
 To bound the [Rust accesses](src/raster_ffi.rs), the encoder retains the depth allocation size alongside
 its pointer and lends the color length and remaining vertex and lighting byte counts. An incomplete
 record or undersized mapping stops the draw before any out-of-bounds access. Fresh depth is initialized
-even if that draw is rejected. The retained native implementation assumes those buffers fit.
+even if that draw is rejected. The original implementation assumed those buffers fit.
+
+The [device unit target](BUILD.bazel) exercises the original workloads directly in Rust. The
+[pixel tests](src/pixels_ffi/tests.rs) cover every half encoding, unaligned access, XR coverage and
+all 257 × 257 bilinear weight pairs. The [blit tests](src/bitmap_ffi/tests.rs) check clipped and
+truncated rows, scaled diagnostic output and all 256³ opacity and channel combinations. The
+[triangle test](src/raster/tests.rs) checks padded rows, depth, culling, projection and lighting.
+The two transfer planners share the [pixel format interface](native/pixels.h).
 
 ### Desktop layers
 
@@ -83,9 +92,10 @@ An empty clip succeeds before GPU address checks. A target change or 24 dependen
 A full-screen quad skips the initial load and blends only over previous draws in a reused pass.
 The native caller holds the resources, issues pass changes and owns synchronization and command emission.
 
-The [graphics suite](../../tests/graphics.sh) builds the existing layers, desktop, draw and resources cases
-with the original branches and the device archive. A separate draw link uses the Rust V3D grid with the
-original desktop inputs. Compare desktop fills, icon placement, widgets and planar XR on the reference Pi.
+The [graphics suite](../../tests/graphics.sh) builds the layers, desktop, draw and resources cases with
+the remaining native branches and the device archive. Both layer planners use the [Rust sampler](src/texture/choice.rs).
+A separate draw link uses the Rust V3D grid with the original desktop inputs. Compare desktop fills, icon
+placement, widgets and planar XR on the reference Pi.
 
 ### Display mappings
 

@@ -42,8 +42,6 @@ bool mf_iokit_attach(struct mf_iokit *k, uint32_t conn, FILE *log);
 bool mf_iokit_open(struct mf_iokit *k, FILE *log);
 /* Close the user client; the kernel frees any BO this client still owns. */
 void mf_iokit_close(struct mf_iokit *k);
-/* CACHE_SYNC (clean + invalidate the CPU cache lines of a BO). */
-bool mf_iokit_cache_sync(struct mf_iokit *k, const struct mf_bo *bo);
 /* uAPI v2 async CL submit: returns seqno (> 0) on success, 0 on failure.
  * When s->bo_nosync_mask != 0, skips kernel-wide cache sync (pre-syncs only
  * non-nosync BOs) and sets *out_need_post_sync = true so the caller syncs

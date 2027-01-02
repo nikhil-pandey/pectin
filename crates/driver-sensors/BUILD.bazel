@@ -2,11 +2,7 @@ load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
-    [
-        "native/cooling_policy.hpp",
-        "native/fan_policy.hpp",
-        "native/smc_policy.hpp",
-    ],
+    ["native/cooling_policy.hpp"],
     visibility = ["//tests/drivers:__pkg__"],
 )
 
@@ -58,7 +54,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:fan_cpp",
-        "//tests/drivers:fan_rust",
     ],
 )

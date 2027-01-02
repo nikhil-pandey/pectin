@@ -2,15 +2,17 @@
 #include "hdmi_audio_format.hpp"
 #include "hdmi_sink.hpp"
 #include "uart_log.hpp"
-#ifdef PECTIN_CPP_REFERENCE
-#include "volume.hpp"
-#else
-#include "../../crates/driver-audio/native/volume.hpp"
-#endif
 #include "vma2_kpi.hpp"
 
 namespace pectin::hdmi_audio {
 namespace {
+
+// IOAudioFamily controls use half-decibel steps and Q16 gain.
+constexpr int32_t kMaxLevel = 127;
+constexpr int32_t kMinDecibels = -(kMaxLevel << 16) / 2;
+constexpr uint32_t kUnity = 1u << 16;
+static_assert(kMinDecibels == -(63 << 16) - (1 << 15));
+extern "C" uint32_t pectin_audio_gain(int32_t level) noexcept;
 
 // Kernel.framework IOAudioTypes.h, with Darwin ARM64 alignment.
 struct AudioFormat {
@@ -36,7 +38,6 @@ using TimerAction = void (*)(OSObject *, IOTimerEventSource *);
 static_assert(sizeof(AudioFormat) == 24 && offsetof(AudioFormat, driver_tag) == 20);
 static_assert(sizeof(SampleRate) == 8);
 
-#ifndef PECTIN_CPP_REFERENCE
 static_assert(alignof(AudioFormat) == 4 && alignof(SampleRate) == 4);
 static_assert(offsetof(AudioFormat, channels) == 0 && offsetof(AudioFormat, format) == 4);
 static_assert(offsetof(AudioFormat, representation) == 8 && offsetof(AudioFormat, depth) == 12);
@@ -75,7 +76,6 @@ extern "C" FrameProgress pectin_audio_progress(bool valid, uint32_t previous, ui
 extern "C" uint32_t pectin_audio_watchdog_ms(bool irq, const WatchdogSample *) noexcept;
 extern "C" bool pectin_audio_valid_buffer(const AudioFormat *, StreamFormat, uint32_t, uint32_t) noexcept;
 extern "C" uint32_t pectin_audio_speaker_channels(LpcmRates) noexcept;
-#endif
 
 extern "C" {
 extern const OSMetaClass kpi_gMetaClass_IOAudioDevice;
@@ -143,10 +143,6 @@ void kpi_IOAudioControl_setValueChangeHandler(AudioControl *, ValueAction, OSObj
 IOReturn kpi_IOAudioEngine_addDefaultAudioControl(AudioEngine *, AudioControl *);
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-constexpr uint32_t kLinearPcm = 0x6c70636d;  // 'lpcm'
-constexpr uint32_t kSignedInt = 0x73696e74; // 'sint'
-#endif
 constexpr uint32_t kHdmiTransport = 0x68646d69; // 'hdmi'
 constexpr uint32_t kDirectionOutput = 0;
 constexpr uint32_t kControlOutput = 0x6f757470; // 'outp'
@@ -164,9 +160,6 @@ constexpr char kAudioFamily[] = "com.apple.iokit.IOAudioFamily";
 constexpr IOReturn kPlaybackOffline = static_cast<IOReturn>(0xe00002d7u);
 constexpr uint32_t kEngineStopped = 0;
 constexpr uint32_t kTimerOnWorkLoop = 0xff; // kIOTimerEventSourceOptionsPriorityWorkLoop
-#ifdef PECTIN_CPP_REFERENCE
-constexpr uint32_t kWatchdogIntervalMs = 4;
-#endif
 constexpr uint64_t kStallIntervalNs = 64000000;
 
 CustomMetaClass g_device_meta{}, g_engine_meta{};
@@ -183,7 +176,7 @@ uint64_t g_last_progress, g_stall_interval;
 IOTimerEventSource *g_watchdog, *g_refresh;
 bool g_timer_armed, g_restart_after_fault;
 // macOS remembers the volume of each output and sets it after startup.
-uint32_t g_volume = volume::kUnity, g_muted, g_applied_gain = volume::kUnity;
+uint32_t g_volume = kUnity, g_muted, g_applied_gain = kUnity;
 
 template <typename Object>
 void release(Object *object) noexcept {
@@ -247,51 +240,19 @@ void free_engine(AudioEngine *engine) noexcept {
     g_pcm_desc = nullptr;
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-// Samples of 20 and 24 bits fill the high bits of a 32-bit word.
-constexpr AudioFormat audio_format(const StreamFormat &format) noexcept {
-    const uint8_t width = format.bits == 16 ? 16 : 32;
-    return {format.channels, kLinearPcm, kSignedInt, format.bits, width, 1, 1, 1, 0};
-}
-
-bool matches(const AudioFormat &format, const StreamFormat &stream) noexcept {
-    const AudioFormat expected = audio_format(stream);
-    return format.channels == expected.channels && format.format == expected.format &&
-           format.representation == expected.representation && format.depth == expected.depth &&
-           format.width == expected.width && format.alignment == expected.alignment &&
-           format.byte_order == expected.byte_order && format.mixable == expected.mixable;
-}
-#else
 AudioFormat audio_format(const StreamFormat &format) noexcept {
     return pectin_audio_format(format);
 }
-#endif
 
 IOReturn format_changed(AudioEngine *, AudioStream *, const AudioFormat *format,
                         const SampleRate *rate) noexcept {
     StreamFormat next = g_format;
-#ifndef PECTIN_CPP_REFERENCE
     switch (pectin_audio_change(kPcmRates, g_rates, &next, format, rate, g_timer_armed)) {
         case FormatChange::Unsupported: return kIOReturnUnsupported;
         case FormatChange::Unchanged: return kIOReturnSuccess;
         case FormatChange::Busy: return kIOReturnBusy;
         case FormatChange::Apply: break;
     }
-#else
-    if (format) {
-        next.channels = static_cast<uint8_t>(format->channels);
-        next.bits = format->depth;
-        if (!matches(*format, next)) return kIOReturnUnsupported;
-    }
-    if (rate) {
-        if (rate->fraction != 0) return kIOReturnUnsupported;
-        next.hz = rate->whole;
-    }
-    if (!supported_format(g_rates, next)) return kIOReturnUnsupported;
-    if (next == g_format) return kIOReturnSuccess;
-    // IOAudioFamily pauses the engine before changing its format.
-    if (g_timer_armed) return kIOReturnBusy;
-#endif
     g_format = next;
     return kIOReturnSuccess;
 }
@@ -303,13 +264,8 @@ IOReturn format_changed_extended(AudioEngine *engine, AudioStream *stream, const
 
 bool valid_buffer(void *pcm, uint32_t first, uint32_t count,
                   const AudioFormat *format, AudioStream *stream) noexcept {
-#ifndef PECTIN_CPP_REFERENCE
     return pcm == g_pcm && stream == g_stream && format &&
            pectin_audio_valid_buffer(format, g_format, first, count);
-#else
-    return pcm == g_pcm && stream == g_stream && format && matches(*format, g_format) &&
-           first < kRingFrames && count <= kRingFrames - first;
-#endif
 }
 
 IOReturn clip(AudioEngine *, const void *mix, void *pcm, uint32_t first, uint32_t count,
@@ -318,20 +274,6 @@ IOReturn clip(AudioEngine *, const void *mix, void *pcm, uint32_t first, uint32_
     const auto *bits = static_cast<const uint8_t *>(mix);
     const uint32_t gain = __atomic_load_n(&g_muted, __ATOMIC_RELAXED) ? 0 : __atomic_load_n(&g_volume, __ATOMIC_RELAXED);
     for (uint32_t frame = first; frame < first + count; ++frame) {
-#ifdef PECTIN_CPP_REFERENCE
-        g_applied_gain = volume::approach(g_applied_gain, gain);
-        int32_t samples[kMaxChannels]{};
-        for (uint32_t channel = 0; channel < format->channels; ++channel) {
-            const uint32_t index = frame * format->channels + channel;
-            uint32_t word;
-            mem_copy(&word, bits + index * sizeof(word), sizeof(word));
-            const int32_t sample = volume::to_pcm(word, g_applied_gain, format->depth);
-            samples[channel] = sample << (24 - format->depth);
-            if (format->width == 16) static_cast<int16_t *>(pcm)[index] = static_cast<int16_t>(sample);
-            else static_cast<int32_t *>(pcm)[index] = sample << (32 - format->depth);
-        }
-        write_frame(frame, samples);
-#else
         const uint32_t index = frame * format->channels;
         const auto *input = bits + index * sizeof(uint32_t);
         auto *output = static_cast<uint8_t *>(pcm) + index * (format->width / 8);
@@ -339,7 +281,6 @@ IOReturn clip(AudioEngine *, const void *mix, void *pcm, uint32_t first, uint32_
         g_applied_gain = pectin_audio_clip_frame(input, output, format->channels, format->depth,
                                                  g_applied_gain, gain, samples);
         write_frame(frame, samples);
-#endif
     }
     write_barrier();
     return kIOReturnSuccess;
@@ -381,7 +322,6 @@ void timer_tick(OSObject *target, IOTimerEventSource *timer) noexcept {
     const uint64_t now = kpi_mach_absolute_time();
     uint32_t frame = g_last_polled_frame;
     const bool present = link_ok() && link_clock_unchanged();
-#ifndef PECTIN_CPP_REFERENCE
     const bool valid = present && dma_frame(frame);
     const auto progress = pectin_audio_progress(valid, g_last_polled_frame, frame, g_format.hz);
     if (progress.advanced) {
@@ -389,14 +329,6 @@ void timer_tick(OSObject *target, IOTimerEventSource *timer) noexcept {
         if (!irq_active() && progress.wrapped) {
             uint64_t elapsed = 0;
             kpi_nanoseconds_to_absolutetime(progress.elapsed_ns, &elapsed);
-#else
-    const bool advanced = present && dma_frame(frame) && frame != g_last_polled_frame;
-    if (advanced) {
-        __atomic_store_n(&g_last_progress, now, __ATOMIC_RELAXED);
-        if (!irq_active() && frame < g_last_polled_frame) {
-            uint64_t elapsed = 0;
-            kpi_nanoseconds_to_absolutetime(static_cast<uint64_t>(frame) * 1000000000ULL / g_format.hz, &elapsed);
-#endif
             uint64_t timestamp = now >= elapsed ? now - elapsed : now;
             kpi_IOAudioEngine_takeTimeStamp(engine, true, &timestamp);
         }
@@ -404,19 +336,12 @@ void timer_tick(OSObject *target, IOTimerEventSource *timer) noexcept {
         __atomic_store_n(&g_frame, frame, __ATOMIC_RELAXED);
     }
     const uint64_t last_prog = __atomic_load_n(&g_last_progress, __ATOMIC_RELAXED);
-#ifndef PECTIN_CPP_REFERENCE
     const WatchdogSample sample{now, last_prog, g_stall_interval, present};
     const uint32_t interval_ms = pectin_audio_watchdog_ms(irq_active(), &sample);
     if (!interval_ms) {
-#else
-    if (!present || (now > last_prog && now - last_prog >= g_stall_interval)) {
-#endif
         stop_failed_stream(engine, present ? "DMA position stalled" : "HDMI link changed", present);
         return;
     }
-#ifdef PECTIN_CPP_REFERENCE
-    const uint32_t interval_ms = irq_active() ? 100u : kWatchdogIntervalMs;
-#endif
     if (kpi_IOTimerEventSource_setTimeoutMS(timer, interval_ms) != kIOReturnSuccess) {
         stop_failed_stream(engine, "could not rearm watchdog", present);
     }
@@ -464,11 +389,7 @@ IOReturn start_engine(AudioEngine *engine) noexcept {
     kpi_IOAudioEngine_takeTimeStamp(engine, false, nullptr);
     g_last_progress = kpi_mach_absolute_time();
     kpi_nanoseconds_to_absolutetime(kStallIntervalNs, &g_stall_interval);
-#ifdef PECTIN_CPP_REFERENCE
-    const uint32_t interval_ms = irq_active() ? 100u : kWatchdogIntervalMs;
-#else
     const uint32_t interval_ms = pectin_audio_watchdog_ms(irq_active(), nullptr);
-#endif
     const IOReturn ret = kpi_IOTimerEventSource_setTimeoutMS(g_watchdog, interval_ms);
     if (ret != kIOReturnSuccess) {
         vlog("[pectin:audio] start rejected: could not arm DMA watchdog rc=0x%08x\n", ret);
@@ -491,8 +412,8 @@ IOReturn stop_engine(AudioEngine *) noexcept {
 }
 
 IOReturn volume_changed(OSObject *, AudioControl *, int32_t, int32_t level) noexcept {
-    if (level < 0 || level > volume::kMaxLevel) return kIOReturnBadArgument;
-    __atomic_store_n(&g_volume, volume::gain(level), __ATOMIC_RELAXED);
+    if (level < 0 || level > kMaxLevel) return kIOReturnBadArgument;
+    __atomic_store_n(&g_volume, pectin_audio_gain(level), __ATOMIC_RELAXED);
     return kIOReturnSuccess;
 }
 
@@ -512,43 +433,24 @@ bool add_control(AudioEngine *engine, AudioControl *control, ValueAction changed
 // HDMI has no volume of its own, so the driver scales the samples.
 bool add_controls(AudioEngine *engine) noexcept {
     return add_control(engine, kpi_IOAudioLevelControl_createVolumeControl(
-                           volume::kMaxLevel, 0, volume::kMaxLevel, volume::kMinDecibels, 0,
+                           kMaxLevel, 0, kMaxLevel, kMinDecibels, 0,
                            kControlAllChannels, kControlAllChannelsName, 0, kControlOutput), volume_changed) &&
            add_control(engine, kpi_IOAudioToggleControl_createMuteControl(
                            false, kControlAllChannels, kControlAllChannelsName, 1, kControlOutput), mute_changed);
 }
 
 void add_formats() noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    for (auto channels : hdmi_packets::kLpcmChannels)
-        for (auto bits : hdmi_packets::kLpcmBits)
-            for (const auto &rate : kPcmRates) {
-                const StreamFormat format{rate.hz, channels, bits};
-                if (!supported_format(g_rates, format)) continue;
-                const AudioFormat available = audio_format(format);
-                const SampleRate hz{rate.hz, 0};
-                kpi_IOAudioStream_addAvailableFormat(g_stream, &available, &hz, &hz, nullptr, 0);
-            }
-#else
     uint32_t cursor = 0;
     AvailableFormat available;
     while ((cursor = pectin_audio_next_format(kPcmRates, g_rates, cursor, &available)) != 0) {
         kpi_IOAudioStream_addAvailableFormat(g_stream, &available.format, &available.rate, &available.rate, nullptr, 0);
     }
-#endif
 }
 
 // The speaker of each channel, as numbered in IOAudioTypes.h.
 void publish_speakers(AudioEngine *engine) noexcept {
     constexpr uint8_t labels[kMaxChannels] = {1, 2, 3, 4, 5, 6, 33, 34};
-#ifndef PECTIN_CPP_REFERENCE
     const uint32_t channels = pectin_audio_speaker_channels(g_rates);
-#else
-    uint32_t channels = 2;
-    for (size_t c = 0; c < sizeof(hdmi_packets::kLpcmChannels); ++c)
-        for (auto rates : g_rates.rates[c])
-            if (rates) channels = hdmi_packets::kLpcmChannels[c];
-#endif
     auto *list = kpi_OSArray_withCapacity(channels);
     if (!list) return;
     for (uint32_t channel = 0; channel < channels; ++channel) {

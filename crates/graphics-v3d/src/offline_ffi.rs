@@ -26,7 +26,7 @@ pub(crate) struct Offline {
     identity: Identity,
 }
 
-// Match the C assertions in tests/graphics/offline_parity.c on LP64.
+// Match the C assertions in native/mfv3d_device_abi.c on LP64.
 const _: () = {
     assert!(size_of::<Offline>() == 1_957_928 && align_of::<Offline>() == 8);
     assert!(offset_of!(Offline, buffers.next_va) == 0);
@@ -74,12 +74,26 @@ fn mapping(size: u32, need_map: bool) -> Option<*mut c_void> {
 unsafe extern "C" fn bo_alloc_ex(
     ctx: *mut c_void,
     size: u32,
-    _name: *const c_char,
+    name: *const c_char,
     need_map: bool,
     out: *mut Buffer,
 ) -> bool {
     // SAFETY: The caller lends the locked backend and a writable BO.
-    unsafe { allocate(ctx, size, need_map, out) }
+    unsafe { allocate_request(ctx, size, name, Some(need_map), out) }
+}
+
+/// # Safety
+/// Lend the serialized backend and stable output as for bo_alloc_ex.
+/// The offline backend ignores names. The legacy request always maps.
+unsafe fn allocate_request(
+    ctx: *mut c_void,
+    size: u32,
+    _name: *const c_char,
+    need_map: Option<bool>,
+    out: *mut Buffer,
+) -> bool {
+    // SAFETY: The caller lends the same backend and output for both requests.
+    unsafe { allocate(ctx, size, need_map.unwrap_or(true), out) }
 }
 
 /// # Safety
@@ -108,11 +122,11 @@ unsafe fn allocate(ctx: *mut c_void, size: u32, need_map: bool, out: *mut Buffer
 unsafe extern "C" fn bo_alloc(
     ctx: *mut c_void,
     size: u32,
-    _name: *const c_char,
+    name: *const c_char,
     out: *mut Buffer,
 ) -> bool {
     // SAFETY: The legacy callback always requests a mapping under the same contract.
-    unsafe { allocate(ctx, size, true, out) }
+    unsafe { allocate_request(ctx, size, name, None, out) }
 }
 
 /// # Safety
@@ -148,13 +162,20 @@ macro_rules! submit {
 
         unsafe fn $submit(ctx: *mut c_void, job: *const $ty) -> bool {
             let state = ctx.cast::<Offline>();
+            // Typed copies of MaybeUninit<T> need only preserve non-padding
+            // bytes of T. The offline log keeps the entire native record.
+            type Entry = MaybeUninit<[u8; size_of::<$ty>()]>;
             // SAFETY: Read the opaque record before borrowing the log. A caller
             // may be submitting an earlier entry again. No bytes are interpreted.
-            let Some(job) = (unsafe { job.cast::<MaybeUninit<$ty>>().as_ref() }).copied() else {
+            let Some(job) = (unsafe { job.cast::<Entry>().as_ref() }).copied() else {
                 return false;
             };
-            // SAFETY: The caller lends exclusive access to this log and its distinct count.
-            unsafe { record(&mut (*state).$log, &mut (*state).$count, job) }
+            // SAFETY: The caller lends the log and count exclusively. The
+            // byte records have identical stride and require only byte alignment.
+            unsafe {
+                let log = (&raw mut (*state).$log).cast::<[Entry; MAX_SUBMITS]>();
+                record(&mut *log, &mut (*state).$count, job)
+            }
         }
     };
 }
@@ -164,13 +185,25 @@ submit!(submit_tfu, dispatch_tfu, SubmitTfu, tfu, tfu_count);
 submit!(submit_csd, dispatch_csd, SubmitCsd, csd, csd_count);
 
 extern "C" fn wait_idle(_ctx: *mut c_void) -> bool {
-    true
+    idle()
+}
+
+fn idle() -> bool {
+    true // All offline submissions complete synchronously.
 }
 
 /// # Safety
 /// Supply a live backend with readable identity registers and an exclusive
 /// uint64_t output for supported queries.
 unsafe extern "C" fn get_param(ctx: *mut c_void, param: u32, value: *mut u64) -> bool {
+    // SAFETY: The backend and output are live through the synchronous query.
+    unsafe { read_parameter(ctx, param, value) }
+}
+
+/// # Safety
+/// The identity fields must be readable and a supported parameter must
+/// have an exclusive output word.
+unsafe fn read_parameter(ctx: *mut c_void, param: u32, value: *mut u64) -> bool {
     // SAFETY: The caller lends the live backend while querying its identity.
     let Some(result) = (unsafe { query(ctx, param) }) else {
         return false;
@@ -234,4 +267,14 @@ pub(crate) unsafe fn initialize(state: *mut Offline) {
         (*state).buffers.next_va = FIRST_ADDRESS;
         (*state).identity = Identity::PI5;
     }
+}
+
+#[test]
+fn offline_callbacks() {
+    // Native fixtures also set cfg(test) for the backend. Load the workload
+    // only when Rust builds this test harness.
+    #[path = "offline_ffi/tests.rs"]
+    mod tests;
+
+    tests::run();
 }

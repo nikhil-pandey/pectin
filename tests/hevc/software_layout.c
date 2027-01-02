@@ -43,3 +43,11 @@ _Static_assert(sizeof(pthread_key_t) == 8 && sizeof(suseconds_t) == 4, "Darwin k
 #else
 _Static_assert(sizeof(pthread_key_t) == 4 && sizeof(suseconds_t) == 8, "Linux key and clock widths");
 #endif
+
+_Static_assert(sizeof(pthread_attr_t) <= 64 && _Alignof(pthread_attr_t) <= 8, "pthread attributes");
+_Static_assert(sizeof(pthread_t) == 8, "thread identity");
+#ifdef __APPLE__
+_Static_assert(PTHREAD_CREATE_DETACHED == 2 && QOS_CLASS_USER_INITIATED == 0x19 && CLOCK_UPTIME_RAW == 8, "Darwin");
+#else
+_Static_assert(PTHREAD_CREATE_DETACHED == 1 && CLOCK_MONOTONIC == 1, "Linux");
+#endif

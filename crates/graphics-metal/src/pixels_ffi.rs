@@ -113,5 +113,5 @@ unsafe extern "C" fn pectin_metal_write_pixel(row: *mut u8, x: usize, format: us
     unsafe { pixel.store(row.add(pixel.row_offset(x)), color) }
 }
 
-#[cfg(feature = "comparison")]
-mod comparison;
+#[cfg(test)]
+mod tests;

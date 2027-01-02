@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 
 use core::ffi::CStr;
-use core::mem::MaybeUninit;
 use core::slice::IterMut;
 
 pub(crate) const MIN_PRODUCT_NAME_CAPACITY: u32 = 32;
@@ -12,10 +11,10 @@ pub(crate) struct BoardRevision(u32);
 // Inlining the literal prefixes turns some copies into calls to the target's
 // memcpy, which clobbers XNU's reserved x18. Keep a single bounded byte loop.
 #[inline(never)]
-fn append(remaining: &mut IterMut<'_, MaybeUninit<u8>>, text: &[u8]) {
+fn append(remaining: &mut IterMut<'_, u8>, text: &[u8]) {
     let available = remaining.len().saturating_sub(1);
     for (&byte, slot) in text.iter().take(available).zip(remaining) {
-        slot.write(byte);
+        *slot = byte;
     }
 }
 
@@ -35,7 +34,7 @@ impl BoardRevision {
     }
 
     // About This Mac displays the model and parenthesized revision separately.
-    pub(crate) fn format_product_name(&self, output: &mut [MaybeUninit<u8>]) {
+    pub(crate) fn format_product_name(&self, output: &mut [u8]) {
         let mut remaining = output.iter_mut();
         match self.board_type() {
             0x17 => append(&mut remaining, b"Raspberry Pi 5 (Model B, Rev 1."),
@@ -57,7 +56,7 @@ impl BoardRevision {
         }
         append(&mut remaining, &[b'0' + pcb_revision % 10, b')']);
         if let Some(terminator) = remaining.next() {
-            terminator.write(0);
+            *terminator = 0;
         }
     }
 
@@ -87,3 +86,6 @@ impl BoardRevision {
 pub(crate) fn decode_chip_revision(product_id: u32) -> Option<u32> {
     (product_id >> 16 == 0x2712).then_some(product_id & 0xff)
 }
+
+#[cfg(test)]
+mod tests;

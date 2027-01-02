@@ -1,4 +1,4 @@
-//! Standalone HEVC decoder and pacing entry points for native comparisons.
+//! Standalone HEVC decoder entry points for native comparisons.
 
 #![no_std]
 #![deny(unsafe_code)]
@@ -26,6 +26,5 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 mod decoder_ffi;
-mod ffi;
 
-pub use pectin_hevc_bitstream::{Decoder, Fifo, Pace, Picture, Slice, Sps, Status, starts_picture};
+pub use pectin_hevc_bitstream::{Decoder, Fifo, Picture, Slice, Sps, Status, starts_picture};

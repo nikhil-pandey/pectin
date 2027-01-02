@@ -22,7 +22,7 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     abort()
 }
 
-// The Intel Metal slice omits HEVC. The session comparisons run on either host.
+// The Intel Metal slice omits HEVC. Engine and replay tests run on either host.
 #[cfg(any(test, target_arch = "aarch64"))]
 mod engine;
 #[cfg(any(test, target_arch = "aarch64"))]
@@ -39,9 +39,11 @@ mod kept;
 mod kern_ffi;
 #[cfg(any(test, target_arch = "aarch64"))]
 mod kern_v3d;
+#[cfg(all(not(test), target_arch = "aarch64"))]
+mod platform;
 #[cfg(test)]
-#[path = "comparison/client.rs"]
-mod native_client;
+#[path = "engine/tests/iokit.rs"]
+mod platform;
 #[cfg(all(not(test), target_arch = "aarch64"))]
 mod provider;
 #[cfg(all(not(test), target_arch = "aarch64"))]

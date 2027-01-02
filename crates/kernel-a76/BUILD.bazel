@@ -28,6 +28,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         "//crates/kernel-el1:unit",
-        "//tests/cpu:platform_c",
     ],
 )

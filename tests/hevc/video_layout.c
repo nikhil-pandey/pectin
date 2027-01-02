@@ -5,7 +5,7 @@
 #define LAYOUT(type, bytes) _Static_assert(sizeof(struct type) == bytes && _Alignof(struct type) == 8, #type)
 #define FIELD(type, name, offset) _Static_assert(offsetof(struct type, name) == offset, #type "." #name)
 
-_Static_assert(KEPT_SETS == 48 && KEPT_LIMIT == 48u << 20, "replay limits");
+_Static_assert(KEPT_SETS == 48, "parameter set capacity");
 _Static_assert(KEPT_NONE == 0 && KEPT_TRAIL == 1 && KEPT_RADL == 2 && KEPT_RASL == 3 &&
                KEPT_CRA == 4 && KEPT_START == 5, "picture kinds");
 _Static_assert(sizeof(atomic_uint) == 4 && _Alignof(atomic_uint) == 4, "atomic reference count");
@@ -44,13 +44,6 @@ FIELD(kept, image, 96);
 FIELD(kept, later, 104);
 FIELD(kept, size, 112);
 FIELD(kept, data, 120);
-
-LAYOUT(kept_list, 40);
-FIELD(kept_list, first, 0);
-FIELD(kept_list, last, 8);
-FIELD(kept_list, cra, 16);
-FIELD(kept_list, bytes, 24);
-FIELD(kept_list, lost, 32);
 
 LAYOUT(sand_picture, 48);
 FIELD(sand_picture, base, 0);

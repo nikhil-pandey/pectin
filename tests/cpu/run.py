@@ -14,7 +14,6 @@ from freestanding import build_archive
 
 shim = root / "kernel/shim"
 translation = root / "kernel/translation"
-el1_bindings = root / "crates/kernel-el1/native/el1_bindings.c"
 tests = root / "tests/cpu"
 compiler = ["aarch64-elf-gcc", "-ffreestanding", "-nostdlib", "-mcpu=cortex-a76", "-mgeneral-regs-only"]
 
@@ -54,23 +53,18 @@ def entry(work):
     return run(image, "virt,virtualization=on", b"PASS CPU entry and frame\n", 5)
 
 
-def run_el1(work, name, expected, seconds, *options, sources, flags, c_sources=(), rust_flags=()):
-    """Run each workload against the C reference and the production Rust archive."""
-    build = [*compiler, *flags, "-Wall", "-Wextra", "-ffixed-x18", "-mstrict-align",
-             "-I", translation, "-Wl,-Ttext=0x40080000,--no-warn-rwx-segments"]
-    reference = work / f"{name}_c.elf"
-    subprocess.run([*build, *sources, *c_sources, "-o", reference], check=True)
-    run(reference, "virt", expected, seconds, *options)
-
-    image = work / f"{name}_rust.elf"
-    subprocess.run([*build, "-DPECTIN_RUST_EL1", "-ffunction-sections", "-fdata-sections",
-                    "-Wl,--gc-sections", *rust_flags, *sources, tests / "thread_stubs.c",
-                    el1_bindings, archive.result(), "-o", image], check=True)
+def run_el1(work, name, expected, seconds, *options, sources, flags):
+    """Link the CPU fixture with the production Rust archive and assembly."""
+    image = work / f"{name}.elf"
+    subprocess.run([*compiler, *flags, "-Wall", "-Wextra", "-ffixed-x18", "-mstrict-align",
+                    "-I", translation, "-Wl,-Ttext=0x40080000,--no-warn-rwx-segments",
+                    "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                    *sources, tests / "thread_stubs.c", archive.result(), "-o", image], check=True)
     return run(image, "virt", expected, seconds, *options)
 
 
 def fast_path(work):
-    # Both implementations receive the same random register frames and use the same header-only oracle.
+    # The C headers independently predict the resulting register frames.
     return run_el1(work, "fast_path", b"PASS fast path for undefined instructions\n", 30,
                    flags=["-O2", "-Werror"],
                    sources=[tests / "fast_path_entry.S", tests / "fast_path.c",
@@ -79,17 +73,15 @@ def fast_path(work):
 
 def emulation(work):
     return run_el1(work, "emulation", b"PASS unaligned atomics and runs of complex instructions\n", 120, "-smp", "4",
-                   flags=["-Os", "-Werror", "-fno-pic"], rust_flags=["-Wl,--wrap=user_swap"],
+                   flags=["-Os", "-Werror", "-fno-pic", "-Wl,--wrap=user_swap"],
                    sources=[tests / "emulation_entry.S", tests / "emulation.c", translation / "x86_float.S",
-                            translation / "complex_float.S", translation / "unaligned.S"],
-                   c_sources=[translation / "el1_shim.c", translation / "float_path.c"])
+                            translation / "complex_float.S", translation / "unaligned.S"])
 
 
 def device_memory(work):
     return run_el1(work, "device_memory", b"PASS emulated access to device memory\n", 10,
                    flags=["-O2", "-Wl,-e,test_entry"],
-                   sources=[tests / "device_memory.c", translation / "x86_float.S", translation / "complex_float.S"],
-                   c_sources=[translation / "el1_shim.c", translation / "float_path.c"])
+                   sources=[tests / "device_memory.c", translation / "x86_float.S", translation / "complex_float.S"])
 
 
 with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as pool:
