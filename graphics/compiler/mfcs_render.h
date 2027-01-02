@@ -274,19 +274,6 @@ _Static_assert(sizeof(struct mf_rect) == 16 && _Alignof(struct mf_rect) == 4 &&
                offsetof(struct mf_rect, x1) == 8 && offsetof(struct mf_rect, y1) == 12,
                "mf_rect");
 
-struct pectin_shader_inputs {
-   uint32_t vertex_inputs, fetch, outputs;
-   bool vertex, fragment, deferred, alpha_to_coverage, alpha_to_one, msaa;
-};
-
-_Static_assert(sizeof(struct pectin_shader_inputs) == 20 && _Alignof(struct pectin_shader_inputs) == 4 &&
-               offsetof(struct pectin_shader_inputs, vertex_inputs) == 0 &&
-               offsetof(struct pectin_shader_inputs, fetch) == 4 && offsetof(struct pectin_shader_inputs, outputs) == 8 &&
-               offsetof(struct pectin_shader_inputs, vertex) == 12 && offsetof(struct pectin_shader_inputs, fragment) == 13 &&
-               offsetof(struct pectin_shader_inputs, deferred) == 14 &&
-               offsetof(struct pectin_shader_inputs, alpha_to_coverage) == 15 &&
-               offsetof(struct pectin_shader_inputs, alpha_to_one) == 16 && offsetof(struct pectin_shader_inputs, msaa) == 17,
-               "pectin_shader_inputs");
 struct pectin_vertex_slots {
    uint32_t divisors[MFRP_MAX_ATTRS];
    uint8_t slots[MFRP_MAX_ATTRS];

@@ -2,21 +2,18 @@
 //! Mesa owns the shader graphs and packed blobs. Rust owns cache entries.
 //! See rp_translate and rp_translate_step in graphics/compiler/mfcs.c.
 
+mod stages;
 pub(super) mod storage;
 
 use super::pipeline::PipelineStorage;
-use super::{
-    Constants, Descriptor, OwnedKey, fixed_position, release_key, render_inputs, share_key,
-};
+use super::{Constants, Descriptor, release_key, share_key};
 use crate::compiler_ffi::startup;
-use crate::render::{InputError, InputStatus, ShaderInputs, templates::Step};
-use crate::texture::tmu::{DRAW_UNITS, Usage};
-use crate::tmu_ffi::scan;
+use crate::render::{InputError, InputStatus, templates::Step};
 use core::ffi::{c_char, c_void};
-use core::mem::offset_of;
-use core::ptr::{self, NonNull};
-use pectin_graphics_air::compiler::{Stage, Varyings};
-use pectin_graphics_v3d::compiler::AirCache;
+use core::mem::{MaybeUninit, offset_of};
+use core::ptr;
+use pectin_graphics_air::compiler::Varyings;
+use pectin_graphics_v3d::compiler::{AirCache, Builder, digest};
 
 type Pipeline = *mut c_void;
 
@@ -27,10 +24,8 @@ pub(super) struct Source {
     pub(super) size: usize,
 }
 
-#[repr(C)]
 struct Context {
     pipeline: Pipeline,
-    descriptor: *const Descriptor,
     varyings: Varyings,
     vs_constants: *const Constants,
     fs_constants: *const Constants,
@@ -40,83 +35,35 @@ struct Context {
     elapsed: u64,
 }
 
+// Opaque LP64 nir_cursor, passed unchanged between Mesa inlines.
 #[repr(C)]
-struct Position {
-    entry: NonNull<c_void>,
-    variable: Option<NonNull<c_void>>,
-}
-
-#[repr(C)]
-struct Validation {
-    stages: ShaderInputs,
-    samples: u32,
-    arguments: [u32; 2],
-    addresses: [bool; 2],
-    name: *const c_char,
-}
-
-#[repr(C)]
-struct Inspection {
-    vertex: *mut c_void,
-    fragment: *mut c_void,
-    fixed: *mut bool,
-    buffers: u32,
-    first: u8,
-    textures: [u32; 2],
-    samplers: [u32; 2],
-}
+struct Cursor([MaybeUninit<u64>; 2]);
 
 #[repr(C)]
 pub(super) struct Ops {
     frontend: *mut c_void,
-    digest: unsafe extern "C" fn(&Context, &OwnedKey) -> AirCache,
-    position: unsafe extern "C" fn(Pipeline) -> Position,
-    create_position: unsafe extern "C" fn(Pipeline, *const c_char) -> NonNull<c_void>,
-    write_position: unsafe extern "C" fn(NonNull<c_void>, NonNull<c_void>, &[f32; 4], u32),
-    inputs: unsafe extern "C" fn(&Context) -> Validation,
-    float_input: unsafe extern "C" fn(*const c_void, u8) -> bool,
-    append: unsafe extern "C" fn(Pipeline, *const Descriptor, u8, u8, u8),
-    inspect: unsafe extern "C" fn(Pipeline) -> Inspection,
-    hash: unsafe extern "C" fn(*const Descriptor, *mut u8),
-    publish: unsafe extern "C" fn(&Context, &Usage, &Usage, &Usage),
-    stage: unsafe extern "C" fn(&Context, bool) -> Stage,
-    empty: unsafe extern "C" fn(Pipeline),
-    read_only: unsafe extern "C" fn(Pipeline),
+    entry: unsafe extern "C" fn(*const c_void) -> *mut c_void,
+    mark_position: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    after_impl: unsafe extern "C" fn(*mut c_void) -> Cursor,
+    builder_at: unsafe extern "C" fn(Cursor) -> Builder,
+    imm_vec4: unsafe extern "C" fn(&mut Builder, f32, f32, f32, f32) -> *mut c_void,
+    store_var: unsafe extern "C" fn(&mut Builder, *mut c_void, *mut c_void, u32),
+    is_float: unsafe extern "C" fn(*const c_void) -> bool,
+    writes_memory: unsafe extern "C" fn(*const c_void) -> bool,
     now: extern "C" fn() -> u64,
     log: unsafe extern "C" fn(*const c_char, ...),
 }
 
 const _: () = {
     assert!(size_of::<Varyings>() == 4100 && align_of::<Varyings>() == 4);
-    assert!(size_of::<Context>() == 4168 && align_of::<Context>() == 8);
-    assert!(offset_of!(Context, pipeline) == 0 && offset_of!(Context, descriptor) == 8);
-    assert!(offset_of!(Context, varyings) == 16 && offset_of!(Context, vs_constants) == 4120);
-    assert!(offset_of!(Context, fs_constants) == 4128 && offset_of!(Context, error) == 4136);
-    assert!(offset_of!(Context, size) == 4144 && offset_of!(Context, start) == 4152);
-    assert!(offset_of!(Context, elapsed) == 4160);
-    assert!(size_of::<Position>() == 16 && align_of::<Position>() == 8);
-    assert!(offset_of!(Position, entry) == 0 && offset_of!(Position, variable) == 8);
-    assert!(size_of::<Validation>() == 48 && align_of::<Validation>() == 8);
-    assert!(offset_of!(Validation, stages) == 0 && offset_of!(Validation, samples) == 20);
-    assert!(offset_of!(Validation, arguments) == 24 && offset_of!(Validation, addresses) == 32);
-    assert!(offset_of!(Validation, name) == 40);
-    assert!(size_of::<Inspection>() == 48 && align_of::<Inspection>() == 8);
-    assert!(offset_of!(Inspection, vertex) == 0 && offset_of!(Inspection, fragment) == 8);
-    assert!(offset_of!(Inspection, fixed) == 16 && offset_of!(Inspection, buffers) == 24);
-    assert!(offset_of!(Inspection, first) == 28);
-    assert!(offset_of!(Inspection, textures) == 32 && offset_of!(Inspection, samplers) == 40);
-    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, frontend) == 0);
-    assert!(offset_of!(Ops, digest) == 8);
-    assert!(offset_of!(Ops, position) == 16 && offset_of!(Ops, create_position) == 24);
-    assert!(offset_of!(Ops, write_position) == 32 && offset_of!(Ops, inputs) == 40);
-    assert!(offset_of!(Ops, float_input) == 48);
-    assert!(offset_of!(Ops, append) == 56 && offset_of!(Ops, inspect) == 64);
-    assert!(offset_of!(Ops, hash) == 72);
-    assert!(offset_of!(Ops, publish) == 80 && offset_of!(Ops, stage) == 88);
-    assert!(offset_of!(Ops, empty) == 96);
-    assert!(offset_of!(Ops, read_only) == 104);
-    assert!(offset_of!(Ops, now) == 112 && offset_of!(Ops, log) == 120);
+    assert!(size_of::<Cursor>() == 16 && align_of::<Cursor>() == 8);
+    assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, frontend) == 0 && offset_of!(Ops, entry) == 8);
+    assert!(offset_of!(Ops, mark_position) == 16 && offset_of!(Ops, after_impl) == 24);
+    assert!(offset_of!(Ops, builder_at) == 32 && offset_of!(Ops, imm_vec4) == 40);
+    assert!(offset_of!(Ops, store_var) == 48 && offset_of!(Ops, is_float) == 56);
+    assert!(offset_of!(Ops, writes_memory) == 64 && offset_of!(Ops, now) == 72);
+    assert!(offset_of!(Ops, log) == 80);
 };
 
 impl Ops {
@@ -160,9 +107,9 @@ impl Source {
 
     /// # Safety
     /// Retain the pipeline, immutable descriptor, names, modules and selected
-    /// constant rows until return. Lend disjoint writable diagnostic storage
-    /// and exclusive access to both unpublished stages. All operations in
-    /// mfcs.c must be synchronous, non-unwinding and retain no stack pointers.
+    /// 16-byte constant rows until return. Lend disjoint writable diagnostic
+    /// storage and exclusive access to both unpublished stages. All native
+    /// operations are synchronous and must retain no stack pointers.
     pub(super) unsafe fn translate(&self, ops: &Ops) -> bool {
         // SAFETY: A vertex-only creation supplies the adjusted descriptor.
         // The worker instead owns a retained copy with rebased constant tables.
@@ -176,7 +123,6 @@ impl Source {
         let fs = constants(d.fs_constants);
         let mut ctx = Context {
             pipeline: self.pipeline,
-            descriptor: d,
             varyings: Varyings::default(),
             vs_constants: vs.as_ref().map_or(ptr::null(), ptr::from_ref),
             fs_constants: fs.as_ref().map_or(ptr::null(), ptr::from_ref),
@@ -252,7 +198,12 @@ impl Context {
                 // SAFETY: Hash the complete key and both modules synchronously,
                 // then reclaim the unique allocation after its sole reader.
                 unsafe {
-                    *cache = Some((ops.digest)(self, &key));
+                    // The serializer emits scalar bytes and only the
+                    // fully initialized rows selected by the constant masks.
+                    let bytes = core::slice::from_raw_parts(key.bytes.cast(), key.len);
+                    (*p).digest = digest(&[bytes, d.module(false), d.module(true)]);
+                    (*p).cacheable = true;
+                    *cache = Some(AirCache::new(startup::state().device, &(*p).digest));
                     release_key(key);
                 }
                 true
@@ -279,10 +230,7 @@ impl Context {
             Step::NullFragment => {
                 // SAFETY: A successful vertex translation and an absent
                 // fragment module leave the fragment slot empty and exclusive.
-                unsafe {
-                    (ops.empty)(self.pipeline);
-                    !(*p).prefix.fs.template.is_null()
-                }
+                unsafe { self.empty_fragment() }
             }
             Step::Unlock => {
                 // SAFETY: This same thread locked the frontend before AIR.
@@ -296,66 +244,19 @@ impl Context {
                 unsafe { !(*p).prefix.vs.template.is_null() && !(*p).prefix.fs.template.is_null() }
             }
             Step::Vertex | Step::Fragment => {
-                // SAFETY: The frontend lock covers both calls. The returned
-                // input borrows the descriptor and packed constants, with
-                // disjoint output fields in the unpublished native pipeline.
-                let stage = unsafe { (ops.stage)(self, matches!(step, Step::Fragment)) };
-                // SAFETY: This table belongs to the translation context and
-                // carries the vertex slots into the fragment translation.
-                unsafe { stage.translate(&mut self.varyings) }
+                // SAFETY: The frontend lock covers both stages and their
+                // shared varying table. The descriptor remains retained.
+                unsafe { self.translate_stage(d, matches!(step, Step::Fragment)) }
             }
             Step::Validate | Step::ValidateVertexOnly => {
-                // SAFETY: Position rewriting precedes the native shader queries.
-                // Only the translator can append to this pipeline's attributes.
-                unsafe {
-                    let vertex_only = matches!(step, Step::ValidateVertexOnly);
-                    (*p).prefix.vertex_only = vertex_only;
-                    if vertex_only {
-                        // Keep vertex buffer writes while moving every primitive
-                        // outside the view volume for disabled rasterization.
-                        let position = (ops.position)(self.pipeline);
-                        let variable = position.variable.unwrap_or_else(|| {
-                            (ops.create_position)(self.pipeline, c"air.position".as_ptr())
-                        });
-                        (ops.write_position)(
-                            position.entry,
-                            variable,
-                            &[-3.0, -3.0, -3.0, 1.0],
-                            0xf,
-                        );
-                    }
-                    let inputs = (ops.inputs)(self);
-                    let status = render_inputs(
-                        inputs.stages.with_samples(inputs.samples),
-                        d,
-                        || inputs.arguments != [0, 0] || inputs.addresses.contains(&true),
-                        |i| (ops.float_input)(self.pipeline, i),
-                        |i, kind, components| (ops.append)(self.pipeline, d, i, kind, components),
-                    );
-                    self.report_inputs(d, inputs.name, status)
-                }
+                // SAFETY: Both translated graphs remain private and the
+                // descriptor retains the selected vertex layouts.
+                unsafe { self.validate(d, ops, matches!(step, Step::ValidateVertexOnly)) }
             }
             Step::Inspect => {
-                // SAFETY: Both templates and the exclusive fixed-position flag
-                // remain live until packing or release. Publish read-only flags
-                // before walking the three instruction streams in order.
-                unsafe {
-                    let stages = (ops.inspect)(self.pipeline);
-                    fixed_position(
-                        d,
-                        stages.first,
-                        stages.buffers,
-                        &mut *stages.fixed,
-                        ops.hash,
-                    );
-                    (ops.read_only)(self.pipeline);
-                    let vs =
-                        scan(stages.vertex, None).include(stages.textures[0], stages.samplers[0]);
-                    let fs =
-                        scan(stages.fragment, None).include(stages.textures[1], stages.samplers[1]);
-                    let tmu = scan(stages.fragment, Some(DRAW_UNITS as u32));
-                    (ops.publish)(self, &vs, &fs, &tmu);
-                }
+                // SAFETY: Only this translator writes the two sets of
+                // resource masks before the pipeline is published.
+                unsafe { self.inspect(d, ops) };
                 true
             }
             Step::PackVertex | Step::PackFragment => {

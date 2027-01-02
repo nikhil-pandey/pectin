@@ -59,6 +59,23 @@ pub(crate) struct Descriptor {
     pub(crate) defer_translation: u8,
 }
 
+impl Descriptor {
+    /// # Safety
+    /// Retain the selected bitcode allocation for its entire reported length.
+    unsafe fn module(&self, fragment: bool) -> &[u8] {
+        let (bytes, len) = if fragment {
+            (self.fs_bitcode, self.fs_size)
+        } else {
+            (self.vs_bitcode, self.vs_size)
+        };
+        if len == 0 {
+            return &[];
+        }
+        // SAFETY: Each present module is immutable and retained by the caller.
+        unsafe { core::slice::from_raw_parts(bytes.cast(), len) }
+    }
+}
+
 #[cfg(any(native_pipeline_test, native_mfcs_test))]
 impl Descriptor {
     #[cfg(all(native_pipeline_test, feature = "comparison"))]
@@ -451,15 +468,8 @@ impl Descriptor {
 
 /// # Safety
 /// Keep the descriptor, optional terminated vertex name and vertex bitcode
-/// live and immutable. Lend an exclusive, disjoint flag. The callback must
-/// synchronously hash the vertex bitcode without retaining the digest buffer.
-unsafe fn fixed_position(
-    d: &Descriptor,
-    first: u8,
-    buffers: u32,
-    fixed: &mut bool,
-    hash: unsafe extern "C" fn(*const Descriptor, *mut u8),
-) {
+/// live and immutable. Lend an exclusive, disjoint flag.
+unsafe fn fixed_position(d: &Descriptor, first: u8, buffers: u32, fixed: &mut bool) {
     let result = d.stages().fixed_position(
         &d.state,
         first,
@@ -470,10 +480,8 @@ unsafe fn fixed_position(
             (!d.vs_name.is_null()).then(|| unsafe { CStr::from_ptr(d.vs_name) }.to_bytes())
         },
         || {
-            let mut digest = [0; 32];
-            // SAFETY: The descriptor stays live and the callback writes 32 bytes.
-            unsafe { hash(d, digest.as_mut_ptr()) };
-            digest
+            // SAFETY: The retained descriptor lends its complete vertex module.
+            pectin_graphics_v3d::compiler::digest(&[unsafe { d.module(false) }])
         },
     );
     if let Some(matches) = result {

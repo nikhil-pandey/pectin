@@ -43,7 +43,9 @@ unsafe extern "C" {
     pub(super) fn fprintf(file: *mut c_void, format: *const c_char, ...) -> i32;
 }
 
-pub(super) fn digest(parts: &[&[u8]]) -> Digest {
+/// Hash a sequence of key fragments with the same Mesa BLAKE3 state used
+/// by the V3D shader cache.
+pub fn digest(parts: &[&[u8]]) -> Digest {
     let mut state = [0u64; 239];
     let mut out = [0; 32];
     // SAFETY: The opaque hash state is aligned and sized by the native

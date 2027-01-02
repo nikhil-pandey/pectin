@@ -283,7 +283,6 @@ impl Translation<'_> {
 
 /// One unpublished compute or render stage lent by the pipeline compiler.
 /// Varyings belong to the pipeline and survive both render translations.
-#[repr(C)]
 pub struct Stage {
     pub device: Handle,
     pub bitcode: *const u8,
@@ -298,17 +297,6 @@ pub struct Stage {
     pub error: *mut c_char,
     pub capacity: usize,
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Stage>() == 88 && align_of::<Stage>() == 8);
-    assert!(offset_of!(Stage, device) == 0 && offset_of!(Stage, bitcode) == 8);
-    assert!(offset_of!(Stage, size) == 16 && offset_of!(Stage, name) == 24);
-    assert!(offset_of!(Stage, constants) == 32 && offset_of!(Stage, linked) == 40);
-    assert!(offset_of!(Stage, count) == 48 && offset_of!(Stage, opencl) == 52);
-    assert!(offset_of!(Stage, info) == 56 && offset_of!(Stage, shader) == 64);
-    assert!(offset_of!(Stage, error) == 72 && offset_of!(Stage, capacity) == 80);
-};
 
 impl Stage {
     /// Translate a fixture without external functions or specialized constants.

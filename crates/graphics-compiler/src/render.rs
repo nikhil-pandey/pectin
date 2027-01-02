@@ -82,18 +82,17 @@ pub fn vertex_format(metal: u8) -> VertexFormat {
     }
 }
 
-#[repr(C)]
 #[cfg_attr(test, derive(Clone, Copy, Default))]
 pub(crate) struct ShaderInputs {
-    vertex_inputs: u32,
-    fetch: u32,
-    outputs: u32,
-    vertex: bool,
-    fragment: bool,
-    deferred: bool,
-    alpha_to_coverage: bool,
-    alpha_to_one: bool,
-    msaa: bool,
+    pub(crate) vertex_inputs: u32,
+    pub(crate) fetch: u32,
+    pub(crate) outputs: u32,
+    pub(crate) vertex: bool,
+    pub(crate) fragment: bool,
+    pub(crate) deferred: bool,
+    pub(crate) alpha_to_coverage: bool,
+    pub(crate) alpha_to_one: bool,
+    pub(crate) msaa: bool,
 }
 
 #[repr(u8)]
@@ -117,23 +116,11 @@ pub(crate) struct InputStatus {
 }
 
 const _: () = {
-    assert!(size_of::<ShaderInputs>() == 20 && align_of::<ShaderInputs>() == 4);
-    assert!(offset_of!(ShaderInputs, vertex_inputs) == 0);
-    assert!(offset_of!(ShaderInputs, fetch) == 4 && offset_of!(ShaderInputs, outputs) == 8);
-    assert!(offset_of!(ShaderInputs, vertex) == 12 && offset_of!(ShaderInputs, fragment) == 13);
-    assert!(offset_of!(ShaderInputs, deferred) == 14);
-    assert!(offset_of!(ShaderInputs, alpha_to_coverage) == 15);
-    assert!(offset_of!(ShaderInputs, alpha_to_one) == 16 && offset_of!(ShaderInputs, msaa) == 17);
     assert!(size_of::<InputStatus>() == 2 && align_of::<InputStatus>() == 1);
     assert!(offset_of!(InputStatus, error) == 0 && offset_of!(InputStatus, index) == 1);
 };
 
 impl ShaderInputs {
-    pub(crate) fn with_samples(mut self, samples: u32) -> Self {
-        self.msaa = samples == 4;
-        self
-    }
-
     pub(crate) fn validate(
         &self,
         indirect: impl FnOnce() -> bool,
@@ -937,7 +924,7 @@ pub fn coverage(
 pub(crate) struct VertexAttribute {
     pub(crate) format: u8,
     pub(crate) buffer: u8,
-    offset: u32,
+    pub(crate) offset: u32,
 }
 
 #[repr(C)]

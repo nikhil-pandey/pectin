@@ -274,6 +274,12 @@ For raw [texture reads](src/texture/texel.rs), Rust selects each stage's uniform
 storage buffer. It calculates both the binding index and the parameter byte offset from copied base values.
 The two Mesa load operations receive only the selected index, address, width and alignment.
 
+The [stage translator](src/render_ffi/translation/stages.rs) lends both stages the same AIR varying table.
+It reads linked-function pointers only for stages with a nonzero link count. The disk key uses the
+[V3D cache digest](../graphics-v3d/src/shader/mesa.rs) over the serialized key, vertex module and fragment
+module in that order. A depth-only pipeline gets a real Mesa fragment shader with no outputs. Each stage
+publishes its read-only flag independently before the translator scans the private texture and sampler masks.
+
 With rasterization disabled, translation reuses the vertex position output or creates it before writing
 `(-3, -3, -3, 1)`. This preserves vertex buffer writes while keeping the primitives outside the view volume.
 The [template driver](src/render_ffi/translation/storage.rs) packs both render stages and specialized fragments

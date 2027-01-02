@@ -979,6 +979,8 @@ pub fn write_cache_behind() {
     cache::write_behind();
 }
 
+pub use super::mesa::digest;
+
 /// Borrowed from the translating pipeline or a private fragment compile job.
 #[repr(C)]
 pub struct AirCache {
@@ -993,9 +995,8 @@ const _: () = {
 };
 
 impl AirCache {
-    /// Borrow the device and digest retained by an offline compiler fixture.
-    #[cfg(feature = "compiler-test")]
-    pub fn fixture(device: *mut c_void, digest: &[u8; 32]) -> Self {
+    /// Borrow the device and digest retained by a pipeline or a compile job.
+    pub fn new(device: *mut c_void, digest: &[u8; 32]) -> Self {
         Self {
             device: device.cast(),
             digest,

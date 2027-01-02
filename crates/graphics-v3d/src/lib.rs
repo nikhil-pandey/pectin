@@ -67,7 +67,7 @@ pub mod compiler {
     pub use crate::shader::builder::Builder;
     pub use crate::shader::ffi::{
         AirCache, ComputeStage, ComputeStorage, Fragment, LenderInputs, VertexStages, VertexWork,
-        compatible, inputs_equal, release_render_pipeline, write_cache_behind,
+        compatible, digest, inputs_equal, release_render_pipeline, write_cache_behind,
     };
     #[cfg(any(feature = "compiler-test", feature = "diagnostic"))]
     pub use crate::shader::serialization::serialize_nir;

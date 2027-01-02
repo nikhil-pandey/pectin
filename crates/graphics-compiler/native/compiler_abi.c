@@ -141,30 +141,6 @@ _Static_assert(sizeof(nir_intrinsic_info) == 136 && _Alignof(nir_intrinsic_info)
                "Mesa intrinsic operand table");
 _Static_assert(MESA_SHADER_COMPUTE == 5, "compute stage");
 
-/* Render translation borrows both stages from the native pipeline. */
-struct pectin_air_stage {
-   struct mf_device *device;
-   const void *bitcode;
-   size_t size;
-   const char *name;
-   const struct mf_air_constants *constants;
-   const struct mfrp_linked_function *linked;
-   uint32_t count;
-   bool opencl;
-   struct mf_air_info *info;
-   struct nir_shader **shader;
-   char *error;
-   size_t capacity;
-};
-_Static_assert(sizeof(struct pectin_air_stage) == 88 && _Alignof(struct pectin_air_stage) == 8 &&
-               offsetof(struct pectin_air_stage, device) == 0 && offsetof(struct pectin_air_stage, bitcode) == 8 &&
-               offsetof(struct pectin_air_stage, size) == 16 && offsetof(struct pectin_air_stage, name) == 24 &&
-               offsetof(struct pectin_air_stage, constants) == 32 && offsetof(struct pectin_air_stage, linked) == 40 &&
-               offsetof(struct pectin_air_stage, count) == 48 && offsetof(struct pectin_air_stage, opencl) == 52 &&
-               offsetof(struct pectin_air_stage, info) == 56 && offsetof(struct pectin_air_stage, shader) == 64 &&
-               offsetof(struct pectin_air_stage, error) == 72 && offsetof(struct pectin_air_stage, capacity) == 80,
-               "pectin_air_stage");
-
 _Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16 &&
                sizeof(struct mf_air_constants) == 2064 && _Alignof(struct mf_air_constants) == 8 &&
                offsetof(struct mf_air_constants, set) == 0 && offsetof(struct mf_air_constants, value) == 16,
@@ -467,21 +443,11 @@ _Static_assert(sizeof(struct pectin_tmu_binding) == 24 && _Alignof(struct pectin
                offsetof(struct pectin_tmu_binding, sampled) == 22 && offsetof(struct pectin_tmu_binding, needs_mips) == 23,
                "pectin_tmu_binding");
 
-struct pectin_texture_usage {
-   uint32_t textures, samplers, tmu_textures, tmu_samplers, pairs[MFCS_MAX_TEXTURES];
-};
-
 _Static_assert(MFCS_MAX_TEXTURES == 16 && MFCS_MAX_SAMPLERS == 16 && MF_AIR_INLINE_SAMPLER_BASE == 16 &&
                MF_AIR_MAX_INLINE_SAMPLERS == 8 && MF_MAX_DRAW_TEXTURES == 24 && MF_CS_MAX_TEXTURES == 16,
                "texture and sampler slots");
 _Static_assert(sizeof(struct rp_unit) == 2 && _Alignof(struct rp_unit) == 1 &&
                offsetof(struct rp_unit, tex) == 0 && offsetof(struct rp_unit, smp) == 1, "rp_unit");
-_Static_assert(sizeof(struct pectin_texture_usage) == 80 && _Alignof(struct pectin_texture_usage) == 4 &&
-               offsetof(struct pectin_texture_usage, textures) == 0 && offsetof(struct pectin_texture_usage, samplers) == 4 &&
-               offsetof(struct pectin_texture_usage, tmu_textures) == 8 &&
-               offsetof(struct pectin_texture_usage, tmu_samplers) == 12 &&
-               offsetof(struct pectin_texture_usage, pairs) == 16, "pectin_texture_usage");
-
 _Static_assert(sizeof(struct lower_ctx) == 144 && _Alignof(struct lower_ctx) == 8 &&
                offsetof(struct lower_ctx, tex_fmt) == 0 && offsetof(struct lower_ctx, tex_swz) == 8 &&
                offsetof(struct lower_ctx, smp) == 16 && offsetof(struct lower_ctx, ubo) == 24 &&
@@ -1111,27 +1077,11 @@ _Static_assert(sizeof(struct rp_disk_pair) == 1424 && _Alignof(struct rp_disk_pa
 _Static_assert(MESA_SHADER_VERTEX == 0 && MESA_SHADER_FRAGMENT == 4 && MF_AIR_MAX_VARYINGS == 32,
                "template stage identifiers and varying limit");
 
-struct rp_translate_context {
-   struct mfrp_pipeline *pipeline;
-   const struct mfrp_pipeline_desc *desc;
-   struct mf_air_varyings vary;
-   const struct mf_air_constants *vs_fc, *fs_fc;
-   char *err;
-   size_t err_size;
-   uint64_t start, elapsed;
-};
 _Static_assert(sizeof(struct mf_air_varyings) == 4100 && _Alignof(struct mf_air_varyings) == 4 &&
                offsetof(struct mf_air_varyings, count) == 0 && offsetof(struct mf_air_varyings, names) == 4 &&
                sizeof(struct mf_air_constants) == 2064 && _Alignof(struct mf_air_constants) == 8 &&
                offsetof(struct mf_air_constants, set) == 0 && offsetof(struct mf_air_constants, value) == 16,
                "AIR translation inputs");
-_Static_assert(sizeof(struct rp_translate_context) == 4168 && _Alignof(struct rp_translate_context) == 8 &&
-               offsetof(struct rp_translate_context, pipeline) == 0 && offsetof(struct rp_translate_context, desc) == 8 &&
-               offsetof(struct rp_translate_context, vary) == 16 && offsetof(struct rp_translate_context, vs_fc) == 4120 &&
-               offsetof(struct rp_translate_context, fs_fc) == 4128 && offsetof(struct rp_translate_context, err) == 4136 &&
-               offsetof(struct rp_translate_context, err_size) == 4144 && offsetof(struct rp_translate_context, start) == 4152 &&
-               offsetof(struct rp_translate_context, elapsed) == 4160, "AIR translation context");
-
 struct rp_air_cache {
    struct mf_device *device;
    const uint8_t *digest;
@@ -1140,131 +1090,31 @@ _Static_assert(sizeof(struct rp_air_cache) == 16 && _Alignof(struct rp_air_cache
                offsetof(struct rp_air_cache, device) == 0 && offsetof(struct rp_air_cache, digest) == 8,
                "AIR cache key");
 
-/* A Metal render pipeline without a fragment function still tests and writes
- * depth and stencil and leaves the colour attachments alone. V3D always runs a
- * fragment shader, so it gets one that writes nothing, as v3dv does. */
-static nir_shader *
-rp_null_fs(struct mf_air_info *info)
-{
-   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, mf_nir_options(&g_dev), "null_fragment");
-   memset(info, 0, sizeof(*info));
-   info->stage = MESA_SHADER_FRAGMENT;
-   return b.shader;
-}
+/* Mesa 26.3.2 inline builders and bitfields used by the Rust translator.
+ * Adapted from graphics/compiler/mfcs.c at 9dd5442. */
+_Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8 &&
+               sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8 &&
+               nir_var_shader_in == 4 && nir_var_shader_out == 8 && VERT_ATTRIB_GENERIC0 == 15 &&
+               VARYING_SLOT_POS == 0 && nir_metadata_control_flow == 0x83,
+               "render translation builder, locations and metadata");
 
-#include "template_pass.h"
+static void
+rp_mark_position(nir_shader *vs, nir_variable *pos)
+{
+   pos->data.location = VARYING_SLOT_POS;
+   vs->info.outputs_written |= VARYING_BIT_POS;
+}
 
 static bool
-rp_float_input(const struct mfrp_pipeline *p, uint8_t loc)
+rp_is_float(const nir_variable *input)
 {
-   nir_variable *input = nir_find_variable_with_location(p->vs.tmpl, nir_var_shader_in, VERT_ATTRIB_GENERIC0 + loc);
-   return input && glsl_get_base_type(input->type) == GLSL_TYPE_FLOAT;
+   return glsl_get_base_type(input->type) == GLSL_TYPE_FLOAT;
 }
 
-static void
-rp_append_attribute(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d,
-                    uint8_t loc, uint8_t type, uint8_t components)
+static bool
+rp_writes_memory(const nir_shader *shader)
 {
-   const unsigned n = p->nattrs++;
-   p->attr_loc[n] = loc;
-   p->attr_type[n] = type;
-   p->attr_comps[n] = components;
-   p->attr_buf[n] = d->attr[loc].buffer;
-   p->attr_off[n] = d->attr[loc].offset;
-}
-
-struct rp_validation {
-   struct pectin_shader_inputs stages;
-   uint32_t samples, arguments[2];
-   bool addresses[2];
-   const char *name;
-};
-_Static_assert(sizeof(struct rp_validation) == 48 && _Alignof(struct rp_validation) == 8 &&
-               offsetof(struct rp_validation, stages) == 0 && offsetof(struct rp_validation, samples) == 20 &&
-               offsetof(struct rp_validation, arguments) == 24 && offsetof(struct rp_validation, addresses) == 32 &&
-               offsetof(struct rp_validation, name) == 40, "pipeline validation");
-
-static struct rp_validation
-rp_shader_inputs(const struct rp_translate_context *ctx)
-{
-   const struct mfrp_pipeline *p = ctx->pipeline;
-   const struct pectin_shader_inputs stages = {
-      .vertex_inputs = p->vs.info.vertex_input_mask,
-      .fetch = p->fs.info.fb_fetch_mask,
-      .outputs = p->fs.info.render_target_mask,
-      .vertex = p->vs.info.stage == MESA_SHADER_VERTEX,
-      .fragment = p->fs.info.stage == MESA_SHADER_FRAGMENT,
-      .deferred = ctx->desc->defer_translation,
-      .alpha_to_coverage = p->ms.alpha_to_coverage,
-      .alpha_to_one = p->ms.alpha_to_one,
-   };
-   return (struct rp_validation){
-      .stages = stages, .samples = p->samples,
-      .arguments = {p->vs.info.arg_resource_count, p->fs.info.arg_resource_count},
-      .addresses = {p->vs.info.reads_addresses, p->fs.info.reads_addresses}, .name = p->name,
-   };
-}
-
-static void
-rp_vertex_digest(const struct mfrp_pipeline_desc *d, uint8_t digest[32])
-{
-   struct mesa_blake3 hash;
-   _mesa_blake3_init(&hash);
-   _mesa_blake3_update(&hash, d->vs_bitcode, d->vs_size);
-   _mesa_blake3_final(&hash, digest);
-}
-
-struct rp_inspection {
-   nir_shader *vertex, *fragment;
-   bool *fixed;
-   uint32_t buffers;
-   uint8_t first;
-   uint32_t textures[2], samplers[2];
-};
-_Static_assert(sizeof(struct rp_inspection) == 48 && _Alignof(struct rp_inspection) == 8 &&
-               offsetof(struct rp_inspection, vertex) == 0 && offsetof(struct rp_inspection, fragment) == 8 &&
-               offsetof(struct rp_inspection, fixed) == 16 && offsetof(struct rp_inspection, buffers) == 24 &&
-               offsetof(struct rp_inspection, first) == 28 && offsetof(struct rp_inspection, textures) == 32 &&
-               offsetof(struct rp_inspection, samplers) == 40, "template inspection");
-
-static struct rp_inspection
-rp_inspect_templates(struct mfrp_pipeline *p)
-{
-   return (struct rp_inspection){
-      p->vs.tmpl, p->fs.tmpl, &p->qc_fixed_position, p->vs.info.buffer_mask, p->nattrs ? p->attr_loc[0] : UINT8_MAX,
-      {p->vs.tex_mask, p->fs.tex_mask}, {p->vs.smp_mask, p->fs.smp_mask},
-   };
-}
-
-static void
-rp_publish_masks(const struct rp_translate_context *ctx, const struct pectin_texture_usage *vs,
-                 const struct pectin_texture_usage *fs, const struct pectin_texture_usage *tmu)
-{
-   struct mfrp_pipeline *p = ctx->pipeline;
-   p->vs.tex_mask = vs->textures;
-   p->vs.smp_mask = vs->samplers;
-   p->fs.tex_mask = fs->textures;
-   p->fs.smp_mask = fs->samplers;
-   p->fs.tmu_tex_mask = tmu->tmu_textures;
-   p->fs.tmu_smp_mask = tmu->tmu_samplers;
-   memcpy(p->fs.tmu_tex_smp, tmu->pairs, sizeof(tmu->pairs));
-   logf_("mfrp: pipeline %s: VS %u / FS %u LLVM instructions, %u varyings, RTs %u, buffers vs 0x%x fs 0x%x, "
-         "textures vs 0x%x fs 0x%x, fb fetch 0x%x, attributes %u (AIR translated in %llu ms)", p->name,
-         p->vs.info.instructions, p->fs.info.instructions, ctx->vary.count, p->nrt, p->vs.info.buffer_mask,
-         p->fs.info.buffer_mask, p->vs.tex_mask, p->fs.tex_mask, p->fs.info.fb_fetch_mask, p->nattrs,
-         (unsigned long long)(ctx->elapsed / 1000));
-}
-
-static struct pectin_air_stage
-rp_air_stage(const struct rp_translate_context *ctx, bool fragment)
-{
-   struct mfrp_pipeline *p = ctx->pipeline;
-   const struct mfrp_pipeline_desc *d = ctx->desc;
-   if (fragment)
-      return (struct pectin_air_stage){ &g_dev, d->fs_bitcode, d->fs_size, d->fs_name, ctx->fs_fc, d->fs_linked,
-                                       d->fs_linked_count, false, &p->fs.info, &p->fs.tmpl, ctx->err, ctx->err_size };
-   return (struct pectin_air_stage){ &g_dev, d->vs_bitcode, d->vs_size, d->vs_name, ctx->vs_fc, d->vs_linked,
-                                    d->vs_linked_count, false, &p->vs.info, &p->vs.tmpl, ctx->err, ctx->err_size };
+   return shader->info.writes_memory;
 }
 
 static struct mfrp_pipeline **
@@ -1755,28 +1605,35 @@ mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
    return pectin_pipeline_unsampled(&rp_variant_ops, p, stage != 0, &work);
 }
 
-static struct rp_air_cache
-rp_disk_digest(const struct rp_translate_context *ctx, const struct pectin_pipeline_key *key)
-{
-   const struct mfrp_pipeline_desc *d = ctx->desc;
-   struct mesa_blake3 b;
-   _mesa_blake3_init(&b);
-   _mesa_blake3_update(&b, key->b, key->n);
-   _mesa_blake3_update(&b, d->vs_bitcode, d->vs_size);
-   _mesa_blake3_update(&b, d->fs_bitcode, d->fs_size);
-   _mesa_blake3_final(&b, ctx->pipeline->digest);
-   ctx->pipeline->cacheable = true;
-   return (struct rp_air_cache){&g_dev, ctx->pipeline->digest};
-}
+struct pectin_template_ops {
+   pthread_mutex_t *frontend;
+   __typeof__(&nir_shader_get_entrypoint) entry;
+   __typeof__(&rp_mark_position) mark_position;
+   __typeof__(&nir_after_impl) after_impl;
+   __typeof__(&nir_builder_at) builder_at;
+   __typeof__(&nir_imm_vec4) imm_vec4;
+   __typeof__(&nir_store_var) store_var;
+   __typeof__(&rp_is_float) is_float;
+   __typeof__(&rp_writes_memory) writes_memory;
+   uint64_t (*now)(void);
+   void (*log)(const char *, ...);
+};
+_Static_assert(sizeof(struct pectin_template_ops) == 88 && _Alignof(struct pectin_template_ops) == 8 &&
+               offsetof(struct pectin_template_ops, frontend) == 0 && offsetof(struct pectin_template_ops, entry) == 8 &&
+               offsetof(struct pectin_template_ops, mark_position) == 16 &&
+               offsetof(struct pectin_template_ops, after_impl) == 24 &&
+               offsetof(struct pectin_template_ops, builder_at) == 32 &&
+               offsetof(struct pectin_template_ops, imm_vec4) == 40 &&
+               offsetof(struct pectin_template_ops, store_var) == 48 &&
+               offsetof(struct pectin_template_ops, is_float) == 56 &&
+               offsetof(struct pectin_template_ops, writes_memory) == 64 &&
+               offsetof(struct pectin_template_ops, now) == 72 && offsetof(struct pectin_template_ops, log) == 80,
+               "template operations");
 
 static const struct pectin_template_ops rp_template_ops = {
-   .frontend = &g_front_lock, .digest = rp_disk_digest,
-   .position = rp_vertex_position,
-   .create_position = rp_create_position, .write_position = rp_write_position, .inputs = rp_shader_inputs,
-   .float_input = rp_float_input, .append = rp_append_attribute,
-   .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
-   .publish = rp_publish_masks, .stage = rp_air_stage,
-   .empty = rp_empty_fragment, .read_only = rp_publish_read_only,
+   .frontend = &g_front_lock, .entry = nir_shader_get_entrypoint, .mark_position = rp_mark_position,
+   .after_impl = nir_after_impl, .builder_at = nir_builder_at, .imm_vec4 = nir_imm_vec4,
+   .store_var = nir_store_var, .is_float = rp_is_float, .writes_memory = rp_writes_memory,
    .now = rp_now_us, .log = logf_,
 };
 

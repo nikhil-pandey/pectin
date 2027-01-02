@@ -62,6 +62,35 @@ impl Info {
         }
     }
 
+    /// Set the complete cache record for a depth-only render pipeline.
+    ///
+    /// # Safety
+    /// Supply an exclusive writable slot, including its native padding.
+    pub unsafe fn empty_fragment(slot: *mut Self) {
+        // SAFETY: Zero initializes every flag, integer and resource entry.
+        // The checked Mesa fragment stage is the only nonzero field.
+        unsafe {
+            slot.write_bytes(0, 1);
+            (*slot).stage = 4;
+        }
+    }
+
+    pub fn vertex_input_mask(&self) -> u32 {
+        self.vertex_input_mask
+    }
+
+    pub fn render_target_mask(&self) -> u32 {
+        self.render_target_mask
+    }
+
+    pub fn fb_fetch_mask(&self) -> u32 {
+        self.fb_fetch_mask
+    }
+
+    pub fn has_argument_resources(&self) -> bool {
+        self.arg_resource_count != 0
+    }
+
     pub fn stage(&self) -> i32 {
         self.stage
     }

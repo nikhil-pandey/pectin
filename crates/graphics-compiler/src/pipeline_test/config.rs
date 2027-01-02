@@ -24,7 +24,7 @@ unsafe extern "C" {
 fn written(fixture: &Fixture) -> bool {
     let mut last = [0; 32];
     last[0] = 1;
-    let cache = AirCache::fixture(fixture.device.as_ptr(), &last);
+    let cache = AirCache::new(fixture.device.as_ptr(), &last);
     // SAFETY: The retained device and digest outlive every read. The writer
     // copies the marker after all earlier entries on the same serial queue.
     unsafe { cache.write(last.as_ptr(), last.len()) };

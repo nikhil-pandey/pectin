@@ -466,15 +466,14 @@ impl Instruction {
     }
 }
 
-#[repr(C)]
 #[derive(Default)]
 #[cfg_attr(native_texture_test, derive(PartialEq))]
 pub(crate) struct Usage {
-    textures: u32,
-    samplers: u32,
+    pub(crate) textures: u32,
+    pub(crate) samplers: u32,
     pub(crate) tmu_textures: u32,
-    tmu_samplers: u32,
-    pairs: [u32; SLOTS],
+    pub(crate) tmu_samplers: u32,
+    pub(crate) pairs: [u32; SLOTS],
 }
 
 impl Usage {
@@ -631,10 +630,6 @@ impl<'a> Builder<'a> {
 const _: () = {
     assert!(size_of::<Unit>() == 2 && align_of::<Unit>() == 1);
     assert!(offset_of!(Unit, texture) == 0 && offset_of!(Unit, sampler) == 1);
-    assert!(size_of::<Usage>() == 80 && align_of::<Usage>() == 4);
-    assert!(offset_of!(Usage, textures) == 0 && offset_of!(Usage, samplers) == 4);
-    assert!(offset_of!(Usage, tmu_textures) == 8 && offset_of!(Usage, tmu_samplers) == 12);
-    assert!(offset_of!(Usage, pairs) == 16);
 };
 
 pub(crate) use super::access::{Fetches, View};
