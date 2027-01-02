@@ -85,7 +85,7 @@ impl Constants {
         if self.set.get(index / 64)? & (1 << (index % 64)) == 0 {
             return None;
         }
-        // SAFETY: Both mf_air_constant_set and mf_air_resolve_constants
+        // SAFETY: Both the compiler's constant packer and the AIR resolver
         // initialize the complete row for each set bit, including padding.
         Some(unsafe { self.value[index].assume_init_ref() })
     }

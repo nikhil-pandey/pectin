@@ -157,7 +157,6 @@ struct mfcs_properties {
 };
 struct mfcs_properties mfcs_pipeline_properties(const struct mfcs_pipeline *p, size_t requested,
                                                 size_t width, size_t height);
-uint32_t mfcs_pipeline_max_threads(const struct mfcs_pipeline *p);
 uint32_t mfcs_pipeline_static_shared(const struct mfcs_pipeline *p);
 /* A tile function (implicit imageblock): the render targets it reads and writes, bound as
  * texture slot MF_AIR_TILE_RT_SLOT(n) = 15 - n; bindings' imageblock_width/height = the tile size,

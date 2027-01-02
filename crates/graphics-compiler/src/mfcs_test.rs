@@ -19,6 +19,7 @@ mod compute;
 mod depth;
 mod device;
 mod embedded;
+mod kernels;
 mod linked;
 mod mip;
 mod render;
@@ -42,7 +43,7 @@ struct Run {
     failed: i32,
 }
 
-fn message(error: &Error) -> std::borrow::Cow<'_, str> {
+fn message(error: &[u8]) -> std::borrow::Cow<'_, str> {
     CStr::from_bytes_until_nul(error)
         .expect("compiler diagnostic")
         .to_string_lossy()
@@ -91,7 +92,8 @@ fn path<const N: usize>(directory: &CStr, suffix: &[u8]) -> CString {
 unsafe extern "C" {
     fn test_ci_replay(dir: *const c_char) -> c_int;
     fn test_rp(dir: *const c_char, all: c_int) -> c_int;
-    fn pectin_mfcs_cases(directory: *const c_char, air: *const u8, size: usize);
+    fn test_ws_storm(directory: *const c_char);
+    fn pectin_mfcs_cases(directory: *const c_char);
     fn pectin_mfcs_render_cases(directory: *const c_char);
     fn pectin_mfcs_captures(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
 }
@@ -135,9 +137,12 @@ fn main(args: &[&CStr]) -> c_int {
     };
 
     // The compile-thread limit must be set before any of the other cases
-    // can start workers. The storm is the first case in the native group.
+    // can start workers.
     // SAFETY: The main thread exclusively owns the initialized fixture.
-    unsafe { pectin_mfcs_cases(directory.as_ptr(), air.as_ptr(), air.len()) };
+    unsafe { test_ws_storm(directory.as_ptr()) };
+    kernels::run(&mut run, directory, &air);
+    // SAFETY: The directory and initialized fixture outlive this group.
+    unsafe { pectin_mfcs_cases(directory.as_ptr()) };
     mip::generate(&mut run, directory);
     blit::fill(&mut run);
     blit::copy(&mut run);

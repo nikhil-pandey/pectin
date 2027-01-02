@@ -100,8 +100,15 @@ impl Buffer {
         core::mem::forget(self);
     }
 
+    pub(super) fn capacity(&self) -> u32 {
+        // SAFETY: The backend publishes the actual page-rounded allocation
+        // size in the immutable identity record at creation.
+        unsafe { (*self.bo.as_ptr()).size }
+    }
+
     pub(super) fn write_at(&mut self, offset: usize, bytes: &[u8]) {
-        assert!(offset <= self.size as usize && bytes.len() <= self.size as usize - offset);
+        let capacity = self.capacity() as usize;
+        assert!(offset <= capacity && bytes.len() <= capacity - offset);
         // SAFETY: The initialized source and this checked destination
         // range are disjoint. The GPU has no outstanding writes.
         unsafe {

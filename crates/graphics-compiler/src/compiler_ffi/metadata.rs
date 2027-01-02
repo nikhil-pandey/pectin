@@ -64,15 +64,6 @@ impl Pipeline {
 
 /// # Safety
 /// Supply a live immutable pipeline prefix or null.
-// SAFETY: Sole advertised thread limit declared in mfcs.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfcs_pipeline_max_threads(p: Option<&Pipeline>) -> u32 {
-    properties(p, 0, 0, 0).advertised
-}
-
-/// # Safety
-/// Supply a live immutable pipeline prefix or null.
 // SAFETY: Sole texture write mask query declared in mfcs.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfcs_pipeline_tex_write_mask(p: Option<&Pipeline>) -> u32 {

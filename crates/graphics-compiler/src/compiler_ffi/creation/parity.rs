@@ -1,4 +1,4 @@
-//! Compare both constant input layouts with mf_air_constant_set.
+//! Compare both constant input layouts to AIR's packed function constant table.
 use super::*;
 
 pub(crate) fn constants() {

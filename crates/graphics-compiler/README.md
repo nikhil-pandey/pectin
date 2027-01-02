@@ -138,6 +138,10 @@ downsampled textures, blurred attachments and luminance sums against the Apple c
 `test_mfcs [--hw] [--cache directory] [air-directory]` uses `out/test/mfcs` when the directory is omitted.
 The other modes are `--rg16`, `--ci-replay directory`, `--rp directory` and `--rp-all [directory]`.
 The normal sequence starts with the WindowServer workload before other cases can start compiler threads.
+The [AIR kernels](src/mfcs_test/kernels.rs) share a deterministic stream of buffer and texture inputs
+through CoreImage and MPS. Their [CPU reference](src/mfcs_test/kernels/texture.rs) models Apple chroma
+reconstruction and edge handling. The [integral kernels](src/mfcs_test/kernels/integral.rs) compare
+columns first, then build the row reference from the actual intermediate texture.
 The [RG16Uint case](src/mfcs_test/render.rs) checks both halves of all 4,096 jump-flood seeds on hardware.
 The [depth-bounds cases](src/mfcs_test/depth.rs) compare pixels on hardware and validate the submitted
 packets offline, including the count and limits of bounded draws.

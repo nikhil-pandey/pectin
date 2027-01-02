@@ -2,6 +2,7 @@
 use super::{Error, Ptr, Run, device::Buffer, message};
 use crate::compiler_ffi::{Bindings, Pipeline};
 use crate::pass_ffi::Buffer as Binding;
+use crate::render::Constants;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::offset_of;
 use core::ptr::{NonNull, null};
@@ -91,13 +92,23 @@ impl Compute {
     }
 
     pub(super) fn create(name: &CStr, code: &[u8], error: &mut Error) -> Option<Self> {
-        // SAFETY: Both inputs and the disjoint diagnostic buffer outlive creation.
+        Self::specialize(name, code, None, error)
+    }
+
+    pub(super) fn specialize(
+        name: &CStr,
+        code: &[u8],
+        constants: Option<&Constants>,
+        error: &mut Error,
+    ) -> Option<Self> {
+        // SAFETY: The optional packed constants, module, name and
+        // disjoint diagnostic buffer all outlive pipeline creation.
         let handle = unsafe {
             mfcs_pipeline_create(
                 code.as_ptr(),
                 code.len(),
                 name.as_ptr(),
-                null(),
+                constants.map_or(null(), |c| core::ptr::from_ref(c).cast()),
                 error.as_mut_ptr(),
                 error.len(),
             )
@@ -144,6 +155,24 @@ impl Compute {
             )
         };
         NonNull::new(handle).map(Self)
+    }
+
+    /// # Safety
+    /// Supply the complete live bindings required by dispatch.
+    pub(super) unsafe fn run(
+        &self,
+        run: &mut Run,
+        name: &str,
+        bindings: &Bindings,
+        [gx, gy]: [u32; 2],
+        [tx, ty]: [u32; 2],
+        grid: Option<Dimensions>,
+    ) -> bool {
+        let mut error = [0; 512];
+        // SAFETY: This forwards the caller's live bindings unchanged.
+        let ok = unsafe { self.dispatch(bindings, [gx, gy, 1], [tx, ty, 1], grid, &mut error) };
+        check!(run, ok, "{name}: {}", message(&error));
+        ok
     }
 
     /// # Safety

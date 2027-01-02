@@ -55,17 +55,6 @@ struct mf_air_constants {
    uint8_t value[MF_AIR_MAX_FUNCTION_CONSTANTS][MF_AIR_FC_BYTES];
 };
 
-static inline void
-mf_air_constant_set(struct mf_air_constants *c, unsigned idx, const void *bytes, unsigned size)
-{
-   if (idx >= MF_AIR_MAX_FUNCTION_CONSTANTS)
-      return;
-   c->set[idx / 64] |= 1ull << (idx % 64);
-   const unsigned char *b = (const unsigned char *)bytes;
-   for (unsigned i = 0; i < MF_AIR_FC_BYTES; i++)
-      c->value[idx][i] = i < size ? b[i] : 0;
-}
-
 enum {
    MF_AIR_TEX_2D = 0,
    MF_AIR_TEX_1D = 1,
