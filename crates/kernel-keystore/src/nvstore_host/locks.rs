@@ -32,10 +32,6 @@ unsafe extern "C" {
     fn pthread_cond_signal(cond: *mut Condition) -> i32;
     fn pthread_cond_broadcast(cond: *mut Condition) -> i32;
     fn clock_gettime_nsec_np(clock: u32) -> u64;
-    #[link_name = "_ZN6pectin8platform12ScopedIoLockC1EPNS_6IOLockE"]
-    fn construct(guard: *mut MaybeUninit<*mut Mutex>, lock: *mut Mutex) -> Object;
-    #[link_name = "_ZN6pectin8platform12ScopedIoLockD1Ev"]
-    fn destroy(guard: *mut MaybeUninit<*mut Mutex>) -> Object;
 }
 
 fn allocate() -> *mut Mutex {
@@ -56,40 +52,32 @@ unsafe fn release(lock: *mut Mutex) {
 pub(super) fn check_guard() {
     let lock = allocate();
     CHECK.store(lock, Relaxed);
-    let mut guard = MaybeUninit::uninit();
-    let mut empty = MaybeUninit::uninit();
-    // SAFETY: Initialize the shared condition once before service registration.
-    // Construct both complete native objects in aligned pointer-sized storage,
-    // then destroy them in reverse order before releasing the backing lock.
+    // SAFETY: Initialize the shared condition once. Exercise the live
+    // guard for both a valid mutex and the absent-handle case.
     unsafe {
         assert_eq!(pthread_cond_init(&raw mut WAIT, null_mut()), 0);
-        construct(&mut guard, lock);
-        construct(&mut empty, null_mut());
+        let guard = crate::ffi::store::session::Guard::enter(lock.cast());
+        let empty = crate::ffi::store::session::Guard::enter(null_mut());
         assert_eq!((ENTRIES.load(Relaxed), EXITS.load(Relaxed)), (1, 0));
-        destroy(&mut empty);
-        destroy(&mut guard);
+        drop(empty);
+        drop(guard);
         assert_eq!((ENTRIES.load(Relaxed), EXITS.load(Relaxed)), (1, 1));
         CHECK.store(null_mut(), Relaxed);
         release(lock);
     }
 }
 
-// SAFETY: kpi_IOLockAlloc hands ownership to the service.
-#[unsafe(export_name = "kpi_IOLockAlloc")]
-extern "C" fn create() -> *mut Mutex {
-    allocate()
+pub(crate) unsafe fn create() -> Object {
+    allocate().cast()
 }
 
-// SAFETY: The service returns ownership of a discarded lock once.
-#[unsafe(export_name = "kpi_IOLockFree")]
-unsafe extern "C" fn free(lock: *mut Mutex) {
-    // SAFETY: Only an unshared allocation may be discarded.
-    unsafe { release(lock) }
+pub(crate) unsafe fn free(lock: Object) {
+    // SAFETY: Only an unpublished lock is freed.
+    unsafe { release(lock.cast()) }
 }
 
-// SAFETY: The caller supplies an initialized lock for the entire operation.
-#[unsafe(export_name = "kpi_IOLockLock")]
-unsafe extern "C" fn acquire(lock: *mut Mutex) {
+pub(crate) unsafe fn acquire(raw: Object) {
+    let lock = raw.cast::<Mutex>();
     let checked = CHECK.load(Relaxed);
     if !checked.is_null() {
         assert_eq!(lock, checked);
@@ -101,8 +89,8 @@ unsafe extern "C" fn acquire(lock: *mut Mutex) {
 }
 
 // SAFETY: Only the current owner may unlock this mutex.
-#[unsafe(export_name = "kpi_IOLockUnlock")]
-unsafe extern "C" fn unlock(lock: *mut Mutex) {
+pub(crate) unsafe fn unlock(raw: Object) {
+    let lock = raw.cast::<Mutex>();
     let checked = CHECK.load(Relaxed);
     if !checked.is_null() {
         assert_eq!(lock, checked);
@@ -114,17 +102,15 @@ unsafe extern "C" fn unlock(lock: *mut Mutex) {
 }
 
 // SAFETY: The service passes a held lock with a real-time absolute deadline.
-#[unsafe(export_name = "kpi_IOLockSleepDeadline")]
-unsafe extern "C" fn sleep(lock: *mut Mutex, _: Object, deadline: u64, _: u32) -> i32 {
+pub(crate) unsafe fn sleep(lock: Object, _: Object, deadline: u64, _: u32) -> i32 {
     const SECOND: u64 = 1_000_000_000;
     let until = [(deadline / SECOND) as i64, (deadline % SECOND) as i64];
     // SAFETY: WAIT lives throughout this invocation. Darwin timespec is two longs.
-    unsafe { pthread_cond_timedwait(&raw mut WAIT, lock, &until) }
+    unsafe { pthread_cond_timedwait(&raw mut WAIT, lock.cast(), &until) }
 }
 
 // SAFETY: The process-wide wait queue is initialized before startup.
-#[unsafe(export_name = "kpi_IOLockWakeup")]
-extern "C" fn wake(_: Object, _: Object, one: bool) {
+pub(crate) unsafe fn wake(_: Object, _: Object, one: bool) {
     // SAFETY: The condition stays live across every wakeup.
     unsafe {
         if one {
@@ -136,16 +122,9 @@ extern "C" fn wake(_: Object, _: Object, one: bool) {
 }
 
 // SAFETY: The fixture uses wall clock nanoseconds for timed waits.
-#[unsafe(export_name = "kpi_mach_absolute_time")]
-extern "C" fn now() -> u64 {
+pub(crate) unsafe fn now() -> u64 {
     // SAFETY: Darwin CLOCK_REALTIME is zero.
     unsafe { clock_gettime_nsec_np(0) }
-}
-
-// SAFETY: now_usec supplies an exclusive output word.
-#[unsafe(export_name = "kpi_clock_get_uptime")]
-extern "C" fn uptime(out: &mut MaybeUninit<u64>) {
-    out.write(monotonic_ns());
 }
 
 fn monotonic_ns() -> u64 {
@@ -157,26 +136,13 @@ pub(crate) fn now_us() -> u64 {
     monotonic_ns() / 1000
 }
 
-// SAFETY: The hosted clocks use nanoseconds directly.
-#[unsafe(export_name = "kpi_nanoseconds_to_absolutetime")]
-extern "C" fn to_absolute(value: u64, out: &mut MaybeUninit<u64>) {
-    out.write(value);
-}
-
-// SAFETY: The hosted clocks use nanoseconds directly.
-#[unsafe(export_name = "kpi_absolutetime_to_nanoseconds")]
-extern "C" fn to_nanoseconds(value: u64, out: &mut MaybeUninit<u64>) {
-    out.write(value);
+pub(crate) unsafe fn to_absolute(value: u64, out: *mut u64) {
+    // SAFETY: The wait loop lends one writable word. Clock units are nanoseconds.
+    unsafe {
+        out.write(value);
+    }
 }
 
 pub(crate) fn delay(ms: u32) {
     std::thread::sleep(std::time::Duration::from_millis(ms.into()));
-}
-
-// SAFETY: Execute the real probe inline exactly once as in the original fixture.
-#[unsafe(export_name = "kpi_IOCreateThread")]
-unsafe extern "C" fn create_thread(callback: unsafe extern "C" fn(Object), arg: Object) -> Object {
-    // SAFETY: The service provides a live function and matching argument.
-    unsafe { callback(arg) };
-    core::ptr::without_provenance_mut(1)
 }

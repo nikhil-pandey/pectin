@@ -37,15 +37,6 @@ _APPLE_SILICON = [
     "@platforms//os:macos",
 ]
 
-_STORAGE_COPTS = _KPI_COPTS + [
-    "-Idrivers/display",
-    "-Idrivers/ethernet",
-    "-Idrivers/storage",
-    "-Idrivers/storage/nvme",
-    "-Idrivers/storage/sdhci",
-    "-Iplatform/bcm2712",
-]
-
 sh_test(
     name = "startup_rust",
     size = "small",
@@ -63,23 +54,11 @@ sh_test(
     visibility = ["//crates/kernel-runtime:__pkg__"],
 )
 
-cc_binary(
+alias(
     name = "nvstore_host_rust",
     testonly = True,
-    srcs = [
-        "//:kernel/runtime/nvstore_ean.cpp",
-        "//:nvstore_headers",
-        "//crates/kernel-iokit:native/dma.hpp",
-        "//crates/kernel-keystore:native/nvstore.hpp",
-        "//crates/platform-rp1:native/registers.hpp",
-    ] + _KPI_HEADERS,
-    # Keep the production ScopedIoLock constructor and destructor callable.
-    copts = _STORAGE_COPTS + ["-fno-inline"],
+    actual = "//crates/kernel-keystore:nvstore_host",
     target_compatible_with = _APPLE_SILICON,
-    deps = [
-        "//crates/kernel-iokit",
-        "//crates/kernel-keystore:nvstore_host",
-    ],
 )
 
 sh_test(

@@ -1,19 +1,7 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
-
-exports_files(
-    ["native/identity.hpp"],
-    visibility = [
-        "//:__pkg__",
-        "//tests/drivers:__pkg__",
-    ],
-)
-
-exports_files(
-    ["native/nvstore.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
 
 KEYSTORE_SRCS = [
     "src/board.rs",
@@ -23,12 +11,16 @@ KEYSTORE_SRCS = [
     "src/ffi/host_log.rs",
     "src/ffi/identity.rs",
     "src/ffi/store.rs",
+    "src/ffi/store/api.rs",
     "src/ffi/store/disk.rs",
     "src/ffi/store/io.rs",
     "src/ffi/store/provider.rs",
+    "src/ffi/store/publication.rs",
+    "src/ffi/store/recovery.rs",
     "src/ffi/store/registry.rs",
     "src/ffi/store/registry/sys.rs",
-    "src/ffi/store/recovery.rs",
+    "src/ffi/store/session.rs",
+    "src/ffi/store/sys.rs",
     "src/ffi/store/transaction.rs",
     "src/gpt.rs",
     "src/identity.rs",
@@ -39,18 +31,19 @@ KEYSTORE_SRCS = [
 
 KEYSTORE_DEPS = [
     "//crates/driver-storage:apple_block",
+    "//crates/kernel-iokit:registration",
     "//crates/platform-mailbox-channel",
-] + select({
-    "@platforms//os:none": ["//crates/kernel-iokit:registration"],
-    "//conditions:default": [],
-})
+]
 
 rust_library(
     name = "startup",
     srcs = KEYSTORE_SRCS,
     crate_name = "pectin_kernel_keystore",
     edition = "2024",
-    visibility = ["//crates/kernel-runtime:__pkg__"],
+    visibility = [
+        "//crates/driver-nvram:__pkg__",
+        "//crates/kernel-runtime:__pkg__",
+    ],
     deps = KEYSTORE_DEPS,
 )
 
@@ -63,7 +56,12 @@ rust_static_library(
     deps = KEYSTORE_DEPS,
 )
 
-rust_static_library(
+_APPLE_SILICON = [
+    "@platforms//cpu:aarch64",
+    "@platforms//os:macos",
+]
+
+rust_binary(
     name = "nvstore_host",
     testonly = True,
     srcs = KEYSTORE_SRCS + [
@@ -78,7 +76,23 @@ rust_static_library(
     edition = "2024",
     rustc_flags = ["--cfg=native_nvstore_host"],
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/platform-mailbox-channel:for_tests"],
+    target_compatible_with = _APPLE_SILICON,
+    deps = [
+        "//crates/kernel-iokit:registration",
+        "//crates/platform-mailbox-channel:for_tests",
+    ],
+)
+
+rust_clippy_test(
+    name = "nvstore_clippy",
+    target_compatible_with = _APPLE_SILICON,
+    targets = [":nvstore_host"],
+)
+
+rustfmt_test(
+    name = "nvstore_rustfmt",
+    target_compatible_with = _APPLE_SILICON,
+    targets = [":nvstore_host"],
 )
 
 rust_test(
@@ -95,18 +109,20 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":kernel-keystore", ":nvstore_host", ":unit"],
+    targets = [":kernel-keystore", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":kernel-keystore", ":nvstore_host", ":unit"],
+    targets = [":kernel-keystore", ":unit"],
 )
 
 test_suite(
     name = "tests",
     tests = [
         ":clippy",
+        ":nvstore_clippy",
+        ":nvstore_rustfmt",
         ":rustfmt",
         ":unit",
         "//tests/drivers:nvstore_rust",

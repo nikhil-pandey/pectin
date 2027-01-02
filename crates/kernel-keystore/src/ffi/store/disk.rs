@@ -7,20 +7,23 @@ use crate::nvstore_host::disk::Disk;
 use core::ffi::CStr;
 #[cfg(native_nvstore_host)]
 use core::ffi::c_void;
-use core::mem::offset_of;
 #[cfg(not(native_nvstore_host))]
 use pectin_driver_storage::apple_block::RawDiskRef as Disk;
 
-#[repr(C)]
 pub(super) struct Attachment {
     pub(super) reference: Disk,
+    #[cfg(not(native_nvstore_host))]
     pub(super) bus: u32,
 }
 
-const _: () = {
-    assert!(size_of::<Attachment>() == 40 && align_of::<Attachment>() == 8);
-    assert!(offset_of!(Attachment, reference) == 0 && offset_of!(Attachment, bus) == 32);
-};
+impl Attachment {
+    pub(super) const EMPTY: Self = Self {
+        // SAFETY: The controller and simulation records contain only integers.
+        reference: unsafe { core::mem::zeroed() },
+        #[cfg(not(native_nvstore_host))]
+        bus: 0,
+    };
+}
 
 #[cfg(native_nvstore_host)]
 impl Attachment {

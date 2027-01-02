@@ -15,7 +15,10 @@ rust_library(
     crate_name = "pectin_driver_nvram",
     edition = "2024",
     visibility = ["//crates/kernel-runtime:__pkg__"],
-    deps = ["//crates/kernel-iokit:registration"],
+    deps = [
+        "//crates/kernel-iokit:registration",
+        "//crates/kernel-keystore:startup",
+    ],
 )
 
 rust_static_library(
@@ -24,7 +27,10 @@ rust_static_library(
     crate_features = ["native"],
     crate_name = "pectin_driver_nvram",
     edition = "2024",
-    deps = ["//crates/kernel-iokit:registration"],
+    deps = [
+        "//crates/kernel-iokit:registration",
+        "//crates/kernel-keystore:startup",
+    ],
 )
 
 rust_clippy_test(

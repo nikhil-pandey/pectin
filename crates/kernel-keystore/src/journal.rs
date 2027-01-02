@@ -333,7 +333,7 @@ pub fn plan_swap(images: impl Iterator<Item = Fields> + Clone, a: u32, b: u32) -
     SwapPlan { status, changes }
 }
 
-#[repr(C)]
+#[cfg(not(native_nvstore_host))]
 pub struct ErasePlan {
     pub remove: bool,
     pub position: u32,
@@ -341,6 +341,7 @@ pub struct ErasePlan {
 }
 
 /// Move the last active image into the hole. Its old index is also the new count.
+#[cfg(not(native_nvstore_host))]
 pub fn plan_erase(images: impl ExactSizeIterator<Item = Fields>, key: u32) -> ErasePlan {
     let count = images.len() as u32;
     match find_image(images, key) {

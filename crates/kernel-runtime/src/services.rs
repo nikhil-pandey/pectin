@@ -29,8 +29,6 @@ unsafe extern "C" {
     pub(super) fn aes() -> bool;
     #[link_name = "_ZN6pectin4mbox4initEv"]
     pub(super) fn mailbox() -> bool;
-    #[link_name = "_ZN6pectin7nvstore4initEv"]
-    pub(super) fn store();
     #[link_name = "_ZN6pectin5sdhci16register_serviceEv"]
     pub(super) fn sd() -> bool;
     #[link_name = "_ZN6pectin4nvme13register_nvmeEv"]
@@ -57,8 +55,6 @@ unsafe extern "C" {
     pub(super) fn camera() -> bool;
     #[link_name = "_ZN6pectin7bootdev13root_resolvedEPKc"]
     pub(super) fn resolved(path: *const c_char) -> u64;
-    #[link_name = "_ZN6pectin7nvstore11verify_rootEmPKc"]
-    pub(super) fn verify(id: u64, path: *const c_char);
     #[link_name = "_ZN6pectin7bootdev17publish_boot_uuidEm"]
     pub(super) fn uuid(id: u64);
     #[link_name = "_ZN6pectin7bootdev12activity_ledEv"]
@@ -104,6 +100,7 @@ unsafe extern "C" {
     static mut pectin_kept_sites: *mut u64;
     static pectin_startup_pci: [u32; 6];
     static pectin_startup_rtc: [u32; 9];
+    static pectin_startup_ean: [u32; 5];
     static pectin_startup_nvram: [u32; 7];
     static pectin_startup_serial: [u32; 16];
 }
@@ -197,6 +194,16 @@ pub(super) unsafe fn keys() {
     // readers reach the same cache only after this operation has returned.
     unsafe {
         pectin_kernel_keystore::init(channel(), revision_slot(), prepare_mailbox, address, log);
+    }
+}
+
+pub(super) use pectin_kernel_keystore::verify_root as verify;
+
+pub(super) unsafe fn store() {
+    // SAFETY: keys() already published the permanent cache. The generated
+    // table contains the five checked IOService slots for this release.
+    unsafe {
+        pectin_kernel_keystore::initialize_store(&pectin_startup_ean);
     }
 }
 

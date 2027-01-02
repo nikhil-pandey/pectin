@@ -1,4 +1,4 @@
-//! 26B131 declarations from kernel/runtime/darwin_abi.hpp and nvstore_ean.hpp.
+//! 26B131 declarations from kernel/runtime/darwin_abi.hpp.
 #![allow(unsafe_code, reason = "XNU imports and the kernel panic trap")]
 
 use core::ffi::{c_char, c_void};
@@ -36,8 +36,6 @@ unsafe extern "C" {
     ) -> bool;
     pub(super) fn kpi_IOLog(format: *const c_char, ...);
 
-    pub(super) fn pectin_nv_is_persistent() -> bool;
-    pub(super) fn pectin_nv_ean_write(owner: Object, key: u32, buf: Object, len: u32) -> i32;
 }
 
 #[cfg(all(target_os = "none", feature = "native"))]

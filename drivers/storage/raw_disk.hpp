@@ -23,4 +23,7 @@ static_assert(offsetof(RawDiskRef, index) == 0 && offsetof(RawDiskRef, attach_ge
 static_assert(offsetof(RawDiskRef, block_size) == 8 && offsetof(RawDiskRef, total_blocks) == 16);
 static_assert(offsetof(RawDiskRef, vid) == 24 && offsetof(RawDiskRef, pid) == 26);
 
+// Notify the EAN probe after publishing an eligible startup disk.
+extern "C" void pectin_nv_attached() noexcept;
+
 } // namespace pectin::storage

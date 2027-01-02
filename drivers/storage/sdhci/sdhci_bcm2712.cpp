@@ -23,7 +23,6 @@
 #include "boot_device.hpp"
 #include "../../../crates/driver-power/native/led_policy.hpp"
 #include "aon_gpio.hpp"
-#include "nvstore_ean.hpp"
 #include "platform.hpp"
 #include "storage_props.hpp"
 #include "vma2_kpi.hpp"
@@ -1519,7 +1518,7 @@ static bool publish_block_device() noexcept {
 
     kpi_IOService_start(svc, parent);
     kpi_IOService_registerService(svc, 0u);
-    if (g_ctl.is_root_card) nvstore::on_startup_disk_attached();
+    if (g_ctl.is_root_card) storage::pectin_nv_attached();
     klog("[pectin:sd] Registered IOBlockStorageDevice gen=%u '%s' (%llu MiB, %s, ro=%d)\n",
          new_gen, identity.name,
          static_cast<unsigned long long>(g_ctl.capacity_bytes / (1024ULL * 1024ULL)),

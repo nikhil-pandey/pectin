@@ -16,18 +16,18 @@ const SECTOR: u64 = 512;
 // drivers/storage/raw_disk.hpp
 #[repr(C)]
 pub(crate) struct Disk {
-    index: u32,
+    pub(crate) index: u32,
     pub(crate) generation: u32,
     pub(crate) block_size: u32,
     pub(crate) total_blocks: u64,
-    vid: u16,
-    pid: u16,
+    pub(crate) vendor: u16,
+    pub(crate) product: u16,
 }
 const _: () = {
     assert!(size_of::<Disk>() == 32 && align_of::<Disk>() == 8);
     assert!(offset_of!(Disk, index) == 0 && offset_of!(Disk, generation) == 4);
     assert!(offset_of!(Disk, block_size) == 8 && offset_of!(Disk, total_blocks) == 16);
-    assert!(offset_of!(Disk, vid) == 24 && offset_of!(Disk, pid) == 26);
+    assert!(offset_of!(Disk, vendor) == 24 && offset_of!(Disk, product) == 26);
 };
 
 // SAFETY: Use the native positional I/O functions so a read may fill an
@@ -66,8 +66,8 @@ fn matches(bus: &CStr, provider: Object, out: &mut Disk) -> bool {
         generation: 21,
         block_size: SECTOR as u32,
         total_blocks: metadata.len() / SECTOR,
-        vid: 0x0781,
-        pid: 0x55e8,
+        vendor: 0x0781,
+        product: 0x55e8,
     };
     true
 }

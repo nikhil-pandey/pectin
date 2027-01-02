@@ -1,4 +1,4 @@
-//! Synchronous borrows for native/nvstore.hpp and native/identity.hpp.
+//! Native board identity and storage service boundaries.
 #![allow(
     unsafe_code,
     reason = "C entry points, borrowed disk and image buffers and the kernel panic trap"
@@ -13,7 +13,7 @@ use crate::journal::{Fields, MetaEntry, MetaPage};
 #[cfg(not(target_os = "none"))]
 pub(crate) mod host_log;
 pub(crate) mod identity;
-mod store;
+pub(crate) mod store;
 
 const _: () = {
     assert!(size_of::<Fields>() == 20 && align_of::<Fields>() == 4);

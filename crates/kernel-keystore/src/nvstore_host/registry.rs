@@ -47,13 +47,6 @@ unsafe extern "C" {
     fn free(ptr: Object);
 }
 
-// SAFETY: nvstore_ean.cpp requests a string for rd and a writable int otherwise.
-#[unsafe(export_name = "kpi_PE_parse_boot_argn")]
-unsafe extern "C" fn boot_arg(name: *const c_char, out: Object, len: i32) -> i32 {
-    // SAFETY: The native service lends its option name and integer destination.
-    unsafe { read_arg(name, out, len) }
-}
-
 pub(crate) unsafe fn read_arg(name: *const c_char, out: Object, len: i32) -> i32 {
     let mut key = [0 as c_char; 64];
     // SAFETY: The buffer is non-empty and snprintf terminates even a truncated key.
@@ -88,9 +81,7 @@ pub(crate) unsafe fn root_matching(label: *mut c_char, len: usize) -> Object {
     UUID_MATCHING.ptr()
 }
 
-// SAFETY: The C++ query takes no arguments and returns a bool.
-#[unsafe(export_name = "_ZN6pectin7bootdev15booted_from_usbEv")]
-extern "C" fn usb() -> bool {
+pub(crate) unsafe fn usb() -> bool {
     env(c"BOOTED_FROM_USB").is_some()
 }
 
@@ -209,73 +200,48 @@ pub(crate) unsafe fn entry_id(node: Object) -> u64 {
     }
 }
 
-// SAFETY: The C++ owner accepts a nullable allocation and frees with IOFreeData.
-#[unsafe(export_name = "kpi_IOMallocData")]
-extern "C" fn allocate(bytes: usize) -> Object {
-    buffer(bytes)
-}
-
-pub(crate) fn buffer(bytes: usize) -> Object {
-    // SAFETY: Allocate a zeroed range with the requested byte count.
+pub(crate) unsafe fn allocate(bytes: usize) -> Object {
+    // SAFETY: Return owned zeroed storage, or null on allocation failure.
     unsafe { calloc(1, bytes) }
 }
 
-// SAFETY: The service relinquishes each live allocation once.
-#[unsafe(export_name = "kpi_IOFreeData")]
-unsafe extern "C" fn deallocate(data: Object, _: usize) {
-    // SAFETY: The service gives back an owned buffer.
-    unsafe { release(data) }
-}
-
-pub(crate) unsafe fn release(data: Object) {
-    // SAFETY: Allocation came from calloc above.
+pub(crate) unsafe fn deallocate(data: Object, _: usize) {
+    // SAFETY: The service relinquishes its allocated storage exactly once.
     unsafe { free(data) }
 }
 
-// SAFETY: Darwin class and service tables are read-only, as in the C++ fixture.
-#[unsafe(export_name = "kpi_nv_gMetaClass_AppleNVMeEAN")]
-static CLASS: [u8; 64] = [0; 64];
-// SAFETY: The clone operation reads only the declared table prefix.
-#[unsafe(export_name = "kpi_vtable_OSMetaClass")]
-static META: [u64; 64] = [0; 64];
-// SAFETY: The service vtable is cloned before updating its entries.
-#[unsafe(export_name = "kpi_vtable_IOService")]
-static SERVICE: [u64; 400] = [0; 400];
+// The simulated tables include the two-word ABI prefix. No synthetic
+// service or class uses methods other than the slots installed by Rust.
+pub(crate) static PARENT: [u8; 64] = [0; 64];
+pub(crate) static META: [u64; 64] = [0; 64];
+pub(crate) static SERVICE: [u64; 400] = [0; 400];
 
-// The remaining native operations need only a stable handle or a fixed
-// response. No opaque service pointer is interpreted or retained here.
-macro_rules! stub {
-    ($name:ident($($arg:ty),*) $(-> $out:ty)? $body:block) => {
-        // SAFETY: Every signature below matches its declaration in darwin_abi.hpp.
-        #[allow(non_snake_case)]
-        #[unsafe(no_mangle)]
-        extern "C" fn $name($(_: $arg),*) $(-> $out)? $body
-    };
+pub(crate) unsafe fn with_module<T>(_: &CStr, run: impl FnOnce() -> T) -> T {
+    run()
 }
-stub!(kpi_OSMetaClass_ctor(Object, *const c_char, Object, u32) {});
-stub!(kpi_OSMetaClass_instanceConstructed(Object) {});
-stub!(kpi_OSMetaClass_preModLoad(*const c_char) -> Object {
-    static mut HANDLE: i32 = 0;
-    (&raw mut HANDLE).cast()
-});
-stub!(kpi_OSMetaClass_postModLoad(Object) -> i32 { 0 });
-stub!(kpi_IOService_getResourceService() -> Object {
+
+pub(crate) unsafe fn meta_ctor(_: Object, _: *const c_char, _: *const core::ffi::c_void, _: u32) {}
+pub(crate) unsafe fn constructed(_: *const core::ffi::c_void) {}
+pub(crate) unsafe fn resources() -> Object {
     static mut RESOURCE: [u64; 8] = [0; 8];
     (&raw mut RESOURCE).cast()
-});
-stub!(kpi_IOService_ctor(Object, Object) {});
-stub!(kpi_IOService_init(Object, Object) -> bool { true });
-stub!(kpi_IOService_attach(Object, Object) -> bool { true });
-stub!(kpi_IOService_start(Object, Object) -> bool { true });
-stub!(kpi_IOService_registerService(Object, u32) { std::println!("[harness] EAN service registered"); });
-stub!(kpi_IORegistryEntry_setName(Object, *const c_char, Object) {});
-stub!(kpi_IOMemoryDescriptor_getLength(Object) -> u64 { 0 });
-stub!(kpi_IOMemoryDescriptor_readBytes(Object, u64, Object, u64) -> u64 { 0 });
-stub!(kpi_IOMemoryDescriptor_writeBytes(Object, u64, Object, u64) -> u64 { 0 });
+}
+pub(crate) unsafe fn service_ctor(_: Object, _: *const core::ffi::c_void) {}
+pub(crate) unsafe fn init(_: Object, _: Object) -> bool {
+    true
+}
+pub(crate) unsafe fn attach(_: Object, _: Object) -> bool {
+    true
+}
+pub(crate) unsafe fn start(_: Object, _: Object) -> bool {
+    true
+}
+pub(crate) unsafe fn register(_: Object, _: u32) {
+    std::println!("[harness] EAN service registered");
+}
+pub(crate) unsafe fn set_name(_: Object, _: *const c_char, _: *const core::ffi::c_void) {}
 
-// SAFETY: The service publishes string properties with terminated keys and values.
-#[unsafe(export_name = "kpi_IORegistryEntry_setPropStr")]
-unsafe extern "C" fn set_string(_: Object, key: *const c_char, value: *const c_char) -> bool {
+pub(crate) unsafe fn set_string(_: Object, key: *const c_char, value: *const c_char) -> bool {
     // SAFETY: Both strings remain valid through the diagnostic.
     let (key, value) = unsafe { (CStr::from_ptr(key), CStr::from_ptr(value)) };
     std::println!(

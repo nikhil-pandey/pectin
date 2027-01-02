@@ -86,7 +86,7 @@ struct Disk {
 }
 
 // The sole startup probe resolves and reads the disk before publication.
-// All subsequent transactions run under the store lock in nvstore_ean.cpp.
+// All subsequent transactions run under the EAN store lock.
 static mut DISK: Disk = Disk {
     driver: ptr::null_mut(),
     generation: 0,

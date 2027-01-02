@@ -10,7 +10,6 @@
 #include "../../../crates/driver-nvme/native/nvme.hpp"
 #include "boot_device.hpp"
 #include "platform.hpp"
-#include "nvstore_ean.hpp"
 #include "storage_props.hpp"
 #include "vma2_kpi.hpp"
 #include "power_plane.hpp"
@@ -1688,7 +1687,7 @@ bool pcie1_bringup_link(MmioRegion &rc) noexcept {
     kpi_IOService_registerService(blk, 0u);
     kpi_IOService_registerService(prov, 0u);
     if (pci_dev) kpi_IOService_registerService(pci_dev, 0u);
-    nvstore::on_startup_disk_attached();
+    storage::pectin_nv_attached();
     return true;
 }
 

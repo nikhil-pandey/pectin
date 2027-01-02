@@ -1,35 +1,39 @@
 //! Synchronous I/O under the EAN lock. Page writes include the provider
 //! flush. Only a complete read makes an allocation readable.
 use super::disk::Attachment;
+use super::sys;
 use super::{Image, MetaPage, PAGE_SIZE};
 use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 
 pub(super) type Descriptor = *mut c_void;
 
-#[repr(C)]
 pub(super) struct Io {
-    fail: unsafe extern "C" fn(),
-    allocate: unsafe extern "C" fn(usize) -> *mut u8,
-    release: unsafe extern "C" fn(*mut u8, usize),
-    copy: unsafe extern "C" fn(*mut u8, *const u8, usize),
-    zero: unsafe extern "C" fn(*mut u8, usize),
-    read_descriptor: unsafe extern "C" fn(Descriptor, u64, *mut u8, u64) -> u64,
-    write_descriptor: unsafe extern "C" fn(Descriptor, u64, *const u8, u64) -> u64,
     disk: Attachment,
     first_lba: u64,
     blocks_per_page: u32,
 }
 
-const _: () = {
-    assert!(size_of::<Io>() == 112 && align_of::<Io>() == 8);
-    assert!(offset_of!(Io, fail) == 0 && offset_of!(Io, allocate) == 8);
-    assert!(offset_of!(Io, release) == 16 && offset_of!(Io, copy) == 24);
-    assert!(offset_of!(Io, zero) == 32 && offset_of!(Io, read_descriptor) == 40);
-    assert!(offset_of!(Io, write_descriptor) == 48 && offset_of!(Io, disk) == 56);
-    assert!(offset_of!(Io, first_lba) == 96 && offset_of!(Io, blocks_per_page) == 104);
-};
+// Keep these transfers byte-wise, as in vma2_kpi.hpp. A bulk operation
+// can pull in a compiler helper that clobbers the reserved x18 register.
+unsafe fn copy(dst: *mut u8, src: *const u8, len: usize) {
+    // SAFETY: Each caller supplies initialized, disjoint ranges of len bytes.
+    unsafe {
+        for i in 0..len {
+            dst.add(i).write_volatile(src.add(i).read());
+        }
+    }
+}
+
+pub(super) unsafe fn zero(dst: *mut u8, len: usize) {
+    // SAFETY: The caller lends the complete allocation exclusively.
+    unsafe {
+        for i in 0..len {
+            dst.add(i).write_volatile(0);
+        }
+    }
+}
 
 /// A temporary IOMallocData buffer. Successful image publication transfers
 /// ownership to the store. Failed transactions release only the new buffer.
@@ -40,6 +44,36 @@ pub(super) struct Buffer<'a> {
 }
 
 impl Io {
+    pub(super) const EMPTY: Self = Self {
+        disk: Attachment::EMPTY,
+        first_lba: 0,
+        blocks_per_page: 0,
+    };
+
+    pub(super) fn bind(&mut self, disk: &Attachment, first: u64) {
+        // Successful GPT validation restricts the block size to 512 or 4096.
+        self.blocks_per_page = if disk.reference.block_size == 512 {
+            8
+        } else {
+            1
+        };
+        self.first_lba = first;
+        // Copy the initialized fields only. Moving the padded controller
+        // record as a whole pulls in a memcpy that uses XNU's reserved x18.
+        let source = &disk.reference;
+        let out = &mut self.disk.reference;
+        out.index = source.index;
+        out.generation = source.generation;
+        out.block_size = source.block_size;
+        out.total_blocks = source.total_blocks;
+        out.vendor = source.vendor;
+        out.product = source.product;
+        #[cfg(not(native_nvstore_host))]
+        {
+            self.disk.bus = disk.bus;
+        }
+    }
+
     fn location(&self, page: u32, count: u32) -> (u64, u32) {
         // The validated GPT extent covers both metadata pages and every slot.
         let offset = u64::from(page) * u64::from(self.blocks_per_page);
@@ -57,11 +91,8 @@ impl Io {
     }
 
     pub(super) fn buffer(&self, len: usize) -> Option<Buffer<'_>> {
-        #[cfg(native_nvstore_host)]
-        let raw = crate::nvstore_host::registry::buffer(len).cast();
-        #[cfg(not(native_nvstore_host))]
-        // SAFETY: The provider returns null or an aligned, exclusive allocation.
-        let raw = unsafe { (self.allocate)(len) };
+        // SAFETY: A successful allocation owns len writable bytes.
+        let raw = unsafe { sys::allocate(len) }.cast();
         Some(Buffer {
             io: self,
             data: NonNull::new(raw)?,
@@ -70,17 +101,10 @@ impl Io {
     }
 
     unsafe fn free(&self, data: *mut u8, len: usize) {
-        #[cfg(native_nvstore_host)]
-        {
-            let _ = len;
-            // SAFETY: The hosted owner supplied this allocation through buffer().
-            unsafe { crate::nvstore_host::registry::release(data.cast()) };
-        }
-        #[cfg(not(native_nvstore_host))]
-        // SAFETY: Hand back this exact allocation and original length once.
+        // SAFETY: Return a live allocation once with its original length.
         unsafe {
-            (self.release)(data, len)
-        };
+            sys::deallocate(data.cast(), len);
+        }
     }
 
     pub(super) fn release_image(&self, image: Image) {
@@ -89,8 +113,7 @@ impl Io {
     }
 
     pub(super) fn fail(&self) {
-        // SAFETY: The native caller holds the store lock through property publication.
-        unsafe { (self.fail)() }
+        super::publication::failed();
     }
 
     pub(super) fn write_image(&self, image: Image) -> bool {
@@ -113,7 +136,7 @@ impl Io {
         // SAFETY: The aligned destination is disjoint, covers the entire record
         // and becomes a shallow copy. Neither set drops the shared data pointers.
         unsafe {
-            (self.copy)(
+            copy(
                 to.as_mut_ptr().cast(),
                 core::ptr::from_ref(from).cast(),
                 size_of::<super::Images>(),
@@ -125,7 +148,7 @@ impl Io {
     pub(super) fn publish(&self, from: &super::Images, to: &mut super::Images) {
         // SAFETY: The initialized snapshot and permanent set are disjoint.
         unsafe {
-            (self.copy)(
+            copy(
                 core::ptr::from_mut(to).cast(),
                 core::ptr::from_ref(from).cast(),
                 size_of::<super::Images>(),
@@ -145,9 +168,9 @@ impl Io {
             // SAFETY: The caller lends the complete destination. The read plan
             // bounds bytes by the image and bytes + padding by the output.
             unsafe {
-                (self.copy)(dst, image.data, bytes as usize);
+                copy(dst, image.data, bytes as usize);
                 if padding != 0 {
-                    (self.zero)(dst.add(bytes as usize), padding as usize);
+                    zero(dst.add(bytes as usize), padding as usize);
                 }
             }
             return true;
@@ -162,7 +185,7 @@ impl Io {
         {
             // SAFETY: The caller validated the descriptor before taking the lock.
             unsafe {
-                (self.write_descriptor)(descriptor, 0, image.data, bytes.into()) == u64::from(bytes)
+                sys::write_descriptor(descriptor, 0, image.data, bytes.into()) == u64::from(bytes)
             }
         }
     }
@@ -189,7 +212,7 @@ impl Buffer<'_> {
     pub(super) unsafe fn fill(&mut self, src: *const u8, descriptor: Descriptor) -> bool {
         if !src.is_null() {
             // SAFETY: The caller lends len initialized bytes disjoint from the new image.
-            unsafe { (self.io.copy)(self.data.as_ptr(), src, self.len) };
+            unsafe { copy(self.data.as_ptr(), src, self.len) };
             return true;
         }
         #[cfg(native_nvstore_host)]
@@ -201,7 +224,7 @@ impl Buffer<'_> {
         {
             // SAFETY: The caller verified descriptor length before acquiring the lock.
             unsafe {
-                (self.io.read_descriptor)(descriptor, 0, self.data.as_ptr(), self.len as u64)
+                sys::read_descriptor(descriptor, 0, self.data.as_ptr(), self.len as u64)
                     == self.len as u64
             }
         }
@@ -245,7 +268,7 @@ impl Buffer<'_> {
         // SAFETY: The exclusive allocation is aligned, fully zeroed here and
         // retains the opaque board marker before journal fields are populated.
         unsafe {
-            (self.io.zero)(self.data.as_ptr(), self.len);
+            zero(self.data.as_ptr(), self.len);
             let page = self.data.cast::<MetaPage>().as_mut();
             crate::identity::copy_field(&mut page.key_check, marker);
             Some(page)

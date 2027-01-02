@@ -13,4 +13,5 @@ default = ["native"]
 native = []
 
 [dependencies]
+pectin-kernel-keystore = { path = "../kernel-keystore", default-features = false }
 pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }

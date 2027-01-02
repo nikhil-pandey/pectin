@@ -13,11 +13,9 @@ default = ["native"]
 native = []
 
 [dependencies]
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-driver-storage = { path = "../driver-storage", default-features = false, features = ["apple-block"] }
 pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_nvstore_host)'] }
-
-[target.'cfg(target_os = "none")'.dependencies]
-pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }

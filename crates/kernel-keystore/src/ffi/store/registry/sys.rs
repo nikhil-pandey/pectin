@@ -9,7 +9,7 @@ unsafe extern "C" {
     #[link_name = "_ZN6pectin7bootdev24copy_root_media_matchingEPcm"]
     pub(super) fn root_matching(label: *mut c_char, length: usize) -> Object;
     #[link_name = "kpi_PE_parse_boot_argn"]
-    pub(super) fn read_arg(name: *const c_char, out: Object, len: i32) -> i32;
+    pub(in crate::ffi::store) fn read_arg(name: *const c_char, out: Object, len: i32) -> i32;
     #[link_name = "kpi_IOBSDRegistryEntryForDeviceTree"]
     pub(super) fn chosen(path: *const c_char) -> Object;
     #[link_name = "kpi_IOBSDNameMatching"]
@@ -47,7 +47,7 @@ pub(super) unsafe fn plane() -> Object {
     unsafe { kpi_gIOServicePlane }
 }
 
-pub(super) fn now_us() -> u64 {
+pub(in crate::ffi::store) fn now_us() -> u64 {
     let mut ticks = 0;
     let mut ns = 0;
     // SAFETY: The time conversion writes only these exclusive stack words.

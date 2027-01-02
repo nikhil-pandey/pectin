@@ -162,6 +162,7 @@ impl Store {
         SUCCESS
     }
 
+    #[cfg(not(native_nvstore_host))]
     pub(super) fn erase(&mut self, io: &Io, mode: u32, key: u32) -> u32 {
         let plan = journal::plan_erase(self.images.fields(), key);
         if !plan.remove {

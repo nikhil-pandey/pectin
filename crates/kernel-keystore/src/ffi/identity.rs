@@ -19,6 +19,15 @@ static READY: AtomicBool = AtomicBool::new(false);
 static mut KEYS: MaybeUninit<BoardKeys> = MaybeUninit::uninit();
 
 /// # Safety
+/// The serialized startup caller must finish init before entering EAN.
+#[cfg(not(native_nvstore_host))]
+pub(super) unsafe fn published() -> &'static BoardKeys {
+    let cache = &raw const KEYS;
+    // SAFETY: Board startup initialized every field and never replaces it.
+    unsafe { (*cache).assume_init_ref() }
+}
+
+/// # Safety
 /// The serial board startup path must complete the first call before AES
 /// registration permits concurrent readers. No provider may reenter during
 /// acquisition. Lend the revision cache exclusively on that first call and
@@ -50,7 +59,7 @@ pub unsafe fn init(
 }
 
 #[cfg(target_os = "none")]
-// SAFETY: Native AES and journal callers share the same permanent board cache.
+// SAFETY: Native AES and Rust EAN callers share the same permanent board cache.
 // The mailbox supplies its boot-owned revision location and both providers.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_keystore_init(

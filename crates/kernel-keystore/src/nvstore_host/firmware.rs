@@ -1,5 +1,6 @@
 //! Only the synthetic firmware responses enter the host identity cache.
-use super::{env, log, sscanf};
+use super::{env, sscanf};
+use crate::ffi::host_log::log;
 use crate::identity::{BOARD_OTP, BoardKeys};
 use core::ffi::{c_char, c_int};
 use pectin_platform_mailbox_channel::Simulated;
@@ -63,7 +64,7 @@ fn reply(words: &mut [u32]) -> bool {
     true
 }
 
-fn identity() -> &'static BoardKeys {
+pub(crate) fn identity() -> &'static BoardKeys {
     let collect = |input: &mut crate::identity::HardwareInputs| {
         let channel = Simulated::new(reply).expect_immediate_reply();
         crate::board::collect(
@@ -77,12 +78,6 @@ fn identity() -> &'static BoardKeys {
     // SAFETY: The first call runs during single-threaded service initialization.
     // All string arguments point at static literals in the identity reporter.
     unsafe { crate::ffi::identity::initialize(collect, |format, args| log(format, args)) }
-}
-
-// SAFETY: The C++ keystore::init returns the permanent BoardKeys by const reference.
-#[unsafe(export_name = "_ZN6pectin8keystore4initEv")]
-extern "C" fn init() -> &'static BoardKeys {
-    identity()
 }
 
 pub(super) fn report_identity() {

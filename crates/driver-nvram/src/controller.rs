@@ -71,7 +71,7 @@ unsafe extern "C" fn sync(_: Object) -> i32 {
     // SAFETY: Keep the snapshot alive through the synchronous journal call.
     // The controller lock protects only the copy, never the storage access.
     unsafe {
-        if BANK.is_null() || SIZE == 0 || !pectin_nv_is_persistent() {
+        if BANK.is_null() || SIZE == 0 || !pectin_kernel_keystore::persistent() {
             return 0;
         }
         let bytes = SIZE as usize;
@@ -81,7 +81,7 @@ unsafe extern "C" fn sync(_: Object) -> i32 {
         }
         locked_copy(BANK, snapshot.cast(), bytes);
         // The original controller acknowledges sync even on journal errors.
-        pectin_nv_ean_write(ptr::null_mut(), STORE_KEY, snapshot, SIZE);
+        pectin_kernel_keystore::write(STORE_KEY, snapshot.cast(), SIZE);
         kpi_IOFreeData(snapshot, bytes);
     }
     0

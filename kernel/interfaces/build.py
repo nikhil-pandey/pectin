@@ -71,7 +71,6 @@ SOURCES = [
     "smc_pi5.cpp",
     "boot_device.cpp",
     "header.cpp",
-    "nvstore_ean.cpp",
     "apple_usb.cpp",
     "apple_usb_dma.cpp",
     "wifi_cyw43455.cpp",
@@ -86,7 +85,7 @@ NATIVE_WIFI_SOURCES = (
 )
 
 
-# Persistent xART/EAN store (nvstore_ean.cpp): non-virtual AppleNVMeEAN::ean* kernelcache
+# Persistent xART/EAN store (kernel-keystore): non-virtual AppleNVMeEAN::ean* kernelcache
 # functions whose body is replaced by a `b <kext function>` at +4 (after `bti c`, in place of
 # `pacibsp`), and data symbols the kext needs.
 NVSTORE_REDIRECTS = [
@@ -263,6 +262,9 @@ def gen_pwrbtn_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
 # Preserve the method order consumed by each startup owner. Use exactly
 # the profile checked by bindings.py for both synthetic and device links.
 STARTUP_TABLES = {
+    "ean": (
+        "kVtableSlotsIOService", "kSlotDtorD1", "kSlotDtorD0", "kSlotFree", "kSlotGetMetaClass",
+    ),
     "pci": (
         "kVtableSlotsIOService", "kSlotDtorD1", "kSlotDtorD0", "kSlotGetMetaClass",
         "kSlotMatchPropertyTableScore", "kSlotMatchPropertyTable",
@@ -290,7 +292,7 @@ def startup_tables() -> str:
     if values["kSlotMetaClassAlloc"] != 21 or values["kVtableSlotsOSMetaClass"] != 30:
         raise ValueError("Unexpected startup OSMetaClass layout")
     lines = [". = ALIGN(4);"]
-    lengths = {"pci": 6, "rtc": 9, "nvram": 7, "serial": 16}
+    lengths = {"ean": 5, "pci": 6, "rtc": 9, "nvram": 7, "serial": 16}
     for name, fields in STARTUP_TABLES.items():
         slots = [values[field] for field in fields]
         if len(slots) != lengths[name] or any(index >= slots[0] for index in slots[1:]):
@@ -441,18 +443,20 @@ SENSOR_IMPORTS = frozenset({
     "kpi_kauth_getuid",
     "kpi_ml_io_map",
 })
-# Synchronous Apple block storage calls from apple_block_raw.cpp.
-STORAGE_IMPORTS = frozenset({
+# Synchronous Apple block storage calls from driver-storage, linked through the EAN owner.
+STORAGE_TRANSFER_IMPORTS = frozenset({
     "kpi_IOBlockStorageDriver_synchronize",
     "kpi_IOBufferMemoryDescriptor_getBytesNoCopy",
     "kpi_IOBufferMemoryDescriptor_withOptions",
     "kpi_IOGeneralMemoryDescriptor_complete",
     "kpi_IOGeneralMemoryDescriptor_prepare",
-    "kpi_IORegistryEntry_copyParentEntry",
-    "kpi_IORegistryEntry_copyProperty",
     "kpi_IOService_isInactive",
     "kpi_IOStorage_read",
     "kpi_IOStorage_write",
+})
+STORAGE_IMPORTS = STORAGE_TRANSFER_IMPORTS | frozenset({
+    "kpi_IORegistryEntry_copyParentEntry",
+    "kpi_IORegistryEntry_copyProperty",
     "kpi_OSMetaClassBase_metaCast",
     "kpi_OSNumber_unsigned64BitValue",
     "kpi_OSObject_release",
@@ -460,7 +464,17 @@ STORAGE_IMPORTS = frozenset({
     "kpi_gIOServicePlane",
 })
 # The controller calls the startup store and shares Rust class registration.
-NVRAM_IMPORTS = IOKIT_IMPORTS | frozenset({
+NVRAM_IMPORTS = IOKIT_IMPORTS | STORAGE_TRANSFER_IMPORTS | frozenset({
+    "kpi_IOLockFree",
+    "kpi_IOLockSleepDeadline",
+    "kpi_IOLockWakeup",
+    "kpi_IOMemoryDescriptor_readBytes",
+    "kpi_absolutetime_to_nanoseconds",
+    "kpi_clock_get_uptime",
+    "kpi_mach_absolute_time",
+    "kpi_nanoseconds_to_absolutetime",
+    "pectin_storage_nvme_sync", "pectin_storage_nvme_write",
+    "pectin_storage_sd_sync", "pectin_storage_sd_write",
     "kpi_IOBSDRegistryEntryForDeviceTree",
     "kpi_IOFreeData",
     "kpi_IOLockAlloc",
@@ -485,8 +499,6 @@ NVRAM_IMPORTS = IOKIT_IMPORTS | frozenset({
     "kpi_gMetaClass_IONVRAMController",
     "kpi_vtable_IONVRAMController",
     "kpi_vtable_OSMetaClass",
-    "pectin_nv_ean_write",
-    "pectin_nv_is_persistent",
 })
 # IORTC service, calendar and battery from rtc_bcm2712.cpp.
 RTC_IMPORTS = IOKIT_IMPORTS | frozenset({
@@ -688,7 +700,35 @@ SKYWALK_IMPORTS = frozenset({
     "kpi_SkywalkTxQueue_enqueuePackets",
 })
 KERNEL_IMPORTS = {
-    "kernel-keystore": STORAGE_IMPORTS | frozenset({
+    "kernel-keystore": IOKIT_IMPORTS | STORAGE_IMPORTS | frozenset({
+        "_ZN6pectin7bootdev15booted_from_usbEv",
+        "kpi_IOCreateThread",
+        "kpi_IOFreeData",
+        "kpi_IOLockAlloc",
+        "kpi_IOLockFree",
+        "kpi_IOLockLock",
+        "kpi_IOLockSleepDeadline",
+        "kpi_IOLockUnlock",
+        "kpi_IOLockWakeup",
+        "kpi_IOMallocData",
+        "kpi_IOMemoryDescriptor_getLength",
+        "kpi_IOMemoryDescriptor_readBytes",
+        "kpi_IOMemoryDescriptor_writeBytes",
+        "kpi_IORegistryEntry_setName",
+        "kpi_IORegistryEntry_setPropStr",
+        "kpi_IOService_attach",
+        "kpi_IOService_ctor",
+        "kpi_IOService_getResourceService",
+        "kpi_IOService_init",
+        "kpi_IOService_registerService",
+        "kpi_IOService_start",
+        "kpi_OSMetaClass_ctor",
+        "kpi_OSMetaClass_instanceConstructed",
+        "kpi_mach_absolute_time",
+        "kpi_nanoseconds_to_absolutetime",
+        "kpi_nv_gMetaClass_AppleNVMeEAN",
+        "kpi_vtable_IOService",
+        "kpi_vtable_OSMetaClass",
         "_ZN6pectin7bootdev24copy_root_media_matchingEPcm",
         "kpi_IOBSDNameMatching",
         "kpi_IOBSDRegistryEntryForDeviceTree",
@@ -702,7 +742,6 @@ KERNEL_IMPORTS = {
         "kpi_absolutetime_to_nanoseconds",
         "kpi_clock_get_uptime",
         "kpi_uuid_parse",
-        "kpi_IOLog",
         "pectin_storage_nvme_open", "pectin_storage_nvme_read",
         "pectin_storage_nvme_write", "pectin_storage_nvme_sync",
         "pectin_storage_sd_open", "pectin_storage_sd_read",
@@ -812,7 +851,8 @@ def build_rust_objects(
         name for name in undefined.splitlines()
         if name.startswith("pectin_") or name in REGISTRATION_WRAPPERS
     }
-    # Both kernel entry points are reached directly from XNU.
+    # The root, process and EAN entries are reached directly from XNU.
+    imports.update(target for _, target in NVSTORE_REDIRECTS)
     imports.update({"pectin_find_bsd_root", "pectin_hv_vmm_present_hook"})
     subprocess.run([
         "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
@@ -979,7 +1019,6 @@ def main() -> None:
         "vc_mailbox.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
         "pwrbtn_bcm2712.cpp", "smc_pi5.cpp",
-        "nvstore_ean.cpp",
     }
     size_opt_sources = {
         "v3d_service.cpp", "v3d71_hw.cpp",
@@ -1125,7 +1164,7 @@ SECTIONS {{
     if rw_bytes:
         kc[rw_off : rw_off + len(rw_bytes)] = rw_bytes
 
-    # Persistent xART/EAN store: AppleNVMeEAN::ean* -> nvstore_ean.cpp.
+    # Persistent xART/EAN store: AppleNVMeEAN::ean* -> kernel-keystore.
     # Stock AppleVirtualPlatformXART::initialize_key/load/save stay intact.
     for kc_name, kext_fn in NVSTORE_REDIRECTS:
         fn_va = nv_syms[kc_name]

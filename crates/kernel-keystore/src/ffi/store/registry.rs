@@ -2,7 +2,6 @@
 //! Resolve the same selector as IOFindBSDRoot. Every provider must be unique.
 use super::{disk::Attachment, io::Io, log};
 use core::ffi::{CStr, c_char, c_void};
-use core::mem::offset_of;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 type Object = *mut c_void;
@@ -165,21 +164,22 @@ fn wait_for_media(dict: Retained, mode: &AtomicU32, deadline: u64) -> Result<Ret
     Err(c"startup media was not published in time")
 }
 
-#[repr(C)]
-struct Probe {
-    disk: Attachment,
-    name: *const c_char,
-    first: u64,
-    last: u64,
+pub(super) struct Probe {
+    pub(super) disk: Attachment,
+    pub(super) name: *const c_char,
+    pub(super) first: u64,
+    pub(super) last: u64,
 }
 
-const _: () = {
-    assert!(size_of::<Probe>() == 64 && align_of::<Probe>() == 8);
-    assert!(offset_of!(Probe, disk) == 0 && offset_of!(Probe, name) == 40);
-    assert!(offset_of!(Probe, first) == 48 && offset_of!(Probe, last) == 56);
-};
+pub(super) use sys::{now_us, read_arg};
 
 impl Probe {
+    pub(super) const EMPTY: Self = Self {
+        disk: Attachment::EMPTY,
+        name: core::ptr::null(),
+        first: 0,
+        last: 0,
+    };
     fn resolve(&mut self, media: Retained) -> Result<(u64, [u8; 16]), Failure> {
         if media.cast(c"IOMedia").is_null() {
             return Err(c"startup match is not IOMedia");
@@ -204,7 +204,7 @@ impl Probe {
         Ok((id, uuid))
     }
 
-    fn discover(
+    pub(super) fn discover(
         &mut self,
         io: &Io,
         mode: &AtomicU32,
@@ -233,24 +233,4 @@ impl Probe {
         self.disk
             .partition(io, &uuid, &mut self.first, &mut self.last)
     }
-}
-
-/// # Safety
-/// Only the sole probe may call this entry point. The mode word is accessed
-/// atomically. Keep the IO table stable and the initialized outputs disjoint
-/// and unpublished through return. The service publishes them under its lock.
-// SAFETY: The native caller owns the stack record and root outputs until publication.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_keystore_probe(
-    io: &Io,
-    mode: &AtomicU32,
-    deadline: u64,
-    probe: &mut Probe,
-    id: &mut u64,
-    root: &mut [u8; 64],
-) -> *const c_char {
-    probe
-        .discover(io, mode, deadline, id, root)
-        .err()
-        .map_or(core::ptr::null(), CStr::as_ptr)
 }

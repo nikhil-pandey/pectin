@@ -1,7 +1,27 @@
 //! Persistent EAN journal ownership from kernel/runtime/nvstore_ean.cpp at
 //! 764e1c99. Every entry is serialized by the existing service IO lock.
 
+#[cfg(not(native_nvstore_host))]
+mod api;
 mod disk;
+mod publication;
+pub(crate) mod session;
+#[cfg(not(native_nvstore_host))]
+mod sys;
+#[cfg(native_nvstore_host)]
+mod sys {
+    pub(super) use crate::nvstore_host::locks::{
+        acquire, create, free, now, sleep, to_absolute, unlock, wake,
+    };
+    pub(super) use crate::nvstore_host::registry::{
+        META, PARENT, SERVICE, allocate, attach, constructed, deallocate, init, meta_ctor,
+        register, resources, service_ctor, set_name, set_string, start, usb, with_module,
+    };
+}
+
+use session::mode;
+pub use session::{initialize_store, persistent, verify_root};
+type Object = *mut core::ffi::c_void;
 mod io;
 #[cfg(not(native_nvstore_host))]
 mod provider;
@@ -12,7 +32,6 @@ mod transaction;
 #[cfg(not(target_os = "none"))]
 use super::host_log::log;
 use crate::journal::{self, Fields, MAX_IMAGES, MetaPage, PAGE_SIZE, SLOT_PAGES};
-use core::ffi::c_char;
 use io::{Descriptor, Io};
 #[cfg(target_os = "none")]
 use pectin_kernel_iokit::log_words as log;
@@ -114,103 +133,67 @@ fn key_name(key: u32) -> [u8; 5] {
     [a, b, c, d, 0]
 }
 
-/// # Safety
-/// Open only once under the store lock before publishing a mode. The
-/// synchronous methods must keep the selected provider alive without
-/// reentering any journal operation. Supply the boot marker and exclusive output.
-// SAFETY: The native startup probe holds its guard through the mode decision.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_keystore_open(
-    io: &Io,
-    marker: &[u8; 16],
-    rebind: bool,
-    persistent: &mut bool,
-) -> *const c_char {
-    let storage = &raw mut STORE;
-    // SAFETY: The IO lock excludes readers and writers throughout recovery.
-    let store = unsafe { &mut *storage };
-    crate::identity::copy_field(&mut store.marker, marker);
-    let result = store.open(io, rebind);
-    *persistent = result.is_ok();
-    result
-        .err()
-        .unwrap_or(c"keystore partition opened")
-        .as_ptr()
+pub(crate) fn info(key: u32, updates: bool) -> u32 {
+    session::locked(0, |_, store| {
+        journal::find_image(store.images.fields(), key).map_or(0, |(_, image)| {
+            if updates {
+                image.update_count
+            } else {
+                image.length
+            }
+        })
+    })
 }
 
-// SAFETY: Native size and update queries retain the lock through this lookup.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_keystore_info(key: u32, updates: bool) -> u32 {
-    let storage = &raw const STORE;
-    // SAFETY: No concurrent mutation is possible under the store lock.
-    let store = unsafe { &*storage };
-    journal::find_image(store.images.fields(), key).map_or(0, |(_, image)| {
-        if updates {
-            image.update_count
+pub(crate) unsafe fn read(key: u32, dst: *mut u8, length: u32) -> u32 {
+    if dst.is_null() {
+        return BAD_ARGUMENT;
+    }
+    // SAFETY: The caller lends the entire direct destination.
+    unsafe { read_into(key, dst, core::ptr::null_mut(), length) }
+}
+
+unsafe fn read_into(key: u32, dst: *mut u8, descriptor: Descriptor, length: u32) -> u32 {
+    session::locked(NO_RESOURCES, |io, store| {
+        let images = &store.images;
+        let plan = journal::plan_read(images.fields(), key, length, !dst.is_null());
+        match plan.status {
+            journal::ReadStatus::BadLength => return BAD_ARGUMENT,
+            journal::ReadStatus::NotFound => return NOT_FOUND,
+            journal::ReadStatus::Ready => {}
+        }
+        let Some(&image) = images.records.get(plan.position as usize) else {
+            return NOT_FOUND;
+        };
+        // SAFETY: The plan covers the initialized prefix and any requested direct padding.
+        if unsafe { io.deliver(image, dst, descriptor, plan.bytes, plan.padding) } {
+            SUCCESS
         } else {
-            image.length
+            BAD_ARGUMENT
         }
     })
 }
 
-// SAFETY: The service holds its lock and lends either an exclusive output
-// buffer of length bytes or a writable memory descriptor of sufficient size.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_keystore_read(
-    io: &Io,
-    key: u32,
-    dst: *mut u8,
-    descriptor: Descriptor,
-    length: u32,
-) -> u32 {
-    let storage = &raw const STORE;
-    // SAFETY: The guard prevents image replacement for this synchronous read.
-    let images = unsafe { &(*storage).images };
-    let plan = journal::plan_read(images.fields(), key, length, !dst.is_null());
-    match plan.status {
-        journal::ReadStatus::BadLength => return BAD_ARGUMENT,
-        journal::ReadStatus::NotFound => return NOT_FOUND,
-        journal::ReadStatus::Ready => {}
+/// # Safety
+/// Supply a live buffer of length readable bytes, disjoint from the
+/// keystore and retained until the synchronous journal write returns.
+pub unsafe fn write(key: u32, src: *const u8, length: u32) -> u32 {
+    if src.is_null() {
+        return BAD_ARGUMENT;
     }
-    let Some(&image) = images.records.get(plan.position as usize) else {
-        return NOT_FOUND;
-    };
-    // SAFETY: The plan covers the initialized prefix and any requested direct padding.
-    if unsafe { io.deliver(image, dst, descriptor, plan.bytes, plan.padding) } {
-        SUCCESS
-    } else {
-        BAD_ARGUMENT
-    }
+    // SAFETY: Borrow the direct source for one locked transaction.
+    unsafe { write_from(key, src, core::ptr::null_mut(), length) }
 }
 
-// SAFETY: The service holds its lock, supplies the acquired mode and lends
-// a readable buffer or validated descriptor for the synchronous copy.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_keystore_write(
-    io: &Io,
-    mode: u32,
-    key: u32,
-    src: *const u8,
-    descriptor: Descriptor,
-    length: u32,
-) -> u32 {
-    let storage = &raw mut STORE;
-    // SAFETY: The service lock is exclusive through allocation, commit and publication.
-    unsafe { (*storage).write(io, mode, key, src, descriptor, length) }
+unsafe fn write_from(key: u32, src: *const u8, descriptor: Descriptor, length: u32) -> u32 {
+    session::locked(NO_RESOURCES, |io, store| {
+        // SAFETY: The caller supplies a readable source or validated descriptor.
+        unsafe { store.write(io, mode(), key, src, descriptor, length) }
+    })
 }
 
-// SAFETY: Both keys are copied by value under the same exclusive lock.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_keystore_swap(io: &Io, mode: u32, a: u32, b: u32) -> u32 {
-    let storage = &raw mut STORE;
-    // SAFETY: The caller retains the guard across both slot changes and publication.
-    unsafe { (*storage).swap(io, mode, a, b) }
-}
-
-// SAFETY: The service prevents access to any removed allocation under its lock.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_keystore_erase(io: &Io, mode: u32, key: u32) -> u32 {
-    let storage = &raw mut STORE;
-    // SAFETY: Release follows a successful commit, still under the same lock.
-    unsafe { (*storage).erase(io, mode, key) }
+pub(crate) fn swap(first: u32, second: u32) -> u32 {
+    session::locked(NO_RESOURCES, |io, store| {
+        store.swap(io, mode(), first, second)
+    })
 }
